@@ -11,7 +11,12 @@ image="system-images;android-30;default;x86_64"
 sdkmanager 'platforms;android-35' 'build-tools;35.0.1' emulator "$image" >/dev/null
 ln -s "$ANDROID_HOME/platforms/android-35" "$SDK/android-35"
 ln -s "$ANDROID_HOME/build-tools/35.0.1" "$SDK/android-15"
-curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$SDK/ecj.jar"
+echo 'Fetching pinned Eclipse ECJ 3.39.0 from Maven Central for the Android emulator test'
+# Retry transient responses such as 429 at a calmer interval. curl honors a
+# server Retry-After header; the outer deadline also bounds long server delays.
+timeout 180 curl -fsSL --connect-timeout 15 --max-time 45 \
+  --retry 6 --retry-delay 15 --retry-max-time 120 \
+  https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$SDK/ecj.jar"
 echo "01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948  $SDK/ecj.jar" | sha256sum -c -
 echo no | avdmanager create avd -n MatiCross -k "$image" >/dev/null
 if [[ ! -w /dev/kvm ]]; then sudo chown "$USER" /dev/kvm; fi

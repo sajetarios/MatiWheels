@@ -489,7 +489,18 @@ def run(engine, name, index):
         get(p)
         p.get_by_text("Approve total", exact=False).click()
         p.wait_for_function("() => t.trip?.fare===120 && t.trip.s===2")
-        p.click("#cancel")
+        with p.expect_request(lambda r: r.url.endswith("/api/pilot")
+                              and r.method == "POST"
+                              and r.post_data_json.get("op") == "cancel"):
+            # Keep the real confirmation and submit after an in-flight poll.
+            # Checking idle and clicking in one task avoids the UI's explicit
+            # "Syncing. Please tap again." path between these two operations.
+            p.wait_for_function("""() => {
+                const action = document.querySelector('#cancel')
+                if (busy || !action?.isConnected || action.disabled || action.hidden) return false
+                action.click()
+                return true
+            }""")
         p.wait_for_function("() => !t.trip")
         p.locator("#dock [aria-label=History]").click()
         assert not p.locator(".journey").first.get_by_text("View Receipt").count()
