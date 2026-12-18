@@ -394,7 +394,7 @@ function paint(force){
  const q=s?tr:pin?customFare(pin,b,v,+$('n').value):quote(a,b,v,+$('n').value)
  $('quote').textContent=edit||s?'₱'+q.fare:''
  $('estimate').textContent=edit||s?q.minutes+' min · Test estimate':''
- $('detail').textContent=edit?'':station?'Share your selected position for matching within 5 km.':!s?'Matching nearby '+vehicles[t.vehicle].toLowerCase()+' requests.':(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?' · Request expires after 10 minutes.':'')
+ $('detail').textContent=edit?'':station?'Share your selected position for matching within 5 km.':!s?'Searching for nearby passengers…':(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?' · Request expires after 10 minutes.':'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
  $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
  $('go').disabled=driver?s===5:s===0?!pin&&a===b:s!==5
