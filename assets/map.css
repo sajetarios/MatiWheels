@@ -4,3 +4,46 @@
 .leaflet-control-zoom a{color:#eee!important;background:#191b1f!important;padding:0}
 .credit{position:absolute;right:0;bottom:0;background:#12141aed;color:#fff;font:11px system-ui;z-index:1000;padding:3px 7px}
 .credit a{color:white}
+.mw-vehicle{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#ebff68;color:#111;border:2px solid #101112;box-shadow:0 0 0 6px #ebff6833,0 3px 12px #0009}
+.mw-label{background:#131518!important;color:white!important;border:0!important;font:bold 11px system-ui!important;border-radius:8px!important;padding:4px 7px!important}.mw-label:before{display:none}
+/* Shared in-page guidance: identical in the browser and the Android map. */
+.mw-guide.mw-navigation{box-sizing:border-box;position:relative;color:#f8faf5;background:linear-gradient(120deg,#303a24,#1d2423 75%);border:1px solid #4b5738;border-radius:23px;padding:14px 15px 10px;margin:10px 0 0;font:14px/1.4 system-ui;flex:none;min-width:0;box-shadow:0 8px 25px #0002}
+.mw-navigation .mw-navtop{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
+.mw-guide.mw-navigation .mw-stage{color:#eaff85;font-size:10px;font-weight:750;letter-spacing:.7px;text-transform:uppercase}
+.mw-navigation .mw-navstatus{font-size:10px;line-height:1.3;white-space:nowrap;border:1px solid #a4b58b44;border-radius:20px;padding:4px 7px;color:#e1edcf;background:#b7d1950b}
+.mw-navigation:is([data-state=offline],[data-state=weak-gps],[data-state=off-route],[data-state=gps-paused]) .mw-navstatus{color:#ffcfad;border-color:#a76c3f66;background:#a76c3f22}
+.mw-navigation .mw-maneuver{display:flex;gap:12px;align-items:center;min-height:67px}
+.mw-navigation .mw-maneuver>div{min-width:0;flex:1}
+.mw-navigation .mw-turn{display:grid;place-items:center;flex:none;width:52px;height:56px;border-radius:16px;color:#172019;background:#ebff68;box-shadow:0 4px 14px #0002}
+.mw-navigation .mw-turn svg{width:34px;height:34px}
+.mw-navigation .mw-turn-distance{display:block;color:#e6fba7;font-size:12px;font-weight:650;line-height:1.25;margin-bottom:3px}
+.mw-guide.mw-navigation .mw-instruction{display:block;font-size:20px;line-height:1.16;letter-spacing:-.55px;font-weight:750;color:#fff;padding:0;margin:0;overflow-wrap:anywhere}
+.mw-navigation .mw-target{display:block;color:#c2ccbc;font-size:12px;line-height:1.3;margin-top:5px;overflow-wrap:anywhere}
+.mw-guide.mw-navigation .mw-distance{font:700 17px/1.4 system-ui;letter-spacing:-.3px;padding:10px 0 7px;margin:0;color:#f2f7e6;font-variant-numeric:tabular-nums}
+.mw-navigation .mw-navactions{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;gap:5px;align-items:stretch}
+.mw-guide.mw-navigation button,.mw-guide.mw-navigation .mw-waze{position:static;display:flex;align-items:center;justify-content:center;width:auto;max-width:none;min-width:0;min-height:40px;box-sizing:border-box;padding:8px 9px;margin:0;border:1px solid #a5b28c33;border-radius:13px;color:#f3f8ea;background:#ffffff0a;cursor:pointer;font:650 12px/1.2 system-ui;text-decoration:none;white-space:normal;text-align:center}
+.mw-guide.mw-navigation button:disabled{opacity:.45;cursor:default}
+.mw-guide.mw-navigation .mw-road,.mw-guide.mw-navigation .mw-load{background:#ebff68;color:#172016;border-color:#ebff68}
+.mw-guide.mw-navigation .mw-recenter[aria-pressed=true]{border-color:#eaff8588;background:#9fba3726;color:#eeffb2}
+.mw-guide.mw-navigation .mw-waze{color:#bce5f6;background:#8acbfa0a}
+.mw-guide.mw-navigation button:focus-visible,.mw-navigation a:focus-visible,.mw-navigation summary:focus-visible{outline:2px solid #ebff68;outline-offset:3px}
+.mw-guide.mw-navigation .mw-navnotice{font:11px/1.4 system-ui;color:#bac5b7;margin:5px 0 0;overflow-wrap:anywhere}
+.mw-guide.mw-navigation .mw-consent{color:#d6ded2;font:12px/1.45 system-ui;border-top:1px solid #a5b28c33;padding-top:10px;margin-top:10px}
+.mw-guide.mw-navigation .mw-consent strong{font-size:14px;padding:0;letter-spacing:0;display:block}
+.mw-guide.mw-navigation .mw-consent p{color:inherit;margin:6px 0 10px;font-size:12px}
+.mw-guide.mw-navigation .mw-consent button{display:inline-flex;margin-right:5px}
+.mw-guide.mw-navigation [hidden]{display:none!important}
+.mw-navigation .mw-steps{border:none;border-top:1px solid #a5b28c33;background:none;border-radius:0;padding:0;margin:8px 0 0;font-size:12px;color:#d8dfd1}
+.mw-navigation .mw-steps summary{display:list-item;min-height:32px;padding:8px 0 3px;cursor:pointer;font-size:12px}
+.mw-navigation .mw-steps ol{max-height:150px;overflow:auto;overscroll-behavior:contain;padding:0 0 0 23px;margin:6px 0 4px}
+.mw-navigation .mw-steps li{padding:6px 4px;color:#adb7a6;overflow-wrap:anywhere}
+.mw-navigation .mw-steps li[aria-current=step]{color:#ebff68;font-weight:700}
+.mw-driver-ready{display:flex;align-items:center;gap:12px;margin:10px 0 0;padding:13px 15px;border:1px solid #45503b;border-radius:18px;background:linear-gradient(110deg,#303b24,#202323);color:#eef7df}
+.mw-driver-ready svg{width:30px;height:30px;flex:none;color:#ebff68}
+.mw-driver-ready strong{display:block;font-size:15px}
+.mw-driver-ready span{display:block;font-size:12px;color:#c2cdbb;margin-top:2px}
+html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
+html[data-role=driver] .mw-navigation+#map{margin-top:8px}
+/* Leave the trip action above the fixed mobile dock; Expand keeps the large map. */
+html[data-role=driver] #app:is([data-stage="2"],[data-stage="3"],[data-stage="4"]) #map:not(.big){height:clamp(230px,31dvh,360px)}
+@media(max-width:350px){.mw-guide.mw-navigation{padding:12px 11px 9px}.mw-navigation .mw-turn{width:44px;height:51px}.mw-guide.mw-navigation .mw-instruction{font-size:18px}.mw-guide.mw-navigation .mw-distance{font-size:15px}.mw-guide.mw-navigation button{font-size:11px;padding:8px 5px}.mw-navigation .mw-navtop{gap:4px}.mw-guide.mw-navigation .mw-stage{letter-spacing:.3px}}

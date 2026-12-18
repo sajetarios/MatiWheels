@@ -3,7 +3,7 @@ import org.json.JSONObject;
 
 public final class NativeChecks {
  static void check(boolean ok){if(!ok)throw new AssertionError();}
- public static void main(String[] args){
+ public static void main(String[] args) throws Exception{
   String host=PilotAccess.ORIGIN,team="sample.cloudflareaccess.com";
   check(PilotAccess.allowed(host+"/",team));
   check(PilotAccess.allowed("https://"+team+"/login",team));
@@ -29,7 +29,11 @@ public final class NativeChecks {
   JSONObject paid=RideActions.fields("sponsored",1,"driver","Alex","badge","Top rated","rating",5,"votes",40);
   check(RideActions.badge(paid).equals("Sponsored · Paid placement"));
   check(RideActions.badge(RideActions.fields("badge","Sponsored")).startsWith("Sponsored"));
-  check(RideActions.badge(RideActions.fields("rating",4.8,"votes",3)).equals("Top rated"));
+  check(RideActions.badge(null).isEmpty());
+  check(RideActions.badge(RideActions.fields("rating",4.8,"votes",3)).isEmpty());
+  check(RideActions.badge(RideActions.fields("badge","Top rated","rating",5,"votes",40)).isEmpty());
+  check(RideActions.badge(RideActions.fields("monthlyTopRated",true,"monthlyRating",4.9,"monthlyVotes",12)).equals("Top rated · 30 days"));
+  check(RideActions.badge(RideActions.fields("sponsored",true,"monthlyTopRated",true)).equals("Sponsored · Paid placement"));
   check(RideActions.badge(RideActions.fields("rating",5,"votes",1)).isEmpty());
   check(RideActions.badge(RideActions.fields("rating",4.79,"votes",10)).isEmpty());
   check(RideActions.flag(RideActions.fields("direct",1),"direct"));
@@ -41,5 +45,21 @@ public final class NativeChecks {
   check(RideActions.value(RideActions.fields("ref",JSONObject.NULL),"ref").isEmpty());
   check(RideActions.value(null,"ref").isEmpty());
   System.out.println("Native label and selection helpers passed.");
+  double[][] stops={{6.95012,126.21707},{6.9568,126.20755}};
+  String pickup="https://waze.com/ul?ll=6.95012%2C126.21707&navigate=yes&utm_source=matiwheels";
+  String destination="https://waze.com/ul?ll=6.9568%2C126.20755&navigate=yes&utm_source=matiwheels";
+  check(RideActions.navigationUrl(null,stops).isEmpty());
+  for(int stage=0;stage<=7;stage++){
+   String url=RideActions.navigationUrl(RideActions.fields("s",stage,"id","current","a",0,"b",1),stops);
+   check(stage==2?pickup.equals(url):stage==3||stage==4?destination.equals(url):url.isEmpty());
+  }
+  check(RideActions.navigationUrl(RideActions.fields("s",2,"a",0,"b",1),stops).isEmpty());
+  check(RideActions.navigationUrl(RideActions.fields("s",2,"id","current","a",-1,"b",1),stops).isEmpty());
+  check(RideActions.navigationUrl(RideActions.fields("s",2,"id","current","pin",new org.json.JSONArray().put(6.95).put(126.22)),stops)
+    .equals("https://waze.com/ul?ll=6.95%2C126.22&navigate=yes&utm_source=matiwheels"));
+  check(RideActions.navigationUrl(RideActions.fields("s",2,"id","current","pin",new org.json.JSONArray().put(0).put(0)),stops).isEmpty());
+  check(RideActions.navigationUrl(RideActions.fields("s",2,"id","current","pin",new org.json.JSONArray().put("https://attacker.invalid").put(126.22)),stops).isEmpty());
+  check(RideActions.navigationUrl(RideActions.fields("s",4,"id","current","a",0,"b",1,"pin",new org.json.JSONArray().put(6.95).put(126.22)),stops).equals(destination));
+  System.out.println("Native Waze handoff uses only the current accepted ride leg.");
  }
 }

@@ -27,15 +27,33 @@ final class RideActions {
   return data==null||data.isNull(name)?"":data.optString(name).trim();
  }
  static String badge(JSONObject car){
+  if(car==null)return "";
   String label=value(car,"badge");
   if(flag(car,"sponsored")||label.toLowerCase(Locale.ROOT).contains("sponsor"))
    return "Sponsored · Paid placement";
-  if(!label.isEmpty())return label;
-  return car.optInt("votes")>=3 && car.optDouble("rating",0)>=4.8?"Top rated":"";
+  // A lifetime average cannot prove a month of consistently high reviews.
+  return flag(car,"monthlyTopRated")?"Top rated · 30 days":"";
  }
  static String driverLine(JSONObject car){
+  if(car==null)return "Driver unavailable";
   String rating=car.optInt("votes")>0?"★ "+car.optString("rating")+" ("+car.optInt("votes")+")":"New driver";
   return value(car,"driver")+"  ·  "+rating+"  ·  Online"+(flag(car,"preferred")?"  ·  Preferred":flag(car,"previous")?"  ·  Previous driver":"");
+ }
+ static String navigationUrl(JSONObject trip,double[][] stops){
+  if(trip==null||value(trip,"id").isEmpty()||trip.optInt("s")<2||trip.optInt("s")>4)return "";
+  boolean pickup=trip.optInt("s")==2;
+  org.json.JSONArray point=pickup?trip.optJSONArray("pin"):null;
+  int index=trip.optInt(pickup?"a":"b",-1);
+  double lat,lon;
+  if(point!=null){
+   if(point.length()!=2)return "";
+   lat=point.optDouble(0,Double.NaN);lon=point.optDouble(1,Double.NaN);
+  }else{
+   if(stops==null||index<0||index>=stops.length||stops[index].length!=2)return "";
+   lat=stops[index][0];lon=stops[index][1];
+  }
+  if(!Double.isFinite(lat)||!Double.isFinite(lon)||lat<6.9||lat>6.99||lon<126.17||lon>126.31)return "";
+  return "https://waze.com/ul?ll="+Double.toString(lat)+"%2C"+Double.toString(lon)+"&navigate=yes&utm_source=matiwheels";
  }
  boolean writing;
  void change(String op,JSONObject fields,Runnable done){

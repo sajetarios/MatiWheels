@@ -6,7 +6,7 @@ D=$(mktemp -d)
 trap 'rm -rf -- "$D"' EXIT
 cp -r Main.java driver LiveService.java PilotAccess.java RideActions.java assets res build.sh "$D/"
 python3 - "$D" <<'PY'
-import os,re,sys
+import json,os,re,sys
 from pathlib import Path
 origin=os.environ['MW_ORIGIN'].rstrip('/')
 if not re.fullmatch(r'https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?',origin):sys.exit('Expected HTTPS origin without path or credentials')
@@ -31,7 +31,10 @@ for p in [base/'Main.java',base/'driver/Main.java']:
     assert n==1
     p.write_text(s)
 p=base/'build.sh'
-p.write_text(p.read_text().replace('0.14','0.19').replace('versionCode="14"','versionCode="19"'))
+release=json.loads(Path('release.json').read_text())
+version=release['version'];code=release['androidVersionCode']
+if not re.fullmatch(r'\d+\.\d+',version) or not isinstance(code,int) or code<14:sys.exit('Invalid shared release version')
+p.write_text(p.read_text().replace('0.14',version).replace('versionCode="14"',f'versionCode="{code}"'))
 PY
 bash "$D/build.sh"
 mkdir -p out/central

@@ -12,7 +12,7 @@ import sys
 base=Path(sys.argv[1])
 for source in [base/'Main.java',base/'driver/Main.java']:
     text=source.read_text()
-    origin='https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/api/pilot'
+    origin='https://matiwheels-pilot.pages.dev/api/pilot'
     assert text.count(origin)==1
     source.write_text(text.replace(origin,'http://127.0.0.1:8765/api/pilot').replace('Test rides only','Local test accounts only'))
 script=base/'build.sh'

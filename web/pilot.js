@@ -19,7 +19,7 @@ function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
 
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
+function logout(){if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
 let method='Cash'
 const commission=h=>h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
@@ -359,7 +359,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;paint(false)},note)
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;paint(false)},note,{testMode:true})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -413,7 +413,7 @@ async function call(op,extra={}){
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'

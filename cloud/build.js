@@ -1,10 +1,25 @@
 import { build } from "esbuild";
 import { cp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+const release = JSON.parse(await readFile("release.json", "utf8"));
+if (!/^\d+\.\d+$/.test(release.version) || !Number.isSafeInteger(release.androidVersionCode))
+  throw Error("Invalid shared release version");
+let revision = "local";
+try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
 const output = "out/pages";
 await rm(output, { force: true, recursive: true });
 await cp("web", output, { recursive: true });
 await mkdir(output + "/admin");
 await cp("cloud/admin.html", output + "/admin/index.html");
+await writeFile(output + "/release.json", JSON.stringify({ ...release, revision }) + "\n");
+for (const path of ["passenger/index.html", "driver/index.html", "join/index.html", "admin/index.html"]) {
+  const file = output + "/" + path;
+  const html = (await readFile(file, "utf8"))
+    .replace(/\?v=\d+/g, "?v=" + release.androidVersionCode)
+    .replace("</title>", '</title><meta name="matiwheels-release" content="' + release.version + '">')
+    .replace("<footer>", '<footer><p class="releaseVersion">MatiWheels v' + release.version + '</p>');
+  await writeFile(file, html);
+}
 await writeFile(
   output + "/_routes.json",
   JSON.stringify({
@@ -24,6 +39,12 @@ await writeFile(
 /admin/*
   Cache-Control: no-store
   Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+/release.json
+  Cache-Control: no-store
+/passenger/
+  Cache-Control: no-cache
+/driver/
+  Cache-Control: no-cache
 `,
 );
 await cp("cloud/admin.js", output + "/admin/admin.js");

@@ -482,6 +482,7 @@ public class Main extends Activity {
  }
  void drawPage(){
   rides.syncChat();
+  if(!liveTrip())js("map.guide(null)");
   root.setPadding(dp(14),dp(10),dp(14),dp(22));
   root.removeAllViews();
   dock.setVisibility(View.GONE);
@@ -823,7 +824,7 @@ public class Main extends Activity {
   liveStatus=text(root,"",14,lime,true);
   LinearLayout line=row();
   if(driver)toggleLive=button(line,"Share live GPS",true,x->askLive());
-  findVehicle=button(line,"Find vehicle",false,x->js("map.focusCar()"));
+  findVehicle=button(line,"Recenter",false,x->js("map.focusCar()"));
   updateLive();
  }
  final Runnable refreshLive=new Runnable(){public void run(){if(active){updateLive();h.postDelayed(this,1000);}}};
@@ -862,10 +863,19 @@ public class Main extends Activity {
   if(gps)js("map.focus("+draft+")");
  }
  void js(String code){if(loaded&&!isDestroyed())web.evaluateJavascript(code,null);}
+ void openNavigation(){
+  if(!active||isDestroyed()||!driver||!liveTrip())return;
+  // The map cannot supply a URL or coordinates; use the current assigned leg.
+  String url=RideActions.navigationUrl(t,stops);
+  if(url.isEmpty()){toast("Navigation is unavailable. Refresh this ride.");return;}
+  try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}
+  catch(ActivityNotFoundException e){toast("Install Waze or a web browser to open navigation.");}
+ }
  void position(boolean fit){
-  if(t==null||t.optInt("s")==6)return;
+  if(t==null||t.optInt("s")==6){js("map.guide(null)");return;}
   boolean edit=editable();
-  js("map.guide("+(liveTrip()?t.optJSONObject("trip").toString():"null")+")");
+  JSONObject trip=t.optJSONObject("trip");
+  js("map.guide("+(liveTrip()&&trip!=null?trip.toString():"null")+")");
   if(t.optInt("s")==0&&t.optBoolean("online")){
    JSONArray point=t.optJSONArray("matchingPoint");
    if(point!=null)js("map.show(0,null,"+point+",false,"+fit+")");
@@ -884,6 +894,7 @@ public class Main extends Activity {
    web.addJavascriptInterface(new Object(){
     @JavascriptInterface public void pin(double x,double y){runOnUiThread(()->apply(x,y,false));}
     @JavascriptInterface public void note(String message){runOnUiThread(()->{if(note!=null)note.setText(message);});}
+    @JavascriptInterface public void navigate(){runOnUiThread(()->openNavigation());}
    },"Mati");
    web.setWebViewClient(new WebViewClient(){
     public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
@@ -904,7 +915,7 @@ public class Main extends Activity {
    web.loadUrl("https://local.mati.invalid/map.html");
   }
   web.setClipToOutline(true);web.setBackground(round(0xff192a2c,20));
-  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(liveTrip()?(expanded?600:450):(expanded?400:222)));mapSize.topMargin=dp(12);root.addView(web,mapSize);
+  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(liveTrip()?(expanded?Math.max(620,getResources().getConfiguration().screenHeightDp-110):520):(expanded?400:222)));mapSize.topMargin=dp(12);root.addView(web,mapSize);
   web.post(()->position(liveTrip()));
   LinearLayout tools=row();
   if(editable()){

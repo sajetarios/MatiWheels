@@ -453,8 +453,12 @@ public class Main extends Activity {
  void suggestions(LinearLayout feature,LinearLayout list){
   int ticket=++homeTicket;
   int kind=v;
-  feature.removeAllViews();list.removeAllViews();
-  if(draft==null&&a==b){text(feature,"Choose different stops to see available drivers.",16,dark,true);return;}
+  feature.removeAllViews();
+  discoverySections(list,null,kind,ticket,"",null,"Checking available drivers…");
+  if(draft==null&&a==b){
+   text(feature,"Choose different stops to see available drivers.",16,dark,true);
+   discoverySections(list,null,kind,ticket,"",null,"Choose your pickup and a different destination.");return;
+  }
   text(feature,"Checking nearby "+cars[v].toLowerCase(Locale.ROOT)+" drivers…",15,dark,true);
   fleet("preview",route(v,n,null),(data,pic)->{
    if(ticket!=homeTicket||!editable()||!feature.isAttachedToWindow())return;
@@ -481,21 +485,71 @@ public class Main extends Activity {
     cost.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
     button(bar,"View details  →",false,open).setBackground(round(dark,26));
    }
+   discoverySections(list,data,kind,ticket,target,pic,data==null?"Could not check availability. Refresh or reconnect.":null);
    JSONArray choices=data==null?null:data.optJSONArray("choices");
    if(choices==null)return;
+   LinearLayout others=new LinearLayout(this);others.setOrientation(LinearLayout.VERTICAL);list.addView(others,-1,-2);
    for(int k=0;k<choices.length();k++){
     JSONObject other=choices.optJSONObject(k);
     String ref=RideActions.value(other,"ref");
-    if(ref.isEmpty()||ref.equals(target))continue;
-    if(list.getChildCount()==0)text(list,"More online drivers",16,white,true);
+    if(ref.isEmpty()||ref.equals(target)||RideActions.flag(other,"sponsored")||RideActions.flag(other,"monthlyTopRated"))continue;
+    if(others.getChildCount()==0)text(others,"More online drivers",16,white,true);
     String badge=RideActions.badge(other);
-    TextView item=full(list,(badge.isEmpty()?"":badge+"\n")+RideActions.driverLine(other)+"\n"+other.optString("color")+" "+other.optString("model")+"    ›",false,x->rideDetails(kind,ref));
+    TextView item=full(others,(badge.isEmpty()?"":badge+"\n")+RideActions.driverLine(other)+"\n"+other.optString("color")+" "+other.optString("model")+"    ›",false,x->{if(ticket==homeTicket&&editable())rideDetails(kind,ref);});
     item.setGravity(Gravity.START);item.setPadding(dp(15),dp(12),dp(15),dp(12));
    }
   });
   h.postDelayed(()->{
    if(ticket==homeTicket&&active&&editable()&&feature.isAttachedToWindow()&&rideDialog==null&&directory==null)suggestions(feature,list);
   },20000);
+ }
+ void discoverySections(LinearLayout host,JSONObject data,int kind,int ticket,String selected,Bitmap photo,String message){
+  host.removeAllViews();
+  discoveryShelf(host,data,kind,ticket,selected,photo,false,message);
+  discoveryShelf(host,data,kind,ticket,selected,photo,true,message);
+ }
+ void discoveryShelf(LinearLayout host,JSONObject data,int kind,int ticket,String selected,Bitmap photo,boolean monthly,String message){
+  String field=monthly?"monthlyTopRated":"sponsored";
+  JSONArray rows=data==null?null:data.optJSONArray(field);
+  TextView title=text(host,monthly?"Top rated for 30 days":"Sponsored drivers",20,white,true);
+  title.setPadding(0,dp(18),0,dp(4));
+  JSONObject policy=data==null?null:data.optJSONObject("discoveryPolicy");
+  String threshold=policy==null?"4.8":policy.optString("minimumRating","4.8");
+  text(host,monthly?threshold+"+ maintained for a full month · Verified ride ratings":"Paid placement · Approved drivers for your selected ride",13,muted,false);
+  HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);
+  LinearLayout items=new LinearLayout(this);rail.addView(items,-2,-2);host.addView(rail,-1,-2);
+  int count=0;
+  if(rows!=null)for(int i=0;i<rows.length();i++){
+   JSONObject car=rows.optJSONObject(i);
+   String ref=RideActions.value(car,"ref");
+   if(ref.isEmpty()||!RideActions.flag(car,field))continue;
+   count++;
+   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+   box.setPadding(dp(15),dp(13),dp(15),dp(14));
+   GradientDrawable background=round(card,22);background.setStroke(dp(1),monthly?0xff677537:0xff44484b);box.setBackground(background);
+   LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(Math.max(220,Math.min(286,getResources().getConfiguration().screenWidthDp-56))),-2);
+   size.setMargins(0,dp(7),dp(10),dp(4));items.addView(box,size);
+   text(box,monthly?"★  TOP RATED · 30 DAYS":"SPONSORED · PAID PLACEMENT",11,monthly?lime:0xffe6d3a5,true);
+   if(monthly&&RideActions.flag(car,"sponsored"))text(box,"Also sponsored · Paid placement",11,muted,false);
+   text(box,car.optString("driver","Driver"),19,white,true);
+   text(box,"● Online  ·  "+car.optInt("seats")+" seats",12,lime,true);
+   String rating=monthly?String.format(Locale.US,"★ %.2f · %d verified ratings",car.optDouble("monthlyRating"),car.optInt("monthlyVotes")):
+    car.optInt("votes")>0?"★ "+car.optString("rating")+" · "+car.optInt("votes")+" ratings":"New driver · No ratings yet";
+   text(box,rating,13,white,false);
+   text(box,car.optString("color")+" "+car.optString("make")+" "+car.optString("model"),14,muted,false);
+   if(ref.equals(selected)&&photo!=null){
+    ImageView image=new ImageView(this);image.setImageBitmap(photo);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    image.setContentDescription("Driver-shared vehicle exterior");box.addView(image,-1,dp(110));
+   }
+   if(RideActions.flag(car,"preferred")||RideActions.flag(car,"previous"))text(box,RideActions.flag(car,"preferred")?"♥ Your preferred driver":"Your previous driver",12,lime,false);
+   full(box,"View vehicle & driver  →",true,x->{if(ticket==homeTicket&&editable())rideDetails(kind,ref);});
+  }
+  if(count==0){
+   rail.setVisibility(View.GONE);
+   LinearLayout empty=inset(host,card);
+   text(empty,message!=null?message:rows==null?"Featured drivers could not be checked. Refresh availability.":monthly?
+    "No available driver has qualified for a full 30 days yet.":"No sponsored "+cars[kind].toLowerCase(Locale.ROOT)+" is available for this pickup yet.",14,muted,false);
+  }
  }
  TextView full(LinearLayout box,String label,boolean primary,View.OnClickListener listener){
   TextView action=button(box,label,primary,listener);

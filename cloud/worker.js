@@ -1,6 +1,7 @@
 import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
+import { discoveryPolicy, monthlyPerformance, recordCompletedRating } from "./discovery.js";
 
 const DAY = 86400000;
 const points = [
@@ -389,11 +390,12 @@ class Pilot {
       const { ref, votes, vehicle: v, name: driver, photoTag: tag } = d,
         { make, model, year, color, seats } = d.check.vehicle;
       const rating = votes ? Math.round((d.sum * 100) / votes) / 100 : 0,
-        sponsored = ad(d)?.state === "active";
+        sponsored = ad(d)?.state === "active",
+        performance = monthlyPerformance(d);
       const badge = sponsored
         ? "Sponsored"
-        : votes >= 3 && d.sum / votes >= 4.8
-          ? "Top rated"
+        : performance.monthlyTopRated
+          ? "Top rated · 30 days"
           : "";
       choices.push({
         d,
@@ -413,6 +415,8 @@ class Pilot {
           rating,
           sponsored,
           badge,
+          ...performance,
+          status: "Online",
           previous: !!r.link,
           preferred: !!r.preferred,
           far: km > 5,
@@ -420,17 +424,30 @@ class Pilot {
       });
     }
     return choices.sort(
-      (a, b) => b.rank - a.rank || b.card.rating - a.card.rating || a.km - b.km,
+      (a, b) =>
+        b.rank - a.rank ||
+        Number(b.card.monthlyTopRated) - Number(a.card.monthlyTopRated) ||
+        (b.card.monthlyTopRated ? b.card.monthlyRating - a.card.monthlyRating : 0) ||
+        b.card.rating - a.card.rating ||
+        a.km - b.km,
     );
   }
   async book(u, q) {
     const choices = await this.choices(u, q),
       pick = choices.find((x) => q.target == null || x.card.ref === q.target);
-    if (q.op === "preview") {
+    if (q.op === "preview" || q.op === "discover") {
       const card = pick?.card;
       if (card?.tag && card.tag !== q.known)
         card.jpeg = await this.readPhoto(pick.d);
-      return { available: card || null, choices: choices.map((x) => x.card) };
+      // Include the selected exterior once; each shelf reuses its public card.
+      const cards = choices.map(({ card: { jpeg, ...card } }) => card);
+      return {
+        available: card || null,
+        choices: cards,
+        sponsored: cards.filter((c) => c.sponsored),
+        monthlyTopRated: cards.filter((c) => c.monthlyTopRated),
+        discoveryPolicy,
+      };
     }
     check(
       pick && ["Cash", "GCash", "Maya"].includes(q.method),
@@ -768,16 +785,19 @@ class Pilot {
       );
       check(r && !r.stars && integer(q.stars, 1, 5));
       const d = await this.user(r.d);
+      const ratedAt = Date.now();
       d.votes++;
       d.sum += q.stars;
+      recordCompletedRating(d, q.stars, ratedAt);
       this.save(d);
       this.guard("SELECT 1 FROM rides WHERE id=? AND rev=?", r.id, r.rev);
       this.add(
-        "UPDATE rides SET data=json_set(data,'$.stars',?),rev=rev+1 WHERE id=?",
+        "UPDATE rides SET data=json_set(data,'$.stars',?,'$.ratedAt',?),rev=rev+1 WHERE id=?",
         q.stars,
+        ratedAt,
         r.id,
       );
-    } else if (!driver && !t && ["preview", "request"].includes(op))
+    } else if (!driver && !t && ["preview", "discover", "request"].includes(op))
       return this.book(u, q);
     else {
       check(t && q.id === t.id);

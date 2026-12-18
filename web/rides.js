@@ -11,13 +11,96 @@ $('map').insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
 <h2>Pickup &amp; destination</h2></div>`)
 $('feature').before($('cars'))
 $('routeJump').onclick=$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
-let wanted=null,confirmedCar=null,homeSeq=0,homeList=[],homePhoto=null
+let wanted=null,confirmedCar=null,homeSeq=0,previousSeq=0,homeList=[],homePhoto=null,homeRequest='',homeLoadedAt=0,homeSession=''
+function resetDiscovery(){
+ homeSeq++;previousSeq++;homeRequest='';homeLoadedAt=0;homeSession='';homeList=[];homePhoto=null;suggestions.route='';renderDiscovery.signature=''
+ confirmedCar=null;wanted=null
+ $('sponsoredDrivers')?.replaceChildren();$('monthlyDrivers')?.replaceChildren()
+ if($('rideDetails')?.open)$('rideDetails').close()
+}
 function vehicleLine(c){
- const badge=c.sponsored || /sponsor/i.test(c.badge||'') ? 'Sponsored · Paid placement' :
-  c.badge || (c.votes>=3 && c.rating>=4.8 ? 'Top rated' : '')
- return [badge,c.driver,c.rating?'★ '+c.rating+' ('+c.votes+')':'New',c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
+ const badges=[c.sponsored===true?'Sponsored · Paid placement':'',c.monthlyTopRated===true?'Top rated for 30 days':'']
+ return [...badges,c.driver,c.rating?'★ '+c.rating+' ('+c.votes+' ratings)':'New · No ratings',c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
 }
 $('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Previous & preferred drivers</button>')
+$('feature').insertAdjacentHTML('beforebegin',`<section id="driverDiscovery" aria-labelledby="discoveryTitle">
+ <div class="discoveryHeading"><div><small>YOUR NEXT RIDE</small><h2 id="discoveryTitle">Meet your driver</h2></div><button id="refreshDiscovery" type="button" aria-label="Refresh featured drivers">↻</button></div>
+ <p id="discoveryScope"></p>
+ <section class="driverShelf" data-placement="sponsored" aria-labelledby="sponsoredTitle">
+  <div class="shelfHeading"><h3 id="sponsoredTitle"><span aria-hidden="true">✦</span> Sponsored</h3><span class="shelfLabel">Paid placement</span></div>
+  <div id="sponsoredDrivers" class="driverRail" aria-label="Sponsored drivers"></div>
+ </section>
+ <section class="driverShelf" data-placement="monthly" aria-labelledby="monthlyTitle">
+  <div class="shelfHeading"><h3 id="monthlyTitle"><span aria-hidden="true">★</span> Top rated for 30 days</h3><span class="shelfLabel">Earned</span></div>
+  <div id="monthlyDrivers" class="driverRail" aria-label="Drivers with consistently high ratings for 30 days"></div>
+ </section>
+ <details id="discoveryRules"><summary>How drivers are featured</summary><p>Sponsored placements require Super Admin approval and expire automatically. The paid label always stays visible.</p><p id="monthlyRules">The top-rated badge is earned by maintaining a 4.8+ rolling rating with at least 3 verified completed-ride ratings for 30 consecutive days. New and undated ratings cannot prove a full month.</p><p>These drivers match your selected vehicle, passenger count and nearby pickup. Availability is checked again before a request.</p></details>
+ <small id="discoveryStatus" role="status" aria-live="polite"></small>
+</section>`)
+$('refreshDiscovery').onclick=()=>suggestions(true)
+function discoveryEmpty(host,title,description){
+ const empty=part(host,'div','discoveryEmpty')
+ part(empty,'strong','',title);part(empty,'p','',description)
+}
+function discoveryCard(host,car,kind){
+ const card=part(host,'article','featuredDriver')
+ card.dataset.driverRef=car.ref
+ const head=part(card,'div','featuredIdentity')
+ part(head,'span','driverInitials',(car.driver||'Driver').trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase())
+ const identity=part(head,'div','')
+ part(identity,'strong','',car.driver||'Driver')
+ part(identity,'small','onlineStatus','Online nearby')
+ part(card,'span','placementBadge',kind==='sponsored'?'Sponsored · Paid placement':'★ 30-day top rated')
+ const photo=part(card,'div','featuredPhoto')
+ if(car.tag&&car.tag===homePhoto?.tag&&homePhoto.jpeg){
+  const img=part(photo,'img','');img.src='data:image/jpeg;base64,'+homePhoto.jpeg;img.alt=[car.make,car.model,'vehicle exterior'].filter(Boolean).join(' ')
+ }else{
+  part(photo,'span','',car.tag?'View actual vehicle photo':'Vehicle photo not provided')
+ }
+ part(card,'h4','',[car.make,car.model].filter(Boolean).join(' ')||vehicles[car.v])
+ part(card,'p','featuredVehicle',[car.color,car.year,car.seats+' seats'].filter(Boolean).join(' · '))
+ const score=kind==='monthly'?car.monthlyRating:car.rating
+ const votes=kind==='monthly'?car.monthlyVotes:car.votes
+ part(card,'p','featuredRating',score?'★ '+Number(score).toFixed(1)+' · '+votes+' '+(kind==='monthly'?'recent verified ratings':'ride ratings'):'No ride ratings yet')
+ if(kind==='monthly')part(card,'small','featuredTrust','High rating maintained for a full month')
+ else if(car.monthlyTopRated===true)part(card,'small','featuredTrust','Also earned the 30-day top-rated badge')
+ const action=add(card,'View vehicle & driver',()=>openChoice(car.v,car.ref))
+ action.className='featuredAction';action.type='button'
+ action.setAttribute('aria-label','View vehicle and driver '+car.driver)
+}
+function renderDiscovery(data,state='ready'){
+ const sponsored=$('sponsoredDrivers'),monthly=$('monthlyDrivers')
+ $('driverDiscovery').dataset.state=state
+ $('discoveryScope').textContent=vehicles[v]+' · '+$('n').value+' '+(+$('n').value===1?'passenger':'passengers')+' · Near '+(draft?'your pickup pin':places[+$('a').value])
+ const policy=data?.discoveryPolicy
+ if(policy)$('monthlyRules').textContent='Earned by maintaining a '+policy.minimumRating+'+ rolling rating with at least '+policy.minimumRatings+' verified completed-ride ratings for '+policy.periodDays+' consecutive days. New and undated ratings cannot prove a full month.'
+ if(state!=='ready'){
+  renderDiscovery.signature='';sponsored.replaceChildren();monthly.replaceChildren()
+  const title=state==='loading'?'Checking drivers…':state==='invalid'?'Choose your trip first':'Could not update drivers'
+  const detail=state==='loading'?'Checking current availability for your pickup.':state==='invalid'?'Choose different pickup and destination locations.':'Check your connection, then tap refresh.'
+  for(const host of [sponsored,monthly])discoveryEmpty(host,title,detail)
+  $('discoveryStatus').textContent=state==='error'?'Availability is not confirmed.':''
+  return
+ }
+ const cards=data.choices||[]
+ const paid=(data.sponsored||cards.filter(c=>c.sponsored===true)).filter(c=>c.sponsored===true&&c.ref)
+ const earned=(data.monthlyTopRated||cards.filter(c=>c.monthlyTopRated===true)).filter(c=>c.monthlyTopRated===true&&c.ref)
+ const publicFields=car=>['ref','driver','make','model','year','color','seats','rating','votes','sponsored','monthlyTopRated','monthlyRating','monthlyVotes','tag'].map(key=>car[key])
+ const signature=JSON.stringify([paid.map(publicFields),earned.map(publicFields),$('discoveryScope').textContent,homePhoto?.tag])
+ $('discoveryStatus').textContent='Availability checked just now · Choose a card to see full details.'
+ if(renderDiscovery.signature===signature)return
+ renderDiscovery.signature=signature
+ const scroll=[sponsored.scrollLeft,monthly.scrollLeft]
+ const focused=document.activeElement?.closest('.featuredDriver')?.dataset.driverRef
+ sponsored.replaceChildren();monthly.replaceChildren()
+ for(const [host,list,kind] of [[sponsored,paid,'sponsored'],[monthly,earned,'monthly']]){
+  for(const car of list)discoveryCard(host,car,kind)
+ }
+ if(!paid.length)discoveryEmpty(sponsored,'No sponsored drivers nearby right now','Approved placements appear here when the driver is online and available for this ride type.')
+ if(!earned.length)discoveryEmpty(monthly,'No qualifying driver nearby yet','Drivers appear here after a full 30-day record of consistently high verified ratings. Try another ride type or check again later.')
+ sponsored.scrollLeft=scroll[0];monthly.scrollLeft=scroll[1]
+ if(focused){const card=Array.from($('driverDiscovery').querySelectorAll('.featuredDriver')).find(c=>c.dataset.driverRef===focused);card?.querySelector('button')?.focus({preventScroll:true})}
+}
 $('rideImage').after(Object.assign(document.createElement('span'),{id:'noPic'}))
 $('feature').querySelector('small').id='suggestion'
 function bookChoice(car){
@@ -35,18 +118,29 @@ function bookChoice(car){
 function openChoice(j,ref){
  wanted=ref||null;displayRide(j)
 }
-async function suggestions(){
+async function suggestions(force=false){
  if(!t||t.trip||!t.approved||driver)return
- const seq=++homeSeq
+ if(homeSession!==token){resetDiscovery();homeSession=token}
  const el=$('choices'),image=$('rideImage'),no=$('noPic')
  const route=JSON.stringify({...selection(),pin:draft})
- if(suggestions.route!==route){
+ if(homeRequest===route||(!force&&suggestions.route===route&&Date.now()-homeLoadedAt<20000))return
+ const seq=++homeSeq,requestToken=token,changed=suggestions.route!==route
+ homeRequest=route
+ $('refreshDiscovery').disabled=true
+ $('driverDiscovery').setAttribute('aria-busy','true')
+ if(changed){
   suggestions.route=route;image.hidden=true;no.hidden=false;no.textContent='Checking availability…'
   $('carName').textContent=vehicles[v];$('seats').textContent='';$('suggestion').textContent='Suggested rides';el.replaceChildren();homeList=[]
  }
+ if(changed||!renderDiscovery.signature)renderDiscovery(null,'loading')
+ else $('discoveryStatus').textContent='Updating availability…'
+ if(!draft&&$('a').value===$('b').value){
+  renderDiscovery(null,'invalid');homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')
+  image.hidden=true;no.hidden=false;no.textContent='Choose different stops to see available drivers.';homeList=[];return
+ }
  try{
   const data=await fleetAPI('preview',{...selection(),pin:draft,known:homePhoto?.tag})
-  if(seq!==homeSeq||!t||t.trip)return
+  if(seq!==homeSeq||requestToken!==token||!t?.approved||t.trip)return
   const c=data.available;homeList=c?[c,...(data.choices||[]).filter(x=>x.ref!==c.ref)]:[];el.replaceChildren()
   $('suggestion').textContent=c?vehicleLine(c):'No eligible drivers online nearby'
   $('carName').textContent=c?c.model:vehicles[v]
@@ -58,18 +152,22 @@ async function suggestions(){
   if(!image.hidden){image.src='data:image/jpeg;base64,'+homePhoto.jpeg;image.alt=c.model+' exterior'}
   no.hidden=!image.hidden;no.textContent=c?'No vehicle photo yet':'Check another ride type or request a nearby driver.'
   for(const other of homeList.slice(1))add(el,other.model+' · '+other.color+'\n'+vehicleLine(other),()=>openChoice(v,other.ref))
+  renderDiscovery(data)
  }catch(e){
-  if(seq!==homeSeq)return
+  if(seq!==homeSeq||requestToken!==token)return
   homeList=[];el.replaceChildren();image.hidden=true;no.hidden=false;no.textContent=e.message;$('carName').textContent=vehicles[v];$('seats').textContent='';$('suggestion').textContent='Check route or refresh'
- }
+  renderDiscovery(null,'error')
+ }finally{if(seq===homeSeq){homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')}}
 }
 setInterval(()=>{if(!document.hidden&&!$('rideDetails').open)suggestions()},20000)
 async function previousDrivers(){
+ const seq=++previousSeq,requestToken=token
  const box=sheet('Previous drivers')
+ const current=()=>seq===previousSeq&&requestToken===token&&$('sheet').open&&$('heading').textContent==='Previous drivers'
  add(box,'Checking availability…')
  try{
   const res=await fleetAPI('previous')
-  if($('heading').textContent!=='Previous drivers')return
+  if(!current())return
   box.replaceChildren()
   if(!res.drivers.length)add(box,'Drivers appear here after your first settled trip.')
   const search=document.createElement('input')
@@ -82,7 +180,8 @@ async function previousDrivers(){
    const box=document.createElement('section');list.append(box)
    add(box,(c.preferred?'♥ ':'')+c.driver+' · '+c.status+' · '+c.color+' '+c.model)
    add(box,c.preferred?'Remove preference':'Set as preferred',async()=>{
-    try{await fleetAPI('prefer',{id:c.link,on:!c.preferred});previousDrivers()}catch(e){alert(e.message)}
+    if(!current())return
+    try{await fleetAPI('prefer',{id:c.link,on:!c.preferred});if(current())previousDrivers()}catch(e){if(current())alert(e.message)}
    })
    if(c.status==='Online')add(box,'Preview this driver',()=>{$('sheet').close();openChoice(c.v,c.ref)})
    }
@@ -90,7 +189,7 @@ async function previousDrivers(){
   }
   search.oninput=render;render()
   add(box,'Refresh availability',previousDrivers)
- }catch(e){box.textContent=e.message}
+ }catch(e){if(current())box.textContent=e.message}
 }
 $('pastDrivers').onclick=previousDrivers
 
@@ -98,7 +197,7 @@ function passengerHome(edit,q,a,b,pin){
  show('explore',edit)
  if(edit&&$('rideDetails').open){wanted=confirmedCar?.ref||wanted;displayRide(choice)}
  show('title',!edit)
- if(!edit){homeSeq++;homeList=[];homePhoto=null;suggestions.route='';$('rideDetails').close();return}
+ if(!edit){homeSeq++;homeList=[];homePhoto=null;homeRequest='';homeLoadedAt=0;suggestions.route='';$('rideDetails').close();return}
  $('hello').textContent='Hello, '+(t.name||'rider').trim().split(/\s+/)[0]+'!'
  const last=t.history.find(h=>h.s===6)
  show('lastReceipt',!!last)
@@ -162,7 +261,7 @@ async function updateAvailable(j,count){
  $('anyDriver').hidden=true
  $('rdBook').disabled=!!t?.approved
  if(t?.approved)$('rdBook').firstElementChild.textContent='Checking availability…'
- const seq=++previewSeq,info=$('driverInfo'),notice=$('photoNotice'),photo=$('rdPhoto')
+ const seq=++previewSeq,requestToken=token,info=$('driverInfo'),notice=$('photoNotice'),photo=$('rdPhoto')
  function empty(msg){
   photo.removeAttribute('src');photo.hidden=true;notice.hidden=false;notice.textContent=msg
  }
@@ -182,7 +281,7 @@ async function updateAvailable(j,count){
  $('rdAbout').textContent='Searching for vehicles that can serve your trip.'
  try{
   const result=await fleetAPI('preview',{...selection(),v:j,n:count,pin:draft,target:wanted,known:latestPhoto?.tag})
-  if(seq!==previewSeq||!$('rideDetails').open)return
+  if(seq!==previewSeq||requestToken!==token||!$('rideDetails').open)return
   const car=result.available
   if(!car||!car.ref||(wanted&&car.ref!==wanted)||car.seats<count){
    setDetailState('empty');empty(wanted?'This driver is unavailable':'No available '+vehicles[j].toLowerCase()+' nearby')
@@ -211,7 +310,7 @@ async function updateAvailable(j,count){
   if(car.jpeg)latestPhoto={tag:car.tag,jpeg:car.jpeg}
   if(!car.tag||car.tag!==latestPhoto?.tag){empty('No vehicle photo yet');return}
   photo.src='data:image/jpeg;base64,'+latestPhoto.jpeg;photo.alt='Driver-shared '+car.model+' exterior';photo.hidden=false;notice.hidden=true
- }catch(e){if(seq===previewSeq){setDetailState('error');$('rdName').textContent='Availability could not be checked';$('rdBook').firstElementChild.textContent='Check route';empty('Cannot check availability');info.textContent=e.message}}
+ }catch(e){if(seq===previewSeq&&requestToken===token){setDetailState('error');$('rdName').textContent='Availability could not be checked';$('rdBook').firstElementChild.textContent='Check route';empty('Cannot check availability');info.textContent=e.message}}
 }
 setInterval(()=>{if(!document.hidden&&$('rideDetails').open&&t?.approved){wanted=confirmedCar?.ref||wanted;displayRide(choice)}},15000)
 

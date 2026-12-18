@@ -5,6 +5,50 @@ import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { discoveryPolicy, monthlyPerformance, recordCompletedRating } from "../cloud/discovery.js";
+
+const DAY = 86400000;
+const now = 1800000000000;
+const timeline = (reviews) => reviews.map(([days, stars]) => [now - days * DAY, stars]);
+
+test("Monthly recognition requires a full maintained month of verified ratings", () => {
+  const qualified = timeline([[40, 5], [38, 5], [35, 5], [20, 5], [10, 5], [5, 5]]);
+  const result = monthlyPerformance({ ratingTimeline: qualified }, now);
+  assert.equal(result.monthlyTopRated, true);
+  assert.equal(result.monthlyVotes, 3);
+  assert.equal(result.monthlyRating, 5);
+  assert.equal(result.monthlySince, now - 30 * DAY);
+  // Lifetime totals, unknown legacy dates and a newly earned average prove no streak.
+  for (const driver of [
+    { votes: 300, sum: 1500 },
+    { ratingTimeline: timeline([[2, 5], [1, 5], [0, 5]]) },
+    { ratingTimeline: timeline([[40, 5], [38, 5], [35, 5]]) },
+    { ratingTimeline: [...qualified, [now - 7 * DAY, 1]] },
+    { ratingTimeline: [...qualified, [now + DAY, 5]] },
+    { ratingTimeline: [...qualified, [now + DAY, 5]], ratingHistoryIncompleteUntil: now + DAY },
+    { ratingTimeline: [...qualified, [now, 6]] },
+  ]) assert.equal(monthlyPerformance(driver, now).monthlyTopRated, false);
+  // A dip earlier in the month cannot be hidden by a recovered current average.
+  const recovery = timeline([[40, 5], [38, 5], [35, 5], [25, 1],
+    ...Array.from({ length: 20 }, (_, i) => [20 - i / 2, 5])]);
+  assert.ok(monthlyPerformance({ ratingTimeline: recovery }, now).monthlyRating >= 4.8);
+  assert.equal(monthlyPerformance({ ratingTimeline: recovery }, now).monthlyTopRated, false);
+  // Expiry can cause a gap even if every submitted score is five stars.
+  const gap = timeline([[40, 5], [38, 5], [35, 5], [1, 5], [1, 5], [0, 5]]);
+  assert.equal(monthlyPerformance({ ratingTimeline: gap }, now).monthlyTopRated, false);
+});
+
+test("Rating evidence is bounded and truncation cannot award a monthly badge", () => {
+  const driver = { ratingTimeline: timeline([[70, 5], [40, 5]]) };
+  recordCompletedRating(driver, 4, now);
+  assert.deepEqual(driver.ratingTimeline, [[now - 40 * DAY, 5], [now, 4]]);
+  assert.throws(() => recordCompletedRating(driver, 6, now));
+  const busy = { ratingTimeline: Array.from({ length: 2048 }, (_, i) => [now - 40 * DAY + i, 5]) };
+  recordCompletedRating(busy, 5, now);
+  assert.equal(busy.ratingTimeline.length, 2048);
+  assert.ok(busy.ratingHistoryIncompleteUntil > now);
+  assert.equal(monthlyPerformance(busy, now).monthlyTopRated, false);
+});
 
 const random = () => randomBytes(32).toString("hex");
 const bindings = {
@@ -168,10 +212,66 @@ test("Pages Worker and persistent D1", async (t) => {
     const vote = { id: driverId, placement };
     await race([owner("approve", vote, 0), owner("approve", vote, 0)]);
     assert.equal((await d("get")).balance, 57500);
+    await d("online", { zone: 0 });
+    const featured = await api(pk, passenger, "preview", route);
+    assert.equal(featured.sponsored.length, 1);
+    assert.equal(featured.sponsored[0].badge, "Sponsored");
+    assert.equal(featured.sponsored[0].monthlyTopRated, false);
+    assert.equal(featured.sponsored[0].status, "Online");
+    assert.deepEqual(featured.discoveryPolicy, discoveryPolicy);
     await owner("revoke", vote);
     await d("online", { zone: 0 });
     assert.deepEqual((await d("get")).matchingPoint, [6.95012,126.21707]);
     assert.equal((await api(pk, passenger, "get", {})).matchingPoint, undefined);
+  });
+  await t.test("Discovery groups enforce month evidence, ad expiry and booking eligibility", async () => {
+    const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
+    const profile = JSON.parse(original);
+    const at = Date.now();
+    const reviews = [40, 38, 35, 20, 10, 5].map((days) => [at - days * DAY, 5]);
+    const put = async (changes) => db.prepare("UPDATE accounts SET profile=? WHERE id=?")
+      .bind(JSON.stringify({ ...profile, votes: 100, sum: 500, seen: Date.now(), ...changes }), driverId).run();
+    try {
+      await put({});
+      let data = await api(pk, passenger, "discover", route);
+      assert.equal(data.choices.length, 1);
+      assert.equal(data.monthlyTopRated.length, 0);
+      assert.equal(data.available.badge, "");
+      await put({ ratingTimeline: reviews });
+      data = await api(pk, passenger, "preview", route);
+      assert.equal(data.monthlyTopRated.length, 1);
+      assert.equal(data.available.monthlyTopRated, true);
+      assert.equal(data.available.badge, "Top rated · 30 days");
+      assert.equal(data.sponsored.length, 0);
+      assert.equal(data.available.ratingTimeline, undefined);
+      assert.equal(data.available.ratingHistoryIncompleteUntil, undefined);
+      await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "active", ends: at + DAY } });
+      data = await api(pk, passenger, "preview", route);
+      assert.equal(data.sponsored.length, 1);
+      assert.equal(data.monthlyTopRated.length, 1);
+      assert.equal(data.available.badge, "Sponsored");
+      assert.equal(data.available.monthlyTopRated, true);
+      await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "active", ends: at - 1 } });
+      assert.equal((await api(pk, passenger, "preview", route)).sponsored.length, 0);
+      await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "pending" } });
+      assert.equal((await api(pk, passenger, "preview", route)).sponsored.length, 0);
+      for (const changes of [
+        { online: false }, { seen: at - 91000 }, { balance: 0 }, { disabled: true },
+        { vehicle: 1 }, { zone: 4 },
+        { check: { ...profile.check, state: "suspended" } },
+        { check: { ...profile.check, expires: at - 1 } },
+      ]) {
+        await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "active", ends: at + DAY }, ...changes });
+        data = await api(pk, passenger, "preview", route);
+        assert.equal(data.available, null, JSON.stringify(changes));
+        assert.deepEqual(data.sponsored, []);
+        assert.deepEqual(data.monthlyTopRated, []);
+      }
+      await put({ check: { ...profile.check, vehicle: { ...profile.check.vehicle, seats: 1 } } });
+      assert.equal((await api(pk, passenger, "preview", { ...route, n: 2 })).available, null);
+    } finally {
+      await db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(original, driverId).run();
+    }
   });
   await t.test("one driver, eight racing requests, one ride", async () => {
     target = (await api(pk, passenger, "preview", route)).available.ref;
@@ -267,6 +367,10 @@ test("Pages Worker and persistent D1", async (t) => {
       assert.equal(settled.receipt.vehicle.number, application.number);
       assert.equal((await d("get")).history[0].receipt, undefined);
       assert.equal(report.drivers[0].votes, 1);
+      assert.ok(Number.isSafeInteger(settled.ratedAt));
+      const evidence = JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile).ratingTimeline;
+      assert.deepEqual(evidence, [[settled.ratedAt, 5]]);
+      assert.equal(monthlyPerformance({ ratingTimeline: evidence }).monthlyTopRated, false);
       assert.equal(report.drivers[0].balance, 56500);
       assert.equal(
         report.wallet.reduce((n, r) => n + r.delta, 0),

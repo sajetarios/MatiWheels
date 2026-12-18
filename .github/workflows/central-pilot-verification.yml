@@ -24,6 +24,12 @@ jobs:
       - run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium webkit
+      - name: Featured drivers and navigation in mobile browsers
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/navigation.py
+          python tests/discovery-ui.py
       - name: Browser and synthetic D1 restore checks
         shell: bash
         run: |

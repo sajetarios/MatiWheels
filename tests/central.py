@@ -173,6 +173,10 @@ def run(engine, name, index):
         d.click("#close")
         p = page("passenger")
         p.locator("#suggestion").filter(has_text="Sponsored").wait_for()
+        p.locator("#sponsoredDrivers .featuredDriver").filter(has_text="Mika").wait_for()
+        assert "Paid placement" in p.locator("#sponsoredDrivers").inner_text()
+        assert p.locator("#monthlyDrivers .featuredDriver").count() == 0
+        assert "full 30-day record" in p.locator("#monthlyDrivers").inner_text()
         p.click("#methods button:nth-child(2)")
         go(p)
         p.wait_for_function('confirmedCar?.driver==="Mika"')
@@ -202,10 +206,15 @@ def run(engine, name, index):
         routes = []
         def road(route):
             routes.append(route.request.url)
-            route.fulfill(json={"routes": [{
+            route.fulfill(json={"code": "Ok", "routes": [{
                 "geometry": {"coordinates": [[126.21, 6.95], [126.213, 6.952], [126.21707, 6.95012]]},
                 "duration": 300, "distance": 1250,
-                "legs": [{"steps": [{"name": "Sample Road"}]}]
+                "legs": [{"steps": [
+                    {"name": "Sample Road", "distance": 1250, "duration": 300,
+                     "maneuver": {"type": "depart", "location": [126.21, 6.95]}},
+                    {"name": "", "distance": 0, "duration": 0,
+                     "maneuver": {"type": "arrive", "location": [126.21707, 6.95012]}}
+                ]}]
             }]})
         d.route("https://router.project-osrm.org/**", road)
         get(p)
