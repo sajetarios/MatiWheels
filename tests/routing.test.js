@@ -330,3 +330,62 @@ test("Fare distance shares the TomTom budget, requires a passenger session, and 
   assert.equal(sqlite.prepare("SELECT sum(used) AS n FROM routing_usage WHERE kind='day'").get().n,2);
   assert.equal(sqlite.prepare("SELECT count(*) AS n FROM routing_routes").get().n,0);
 });
+
+test("live adapter preserves a validated road and ETA without inventing missing instructions",async t=>{
+ const {db,sqlite}=database(t),now=Date.now(),context=ride(sqlite,1,now)
+ const raw=tomtom()
+ delete raw.routes[0].guidance
+ const result=await requestRoute(db,env,context,now,async()=>Response.json(raw))
+ assert.equal(result.routing.status,'ready')
+ assert.equal(result.routing.geometryOnly,true)
+ assert.equal(result.routing.route.routes[0].duration,180)
+ assert.equal(result.routing.route.routes[0].geometry.coordinates.length,3)
+ assert.equal((await routingSnapshot(db,env,context.trip,now)).geometryOnly,true)
+ raw.routes[0].legs[0].points=[]
+ assert.throws(()=>normalizeTomTom(raw,true))
+})
+
+test("coded maneuvers with missing timing retain the full journey time and correct turn",()=>{
+ const data=tomtom(),step=data.routes[0].guidance.instructions[1]
+ delete step.message
+ delete step.travelTimeInSeconds
+ const response=normalizeTomTom(data,true)
+ assert.equal(response.geometryOnly,false)
+ const steps=response.route.routes[0].legs[0].steps
+ assert.equal(steps[1].maneuver.modifier,'left')
+ assert.deepEqual(steps.map(s=>s.duration),[72,108,0])
+})
+
+test("rejected routing calls report safe categories without returning provider details",async t=>{
+ const {db,sqlite}=database(t),now=Date.now(),context=ride(sqlite,1,now)
+ const result=await requestRoute(db,env,context,now,async()=>new Response(secret,{status:422}))
+ assert.equal(result.routing.reason,"provider-request-rejected")
+ assert.ok(!JSON.stringify(result).includes(secret))
+})
+
+test("HTTP 400 retries with coded guidance only after a new GPS fix and quota reservation",async t=>{
+ const {db,sqlite}=database(t),now=Date.now(),context=ride(sqlite,1,now)
+ let calls=0
+ const fetcher=async url=>{
+  const params=new URL(url).searchParams
+  calls++
+  if(calls===1)return new Response("",{status:400})
+  assert.equal(params.get("instructionsType"),"coded")
+  assert.equal(params.get("traffic"),"true")
+  assert.equal(params.get("vehicleCommercial"),"true")
+  const raw=tomtom()
+  for(const item of raw.routes[0].guidance.instructions)delete item.message
+  return Response.json(raw)
+ }
+ assert.equal((await requestRoute(db,env,context,now,fetcher)).routing.reason,"provider-retry-compact")
+ await requestRoute(db,env,context,now+1000,fetcher)
+ assert.equal(calls,1)
+ context.trip.live.at=context.trip.live.time=now+61000
+ sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(context.trip),context.trip.id)
+ const next=(await requestRoute(db,env,context,now+61000,fetcher)).routing
+ assert.equal(next.status,"ready")
+ assert.equal(next.geometryOnly,false)
+ assert.equal(next.route.routes[0].legs[0].steps[1].maneuver.modifier,"left")
+ assert.equal(calls,2)
+ assert.equal((await routingUsage(db,env,now+61000)).providers[0].dailyUsed,2)
+})

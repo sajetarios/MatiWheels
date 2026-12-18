@@ -238,3 +238,18 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
  .mw-mapstage[data-navigation] .mw-navhead{width:min(330px,calc(100% - 66px))}
  .mw-mapstage[data-navigation] .mw-consent{max-height:68dvh}
 }
+
+/* Pitch the street plane and its SVG guidance together. Keep UI upright. */
+.mw-drive-window[data-pitch=on] #map{
+ transform:translate(-50%,-50%) perspective(var(--mw-depth)) rotateX(28deg) rotateZ(var(--mw-drive-angle));
+ transition:transform var(--mw-turn-ms) ease-out
+}
+.mw-road-turn{pointer-events:none}
+.mw-road-turn span{display:grid;place-items:center;box-sizing:border-box;width:32px;height:32px;border-radius:12px;
+ background:#075bd6;color:#fff;border:2px solid white;box-shadow:0 2px 8px #07295866;rotate:var(--mw-counter-angle,0deg)}
+.mw-road-turn svg{width:22px;height:22px}
+.mw-mapstage[data-navigation] .mw-speed b{color:#101622}
+@media(prefers-color-scheme:dark){
+ .mw-drive-window #map .leaflet-tile-pane{filter:grayscale(.6) brightness(.75) contrast(1.24) saturate(.8)}
+ .mw-drive-window .mw-drive-status{color:white;background:#102139ed}
+}

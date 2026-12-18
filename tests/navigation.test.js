@@ -254,3 +254,25 @@ test('route-wide delay levels do not fabricate street incidents or imply clear r
  assert.equal(flow({...closure,offRoute:2}).state,'stale')
  assert.equal(nav.trafficIndicator(closure,now,true,false).state,'stale')
 })
+
+test('camera can preview the actual street direction at rest but not off route',()=>{
+ const r=nav.parse(routeData())
+ assert.ok(Math.abs(nav.roadBearing(r,r.points[0])-90)<1)
+ r.progress=r.cumulative[1]+1
+ assert.ok(Math.abs(nav.roadBearing(r,r.points[1]))<1)
+ assert.equal(nav.roadBearing(r,r.points[0]),null)
+ r.offRoute=1
+ assert.equal(nav.roadBearing(r,r.points[1]),null)
+ r.offRoute=0;r.progress=r.length
+ assert.equal(nav.roadBearing(r,r.points[2]),null)
+})
+
+test('geometry-only snapshot preserves ETA and marks missing turn instructions',()=>{
+ const now=2000000,route=routeData(),row=route.routes[0]
+ row.legs[0].steps=[{name:'',distance:1000,duration:240,maneuver:{type:'notification',location:row.geometry.coordinates[0]}}]
+ const snapshot=nav.snapshot({status:'ready',geometryOnly:true,provider:'tomtom',route,trafficAware:true,
+  generatedAt:now-1000,freshUntil:now+89000,expiresAt:now+599000,revision:2},now)
+ assert.equal(snapshot.geometryOnly,true)
+ assert.equal(nav.guidance(snapshot).duration,240)
+ assert.equal(nav.trafficIndicator(snapshot,now,false,false).state,'unknown')
+})

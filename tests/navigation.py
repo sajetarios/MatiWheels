@@ -157,7 +157,10 @@ def run(engine, name, base):
         assert page.locator(".mw-incident").count() == 1
         page.get_by_role("button", name="Drive view").click()
         assert page.locator(".mw-drive").get_attribute("aria-pressed") == "true"
-        assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "waiting"
+        assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "route"
+        assert page.locator(".mw-drive-window").get_attribute("data-pitch") == "on"
+        assert "Route up" in page.locator(".mw-drive-status").inner_text()
+        assert page.locator("#map").evaluate("e=>getComputedStyle(e).transform.startsWith('matrix3d')")
         page.evaluate("""() => {
             testNow+=500;
             view.track({pos:[6.95,126.21],accuracy:15,heading:90,at:testNow,remaining:30000},0);
@@ -306,6 +309,19 @@ def run(engine, name, base):
         assert page.locator(".mw-consent").is_hidden()
         assert "At pickup" in page.locator(".mw-stage").text_content()
         assert page.evaluate("tts.active===null")
+        # A failed provider must not stay under a generic waiting message.
+        page.evaluate("""() => {
+            view.destroy();testNow+=40000;
+            view=streets(document.querySelector('#map'),()=>{},()=>{},{requestRoute:async()=>({
+                status:'unavailable',reason:'provider-request-rejected',retryAfterMs:30000})});
+            trip={...trip,s:2,routing:null};view.guide(trip);view.show(0,1,null,false,true)
+        }""")
+        fix([6.95,126.21])
+        road_control()
+        page.get_by_text("Load route", exact=True).click()
+        page.locator(".mw-flow-detail").filter(has_text="Provider could not route").wait_for()
+        assert page.locator(".mw-start").is_disabled()
+        assert "Retry in" in page.locator(".mw-flow-detail").inner_text()
         # A visible driver refreshes after 90 seconds of movement, or five
         # minutes stopped in traffic. Neither path repeats the same voice cue.
         page.evaluate("""() => {

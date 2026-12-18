@@ -59,6 +59,13 @@ export function routingConfig(env) {
   };
 }
 
+const codedTurns = new Set([
+  "DEPART","ARRIVE","ARRIVE_LEFT","ARRIVE_RIGHT","STRAIGHT","KEEP_RIGHT","BEAR_RIGHT",
+  "TURN_RIGHT","SHARP_RIGHT","KEEP_LEFT","BEAR_LEFT","TURN_LEFT","SHARP_LEFT","MAKE_UTURN",
+  "ENTER_MOTORWAY","ENTER_FREEWAY","ENTER_HIGHWAY","TAKE_EXIT","MOTORWAY_EXIT_LEFT",
+  "MOTORWAY_EXIT_RIGHT","ROUNDABOUT_CROSS","ROUNDABOUT_RIGHT","ROUNDABOUT_LEFT",
+  "ROUNDABOUT_BACK","ENTRANCE_RAMP"
+]);
 function turnType(code) {
   const value = String(code || "");
   const side = value.includes("LEFT") ? "left" : value.includes("RIGHT") ? "right" : "straight";
@@ -97,7 +104,7 @@ function normalizeTrafficSections(sections, count) {
 // TomTom Guidance offsets/times are cumulative, whereas our shared navigation
 // renderer consumes per-segment distance/time. Preserve the exact geometry
 // point indices so bends and maneuver progress work identically on both maps.
-export function normalizeTomTom(data) {
+export function normalizeTomTom(data, allowPartial = false) {
   const source = data?.routes?.[0], summary = source?.summary;
   if (!summary || !nonnegative(summary.lengthInMeters) || summary.lengthInMeters > 200000 ||
       !nonnegative(summary.travelTimeInSeconds) || summary.travelTimeInSeconds > DAY / 1000 ||
@@ -105,16 +112,21 @@ export function normalizeTomTom(data) {
   const coordinates = source.legs[0]?.points?.map(p => [p.longitude, p.latitude]);
   if (!Array.isArray(coordinates) || coordinates.length < 2 || coordinates.length > MAX_POINTS ||
       !coordinates.every(coordinate)) throw Error("Invalid geometry");
-  const raw = source.guidance?.instructions;
-  if (!Array.isArray(raw) || !raw.length || raw.length > 500) throw Error("Missing guidance");
   const distance = summary.lengthInMeters, duration = summary.travelTimeInSeconds;
+  // Instructions are optional. Preserve validated road geometry independently
+  // of guidance and never synthesize a turn from a bend in the polyline.
+  const raw = source.guidance?.instructions;
+  if (allowPartial && (raw == null || Array.isArray(raw) && !raw.length)) {
+    return roadResult(source, coordinates, distance, duration, []);
+  }
+  if (!Array.isArray(raw) || !raw.length || raw.length > 500) throw Error("Missing guidance");
   const instructions = raw.map(item => {
-    if (!nonnegative(item.routeOffsetInMeters) || item.routeOffsetInMeters > distance + 1 ||
-        !nonnegative(item.travelTimeInSeconds) || item.travelTimeInSeconds > duration + 1 ||
+    if (!item || !nonnegative(item.routeOffsetInMeters) || item.routeOffsetInMeters > distance + 1 ||
+        ((!allowPartial || item.travelTimeInSeconds != null) && (!nonnegative(item.travelTimeInSeconds) || item.travelTimeInSeconds > duration + 1)) ||
         !Number.isInteger(item.pointIndex) || item.pointIndex < 0 || item.pointIndex >= coordinates.length ||
-        !safeText(item.message)) throw Error("Invalid guidance");
-    return { offset: Math.min(distance, item.routeOffsetInMeters), time: Math.min(duration, item.travelTimeInSeconds),
-      index: item.pointIndex, name: safeText(item.street, 140), instruction: safeText(item.message),
+        !(safeText(item.message).trim() || allowPartial && codedTurns.has(item.maneuver))) throw Error("Invalid guidance");
+    return { offset: Math.min(distance, item.routeOffsetInMeters), time: item.travelTimeInSeconds == null ? null : Math.min(duration, item.travelTimeInSeconds),
+      index: item.pointIndex, name: safeText(item.street, 140), instruction: safeText(item.message).trim(),
       maneuver: { ...turnType(item.maneuver),
         ...(Number.isInteger(item.roundaboutExitNumber) ? { exit: item.roundaboutExitNumber } : {}) } };
   });
@@ -127,6 +139,16 @@ export function normalizeTomTom(data) {
   instructions[0].time = 0;
   instructions.at(-1).index = coordinates.length - 1;
   instructions.at(-1).time = duration;
+  // Interpolate missing timing only between known cumulative offsets.
+  for (let i = 1; i < instructions.length - 1; i++) {
+    if (instructions[i].time !== null) continue;
+    const before = instructions[i-1];
+    let j = i + 1;
+    while (instructions[j].time === null) j++;
+    const after = instructions[j], span = after.offset - before.offset;
+    for (; i < j; i++) instructions[i].time = before.time +
+      (span > 0 ? (after.time - before.time) * (instructions[i].offset - before.offset) / span : 0);
+  }
   const steps = instructions.map((item, index) => {
     const next = instructions[index + 1] || item;
     if (next.offset < item.offset || next.time < item.time || next.index < item.index) throw Error("Unordered guidance");
@@ -135,8 +157,15 @@ export function normalizeTomTom(data) {
       maneuver: { ...item.maneuver, location: coordinates[item.index] },
       geometry: { type: "LineString", coordinates: coordinates.slice(item.index, next.index + 1) } };
   });
+  return roadResult(source, coordinates, distance, duration, steps);
+}
+
+function roadResult(source, coordinates, distance, duration, steps) {
+  const summary = source.summary;
   const trafficDelaySeconds = nonnegative(summary.trafficDelayInSeconds) ? summary.trafficDelayInSeconds : null;
-  return { route: { code: "Ok", routes: [{ distance, duration,
+  const geometryOnly = !steps.length;
+  if (geometryOnly) steps = [{distance, duration, name: "", instruction: "Turn guidance unavailable", maneuver: {type: "notification", location: coordinates[0]}}];
+  return { geometryOnly, route: { code: "Ok", routes: [{ distance, duration,
     geometry: { type: "LineString", coordinates }, legs: [{ steps }] }] },
     trafficDelaySeconds, trafficSections: normalizeTrafficSections(source.sections, coordinates.length),
     noTrafficDuration: nonnegative(summary.noTrafficTravelTimeInSeconds)
@@ -267,15 +296,22 @@ async function outcome(db, provider, ok, at, cooldownUntil = 0, reason = "") {
   await db.batch(jobs);
 }
 
-async function providerRequest(provider, env, context, fetcher) {
+async function providerRequest(provider, env, context, fetcher, compact = false) {
   const { trip } = context, start = trip.live.pos.map(n => +n.toFixed(5));
   const target = trip.s === 2 ? trip.pin || stops[trip.a] : stops[trip.b];
   let url;
   if (provider === "tomtom") {
     url = new URL("https://api.tomtom.com/routing/1/calculateRoute/" + start.join(",") + ":" + target.join(",") + "/json");
-    url.search = new URLSearchParams({ key: env.TOMTOM_API_KEY, traffic: "true", departAt: "now",
+    url.search = new URLSearchParams({ key: env.TOMTOM_API_KEY.trim(), traffic: "true", departAt: "now",
       computeTravelTimeFor: "all", sectionType: "traffic", routeRepresentation: "polyline", instructionsType: "text", language: "en-GB",
       routeType: "fastest", travelMode: trip.v === 1 ? "motorcycle" : "car", vehicleCommercial: "true" }).toString();
+    // On the next budgeted retry after a rejected detailed request, keep
+    // vehicle restrictions, traffic and guidance, but omit optional metrics.
+    if (compact) {
+      url.searchParams.delete("computeTravelTimeFor");
+      url.searchParams.delete("language");
+      url.searchParams.set("instructionsType", "coded");
+    }
     // Small vehicles should not be guided onto motorways by default.
     if (trip.v !== 0) url.searchParams.set("avoid", "motorways");
   } else {
@@ -305,7 +341,26 @@ async function providerRequest(provider, env, context, fetcher) {
     text += decoder.decode(value, { stream: true });
   }
   const data = JSON.parse(text + decoder.decode());
-  return provider === "tomtom" ? normalizeTomTom(data) : normalizeOSRM(data);
+  try { return provider === "tomtom" ? normalizeTomTom(data, true) : normalizeOSRM(data); }
+  catch (error) {
+    if (provider === "tomtom" && /guidance/i.test(error.message)) {
+      // Discard unusable instructions only after validating the whole route.
+      const source = data.routes[0];
+      return normalizeTomTom({routes:[{...source,guidance:null}]},true);
+    }
+    throw error;
+  }
+}
+
+function failureCategory(error) {
+  if (error?.status === 429) return "provider-cooldown";
+  if ([401,403].includes(error?.status)) return "provider-configuration-required";
+  if ([400,404,422].includes(error?.status)) return "provider-request-rejected";
+  if (error?.status >= 500) return "provider-unavailable";
+  if (["TimeoutError","AbortError"].includes(error?.name)) return "provider-timeout";
+  if (error instanceof SyntaxError || /Invalid geometry|Invalid route|Response too large|Route too large/.test(error?.message))
+    return "provider-invalid-route";
+  return "provider-unavailable";
 }
 
 export async function requestRoute(db, env, context, now = Date.now(), fetcher = fetch) {
@@ -361,8 +416,9 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
     }
     attempted = true;
     let answered = false;
+    const compact = provider === "tomtom" && ["provider-request-rejected","provider-invalid-route","provider-retry-compact"].includes(cached?.reason);
     try {
-      const result = await providerRequest(provider, env, context, fetcher);
+      const result = await providerRequest(provider, env, context, fetcher, compact);
       const generatedAt = Math.max(now, Date.now());
       const value = { status: "ready", ...result, provider, trafficAware: provider === "tomtom",
         tripId: trip.id, stage: trip.s,
@@ -394,13 +450,19 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
       if (answered) { failure = "usage-storage-unavailable"; break; }
       const cooldown = error?.status === 429 ? at + (error.retryMs || 300000) :
         [401, 403].includes(error?.status) ? at + DAY : at + 30000;
-      failure = error?.status === 429 ? "provider-cooldown" :
-        [401, 403].includes(error?.status) ? "provider-configuration-required" : "provider-unavailable";
+      failure = failureCategory(error);
+      if (failure === "provider-request-rejected" && error.status === 400 && provider === "tomtom" && !compact)
+        failure = "provider-retry-compact";
       try { await outcome(db, provider, false, at, cooldown, failure); }
       catch { failure = "usage-storage-unavailable"; break; }
     }
   }
-  const retryAfterMs = !attempted && failure === "request-throttled" ? 1500 : REQUEST_GAP_MS;
+  let retryAfterMs = !attempted && failure === "request-throttled" ? 1500 : REQUEST_GAP_MS;
+  if (["provider-cooldown","provider-configuration-required"].includes(failure)) {
+    const state = await sql(db,"SELECT cooldown_until FROM routing_provider_state WHERE provider=?",
+      config.fallbackConfigured ? "osrm" : "tomtom").first().catch(()=>null);
+    retryAfterMs = Math.max(retryAfterMs, (state?.cooldown_until || 0) - Date.now());
+  }
   try { await sql(db, "UPDATE routing_jobs SET until_ms=0,reason=?,next_at=? WHERE ride=? AND lease=?",
     failure, Math.max(now, Date.now()) + retryAfterMs, trip.id, lease).run(); }
   catch { failure = "usage-storage-unavailable"; }
