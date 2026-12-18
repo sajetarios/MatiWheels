@@ -185,6 +185,9 @@ def run(engine, name, index):
         a.get_by_text("Refresh", exact=True).click()
         a.wait_for_timeout(200)
         a.get_by_text("Sponsored", exact=True).click()
+        a.locator("[data-eligibility-review]").get_by_text("Ready to approve", exact=True).wait_for()
+        assert a.locator("[data-eligibility-check='noUnfinishedRide']").get_attribute("data-passed") == "true"
+        a.wait_for_function("!busy")
         a.get_by_text("approve", exact=True).click()
         a.locator("aside").filter(has_text="Until").last.wait_for()
         d.bring_to_front()

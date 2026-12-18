@@ -4,7 +4,47 @@ const $ = (s) => document.querySelector(s),
 let key = "",
   tab = "Overview",
   busy = false,
-  timer;
+  timer,
+  focusNext = null,
+  activeOperation = "",
+  queuedApproval = null;
+const eligibilityLabels = {
+  accountEnabled: "Account enabled",
+  verificationApproved: "Driver verification approved",
+  verificationCurrent: "Verification is current",
+  sufficientCredit: "At least ₱25 test credit",
+  noUnfinishedRide: "No unfinished ride",
+  capacityAvailable: "Advertising slot available",
+  firstInQueue: "First eligible request in queue",
+};
+const eligibilityActions = {
+  accountEnabled: ["Review account access", "Accounts"],
+  verificationApproved: ["Review driver application", "Drivers"],
+  verificationCurrent: ["Review driver verification", "Drivers"],
+  sufficientCredit: ["Review driver credit", "Drivers"],
+  noUnfinishedRide: ["Review unfinished ride", "Rides"],
+  firstInQueue: ["Review sponsorship queue", "Sponsored"],
+};
+function focusAdmin(target, id) {
+  focusNext = {target, id};
+  tab = target;
+  run();
+}
+function restoreFocus() {
+  if (!focusNext || focusNext.target !== tab) return;
+  const {id} = focusNext;
+  focusNext = null;
+  const row = Array.from(main.querySelectorAll("[data-admin-record]"))
+    .find(node => node.dataset.adminRecord === id);
+  if (row) {
+    row.classList.add("focusedRecord");
+    if (tab === "Drivers") {
+      const review = row.querySelector("details");
+      if (review) review.open = true;
+    }
+    row.scrollIntoView({block:"center"});
+  }
+}
 const money = (x) =>
   "₱" + Number(x).toLocaleString("en-PH", { maximumFractionDigits: 2 });
 const vehicleNames = ["Car", "Motorcycle", "Pedicab"];
@@ -57,8 +97,20 @@ function updatePresence(data) {
   }
 }
 async function run(op = "list", fields = {}, presenceOnly = false) {
-  if (busy) return;
+  if (busy) {
+    if (op === "approve" && activeOperation === "list" && !queuedApproval) {
+      // The user already confirmed this approval. Submit after the current
+      // read completes; the server revalidates all criteria atomically.
+      queuedApproval = {fields, session: key};
+      $("#notice").textContent = "Approval confirmed. Checking the latest queue…";
+    } else if (op !== "list") {
+      $("#notice").textContent = "Another operation is syncing. No new decision was sent. Please retry.";
+    }
+    return;
+  }
   busy = true;
+  activeOperation = op;
+  let readSucceeded = false;
   $("#notice").textContent = "";
   try {
     const res = await fetch("/admin/placements", {
@@ -88,12 +140,25 @@ async function run(op = "list", fields = {}, presenceOnly = false) {
     }
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
-    if (presenceOnly) updatePresence(data);
-    else draw(data);
+    if (presenceOnly && !focusNext) updatePresence(data);
+    else { draw(data); restoreFocus(); }
+    readSucceeded = op === "list";
   } catch (e) {
     $("#notice").textContent = e.message;
+    if (op === "approve") {
+      const row = Array.from(main.querySelectorAll("[data-admin-record]")).find(node => node.dataset.adminRecord === fields.id);
+      const message = row?.querySelector("[data-approval-message]");
+      if (message) message.textContent = e.message + " Refresh eligibility before retrying.";
+    }
   } finally {
     busy = false;
+    activeOperation = "";
+    const pending = queuedApproval;
+    queuedApproval = null;
+    if (pending && readSucceeded && key && pending.session === key)
+      await run("approve", pending.fields);
+    else if (pending && key)
+      $("#notice").textContent = "Approval was not sent because the refresh failed. Refresh and confirm again.";
   }
 }
 form.onsubmit = (e) => {
@@ -134,7 +199,10 @@ function draw(data) {
       title,
       () => {
         tab = title;
+        focusNext = null;
         draw(data);
+        // Re-entering the queue must fetch a current eligibility snapshot.
+        if (title === "Sponsored") run();
       },
       tab === title,
     );
@@ -215,6 +283,7 @@ function draw(data) {
           continue;
         const row = el(list, "section", ""),
           info = el(row, "div", "");
+        row.dataset.adminRecord = u.id;
         el(info, "b", u.name + " · " + u.role);
         el(
           info,
@@ -249,6 +318,7 @@ function draw(data) {
     for (const t of data.rides) {
       const row = el(main, "section", ""),
         info = el(row, "div", "");
+      row.dataset.adminRecord = t.id;
       el(
         info,
         "b",
@@ -283,6 +353,9 @@ function draw(data) {
                 : " · Includes pickup ") + money(t.extra)
             : ""),
       );
+      if (t.s === 1 && Number.isFinite(t.expires)) {
+        el(info, "small", t.expires <= Date.now() ? "Expired unaccepted offer · May be cancelled without charge" : "Offer expires · " + placementTime(t.expires));
+      }
       if (t.s < 4)
         button(row, "Cancel ride", () => {
           const note = prompt(
@@ -359,6 +432,7 @@ function draw(data) {
         info = el(row, "div", ""),
         c = d.check,
         id = d.id;
+      row.dataset.adminRecord = id;
       el(info, "b", d.name + " · " + (d.online ? "Online" : "Offline")).dataset.driverPresence = d.id;
       el(
         info,
@@ -369,10 +443,58 @@ function draw(data) {
         const ad = d.ad, capacity = d.sponsorship;
         el(info, "small", vehicleNames[d.vehicle] || "Vehicle type unavailable");
         if (ad?.state === "pending") {
-          const position = capacity?.queuePosition;
-          el(info, "small", position ? "Queue position " + position + " · No test credit deducted" : "Pending eligibility review · No test credit deducted");
-          if (capacity?.capacityAvailable === false) el(info, "small", "Waiting for an advertising slot. Keep this request pending.");
-          else if (position > 1) el(info, "small", "An earlier eligible request must be reviewed first.");
+          row.classList.add("sponsorshipReview");
+          const position = capacity?.queuePosition, eligibility = capacity?.eligibility;
+          el(info, "small", position ? "Eligible queue position " + position + " · No test credit deducted" : "Pending eligibility review · No test credit deducted");
+          const review = el(info, "div", "", "eligibilityReview");
+          review.dataset.eligibilityReview = id;
+          el(review, "b", eligibility?.canApprove ? "Ready to approve" : "Resolve before approval");
+          if (eligibility) {
+            const checks = {
+              ...eligibility.checks,
+              capacityAvailable: capacity.capacityAvailable,
+              firstInQueue: position === 1 ? true : position > 1 ? false : null,
+            };
+            for (const [code, ok] of Object.entries(checks)) {
+              const line = el(review, "p", (ok === true ? "✓ " : ok === false ? "⚠ " : "— ") + eligibilityLabels[code] +
+                (ok === null ? " · Not yet eligible" : ok ? " · Passed" : " · Action required"),
+                ok === true ? "checkPassed" : ok === false ? "checkBlocked" : "checkWaiting");
+              line.dataset.eligibilityCheck = code;
+              line.dataset.passed = String(ok);
+            }
+            if (eligibility.verificationExpires)
+              el(review, "small", "Verification expiry · " + placementTime(eligibility.verificationExpires));
+            if (eligibility.blockers.includes("verificationCurrent"))
+              el(review, "small", "Ask the driver to renew their application if expired. Do not approve invalid verification.");
+            if (eligibility.blockers.includes("capacityAvailable"))
+              el(review, "small", "Wait for a reserved advertising slot to expire. No test credits deducted.");
+            if (eligibility.blockers.includes("noUnfinishedRide")) {
+              const ride = data.rides.find(r => r.d === id);
+              if (ride) {
+                const expired = ride.s === 1 && Number.isFinite(ride.expires) && ride.expires <= Date.now();
+                el(review, "small", "Unfinished ride " + ride.id.slice(0,8) + (expired
+                  ? " · Expired unaccepted offer" : " · Review its current stage in Rides."));
+                if (expired) button(review, "Release expired offer", () => {
+                  if (confirm("Release this expired, unaccepted offer? No ride or sponsorship credit will be charged."))
+                    run("releaseExpiredOffer", {id:ride.id, rev:ride.rev});
+                });
+              }
+            }
+            const seenActions = new Set();
+            for (const code of eligibility.blockers) {
+              const action = eligibilityActions[code];
+              if (!action || seenActions.has(action[1])) continue;
+              seenActions.add(action[1]);
+              const target = action[1] === "Rides" ? data.rides.find(r => r.d === id)?.id :
+                action[1] === "Sponsored" ? drivers.find(r => r.vehicle === d.vehicle && r.sponsorship?.queuePosition === 1)?.id : id;
+              button(review, action[0], () => focusAdmin(action[1], target || id));
+            }
+          } else {
+            el(review, "p", "Eligibility details are unavailable. Refresh before approving.");
+          }
+          el(review, "small", "Offline status does not prevent approval.");
+          el(review, "p", "", "approvalMessage").dataset.approvalMessage = "";
+          button(review, "Refresh eligibility", () => focusAdmin("Sponsored", id));
         }
         el(
           row,
@@ -403,8 +525,12 @@ function draw(data) {
           );
           if (op === "approve") {
             control.dataset.approvePlacement = id;
-            control.disabled = !capacity?.capacityAvailable || capacity.queuePosition !== 1;
-            control.title = control.disabled ? "A slot and the oldest eligible queue position are required. Refresh if availability changed." : "Approve and activate · ₱25 test credits";
+            control.disabled = capacity?.eligibility?.canApprove !== true;
+            control.title = control.disabled ? "Resolve the eligibility checks above, then refresh." : "Approve and activate · ₱25 test credits";
+            control.setAttribute("aria-label", control.disabled ? "approve (eligibility blocked)" : "approve");
+            if (control.disabled) control.setAttribute("aria-describedby", "eligibility-" + id);
+            const review = info.querySelector("[data-eligibility-review]");
+            if (review) review.id = "eligibility-" + id;
           }
         }
         continue;

@@ -241,7 +241,11 @@ test("Pages Worker and persistent D1", async (t) => {
     };
     await race([owner("credit", credit, 0), owner("credit", credit, 0)]);
     await d("promote", { amount: 25 });
-    const placement = (await owner("list")).drivers[0].ad.id;
+    const review = (await owner("list")).drivers[0];
+    assert.equal(review.online, false);
+    assert.equal(review.sponsorship.eligibility.canApprove, true);
+    assert.deepEqual(review.sponsorship.eligibility.blockers, []);
+    const placement = review.ad.id;
     const vote = { id: driverId, placement };
     await race([owner("approve", vote, 0), owner("approve", vote, 0)]);
     assert.equal((await d("get")).balance, 57500);
@@ -256,6 +260,63 @@ test("Pages Worker and persistent D1", async (t) => {
     await d("online", { zone: 0 });
     assert.deepEqual((await d("get")).matchingPoint, [6.95012,126.21707]);
     assert.equal((await api(pk, passenger, "get", {})).matchingPoint, undefined);
+  });
+  await t.test("Sponsorship diagnostics explain blockers and preserve pending credits", async () => {
+    const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
+    const base = JSON.parse(original);
+    const placement = { id: random(), state:"pending", requestedAt:Date.now() };
+    const pending = {...base, online:false, ad:placement};
+    const put = async value => db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(value),driverId).run();
+    const review = async () => (await owner("list")).drivers.find(row=>row.id===driverId).sponsorship;
+    try {
+      for (const [changes, blocker, message] of [
+        [{disabled:true}, "accountEnabled", /account is disabled/],
+        [{check:{...base.check,state:"pending"}}, "verificationApproved", /verification is not approved/],
+        [{check:{...base.check,expires:Date.now()-1000}}, "verificationCurrent", /verification is expired/],
+        [{balance:2400}, "sufficientCredit", /at least ₱25/],
+      ]) {
+        await put({...pending,...changes});
+        const result=await review();
+        assert.equal(result.eligibility.canApprove,false);
+        assert.ok(result.eligibility.blockers.includes(blocker));
+        assert.equal(result.queuePosition,null);
+        const denied=await owner("approve",{id:driverId,placement:placement.id},409);
+        assert.match(denied.error,message);
+        assert.match(denied.error,/no test credits were charged/);
+        const state=JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile);
+        assert.equal(state.ad.state,"pending");
+        assert.equal(state.balance,changes.balance??base.balance);
+      }
+      await put(pending);
+      assert.equal((await review()).eligibility.canApprove,true);
+      // An unfinished offer blocks approval even for an approved offline driver.
+      const now=Date.now(), requestId=random().slice(0,32);
+      const passengerId=(await db.prepare("SELECT id FROM accounts WHERE role='passenger' LIMIT 1").first()).id;
+      await db.prepare("INSERT INTO rides(id,p,d,stage,stamp,data) VALUES(?,?,?,1,?,?)")
+        .bind(requestId,passengerId,driverId,now,JSON.stringify({expires:now-1000,fare:100,rate:10})).run();
+      try {
+        const result=await review();
+        assert.equal(result.eligibility.checks.noUnfinishedRide,false);
+        assert.equal(result.eligibility.canApprove,false);
+        const denied=await owner("approve",{id:driverId,placement:placement.id},409);
+        assert.match(denied.error,/unfinished ride/);
+        const offer=(await owner("list")).rides.find(r=>r.id===requestId);
+        assert.equal(offer.expires,now-1000);
+        await owner("releaseExpiredOffer",{id:requestId,rev:offer.rev+1},409);
+        await db.prepare("UPDATE rides SET data=? WHERE id=?")
+          .bind(JSON.stringify({expires:now+60000,fare:100,rate:10}),requestId).run();
+        await owner("releaseExpiredOffer",{id:requestId,rev:offer.rev},409);
+        await db.prepare("UPDATE rides SET stage=2,data=? WHERE id=?")
+          .bind(JSON.stringify({expires:now-1000,fare:100,rate:10}),requestId).run();
+        await owner("releaseExpiredOffer",{id:requestId,rev:offer.rev},409);
+        await db.prepare("UPDATE rides SET stage=1 WHERE id=?").bind(requestId).run();
+        await owner("releaseExpiredOffer",{id:requestId,rev:offer.rev});
+        assert.equal((await db.prepare("SELECT stage FROM rides WHERE id=?").bind(requestId).first()).stage,7);
+        assert.equal((await review()).eligibility.canApprove,true);
+      } finally {await db.prepare("DELETE FROM rides WHERE id=?").bind(requestId).run();}
+      assert.equal((await review()).eligibility.canApprove,true);
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM wallet WHERE event=?").bind(placement.id).first()).n,0);
+    } finally {await put(JSON.parse(original));}
   });
   await t.test("GPS matching uses fresh coordinates without exposing them to passengers", async () => {
     const point = [6.951, 126.216], now = Date.now();
@@ -423,6 +484,7 @@ test("Pages Worker and persistent D1", async (t) => {
       let report = await owner("list");
       assert.equal(report.drivers.find((row) => row.id === first.id).sponsorship.queuePosition, 1);
       assert.equal(report.drivers.find((row) => row.id === second.id).sponsorship.queuePosition, 2);
+      assert.ok(report.drivers.find((row) => row.id === second.id).sponsorship.eligibility.blockers.includes("firstInQueue"));
       assert.equal(report.sponsorshipCapacity[0].activeCount, 4);
       await decide(second, 409);
       assert.equal((await read(second)).balance, 50000);
@@ -435,6 +497,7 @@ test("Pages Worker and persistent D1", async (t) => {
       assert.equal(report.sponsorshipCapacity[0].activeCount, 5);
       assert.equal(report.sponsorshipCapacity[0].capacityAvailable, false);
       assert.equal(report.drivers.find((row) => row.id === second.id).sponsorship.queuePosition, 1);
+      assert.ok(report.drivers.find((row) => row.id === second.id).sponsorship.eligibility.blockers.includes("capacityAvailable"));
       assert.equal((await db.prepare("SELECT count(*) AS n FROM wallet WHERE event=?").bind(first.profile.ad.id).first()).n, 1);
       assert.equal((await db.prepare("SELECT count(*) AS n FROM wallet WHERE event=?").bind(second.profile.ad.id).first()).n, 0);
       // The cap is per vehicle type, rather than one shared cap for all drivers.

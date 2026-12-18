@@ -107,6 +107,32 @@ function storeMatching(u, fix, now = Date.now()) {
 const ad = (d) =>
   d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
 
+// Use the same eligibility predicate for queue ordering, admin diagnostics
+// and the pre-charge check. Offline status is deliberately not a blocker.
+function sponsorshipChecks(row, now) {
+  return {
+    accountEnabled: !row.disabled,
+    verificationApproved: row.checked === "approved",
+    verificationCurrent: Number.isFinite(row.expires) && row.expires > now,
+    sufficientCredit: Number.isFinite(row.balance) &&
+      row.balance >= discoveryPolicy.sponsorshipTestCreditCost * 100,
+    noUnfinishedRide: !row.busy,
+  };
+}
+function sponsorshipBlockers(checks) {
+  return Object.entries(checks).filter(([, ok]) => !ok).map(([code]) => code);
+}
+const sponsorshipMessages = {
+  accountEnabled: "The driver account is disabled. Review account access first.",
+  verificationApproved: "Driver verification is not approved. Review the application first.",
+  verificationCurrent: "Driver verification is expired or missing. Renew and approve the application first.",
+  sufficientCredit: "The driver needs at least ₱25 in test credit.",
+  noUnfinishedRide: "The driver has an unfinished ride. Resolve it before approving sponsorship.",
+  capacityAvailable: "All five sponsorship places for this vehicle type are reserved. Wait for an available slot.",
+  firstInQueue: "Approve the earliest eligible sponsorship request first.",
+  pendingRequest: "This pending sponsorship request is no longer available. Refresh the queue.",
+};
+
 class Pilot {
   constructor(env) {
     this.env = env;
@@ -338,18 +364,33 @@ class Pilot {
     // or offline. Existing campaigns above the new limit are not revoked.
     const active = sameVehicle.filter((row) => row.placement.state === "active" && row.placement.ends > now);
     const pending = sameVehicle.filter((row) => row.placement.state === "pending");
-    const eligible = pending.filter((row) => !row.disabled && row.checked === "approved" &&
-      row.expires > now && row.balance >= discoveryPolicy.sponsorshipTestCreditCost * 100 && !row.busy)
+    const eligible = pending.filter((row) => sponsorshipBlockers(sponsorshipChecks(row, now)).length === 0)
       .sort((a, b) => (a.placement.requestedAt || 0) - (b.placement.requestedAt || 0) || a.id.localeCompare(b.id));
     const position = eligible.findIndex((row) => row.id === driverId);
+    const capacityAvailable = active.length < discoveryPolicy.maxActivePerVehicle;
+    const request = pending.find((row) => row.id === driverId);
+    const checks = request ? sponsorshipChecks(request, now) : null;
+    const blockers = checks ? sponsorshipBlockers(checks) : [];
+    if (checks && !capacityAvailable) blockers.push("capacityAvailable");
+    if (checks && position > 0) blockers.push("firstInQueue");
+    // A pending record with no queue position must never become approvable
+    // merely because a UI or snapshot is stale.
+    if (checks && position < 0 && !blockers.length) blockers.push("pendingRequest");
     return {
       vehicle,
       activeCount: active.length,
       pendingCount: pending.length,
       maxActive: discoveryPolicy.maxActivePerVehicle,
       queuePosition: position < 0 ? null : position + 1,
-      capacityAvailable: active.length < discoveryPolicy.maxActivePerVehicle,
+      capacityAvailable,
       nextSlotAt: active.length ? Math.min(...active.map((row) => row.placement.ends)) : null,
+      ...(checks ? {
+        eligibility: {
+          checks, blockers,
+          canApprove: capacityAvailable && position === 0 && blockers.length === 0,
+          verificationExpires: Number.isFinite(request.expires) ? request.expires : null,
+        },
+      } : {}),
     };
   }
   async state(u) {
@@ -1049,8 +1090,10 @@ class Pilot {
     });
     const rides = (await this.all("SELECT * FROM rides WHERE stage<6")).map(
       (row) => {
-        const { id, p, d, s, fare, extra, method, offered, rev } = trip(row);
-        return { id, p, d, s, fare, extra, method, offered, rev };
+        const { id, p, d, s, fare, extra, method, offered, rev, expires } = trip(row);
+        // Expose only the unaccepted offer's expiry, never location or chat.
+        return { id, p, d, s, fare, extra, method, offered, rev,
+          ...(s === 1 && Number.isFinite(expires) ? { expires } : {}) };
       },
     );
     const totals = await this.first(
@@ -1131,6 +1174,13 @@ class Pilot {
       this.save(u);
       this.add("DELETE FROM sessions WHERE owner=?", k);
       detail = { note: q.note.slice(0, 160) };
+    } else if (op === "releaseExpiredOffer") {
+      const t = trip(await this.first("SELECT * FROM rides WHERE id=?", k));
+      check(t && t.rev === q.rev && t.s === 1 &&
+        Number.isFinite(t.expires) && t.expires <= Date.now(),
+        "Only expired, unaccepted offers may be released here. Refresh the ride.");
+      detail = { stage: 1, reason: "Expired unaccepted offer" };
+      this.close(t, null, false);
     } else if (op === "cancelRide") {
       const t = trip(await this.first("SELECT * FROM rides WHERE id=?", k));
       check(
@@ -1195,14 +1245,14 @@ class Pilot {
         const placement = ad(d);
         check(placement && placement.id === q.placement);
         if (op === "approve" && placement.state === "pending") {
-          check(approved(d) && d.balance >= 2500);
           const activatedAt = Date.now();
           const capacity = this.sponsorshipSummary(d.vehicle, d.id,
             await this.sponsorshipRows(d.vehicle), activatedAt);
-          check(capacity.capacityAvailable,
-            "All five sponsorship places for this vehicle type are reserved. The request stays pending and no test credits were charged.");
-          check(capacity.queuePosition === 1,
-            "Approve the earliest eligible sponsorship request first. This request stays pending and no test credits were charged.");
+          const eligibility = capacity.eligibility;
+          check(eligibility?.canApprove === true && approved(d) &&
+            d.balance >= discoveryPolicy.sponsorshipTestCreditCost * 100,
+            (sponsorshipMessages[eligibility?.blockers[0]] || "Eligibility changed. Refresh the sponsorship request.") +
+              " The request stays pending and no test credits were charged.");
           this.guard(
             "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
             k,
