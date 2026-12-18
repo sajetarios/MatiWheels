@@ -97,11 +97,33 @@ def report(value, passengers=8):
 
 
 def no_overflow(page, width):
-    overflow = page.evaluate("""() => Array.from(document.querySelectorAll('body,header,main,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart'))
-        .filter(el=>el.getBoundingClientRect().right>innerWidth+1||el.getBoundingClientRect().left< -1)
-        .map(el=>el.tagName+'.'+el.className)""")
-    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), (width, overflow)
-    assert not overflow, (width, overflow)
+    # WebKit can acknowledge device metrics before mobile layout has resized.
+    # Observe the requested viewport and stable bounds before asserting; read
+    # both overflow conditions together so they cannot mix two resize states.
+    height = page.viewport_size["height"]
+    deadline = time.monotonic() + 10
+    snapshot, stable = None, 0
+    while time.monotonic() < deadline:
+        previous = snapshot
+        snapshot = page.evaluate("""() => ({
+            viewport: [innerWidth, innerHeight, document.documentElement.clientWidth],
+            scrollWidth: document.documentElement.scrollWidth,
+            bounds: Array.from(document.querySelectorAll('body,header,main,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart'))
+                .map(el=>{const rect=el.getBoundingClientRect();return {
+                    element:el.tagName+'.'+el.className,left:rect.left,right:rect.right
+                }})
+        })""")
+        ready = snapshot["viewport"] == [width, height, width]
+        stable = stable + 1 if ready and snapshot == previous else (1 if ready else 0)
+        if stable >= 3:
+            break
+        page.wait_for_timeout(20)
+    else:
+        raise AssertionError(("Viewport did not settle", width, height, snapshot))
+    overflow = [rect["element"] for rect in snapshot["bounds"]
+                if rect["right"] > snapshot["viewport"][0] + 1 or rect["left"] < -1]
+    assert snapshot["scrollWidth"] <= snapshot["viewport"][0] + 1, (width, overflow, snapshot)
+    assert not overflow, (width, overflow, snapshot)
 
 
 def until(page, predicate):
