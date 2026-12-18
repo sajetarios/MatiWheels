@@ -5,6 +5,8 @@ import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoi
 import { requestRoute, routingSnapshot, routingUsage } from "./routing.js";
 
 const DAY = 86400000;
+const PHT_OFFSET = 8 * 60 * 60 * 1000;
+const OVERVIEW_DAYS = 14;
 const points = [
   [6.95012, 126.21707],
   [6.9568, 126.20755],
@@ -1197,9 +1199,26 @@ class Pilot {
     const totals = await this.first(
       "SELECT count(*) AS n, coalesce(sum(json_extract(data,'$.fare')),0) AS gross,coalesce(sum(json_extract(data,'$.fare')*json_extract(data,'$.rate')),0) AS fees FROM rides WHERE stage=6",
     );
+    const generatedAt = Date.now();
+    const today = Math.floor((generatedAt + PHT_OFFSET) / DAY);
+    const firstDay = today - OVERVIEW_DAYS + 1;
+    const counts = await this.all(
+      `SELECT CAST((stamp + ?) / ? AS INTEGER) AS day,
+              sum(stage=6) AS settled, sum(stage=7) AS cancelled
+       FROM rides
+       WHERE stage>=6 AND stamp>=? AND stamp<=?
+       GROUP BY day`,
+      PHT_OFFSET, DAY, firstDay * DAY - PHT_OFFSET, generatedAt,
+    );
+    const countsByDay = new Map(counts.map((row) => [row.day, row]));
+    const rideActivity = Array.from({ length: OVERVIEW_DAYS }, (_, i) => {
+      const day = firstDay + i;
+      const { settled = 0, cancelled = 0 } = countsByDay.get(day) ?? {};
+      return { date: new Date(day * DAY).toISOString().slice(0, 10), settled, cancelled };
+    });
     const recent = (
       await this.all(
-        "SELECT * FROM rides WHERE stage>=6 ORDER BY stamp DESC LIMIT 30",
+        "SELECT * FROM rides WHERE stage>=6 ORDER BY stamp DESC, id DESC LIMIT 30",
       )
     ).map((r) => {
       const t = trip(r);
@@ -1211,6 +1230,7 @@ class Pilot {
         t.method,
         t.extra,
         t.stars,
+        r.stamp,
       ];
     });
     const events = await this.all(
@@ -1240,6 +1260,8 @@ class Pilot {
       rev: this.settingRev,
       totals: [totals.n, totals.gross, totals.fees],
       recent,
+      rideActivity,
+      generatedAt,
       routingUsage: await routingUsage(this.db, this.env),
     };
   }

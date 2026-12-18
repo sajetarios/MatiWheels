@@ -745,6 +745,12 @@ test("Pages Worker and persistent D1", async (t) => {
         56500,
       );
       assert.deepEqual(report.totals, [1, 100, 1000]);
+      const closedAt = report.recent.find(([ref]) => ref === ride.slice(0, 8))[7];
+      const phtDate = (stamp) => new Date(stamp + 8 * 3600000).toISOString().slice(0, 10);
+      assert.ok(Number.isSafeInteger(closedAt));
+      assert.equal(report.rideActivity.length, 14);
+      assert.equal(report.rideActivity.at(-1).date, phtDate(report.generatedAt));
+      assert.equal(report.rideActivity.find(({ date }) => date === phtDate(closedAt)).settled, 1);
       assert(
         !JSON.stringify(
           (await db.prepare("SELECT * FROM rides").all()).results,

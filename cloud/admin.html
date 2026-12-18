@@ -112,39 +112,133 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     ><strong><span class="mwMark">Mati<span>Wheels</span></span></strong><small>Super Admin · Mati City</small>
   </header>
   <style>
-    body {
-      max-width: 1040px;
+    html:not(.locked) { background: #101112; }
+    body { max-width: 1320px; padding: clamp(14px, 3vw, 36px); }
+    header small { margin-left: auto; font-size: 14px; letter-spacing: 0; text-align: right; }
+    #opsTitle { margin: 24px 0 10px; }
+    button:hover { outline: 1px solid #ebff68; }
+    :focus-visible { outline: 2px solid #ebff68; outline-offset: 3px; }
+    .adminToolbar,.adminActions,.overviewHeading {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     }
-    header small {
-      margin-left: auto;
-    }
-    button:hover {
-      outline: 1px solid #ebff68;
-    }
+    .adminToolbar,.overviewHeading { justify-content: space-between; }
+    .adminActions { margin-left: auto; }
+    .adminSync { margin: 0; font-size: 14px; }
+    .adminSync span { color: #e5e8de; margin-right: 10px; }
+    .adminSync small { font-size: inherit; }
     .stats {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 10px;
-      margin: 22px 0;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+      margin: 0 0 16px;
     }
     .stats div {
-      padding: 18px;
-      background: #242528;
-      border-radius: 20px;
+      padding: 16px;
+      background: #1b1e1c;
+      border: 1px solid #353a34;
+      border-radius: 16px;
+      min-width: 0;
     }
     .stats b {
-      font-size: 26px;
-      margin-top: 8px;
+      margin: 4px 0;
+      font-size: clamp(21px, 2.7vw, 32px);
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
     }
+    .stats small { font-size: 14px; }
+    .stats .metricContext { color: #afb8ad; font-size: 13px; }
     nav {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      margin: 22px 0;
+      margin: 18px 0;
+      padding: 6px;
+      border: 1px solid #353a34;
+      background: #191c1a;
+      border-radius: 14px;
     }
-    nav button {
-      font-size: 14px;
+    nav button { padding: 9px 12px; border-radius: 8px; background: transparent; font-size: 14px; }
+    .adminOverview {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(310px, 1fr);
+      grid-template-areas: "trend queue" "trend fares" "recent recent";
+      gap: 14px;
     }
+    .overviewTrend { grid-area: trend; }
+    .overviewQueue { grid-area: queue; }
+    .overviewFares { grid-area: fares; }
+    .overviewRecent { grid-area: recent; }
+    .overviewPanel {
+      display: block; min-width: 0; margin: 0; padding: clamp(14px, 2vw, 22px);
+      background: #1b1e1c; border: 1px solid #353a34; border-radius: 16px;
+    }
+    .overviewPanel div { min-width: 0; flex: initial; }
+    .overviewPanel h2 { margin: 0; font-size: 20px; letter-spacing: -.35px; }
+    .overviewNote,.overviewEmpty { margin: 8px 0 14px; font-size: 14px; }
+    .overviewEmpty {
+      display:grid; place-items:center; min-height: 90px; padding: 12px; margin-bottom: 0;
+      background: #161816; border: 1px dashed #41483f; border-radius: 12px; text-align:center;
+    }
+    .overviewField { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:14px; color:#c2c5c7; }
+    .overviewField select, .adminActions button, .overviewPanel button {
+      color:#f8faf4; background:#29302a; border:1px solid #464d43;
+      border-radius:9px; padding:8px 11px; min-height:38px; font:inherit; font-size:14px;
+    }
+    .overviewPanel button:hover, .adminActions button:hover { background:#333e32; }
+    .rideLegend { display:flex; flex-wrap:wrap; gap: 8px 16px; margin: 14px 0; font-size:14px; }
+    .rideLegend span { display:flex; align-items:center; gap:7px; }
+    .rideLegend span::before { content:""; width:10px; height:10px; border-radius:3px; background:var(--ride-color); }
+    .settled { --ride-color: #ebff68; }
+    .cancelled { --ride-color: #f5ad88; }
+    .rideChart { display:grid; grid-template-columns: max-content minmax(0,1fr); gap:10px; margin-top:20px; }
+    .rideAxis {
+      height:164px; display:grid; grid-template-rows:repeat(4,1fr) 0; align-items:start;
+      color:#c2c5c7; font-size:12px; text-align:right; font-variant-numeric:tabular-nums;
+    }
+    .rideAxis span { transform:translateY(-50%); }
+    .rideBars {
+      height:164px; display:flex; justify-content:space-around; align-items:end; gap:3px;
+      background:repeating-linear-gradient(to top, #3d453b 0 1px, transparent 1px 25%);
+      border-top:1px solid #3d453b;
+    }
+    .rideBar { height:100%; width:6%; max-width:28px; display:flex; flex-direction:column-reverse; }
+    .rideBar span { background:var(--ride-color); }
+    .rideLabels {
+      display:flex; justify-content:space-between; padding-top:6px;
+      color:#c2c5c7; font-size:12px;
+    }
+    .overviewDaily { margin-top:16px; font-size:14px; }
+    .overviewTable { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
+    .overviewTable th,.overviewTable td { text-align:left; padding:9px 7px; border-bottom:1px solid #353a34; }
+    .overviewTable thead th { color:#bcc6b8; font-weight:600; }
+    .overviewTable tbody th { font-weight:600; }
+    .overviewTable tbody tr:last-child > * { border-bottom:0; }
+    .overviewQueue .overviewTable { margin-top:10px; }
+    .overviewQueue th:first-child { padding-left:0; }
+    .overviewQueue td:nth-child(2), .overviewQueue th:nth-child(2) { text-align:center; }
+    .overviewQueue td:last-child, .overviewQueue th:last-child { padding-right:0; text-align:right; }
+    .queueCount { display:inline-block; min-width:28px; padding:4px 7px; background:#2c322b; border-radius:8px; }
+    .queueCount.needsReview { background:#ebff68; color:#17200f; font-weight:800; }
+    .fareValues { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:14px 0 0; }
+    .fareValues dt { color:#c2c5c7; font-size:14px; }
+    .fareValues dd { margin:3px 0 0; font-size:24px; font-weight:740; overflow-wrap:anywhere; }
+    .recentScroll { overflow:auto; min-width:0; }
+    .recentScroll th,.recentScroll td { white-space:nowrap; }
+    .recentScroll tbody th { font-family:ui-monospace,monospace; }
+    .recentScroll small { font-size:12px; }
+    .rideStatus { display:inline-block; color:var(--ride-color); background:#292f27; border-radius:7px; padding:3px 7px; }
+    .rideStatus.cancelled { background:#352921; }
+    @media (max-width: 820px) {
+      .stats { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      .adminOverview { grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-areas:"trend trend" "queue fares" "recent recent"; }
+    }
+    @media (max-width: 620px) {
+      .stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+      .stats div { padding:11px; }
+      .adminOverview { grid-template-columns:minmax(0,1fr); grid-template-areas:"trend" "queue" "fares" "recent"; }
+      .overviewField select { font-size:16px; }
+    }
+    @media (max-width: 350px) { .adminSync small { display:block; } }
     details {
       width: 100%;
       overflow-wrap: anywhere;
@@ -159,12 +253,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     section small {
       display: block;
     }
-    #notice {
-      padding-top: 10px;
-    }
-    #lock {
-      float: right;
-    }
+    #notice:not(:empty) { padding: 10px 0; }
     .sponsorshipPolicy { display: block; }
     .sponsorshipPolicy h2 { margin-top: 0; font-size: 20px; }
     .sponsorshipCapacity { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }

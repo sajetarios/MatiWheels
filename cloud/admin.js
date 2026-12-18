@@ -9,7 +9,9 @@ let key = "",
   activeOperation = "",
   queuedApproval = null,
   latestData = null,
-  routingDays = 14;
+  routingDays = 14,
+  overviewDays = 7,
+  recentStatus = "all";
 const eligibilityLabels = {
   accountEnabled: "Account enabled",
   verificationApproved: "Driver verification approved",
@@ -113,7 +115,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   busy = true;
   activeOperation = op;
   let readSucceeded = false;
-  $("#notice").textContent = "";
+  const notice = $("#notice");
   try {
     const res = await fetch("/admin/placements", {
       method: "POST",
@@ -144,13 +146,14 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     }
     if (op === "routingUsage") data = { ...latestData, ...data };
     latestData = data;
+    notice.textContent = "";
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
     if (presenceOnly && !focusNext) updatePresence(data);
     else { draw(data); restoreFocus(); }
     readSucceeded = op === "list";
   } catch (e) {
-    $("#notice").textContent = e.message;
+    notice.textContent = e.message;
     if (op === "approve") {
       const row = Array.from(main.querySelectorAll("[data-admin-record]")).find(node => node.dataset.adminRecord === fields.id);
       const message = row?.querySelector("[data-approval-message]");
@@ -173,25 +176,174 @@ form.onsubmit = (e) => {
   form.reset();
   run("unlock");
 };
+const shortDay = new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric", timeZone: "UTC" });
+
+function overviewTable(host, columns) {
+  const table = el(host, "table", "", "overviewTable");
+  const heading = table.createTHead().insertRow();
+  for (const column of columns) el(heading, "th", column).scope = "col";
+  return table.createTBody();
+}
+
+function overviewSelect(host, id, label, options, selected, onChange) {
+  const field = el(host, "div", "", "overviewField");
+  el(field, "label", label).htmlFor = id;
+  const select = el(field, "select", "");
+  select.id = id;
+  for (const [value, text] of options) el(select, "option", text).value = value;
+  select.value = selected;
+  select.onchange = () => onChange(select.value);
+}
+
+function drawRideActivity(panel, data, dailyCountsOpen) {
+  const heading = el(panel, "div", "", "overviewHeading");
+  el(heading, "h2", "Ride activity");
+  overviewSelect(heading, "ride-range", "Date range", [[7, "Last 7 days"], [14, "Last 14 days"]], overviewDays, (value) => {
+    overviewDays = Number(value);
+    draw(data);
+  });
+  el(panel, "p", "Rides by closing date · Philippine time", "overviewNote");
+  const days = data.rideActivity?.slice(-overviewDays);
+  if (!days?.length) {
+    el(panel, "p", "Ride history is unavailable. Refresh to try again.", "overviewEmpty");
+    return;
+  }
+  const settled = days.reduce((sum, day) => sum + day.settled, 0);
+  const cancelled = days.reduce((sum, day) => sum + day.cancelled, 0);
+  const legend = el(panel, "div", "", "rideLegend");
+  el(legend, "span", settled + " settled", "settled");
+  el(legend, "span", cancelled + " cancelled", "cancelled");
+  if (!settled && !cancelled) {
+    el(panel, "p", "No rides closed in this date range.", "overviewEmpty");
+    return;
+  }
+  const step = Math.max(1, Math.ceil(Math.max(...days.map(day => day.settled + day.cancelled)) / 4));
+  const ceiling = step * 4;
+  const chart = el(panel, "div", "", "rideChart");
+  chart.setAttribute("aria-hidden", "true");
+  const axis = el(chart, "div", "", "rideAxis");
+  for (let i = 4; i >= 0; i--) el(axis, "span", i * step);
+  const plot = el(chart, "div", "", "ridePlot");
+  const bars = el(plot, "div", "", "rideBars");
+  const labels = el(plot, "div", "", "rideLabels");
+  for (const [i, day] of days.entries()) {
+    const date = shortDay.format(new Date(day.date));
+    const bar = el(bars, "div", "", "rideBar");
+    bar.title = date + " · " + day.settled + " settled · " + day.cancelled + " cancelled";
+    el(bar, "span", "", "settled").style.height = (day.settled / ceiling * 100) + "%";
+    el(bar, "span", "", "cancelled").style.height = (day.cancelled / ceiling * 100) + "%";
+    const label = i === 0 || i === days.length - 1 ? date : "";
+    el(labels, "span", label);
+  }
+  const details = el(panel, "details", "", "overviewDaily");
+  details.open = dailyCountsOpen;
+  el(details, "summary", "View daily counts").id = "daily-counts";
+  const body = overviewTable(details, ["Date", "Settled", "Cancelled"]);
+  for (const day of days) {
+    const row = body.insertRow();
+    el(row, "th", shortDay.format(new Date(day.date))).scope = "row";
+    el(row, "td", day.settled);
+    el(row, "td", day.cancelled);
+  }
+}
+
+function drawOverview(data, dailyCountsOpen, tableScroll) {
+  const dashboard = el(main, "div", "", "adminOverview");
+  const trend = el(dashboard, "section", "", "overviewPanel overviewTrend");
+  drawRideActivity(trend, data, dailyCountsOpen);
+
+  const queue = el(dashboard, "section", "", "overviewPanel overviewQueue");
+  el(queue, "h2", "Review queue");
+  const queueBody = overviewTable(queue, ["Queue", "Pending", "Action"]);
+  for (const [label, count, target] of [
+    ["Driver applications", data.drivers.filter(d => d.check.state === "pending").length, "Drivers"],
+    ["Sponsorship requests", data.drivers.filter(d => d.ad?.state === "pending").length, "Sponsored"],
+  ]) {
+    const row = queueBody.insertRow();
+    el(row, "th", label).scope = "row";
+    const cell = el(row, "td", "");
+    el(cell, "span", count, "queueCount" + (count ? " needsReview" : ""));
+    const action = button(el(row, "td", ""), count ? "Review" : "Open", () => selectTab(target));
+    action.id = "queue-" + target.toLowerCase();
+    action.setAttribute("aria-label", action.textContent + " " + label.toLowerCase());
+  }
+
+  const fares = el(dashboard, "section", "", "overviewPanel overviewFares");
+  el(fares, "h2", "Test fares & commission");
+  const values = el(fares, "dl", "", "fareValues");
+  for (const [label, value] of [["Settled test fares", money(data.totals[1])], ["Rate for new rides", data.rate + "%"]]) {
+    const item = el(values, "div", "");
+    el(item, "dt", label);
+    el(item, "dd", value);
+  }
+  el(fares, "p", "All-time test fares. Existing rides keep their booked rate. No money moves.", "overviewNote");
+  button(fares, "Change commission rate", () => {
+    const x = prompt("Commission for new rides (0–100%)", data.rate);
+    if (x !== null && /^\d{1,3}$/.test(x) && +x <= 100)
+      run("rate", { rate: +x, rev: data.rev });
+  }).id = "commission-rate";
+
+  const recent = el(dashboard, "section", "", "overviewPanel overviewRecent");
+  const heading = el(recent, "div", "", "overviewHeading");
+  el(heading, "h2", "Recent rides");
+  overviewSelect(heading, "recent-status", "Status", [["all", "All statuses"], ["6", "Settled"], ["7", "Cancelled"]], recentStatus, (value) => {
+    recentStatus = value;
+    draw(data);
+  });
+  const rows = data.recent.filter(([, state]) => recentStatus === "all" || String(state) === recentStatus);
+  el(recent, "p", "Showing " + rows.length + " of " + data.recent.length + " latest closed rides · Philippine time", "overviewNote");
+  if (!rows.length) {
+    el(recent, "p", data.recent.length ? "No rides match this status." : "No closed rides yet.", "overviewEmpty");
+    return;
+  }
+  const scroll = el(recent, "div", "", "recentScroll");
+  scroll.tabIndex = 0;
+  scroll.id = "recent-scroll";
+  scroll.setAttribute("role", "region");
+  scroll.setAttribute("aria-label", "Recent rides table");
+  const body = overviewTable(scroll, ["Ride", "Closed", "Status", "Fare", "Fee", "Payment", "Rating"]);
+  for (const [id, state, total, fee, method, extra, stars, closedAt] of rows) {
+    const row = body.insertRow();
+    const settled = state === 6;
+    el(row, "th", id).scope = "row";
+    el(row, "td", closedAt ? placementTime(closedAt) : "—");
+    el(el(row, "td", ""), "span", settled ? "Settled" : "Cancelled", settled ? "rideStatus settled" : "rideStatus cancelled");
+    const fare = el(row, "td", settled ? money(total) : "—");
+    if (settled && extra) el(fare, "small", "Includes " + money(extra) + " pickup");
+    el(row, "td", settled ? money(fee / 100) : "—");
+    el(row, "td", settled ? method : "—");
+    el(row, "td", settled && stars ? stars + " / 5" : "—");
+  }
+  scroll.scrollLeft = tableScroll;
+}
+
+function selectTab(title) {
+  tab = title;
+  focusNext = null;
+  draw(latestData);
+  if (title === "Sponsored" || title === "Routing & usage") run();
+  main.querySelector("[aria-current=page]")?.focus({ preventScroll: true });
+}
+
 function draw(data) {
   const routingCountsOpen = main.querySelector(".routingBreakdown")?.open === true;
+  const dailyCountsOpen = main.querySelector(".overviewDaily")?.open === true;
+  const tableScroll = main.querySelector(".recentScroll")?.scrollLeft ?? 0;
+  const focusId = document.activeElement?.id;
+  const restoreOverviewFocus = tab === "Overview" && focusId && main.contains(document.activeElement);
   main.replaceChildren();
-  button(main, "Lock", lock).id = "lock";
-  button(main, "Refresh", () => run());
-  const stats = el(main, "div", "", "stats");
-  for (const [label, value] of [
-    ["Online drivers", data.drivers.filter((d) => d.online).length],
-    ["Passengers", data.passengers],
-    ["Active rides", data.active],
-    ["Settled", data.totals[0]],
-    ["Test commission", money(data.totals[2] / 100)],
-  ]) {
-    const item = el(stats, "div", "");
-    el(item, "small", label);
-    const number = el(item, "b", value);
-    if (label === "Online drivers") number.dataset.onlineCount = "";
+  const toolbar = el(main, "div", "", "adminToolbar");
+  if (tab === "Overview") {
+    const time = data.generatedAt ? "Updated " + placementTime(data.generatedAt) : "Awaiting report timestamp";
+    const status = el(toolbar, "p", "", "adminSync");
+    el(status, "span", time);
+    el(status, "small", "Refreshes every 15 seconds while open");
   }
+  const actions = el(toolbar, "div", "", "adminActions");
+  button(actions, "Refresh", () => run()).id = "refresh";
+  button(actions, "Lock", lock).id = "lock";
   const nav = el(main, "nav", "");
+  nav.setAttribute("aria-label", "Admin sections");
   for (const title of [
     "Overview",
     "Accounts",
@@ -201,74 +353,28 @@ function draw(data) {
     "Sponsored",
     "Routing & usage",
     "Activity",
-  ])
-    button(
-      nav,
-      title,
-      () => {
-        tab = title;
-        focusNext = null;
-        draw(data);
-        // Re-entering the queue must fetch a current eligibility snapshot.
-        if (title === "Sponsored" || title === "Routing & usage") run();
-      },
-      tab === title,
-    );
+  ]) {
+    const item = button(nav, title, () => selectTab(title), tab === title);
+    if (tab === title) item.setAttribute("aria-current", "page");
+    if (title === "Overview") item.id = "overview-tab";
+  }
+  const stats = el(main, "div", "", "stats");
+  for (const [label, value, context] of [
+    ["Online drivers", data.drivers.filter((d) => d.online).length, data.drivers.length + " driver accounts"],
+    ["Active rides", data.active, "Open requests and trips"],
+    ["Passengers", data.passengers, "Passenger accounts"],
+    ["Settled rides", data.totals[0], "All time"],
+    ["Test commission", money(data.totals[2] / 100), "All-time test credits"],
+  ]) {
+    const item = el(stats, "div", "");
+    el(item, "small", label);
+    const number = el(item, "b", value);
+    el(item, "small", context, "metricContext");
+    if (label === "Online drivers") number.dataset.onlineCount = "";
+  }
   if (tab === "Overview") {
-    const pending = data.drivers.filter(
-      (d) => d.check.state === "pending",
-    ).length;
-    const ads = data.drivers.filter((d) => d.ad?.state === "pending").length;
-    el(main, "h2", "Review queue");
-    const box = el(main, "section", "");
-    button(
-      box,
-      pending + " driver applications",
-      () => {
-        tab = "Drivers";
-        draw(data);
-      },
-      pending > 0,
-    );
-    button(
-      box,
-      ads + " sponsorship requests",
-      () => {
-        tab = "Sponsored";
-        draw(data);
-      },
-      ads > 0,
-    );
-    el(main, "h2", "Test fares · " + money(data.totals[1]));
-    el(
-      main,
-      "p",
-      "Commission applies to new requests. Existing rides keep their booked rate. No money moves.",
-    );
-    button(main, "Change rate · " + data.rate + "%", () => {
-      const x = prompt("Commission for new rides (0–100%)", data.rate);
-      if (x !== null && /^\d{1,3}$/.test(x) && +x <= 100)
-        run("rate", { rate: +x, rev: data.rev });
-    });
-    el(main, "h2", "Recent rides");
-    if (!data.recent.length) el(main, "p", "No closed rides yet.");
-    for (const [id, state, total, fee, method, extra, stars] of data.recent)
-      el(
-        main,
-        "section",
-        id +
-          " · " +
-          (state === 6
-            ? "Settled · " +
-              money(total) +
-              " · Fee " +
-              money(fee / 100) +
-              " · " +
-              method +
-              (extra ? " · Includes pickup " + money(extra) : "") +
-              (stars ? " · ★ " + stars : "")
-            : "Cancelled"),
-      );
+    drawOverview(data, dailyCountsOpen, tableScroll);
+    if (restoreOverviewFocus) document.getElementById(focusId)?.focus({ preventScroll: true });
   } else if (tab === "Routing & usage") {
     drawRouting(data.routingUsage, routingCountsOpen);
   } else if (tab === "Accounts") {
