@@ -162,3 +162,20 @@ test('connected step geometry preserves bends missing from a straight overview',
  steps[1].geometry.coordinates=[start,end];
  assert.throws(()=>nav.parse(data),/Disconnected/);
 });
+
+test('remaining time follows the physical maneuver when step and geometry lengths differ',()=>{
+ const data=routeData(),row=data.routes[0];
+ const [start,turn,end]=row.geometry.coordinates;
+ const steps=row.legs[0].steps;
+ steps[0].geometry={coordinates:[start,turn]};
+ steps[1].geometry={coordinates:[turn,end]};
+ steps[2].geometry={coordinates:[end]};
+ steps[0].distance=200;
+ steps[0].duration=60;
+ steps[1].distance=800;
+ steps[1].duration=180;
+ const route=nav.parse(data);
+ route.progress=route.cumulative[1]+(route.length-route.cumulative[1])/2;
+ assert.ok(Math.abs(nav.guidance(route).duration-90)<1e-6);
+ assert.ok(Math.abs(nav.guidance(route).remaining-400)<1e-6);
+});

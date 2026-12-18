@@ -873,7 +873,7 @@ public class Main extends Activity {
   if(!driver||!liveTrip())return;
   if(!LiveService.ride.isEmpty()){stopLive();toast("Stopping GPS sharing");return;}
   final String matched=t.optString("id");
-  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
+  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("If your passenger loads a test road ETA, MatiWheels sends your shared position to OSRM. Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
    .setPositiveButton("Share GPS",(d,i)->{
     consentRide=matched;
     if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0)

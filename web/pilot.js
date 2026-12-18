@@ -445,12 +445,12 @@ function paint(force){
  if(!t)return
  driver=t.role==='driver'
  const tr=t.trip,s=tr?.s||0,edit=!s&&!driver,station=driver&&!s&&!t.online
- const navigation=!!t.approved&&driver&&s>=2&&s<=4
- const layoutChanged=document.body.classList.contains('mw-driver-navigation')!==navigation
- document.body.classList.toggle('mw-driver-navigation',navigation)
- document.body.classList.toggle('mw-passenger-trip',!!t.approved&&!driver&&s>=2&&s<=4)
+ const navigation=!!t.approved&&s>=2&&s<=4
+ const layoutChanged=document.body.matches('.mw-driver-navigation,.mw-passenger-trip')!==navigation
+ document.body.classList.toggle('mw-driver-navigation',navigation&&driver)
+ document.body.classList.toggle('mw-passenger-trip',navigation&&!driver)
  $('app').dataset.stage=String(s)
- if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation)window.scrollTo(0,0)})
+ if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
@@ -471,7 +471,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{testMode:true,onStartNavigation:startLiveNavigation})
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{testMode:true,passenger:!driver,onStartNavigation:startLiveNavigation})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -482,7 +482,7 @@ function paint(force){
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
- if(driver)view?.guide(displayMap&&s>=2&&s<=4?tr:null)
+ view?.guide(displayMap&&navigation?tr:null)
  if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force)
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){
@@ -730,7 +730,7 @@ function refreshLive(){
  const r=trackingTrip()
  if(sharing&&r?.id!==sharing.id)stopSharing()
  if(!r)liveMsg=''
- const f=driver?(sharing?.started?localNavigationFix():null):r?.live
+ const f=!r?null:driver?(sharing?.started?localNavigationFix():null):r.live
  if(f){
   if(lastPosition!==f.at){
    lastPosition=f.at;view?.track(f,r.v)
@@ -788,7 +788,7 @@ async function startLiveNavigation(){
  if(sharing)return true
  const r=trackingTrip()
  if(!driver||!r||!navigator.geolocation){note('Live location is unavailable on this device.');return false}
- if(!confirm('Start navigation and share your live GPS position with your assigned passenger? Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
+ if(!confirm('Start navigation and share your live GPS position with your assigned passenger? If they load a test road ETA, MatiWheels sends your shared position to OSRM. Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
  const s=sharing={id:r.id,sid:keyForGps(),token,last:0,sent:0}
  liveMsg='Waiting for GPS permission…';renderLive()
  try{

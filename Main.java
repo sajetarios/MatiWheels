@@ -1037,7 +1037,7 @@ public class Main extends Activity {
   if(!driver||!liveTrip())return;
   if(!LiveService.ride.isEmpty()){stopLive();toast("Stopping GPS sharing");return;}
   final String matched=t.optString("id");
-  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
+  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("If your passenger loads a test road ETA, MatiWheels sends your shared position to OSRM. Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
    .setPositiveButton("Share GPS",(d,i)->{
     consentRide=matched;
     if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0)
@@ -1101,7 +1101,9 @@ public class Main extends Activity {
  }
  void js(String code){if(loaded&&!isDestroyed())web.evaluateJavascript(code,null);}
  void position(boolean fit){
-  if(t==null||t.optInt("s")==6)return;
+  if(t==null||t.optInt("s")==6){js("map.guide(null)");return;}
+  JSONObject trip=t.optJSONObject("trip");
+  js("map.guide("+(liveTrip()&&trip!=null?trip.toString():"null")+")");
   boolean edit=editable();
   js("map.show("+(edit?a:t.optInt("a"))+","+(edit&&driver?"null":String.valueOf(edit?b:t.optInt("b")))+","+pin()+","+editable()+","+(fit?"true":"undefined")+")");
  }
@@ -1121,6 +1123,7 @@ public class Main extends Activity {
     public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      android.net.Uri uri=r.getUrl();
+     if("https".equals(uri.getScheme())&&"router.project-osrm.org".equals(uri.getHost())&&uri.getPath().startsWith("/route/v1/driving/"))return null;
      if("https".equals(uri.getScheme())&&"tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png"))return null;
      if("https".equals(uri.getScheme())&&"local.mati.invalid".equals(uri.getHost())){
       String file=uri.getLastPathSegment();
@@ -1132,11 +1135,11 @@ public class Main extends Activity {
     public void onPageFinished(WebView w,String url){loaded=true;position(true);updateLive();}
    });
    web.setOnTouchListener((vw,e)->{vw.getParent().requestDisallowInterceptTouchEvent(e.getAction()!=MotionEvent.ACTION_UP&&e.getAction()!=MotionEvent.ACTION_CANCEL);return false;});
-   web.loadUrl("https://local.mati.invalid/map.html");
+   web.loadUrl("https://local.mati.invalid/map.html?role=passenger");
   }
   web.setClipToOutline(true);web.setBackground(round(0xff192a2c,20));
   int screenHeight=getResources().getConfiguration().screenHeightDp;
-  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(expanded?Math.max(330,screenHeight-160):liveTrip()?Math.max(280,Math.min(470,screenHeight-230)):320));mapSize.topMargin=dp(8);root.addView(web,mapSize);
+  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(expanded?Math.max(330,screenHeight-160):liveTrip()?Math.max(310,screenHeight-155):320));mapSize.topMargin=dp(8);root.addView(web,mapSize);
   web.post(()->position(false));
   LinearLayout tools=row();
   if(editable()){
