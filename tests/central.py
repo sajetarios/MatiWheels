@@ -55,12 +55,12 @@ def run(engine, name, index):
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         path = "/" + role + "/"
         p.locator(f'a[href="{path}"]').click()
-        p.wait_for_url(url + path)
+        p.wait_for_url(url + ("/" if role == "passenger" else path))
         assert p.locator("html").get_attribute("data-role") == role
         manifest = p.locator('link[rel="manifest"]').get_attribute("href")
         assert manifest == path + "manifest.webmanifest"
         install = ctx.request.get(url + manifest).json()
-        assert install["id"] == install["start_url"] == "/passenger/"
+        assert install["id"] == "/passenger/" and install["start_url"] == "/"
         assert install["scope"] == "/" and install["name"] == "MatiWheels"
         assert install["display"] == "standalone"
         icon = p.locator('link[rel="apple-touch-icon"]').get_attribute("href")
@@ -447,6 +447,7 @@ def run(engine, name, index):
         shared.set_default_timeout(10000)
         shared.on("pageerror", lambda e: errors.append(str(e)))
         shared.goto(url + "/passenger/?login=1")
+        shared.wait_for_url(url + "/?login=1")
         assert shared.locator("#roleBox").is_hidden()
         shared.click("#switchAuth")
         shared.select_option("#accountRole", "driver")
@@ -462,7 +463,7 @@ def run(engine, name, index):
         shared.click("#dock [aria-label=Profile]")
         previous = shared.evaluate("token")
         shared.get_by_text("Switch to Passenger", exact=True).click()
-        shared.wait_for_url(url + "/passenger/")
+        shared.wait_for_url(url + "/")
         api(previous, 401, op="get", role="driver")
         shared.click("#dock [aria-label=Profile]")
         shared.get_by_text("Switch to Driver", exact=True).click()

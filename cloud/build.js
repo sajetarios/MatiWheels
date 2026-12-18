@@ -28,7 +28,15 @@ await writeFile(
     exclude: [],
   }),
 );
-await writeFile(output + "/_redirects", "/ /passenger/ 302\n");
+// Serve the unified entry at the root. Keep the old URL and installed app ID valid.
+await cp(output + "/passenger/index.html", output + "/index.html");
+await writeFile(output + "/_redirects", "/passenger/ / 302\n");
+for (const role of ["passenger", "driver"]) {
+  const file = output + "/" + role + "/manifest.webmanifest";
+  const manifest = JSON.parse(await readFile(file, "utf8"));
+  manifest.start_url = "/";
+  await writeFile(file, JSON.stringify(manifest) + "\n");
+}
 await writeFile(
   output + "/_headers",
   `/*
@@ -41,6 +49,8 @@ await writeFile(
   Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 /release.json
   Cache-Control: no-store
+/
+  Cache-Control: no-cache
 /passenger/
   Cache-Control: no-cache
 /driver/
