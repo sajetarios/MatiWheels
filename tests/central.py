@@ -44,11 +44,26 @@ def run(engine, name, index):
         )
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.on("dialog", lambda d: d.accept(mobile if "sign-in mobile" in d.message else "20") if d.type == "prompt" else d.accept())
-        p.goto(url + "/" + role + "/")
         if role == "admin":
+            p.goto(url + "/admin/")
             p.fill("#key", admin)
             p.click("form button")
             return p
+        # Start exactly where a new tester with no operator credentials starts.
+        p.goto(url + "/join/")
+        assert p.locator("a").count() == 2 and not p.locator("input, form").count()
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        path = "/" + role + "/"
+        p.locator(f'a[href="{path}"]').click()
+        p.wait_for_url(url + path)
+        assert p.locator("html").get_attribute("data-role") == role
+        manifest = p.locator('link[rel="manifest"]').get_attribute("href")
+        assert manifest == path + "manifest.webmanifest"
+        install = ctx.request.get(url + manifest).json()
+        assert all(install[k] == path for k in ("start_url", "id", "scope"))
+        assert install["display"] == "standalone"
+        icon = p.locator('link[rel="apple-touch-icon"]').get_attribute("href")
+        assert icon.startswith(path) and ctx.request.get(url + icon).ok
         p.click("#begin" if role == "passenger" else "#switchAuth")
         p.fill("#mobile", mobile)
         p.fill("#display", "Mika" if role == "driver" else "Pat")
