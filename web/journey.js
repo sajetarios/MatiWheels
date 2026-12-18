@@ -30,6 +30,11 @@ function profilePage(body){
  part(copy,'h3','',name)
  part(copy,'small','','Mati City · Test pilot')
  modeControl(body)
+ if(driver&&!t.trip&&t.approved){
+  const toggle=add(body,t.favoriteRequests===false?'Allow favorite requests':'Pause favorite requests',()=>accountAction('favoriteRequests',{enabled:t.favoriteRequests===false}))
+  toggle.setAttribute('aria-pressed',String(t.favoriteRequests!==false))
+  part(body,'small','caption',t.favoriteRequests===false?'Favorite requests paused. Ordinary rides remain available.':'Passengers who saved you can request a nearby ride directly.')
+ }
  const stats=part(body,'div','metrics')
  const rows=t.history.filter(h=>h.s===6)
  for(const [value,label] of [[rows.length,'Completed'],[driver?money(fees(rows)-costs(rows)):saved.length,driver?'Net earnings':'Saved this session']]){

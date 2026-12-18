@@ -7,6 +7,7 @@ import { requestRoute, routingSnapshot, routingUsage } from "./routing.js";
 const DAY = 86400000;
 const PHT_OFFSET = 8 * 60 * 60 * 1000;
 const OVERVIEW_DAYS = 14;
+const FAVORITE_POLICY = Object.freeze({ maxFavorites: 10, pickupRadiusKm: 5, responseSeconds: 30 });
 const points = [
   [6.95012, 126.21707],
   [6.9568, 126.20755],
@@ -490,6 +491,7 @@ class Pilot {
         ad: ad(u),
         sponsorship: this.sponsorshipSummary(vehicle, u.id, await this.sponsorshipRows(vehicle)),
         currentRate: this.rate,
+        favoriteRequests: u.favoriteRequests !== false,
         approved: +valid,
         check:
           !valid && u.check.state === "approved"
@@ -529,7 +531,7 @@ class Pilot {
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
       const car = driver ? u : await this.user(d);
       if (t.s === 1) {
-        view.canQuote = driver && t.direct && t.km > 5 && !t.extra;
+        view.canQuote = driver && t.direct && !t.favorite && t.km > 5 && !t.extra;
         if (driver) {
           delete view.a;
           delete view.pin;
@@ -583,6 +585,8 @@ class Pilot {
       )
         continue;
       const km = distance(q.pin || points[q.a], d.pin || points[d.zone]);
+      // Favorite requests never silently become an ordinary or distant pickup.
+      if (q.favorite === true && (!r.preferred || q.target !== d.ref || d.favoriteRequests === false || km > FAVORITE_POLICY.pickupRadiusKm)) continue;
       if (km > 5 && !(r.link && q.target === d.ref)) continue;
       const { ref, votes, vehicle: v, name: driver, photoTag: tag } = d,
         { make, model, year, color, seats } = d.check.vehicle;
@@ -618,6 +622,8 @@ class Pilot {
     return organicChoices(choices);
   }
   async book(u, q) {
+    check(q.favorite == null || typeof q.favorite === "boolean");
+    check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
     const choices = await this.choices(u, q),
       pick = choices.find((x) => q.target == null || x.card.ref === q.target);
     if (q.op === "preview" || q.op === "discover") {
@@ -637,7 +643,7 @@ class Pilot {
     }
     check(
       pick && ["Cash", "GCash", "Maya"].includes(q.method),
-      "Driver unavailable. Select again.",
+      q.favorite === true ? "Your favorite driver is unavailable. Choose another driver or find a nearby ride." : "Driver unavailable. Select again.",
     );
     const { a, b, v, n, method } = q,
       tid = id();
@@ -652,13 +658,15 @@ class Pilot {
       ...quote(q),
       rate: this.rate,
       direct: !!q.target,
+      ...(q.favorite === true ? { favorite: true } : {}),
       km: pick.km,
-      expires: Date.now() + 600000,
+      expires: Date.now() + (q.favorite === true ? FAVORITE_POLICY.responseSeconds * 1000 : 600000),
       rotate: Date.now() + 45000,
     };
     pick.d.lastOfferedAt = Date.now();
     this.save(pick.d);
     this.guard("SELECT 1 FROM settings WHERE rev=?", this.settingRev);
+    if (q.favorite === true) this.guard("SELECT 1 FROM links WHERE p=? AND d=? AND preferred=1", u.id, pick.d.id);
     this.add(
       "INSERT INTO rides(id,p,d,stage,stamp,data) VALUES(?,?,?,1,?,?)",
       tid,
@@ -667,7 +675,7 @@ class Pilot {
       Date.now(),
       json(data),
     );
-    this.audit("request", tid, { fare: data.fare, rate: data.rate });
+    this.audit("request", tid, { fare: data.fare, rate: data.rate, favorite: data.favorite === true });
     await this.commit();
     return this.state(u);
   }
@@ -696,6 +704,7 @@ class Pilot {
       rate,
       custom,
       offered,
+      favorite,
     } = t;
     this.store({
       id: ride,
@@ -711,6 +720,7 @@ class Pilot {
       rate,
       custom,
       offered,
+      ...(favorite === true ? { favorite: true } : {}),
       // Freeze display fields at settlement. Never retain pins, GPS or documents.
       receipt: paid ? {
         passenger, driver: d.name, vehicle: d.check.vehicle,
@@ -960,6 +970,11 @@ class Pilot {
         }
       }
       this.save(u);
+    } else if (driver && op === "favoriteRequests") {
+      check(typeof q.enabled === "boolean" && !t);
+      this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)", u.id);
+      u.favoriteRequests = q.enabled;
+      this.save(u);
     } else if (!driver && op === "previous") {
       const rows = await this.all(
         "SELECT a.id,a.role,a.rev,a.profile,l.link,l.preferred,EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy FROM links l JOIN accounts a ON l.d=a.id WHERE l.p=?",
@@ -974,16 +989,23 @@ class Pilot {
             ref: d.ref,
             link: r.link,
             preferred: !!r.preferred,
+            favoriteRequests: d.favoriteRequests !== false,
             color,
             model,
             v: d.vehicle,
             status: r.busy ? "Busy" : matchingReady(d) ? "Online" : online(d) ? "Location paused" : "Offline",
           };
         }),
+        favoritePolicy: FAVORITE_POLICY,
       };
     } else if (!driver && op === "prefer") {
       check(typeof q.on === "boolean");
       this.guard("SELECT 1 FROM links WHERE p=? AND link=?", u.id, q.id);
+      if (q.on) {
+        const count = await this.first("SELECT count(*) AS n FROM links WHERE p=? AND preferred=1 AND link<>?", u.id, q.id);
+        check(count.n < FAVORITE_POLICY.maxFavorites, "You can save up to 10 favorite drivers. Remove one first.");
+        this.guard("SELECT 1 WHERE (SELECT count(*) FROM links WHERE p=? AND preferred=1 AND link<>?)<?", u.id, q.id, FAVORITE_POLICY.maxFavorites);
+      }
       this.add(
         "UPDATE links SET preferred=? WHERE p=? AND link=?",
         +q.on,
@@ -1123,6 +1145,7 @@ class Pilot {
           driver &&
           s === 1 &&
           t.direct &&
+          !t.favorite &&
           t.km > 5 &&
           !t.extra
         ) {
@@ -1246,6 +1269,7 @@ class Pilot {
     return {
       drivers,
       discoveryPolicy,
+      favoritePolicy: FAVORITE_POLICY,
       sponsorshipCapacity: [0, 1, 2].map((vehicle) => {
         const { queuePosition, ...capacity } = this.sponsorshipSummary(vehicle, null, sponsorshipRows);
         return capacity;

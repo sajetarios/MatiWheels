@@ -235,7 +235,26 @@ def monitor(browser, name, origin):
     refresh()
     expect(page.get_by_text("Includes ₱25 pickup")).to_be_visible()
     initial_list_count = requests.count("list")
-    assert page.locator("nav button").count() == 8
+    assert page.locator("nav button").count() == 9
+    requests_before_tariff = list(requests)
+    page.get_by_role("button", name="Fares & tariffs", exact=True).click()
+    assert page.locator(".tariffMatrix tbody tr").count() == 8
+    expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
+    page.get_by_label("Fuel price (₱ per liter)").fill("80")
+    expect(page.locator(".tariffTotal")).to_have_text("₱28.00")
+    page.get_by_label("Trip distance (km)").fill("3.5")
+    expect(page.locator(".tariffTotal")).to_have_text("₱22.00")
+    page.get_by_label("Fuel price (₱ per liter)").fill("49.99")
+    assert "review the official tariff" in page.locator(".tariffResult").inner_text()
+    assert page.locator(".tariffTotal").count() == 0
+    page.get_by_label("Fuel price (₱ per liter)").fill("65")
+    page.get_by_label("Trip distance (km)").fill("5")
+    for width in [320, 390, 1280]:
+        page.set_viewport_size({"width": width, "height": 900})
+        no_overflow(page, width)
+    page.clock.fast_forward(15000)
+    assert requests == requests_before_tariff, "Tariff simulation must not modify the backend"
+    expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
     page.get_by_role("button", name="Routing & usage", exact=True).click()
     page.locator(".routingDashboard").wait_for()
     idle(page)
