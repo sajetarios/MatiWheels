@@ -601,9 +601,24 @@ def exercise_local_gps(page, account, requests):
     """Driver guidance follows local device fixes without waiting for a poll."""
     page.set_viewport_size({"width": 320, "height": 568})
     page.evaluate("scrollTo(0,0);window.testNow=Date.now();Date.now=()=>testNow")
-    page.locator(".mw-start").click()
+    # A driver can choose Drive view first, before the laptop has a fix.
+    page.set_viewport_size({"width": 1366, "height": 768})
+    page.evaluate("view.resize()")
+    page.get_by_role("button", name="Drive view").click()
     page.wait_for_function("() => sharing?.started && typeof testGPS === 'function'")
-    assert any(request["op"] == "liveStart" for request in requests)
+    assert sum(request["op"] == "liveStart" for request in requests) == 1
+    assert not any(request["op"] == "route" for request in requests)
+    assert not page.locator(".mw-drive-window").count()
+    assert page.locator(".mw-stop").count() == 2
+    assert page.evaluate("""() => {
+        const bounds=document.querySelector("#map").getBoundingClientRect();
+        return [...document.querySelectorAll(".mw-stop")].every(marker=>{
+            const pin=marker.getBoundingClientRect();
+            return pin.top>=bounds.top && pin.bottom<=bounds.bottom && pin.left>=bounds.left && pin.right<=bounds.right;
+        });
+    }""")
+    assert "Waiting for precise GPS" in page.locator(".mw-traffic-status").inner_text()
+    page.set_viewport_size({"width": 320, "height": 568})
     page.locator(".mw-load").click(trial=True)
     page.locator(".mw-dismiss").click(trial=True)
     page.set_viewport_size({"width": 390, "height": 844})
@@ -615,6 +630,8 @@ def exercise_local_gps(page, account, requests):
                 heading:90,speed:5},timestamp:testNow-value.age});
         }""", {"accuracy": accuracy, "age": age})
 
+    gps(accuracy=65)
+    assert not page.locator(".mw-drive-window").count()
     gps()
     assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "heading"
     assert page.locator(".vehicle-dot").count() == 1
@@ -649,6 +666,7 @@ def exercise_local_gps(page, account, requests):
     # A weak/expired current local fix pauses guidance. A stored server fix
     # must not silently become the driver's location again while sharing.
     gps(accuracy=150)
+    assert not page.locator(".mw-drive-window").count()
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
     assert page.evaluate("tts.active===null")
     account["trip"]["live"]["at"] = local_at + 1000
