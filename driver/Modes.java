@@ -50,3 +50,19 @@ final class Modes {
   }).show();
  }
 }
+
+// Shared by the two activities, including after a mode switch.
+final class Wordmark {
+ static void apply(android.widget.TextView view) {
+  String label=view.getText().toString();
+  int start=label.indexOf("MatiWheels");
+  if(start<0)return;
+  android.text.SpannableString styled=new android.text.SpannableString(label);
+  int flags=android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
+  styled.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD_ITALIC),start,start+10,flags);
+  styled.setSpan(new android.text.style.ForegroundColorSpan(0xfffafafa),start,start+4,flags);
+  styled.setSpan(new android.text.style.ForegroundColorSpan(0xffebff68),start+4,start+10,flags);
+  view.setLetterSpacing(-.03846f);
+  view.setText(styled);
+ }
+}

@@ -87,7 +87,8 @@ function receiptPage(h){
  const body=sheet('Ride receipt')
  $('sheet').dataset.page='receipt'
  const paper=part(body,'article','paper')
- part(paper,'div','wordmark','MatiWheels')
+ const mark=part(part(paper,'div','wordmark'),'span','mwMark','Mati')
+ part(mark,'span','','Wheels')
  part(paper,'small','','Pilot receipt · No real payment')
  const details=h.receipt||{}, car=details.vehicle
  const vehicle=[vehicles[h.v],car?.color,car?.make,car?.model,car?.year,car?.number].filter(Boolean).join(' · ')

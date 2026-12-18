@@ -82,7 +82,21 @@
     #notice {
       color: #ffb49b;
     }
-  </style>
+
+.mwMark {
+  display:inline-block;
+  white-space:nowrap;
+  font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  font-weight:850;
+  font-style:italic;
+  letter-spacing:-.03846em;
+  line-height:1.25;
+  color:#fafafa;
+}
+.mwMark > span { color:#ebff68 }
+html.locked header .mwMark { background:#101012; padding:.12em .42em; border-radius:.55em }
+@media(max-width:370px){html.locked header strong .mwMark{font-size:23px}}
+</style>
   <header>
     <svg
       width="49"
@@ -95,7 +109,7 @@
       <path
         d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"
       /></svg
-    ><strong>MatiWheels</strong><small>Super Admin · Mati City</small>
+    ><strong><span class="mwMark">Mati<span>Wheels</span></span></strong><small>Super Admin · Mati City</small>
   </header>
   <style>
     body {

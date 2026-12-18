@@ -355,7 +355,7 @@ public class Main extends Activity {
   enrollment=dialog;
   LinearLayout host=new LinearLayout(this);host.setOrientation(LinearLayout.VERTICAL);host.setBackgroundColor(dark);
   host.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});
-  TextView heading=text(host,"   MatiWheels    /    Driver application",17,lime,true);heading.setMinHeight(dp(48));
+  TextView heading=text(host,"   MatiWheels    /    Driver application",17,lime,true);heading.setMinHeight(dp(48));Wordmark.apply(heading);
   final WebView editor=new WebView(this);
   host.addView(editor,new LinearLayout.LayoutParams(-1,0,1));editor.setBackgroundColor(dark);
   dialog.setContentView(host);
@@ -565,9 +565,12 @@ public class Main extends Activity {
  void welcome(){
   int height=getResources().getConfiguration().screenHeightDp;
   TextView brand=text(root," MatiWheels",26,dark,true);
-  brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
-  brand.setCompoundDrawables(icon("mw_brand",dark,44,30),null,null,null);
-  brand.setPadding(dp(6),dp(16),0,dp(32));
+  Wordmark.apply(brand);
+  brand.setCompoundDrawables(icon("mw_brand",lime,44,30),null,null,null);
+  brand.setBackground(round(dark,18));
+  brand.setPadding(dp(10),dp(6),dp(14),dp(6));
+  LinearLayout.LayoutParams markParams=new LinearLayout.LayoutParams(-2,-2);
+  markParams.setMargins(dp(6),dp(10),0,dp(26));brand.setLayoutParams(markParams);
   sync=text(root,"  Passenger & Driver  ·  Test pilot  ",13,dark,true);
   sync.setBackground(round(lime,20));sync.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
   TextView title=text(root,"Ride or drive\nin Mati City.",39,dark,true);
@@ -591,7 +594,7 @@ public class Main extends Activity {
   scroll.setBackgroundColor(intro?0xfff4f5f1:dark);
   if(intro){welcome();return;}
   TextView brand=text(root," MatiWheels",22,white,true);
-  brand.setCompoundDrawables(icon("mw_brand",lime,42,26),null,null,null);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
+  brand.setCompoundDrawables(icon("mw_brand",lime,42,26),null,null,null);Wordmark.apply(brand);
   sync=text(root,(driver?"DRIVER":"PASSENGER")+"   /   MATI CITY    •    "+(t==null?"Connecting…":"Connected"),12,muted,true);
   if(t==null){
    sync.setText(driver?"DRIVER · TEST PILOT":"PASSENGER · TEST PILOT");
@@ -601,7 +604,7 @@ public class Main extends Activity {
     LinearLayout logo=row();logo.setGravity(Gravity.CENTER);logo.setMinimumHeight(dp(mode.equals("signin")?166:95));
     TextView wheel=text(logo,"",12,dark,false);wheel.setBackground(round(dark,21));
     wheel.setCompoundDrawables(icon("mw_brand",lime,42,26),null,null,null);wheel.setPadding(dp(5),dp(6),dp(7),dp(6));
-    TextView name=text(logo," MatiWheels",27,dark,true);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
+    TextView name=text(logo," MatiWheels",27,dark,true);Wordmark.apply(name);name.setBackground(round(dark,16));name.setPadding(dp(4),dp(5),dp(12),dp(5));
    authForm();
    return;
   }

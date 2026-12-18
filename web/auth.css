@@ -9,7 +9,7 @@ body.intro{background:#f4f5f1;color:#121412}
 #welcome{min-height:calc(100svh - 70px);display:flex;flex-direction:column;justify-content:space-evenly;padding:4vh 0 max(16px,env(safe-area-inset-bottom));gap:14px}
 #welcome h1{font-size:clamp(37px,11.2vw,59px);letter-spacing:-.063em;line-height:1.06;margin:14px 0 0;font-weight:780}
 #welcome h1 span{color:#879906}
-#welcome .badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
+#welcome .badge{display:inline-block;background:#101012;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
 .showcar{position:relative;flex:1;display:flex;align-items:center;min-height:190px}
 .showcar img{position:relative;width:159%;max-width:none;flex:none;filter:drop-shadow(0 16px 10px #10111226)}
 .start{padding-top:12px}
@@ -76,3 +76,28 @@ dialog.modePicker::backdrop{background:#101510a6}
 .modePicker p{font-size:14px;line-height:1.45}
 dialog.modePicker button+button{background:#191b1a;color:white}
 dialog.modePicker button:last-child{background:transparent;color:#343934}
+
+.mwMark {
+  display:inline-block;
+  white-space:nowrap;
+  font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  font-weight:850;
+  font-style:italic;
+  letter-spacing:-.03846em;
+  line-height:1.25;
+  color:#fafafa;
+}
+.mwMark > span { color:#ebff68 }
+
+.intro header .mwMark, main:has(#login:not([hidden])) header .mwMark, .paper .mwMark {
+  background:#101012;
+  padding:.12em .42em;
+  border-radius:.55em;
+}
+@media(max-width:370px) {
+  .intro header strong, main:has(#login:not([hidden])) header strong {font-size:22px}
+  .intro header {flex-wrap:wrap}
+}
+@media print {
+  .paper .mwMark, .paper .mwMark > span {color:#101012;background:transparent;padding:0}
+}
