@@ -4,13 +4,18 @@ cd "$(dirname "$0")"
 : "${MW_ORIGIN:?Supply the HTTPS origin of your central service}"
 D=$(mktemp -d)
 trap 'rm -rf -- "$D"' EXIT
-cp -r Main.java driver LiveService.java RideActions.java assets res build.sh "$D/"
+cp -r Main.java driver LiveService.java PilotAccess.java RideActions.java assets res build.sh "$D/"
 python3 - "$D" <<'PY'
 import os,re,sys
 from pathlib import Path
 origin=os.environ['MW_ORIGIN'].rstrip('/')
 if not re.fullmatch(r'https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?',origin):sys.exit('Expected HTTPS origin without path or credentials')
 base=Path(sys.argv[1])
+if origin.endswith(".pages.dev"):
+    team=os.environ.get("MW_ACCESS_TEAM","")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]",team):sys.exit("Set MW_ACCESS_TEAM to the Cloudflare Zero Trust team slug")
+    gate=base/"PilotAccess.java"
+    gate.write_text(gate.read_text().replace("https://private-pilot.invalid",origin).replace('String TEAM = "";', 'String TEAM = "'+team+'.cloudflareaccess.com";'))
 for p in [base/'Main.java',base/'driver/Main.java']:
     s=p.read_text()
     s,n=re.subn(r'static final String END="[^"]+";',f'static final String END="{origin}/api/pilot";',s)

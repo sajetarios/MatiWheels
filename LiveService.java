@@ -80,10 +80,10 @@ public class LiveService extends Service implements LocationListener {
   try{
    JSONObject q=new JSONObject().put("op",op).put("sid",sid).put("id",id);
    if(op.equals("liveFix"))q.put("pos",new JSONArray().put(p.getLatitude()).put(p.getLongitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy());
-   c=(HttpURLConnection)new URL(Main.END).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setRequestMethod("POST");
+   c=PilotAccess.open(Main.END,null);c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setRequestMethod("POST");
    c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+token);
    try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
-   return c.getResponseCode();
+   return PilotAccess.status(c,null);
   }catch(Exception e){return 0;}finally{if(c!=null)c.disconnect();}
  }
  public void onDestroy(){

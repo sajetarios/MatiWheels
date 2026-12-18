@@ -20,6 +20,7 @@ public class Main extends Activity {
  static final String[] actions={"Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"};
  static final int[][] xy={{40,67},{20,36},{37,49},{13,22},{90,76},{68,40}};
  int lime=0xffebff68,dark=0xff101112,card=0xff242528,muted=0xffbcbfc3,white=Color.WHITE;
+ final PilotAccess access=new PilotAccess(this);
  final RideActions rides=new RideActions(this);
  boolean driver,busy,active;
  String key="",alias="";
@@ -42,7 +43,7 @@ public class Main extends Activity {
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(10),dp(14),dp(22));scroll.addView(root);setContentView(frame);
   drawPage();
  }
- protected void onResume(){super.onResume();active=true;if(editable()&&rideDialog==null&&directory==null)drawPage();if(pendingStart)beginLive();h.post(refreshLive);h.postDelayed(polling,5000);}
+ protected void onResume(){super.onResume();active=true;access.showIfNeeded();if(editable()&&rideDialog==null&&directory==null)drawPage();if(pendingStart)beginLive();h.post(refreshLive);h.postDelayed(polling,5000);}
  protected void onPause(){active=false;h.removeCallbacks(refreshLive);stopGps();h.removeCallbacks(polling);super.onPause();}
  TextView text(LinearLayout host,String value,int size,int color,boolean bold){
   TextView e=new TextView(this);e.setText(value);e.setTextSize(size);e.setTextColor(color);e.setGravity(Gravity.CENTER_VERTICAL);
@@ -264,10 +265,10 @@ public class Main extends Activity {
   new Thread(()->{
    HttpURLConnection c=null;
    try{
-    c=(HttpURLConnection)new URL(END).openConnection();
+    c=PilotAccess.open(END,access);
     c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setConnectTimeout(9000);c.setReadTimeout(18000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);
     try(OutputStream out=c.getOutputStream()){out.write(payload.toString().getBytes("UTF-8"));}
-    int status=c.getResponseCode();
+    int status=PilotAccess.status(c,access);
     String data;try(Scanner in=new Scanner(status==200?c.getInputStream():c.getErrorStream(),"UTF-8")){data=in.useDelimiter("\\A").next();}
     JSONObject result=new JSONObject(data);String session=result.optString("token");
     runOnUiThread(()->{
@@ -323,10 +324,10 @@ public class Main extends Activity {
       new Thread(()->{
        HttpURLConnection c=null;String issue="";
        try{
-        c=(HttpURLConnection)new URL(END).openConnection();c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+session);
+        c=PilotAccess.open(END,access);c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+session);
         c.setConnectTimeout(9000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);
         try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
-        int status=c.getResponseCode();
+        int status=PilotAccess.status(c,access);
         try(Scanner reader=new Scanner(status==200?c.getInputStream():c.getErrorStream(),"UTF-8")){
          JSONObject reply=new JSONObject(reader.useDelimiter("\\A").next());
          if(status!=200)issue=reply.optString("error","Please refresh and try again.");
@@ -743,7 +744,7 @@ public class Main extends Activity {
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
+ void logout(){access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
  void history(){
   StringBuilder lines=new StringBuilder();int sum=0;JSONArray trips=t.optJSONArray("history");
   for(int i=0;i<trips.length();i++){JSONObject j=trips.optJSONObject(i);if(j.optInt("s")==7){lines.append("Cancelled or expired\n");continue;}sum+=j.optInt("fare");lines.append((j.optInt("custom")==1?"Custom pickup":places[j.optInt("a")])+" → "+places[j.optInt("b")]+"   ₱"+j.optInt("fare")+"   ·   "+j.optString("method","Cash")+"   ·   "+j.optString("ref")+(driver?"   ·   Fee "+j.optInt("rate",10)+"%  "+money(fee(j))+"   ·   Net "+money(j.optInt("fare")-fee(j)):"")+"\n\n");}
@@ -756,10 +757,11 @@ public class Main extends Activity {
    HttpURLConnection c=null;
    try{
     data.put("op",op).put("role",driver?"driver":"passenger");
-    c=(HttpURLConnection)new URL(END+(op.equals("vehiclePhoto")?"/photo":"")).openConnection();
+    c=PilotAccess.open(END+(op.equals("vehiclePhoto")?"/photo":""),access);
     c.setRequestMethod("POST");c.setInstanceFollowRedirects(false);c.setConnectTimeout(9000);c.setReadTimeout(12000);
     c.setRequestProperty("Authorization","Bearer "+session);c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);
     try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
+    PilotAccess.status(c,access);
     JSONObject result;
     try(Scanner reader=new Scanner(c.getInputStream(),"UTF-8")){result=new JSONObject(reader.useDelimiter("\\A").next());}
     JSONObject src=result.optJSONObject("available");if(src==null)src=result;
@@ -809,9 +811,9 @@ public class Main extends Activity {
   new Thread(()->{
    HttpURLConnection c=null;
    try{
-    c=(HttpURLConnection)new URL(END).openConnection();c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+id);c.setConnectTimeout(9000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
+    c=PilotAccess.open(END,access);c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+id);c.setConnectTimeout(9000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
     try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
-    int code=c.getResponseCode();
+    int code=PilotAccess.status(c,access);
     if(code==401||code==403){runOnUiThread(()->{busy=false;logout();toast("Please sign in again.");});return;}
     if(code!=200){
      String reason=code==409?"Availability changed. Review the ride again.":"Check your details and try again.";
@@ -993,5 +995,5 @@ public class Main extends Activity {
   if(code==21){beginLive();return;}
   if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");
  }
- protected void onDestroy(){h.removeCallbacksAndMessages(null);if(rideDialog!=null)rideDialog.dismiss();if(directory!=null)directory.dismiss();if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
+ protected void onDestroy(){access.close();h.removeCallbacksAndMessages(null);if(rideDialog!=null)rideDialog.dismiss();if(directory!=null)directory.dismiss();if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
 }
