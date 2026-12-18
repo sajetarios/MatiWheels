@@ -208,7 +208,11 @@ function streets(node,onPin,onNote,options={}){
   if(!inside(p)){onNote('Outside the Mati test area. Choose a nearby pickup manually.');return false}
   onPin(rounded(p));return true
  }
- const icon=(text,color)=>L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
+ const icon=(text,color)=>tripInfo?L.divIcon({
+  className:'mw-dot mw-stop',iconSize:[34,34],iconAnchor:[17,17],
+  html:'<div style="background:'+color+'"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true">'+
+   (text==='A'?'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/>':'<path d="M6 22V3h14l-4 5 4 5H6"/>')+'</svg></div>'
+ }):L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
  function show(a,b,pin,editable,force){
   edit=editable
   const start=pin||stops[a],end=b===null?start:stops[b],k=JSON.stringify([start,end,edit])
@@ -504,6 +508,8 @@ function streets(node,onPin,onNote,options={}){
     if(accepted!==true){message='Enable live GPS to begin turn-by-turn guidance.';return false}
    }
    setFollowing(true)
+   drivePreference=true
+   setDriveView(true)
    if(gps)focusCar()
    if(canRoute&&consentLeg!==leg)showConsent()
    else if(canRoute&&!road)loadRoad(false)
@@ -629,7 +635,7 @@ function streets(node,onPin,onNote,options={}){
   const offlineNow=offline||navigator.onLine===false
   const offRoute=road?.offRoute>=2
   const liveEta=!!display&&goodGps&&!offlineNow&&r.s!==3&&!request&&road.offRoute===0
-  const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':'Guidance ready'):passenger&&!road?'Waiting for driver route':'Route preview'
+  const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':'Guidance ready'):passenger&&!road?(hasGps?'GPS only':'No live GPS'):'Route preview'
   const target=r.s===2?(r.pin?'Custom pickup pin':names[r.a]):names[r.b]
   panel.dataset.state=status.toLowerCase().replaceAll(' ','-')
   panel.querySelector('.mw-stage').textContent=r.s===2?'To pickup':r.s===3?'At pickup · Next stop':'On trip · Drop-off'
@@ -654,11 +660,22 @@ function streets(node,onPin,onNote,options={}){
    const arrival=new Date((road.progressAt??Date.now())+display.duration*1000).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})
    const timing=liveEta?'ETA '+arrival:r.s===3?'Road estimate':'Last route estimate'
    stats.textContent=(liveEta&&display.remaining<20?'Nearby':minutes+' min')+' · '+mwNavigation.metric(display.remaining)+' · '+timing
-  }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' direct · No road ETA'
+  }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' straight-line'
   const traffic=mwNavigation.trafficIndicator(road,Date.now(),offlineNow,passenger,!!request)
   const indicator=panel.querySelector('.mw-traffic-status')
   indicator.dataset.traffic=traffic.state
-  if(indicator.textContent!==traffic.text)indicator.textContent=traffic.text
+  let detail=traffic.text
+  if(!road&&!offlineNow&&!request){
+   const reason=routingState?.reason||''
+   if(/disabled|configuration|not-configured/.test(reason))detail='Road routing is unavailable · Setup required'
+   else if(/budget|quota|limit/.test(reason))detail='Route updates paused · Free limit reached'
+   else if(!hasGps)detail=passenger?'Waiting for a fresh driver location':'Start navigation to share GPS and get directions'
+   else if(!goodGps)detail='Precise GPS needed · Accuracy within 35 m'
+   else if(reason==='route-pending'||reason==='request-throttled')detail='Waiting for a road route update'
+   else if(passenger)detail='Driver location live · Road route unavailable'
+   else detail=consentLeg!==leg?'Enable road guidance for turns and ETA':'Waiting for road directions'
+  }
+  if(indicator.textContent!==detail)indicator.textContent=detail
   const trafficSections=traffic.fresh?mwNavigation.remainingTraffic(road):[]
   panel.querySelector('.mw-traffic-legend').hidden=!trafficSections.length
   // Invalidate the visual report even without a new poll or GPS sample.
@@ -713,14 +730,17 @@ function streets(node,onPin,onNote,options={}){
   const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
   if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
-  if(road)for(const [color,weight] of [['#0c1516',10],['#ebff68',6]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
+  if(road)for(const [color,weight] of [['#102334',13],['#38d6fc',8]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
   for(const section of trafficSections){
    const color=['#64748b','#facc15','#f97316','#dc2626','#991b1b'][section.magnitude]
    const opts={color,weight:6,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
    if(section.points.length===1)L.circleMarker(section.points[0],{...opts,radius:5,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(routeLayer)
    else L.polyline(section.points,opts).addTo(routeLayer)
   }
-  if(fit&&!following)m.fitBounds([...points,start,end],{padding:[48,50],maxZoom:17,animate:false})
+  if(fit&&!following){
+   const clearance=Math.min(Math.round(node.clientHeight*.31),panel.querySelector('.mw-navhead').offsetHeight+58)
+   m.fitBounds([...points,start,end],{paddingTopLeft:[48,clearance],paddingBottomRight:[68,70],maxZoom:17,animate:false})
+  }
  }
  function routingMessage(state){
   if(state?.reason==='fresh-gps-required')return 'Waiting for a fresh, precise driver location to update the route.'
