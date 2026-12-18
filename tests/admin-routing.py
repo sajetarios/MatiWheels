@@ -127,7 +127,7 @@ def no_overflow(page, width):
         snapshot = page.evaluate("""() => ({
             viewport: [innerWidth, innerHeight, document.documentElement.clientWidth],
             scrollWidth: document.documentElement.scrollWidth,
-            bounds: Array.from(document.querySelectorAll('body,header,main,.adminOverview,.overviewPanel,.rideChart,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart,.routingChartScale,.routingChartDates'))
+            bounds: Array.from(document.querySelectorAll('body,header,main,.adminOverview,.overviewPanel,.rideChart,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart,.routingChartScale,.routingChartDates,.tariffManagement,.tariffPreview,.tariffTier'))
                 .map(el=>{const rect=el.getBoundingClientRect();return {
                     element:el.tagName+'.'+el.className,left:rect.left,right:rect.right
                 }})
@@ -262,6 +262,8 @@ def monitor(browser, name, origin):
     assert page.locator("nav button").count() == 9
     requests_before_tariff = list(requests)
     page.get_by_role("button", name="Fares & tariffs", exact=True).click()
+    expect(page.locator(".tariffReference")).not_to_have_attribute("open", "")
+    expect(page.locator(".tariffEditor")).not_to_have_attribute("open", "")
     assert page.locator(".tariffMatrix tbody tr").count() == 8
     page.get_by_label("Authorized vehicle").select_option("2")
     page.get_by_label("Verified fuel price (₱/L)").fill("65")
@@ -272,8 +274,13 @@ def monitor(browser, name, origin):
     page.get_by_text("Edit official rate table",exact=True).click()
     page.locator("#policyTier1-2").fill("25")
     expect(page.locator(".tariffDraftTotal")).to_have_text("₱62.00")
+    expect(page.locator(".tariffBreakdown dd").first).to_have_text("₱50.00")
+    for width in [320, 390, 1280]:
+        page.set_viewport_size({"width": width, "height": 900})
+        no_overflow(page, width)
     page.locator("#policyTier1-2").fill("20")
     page.get_by_text("Edit official rate table",exact=True).click()
+    page.get_by_text("Reference calculator & pilot policy",exact=True).click()
     expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
     page.get_by_label("Fuel price (₱ per liter)").fill("80")
     expect(page.locator(".tariffTotal")).to_have_text("₱28.00")
