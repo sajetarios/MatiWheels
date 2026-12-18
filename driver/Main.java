@@ -126,12 +126,12 @@ public class Main extends Activity {
  String money(double m){return String.format(Locale.US,"₱%,.2f",m);}
  final String[] methods={"Cash","GCash","Maya"};
  int methodIndex=0;
- double fee(JSONObject j){return j.optInt("fare")*j.optInt("rate",10)/100.0;}
+ double fee(JSONObject j){return j.has("feeCents")?j.optInt("feeCents")/100.0:j.optDouble("fare",0)*j.optInt("rate",10)/100.0;}
  double net(boolean today){
   double sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
   for(int i=0;i<list.length();i++){
    JSONObject j=list.optJSONObject(i);
-   if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optInt("fare")-fee(j);
+   if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optDouble("fare",0)-fee(j);
   }
   return sum;
  }
@@ -151,7 +151,7 @@ public class Main extends Activity {
   if(stage!=5)return;
   LinearLayout panel=panel();
   String ride=t.optString("id"),ref=ride.substring(0,Math.min(8,ride.length()));
-  String amount=money(t.optInt("fare"));
+  String amount=money(t.optDouble("fare",0));
   text(panel,amount+"   ·   Ride "+ref,17,white,true);
   JSONArray qr=t.optJSONArray("qr");
   if(qr!=null&&qr.length()==33){
@@ -172,9 +172,9 @@ public class Main extends Activity {
    if(t!=null&&ride.equals(t.optString("id"))&&t.optInt("s")==5)send(driver?"confirmPayment":"offerPayment",key);
   }).show());
  }
- int gross(boolean today){
-  int sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
-  for(int i=0;i<list.length();i++){JSONObject j=list.optJSONObject(i);if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optInt("fare");}
+ double gross(boolean today){
+  double sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
+  for(int i=0;i<list.length();i++){JSONObject j=list.optJSONObject(i);if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optDouble("fare",0);}
   return sum;
  }
  void earningsCard(){
@@ -615,16 +615,15 @@ public class Main extends Activity {
     LinearLayout dual=row();button(dual,"⇅ Swap",false,x->{if(draft!=null){toast("Reset pin to swap landmarks.");return;}int z=a;a=b;b=z;drawPage();});
     button(dual,n+" passenger"+(n==1?"":"s")+"  +",false,x->{n=n%new int[]{4,1,2}[v]+1;drawPage();});
     double km=draft!=null?distance(draft,b):Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
-    int fare=5*(int)Math.round((new int[]{55,26,23}[v]+km*new int[]{14,9,7}[v]+(n-1)*5)/5);
-    text(root,a==b&&draft==null?"Choose different stops":"₱"+fare+"   ·   "+(int)Math.ceil(3+km*new double[]{2.6,2.8,3.2}[v])+" min   ·   "+"Test estimate",17,lime,true);
+    text(root,a==b&&draft==null?"Choose different stops":"Review road fare before booking",17,lime,true);
    }else if(s!=0){
     LinearLayout summary=panel();
     if(!driver){ImageView car=photo(t.optInt("v"));summary.addView(car,dp(118),dp(65));}
     text(summary,(driver&&s==1?t.optString("km")+" km to pickup":pin()!=null?"Custom pickup":places[from])+" → "+places[to],18,white,true);
-    text(summary,cars[t.optInt("v")]+"  ·  "+t.optInt("n")+" pax  ·  "+t.optInt("minutes")+" min  ·  ₱"+t.optInt("fare"),17,lime,true);
+    text(summary,cars[t.optInt("v")]+"  ·  "+t.optInt("n")+" pax  ·  "+t.optInt("minutes")+" min  ·  "+money(t.optDouble("fare",0)),17,lime,true);
    }
    if(s!=0){
-    if(driver)text(root,"You earn   "+money(t.optInt("fare")-fee(t))+"  ·  "+t.optInt("rate",10)+"% test fee",16,lime,true);
+    if(driver)text(root,"You earn   "+money(t.optDouble("fare",0)-fee(t))+"  ·  "+t.optInt("rate",10)+"% test fee",16,lime,true);
     progress(s);
    }
    showPayment(s);
@@ -697,7 +696,7 @@ public class Main extends Activity {
   return count;
  }
  void walletBreakdown(LinearLayout host){
-  LinearLayout breakdown=inset(host,card);int total=gross(false),count=completedWalletRides();double netEarnings=net(false);
+  LinearLayout breakdown=inset(host,card);double total=gross(false);int count=completedWalletRides();double netEarnings=net(false);
   text(breakdown,"Earnings breakdown",18,white,true);
   text(breakdown,"Last 10 rides · "+count+" completed "+(count==1?"ride":"rides"),12,muted,false);
   walletLine(breakdown,"Gross fares",money(total),false);
@@ -759,8 +758,8 @@ public class Main extends Activity {
    text(item,rideDate(ride)+"  ·  "+ride.optString("ref"),13,muted,false);
    if(ride.optInt("s")!=6){text(item,"Cancelled or expired",14,muted,false);continue;}
    text(item,pickupName(ride)+" → "+places[ride.optInt("b")],17,white,true);
-   text(item,ride.optString("method")+"  ·  "+money(ride.optInt("fare"))+"   Fee "+ride.optInt("rate")+"%  "+money(fee(ride)),14,muted,false);
-   text(item,"Net   "+money(ride.optInt("fare")-fee(ride)),17,lime,true);
+   text(item,ride.optString("method")+"  ·  "+money(ride.optDouble("fare",0))+"   Fee "+ride.optInt("rate")+"%  "+money(fee(ride)),14,muted,false);
+   text(item,"Net   "+money(ride.optDouble("fare",0)-fee(ride)),17,lime,true);
   }
   sheetAction(box,"Done",false,x->dlg.dismiss());
  }

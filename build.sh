@@ -50,6 +50,9 @@ java -jar "$SDK/ecj.jar" -1.8 -proc:none -nowarn -bootclasspath "$A:$B/core-lamb
 (cd "$D";zip -q base.apk classes.dex)
 "$B/zipalign" -f 4 "$D/base.apk" "$D/aligned.apk"
 F="out/MatiWheels-$role-v0.14.apk"
+if [[ -n ${MW_UNSIGNED_DIR:-} ]]; then
+  cp "$D/aligned.apk" "$MW_UNSIGNED_DIR/MatiWheels-$role-unsigned.apk"
+fi
 "$B/apksigner" sign --ks "$KEY" --ks-pass env:MW_SIGN_PASSWORD --out "$F" "$D/aligned.apk"
 "$B/apksigner" verify --verbose "$F"
 "$B/aapt" dump badging "$F"|grep -E 'package:|launchable-activity'

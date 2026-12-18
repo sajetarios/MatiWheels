@@ -97,12 +97,12 @@ public class Main extends Activity {
  String money(double m){return String.format(Locale.US,"₱%,.2f",m);}
  final String[] methods={"Cash","GCash","Maya"};
  int methodIndex=0;
- double fee(JSONObject j){return j.optInt("fare")*j.optInt("rate",10)/100.0;}
+ double fee(JSONObject j){return j.has("feeCents")?j.optInt("feeCents")/100.0:j.optDouble("fare",0)*j.optInt("rate",10)/100.0;}
  double net(boolean today){
   double sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
   for(int i=0;i<list.length();i++){
    JSONObject j=list.optJSONObject(i);
-   if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optInt("fare")-fee(j);
+   if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optDouble("fare",0)-fee(j);
   }
   return sum;
  }
@@ -122,7 +122,7 @@ public class Main extends Activity {
   if(stage!=5)return;
   LinearLayout panel=panel();
   String ride=t.optString("id"),ref=ride.substring(0,Math.min(8,ride.length()));
-  String amount=money(t.optInt("fare"));
+  String amount=money(t.optDouble("fare",0));
   text(panel,amount+"   ·   Ride "+ref,17,white,true);
   JSONArray qr=t.optJSONArray("qr");
   if(qr!=null&&qr.length()==33){
@@ -143,9 +143,9 @@ public class Main extends Activity {
    if(t!=null&&ride.equals(t.optString("id"))&&t.optInt("s")==5)send(driver?"confirmPayment":"offerPayment",key);
   }).show());
  }
- int gross(boolean today){
-  int sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
-  for(int i=0;i<list.length();i++){JSONObject j=list.optJSONObject(i);if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optInt("fare");}
+ double gross(boolean today){
+  double sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
+  for(int i=0;i<list.length();i++){JSONObject j=list.optJSONObject(i);if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optDouble("fare",0);}
   return sum;
  }
  void earningsCard(){
@@ -423,18 +423,32 @@ public class Main extends Activity {
  void pickupConfirm(Dialog dialog,int kind,int count,String target,String name,int ticket){
   if(ticket!=previewTicket||!editable())return;
   if(busy){toast("Syncing. Try again shortly.");return;}
-  String msg=(target==null?"Any nearby eligible driver may accept.\n":"")+(draft==null?places[a]:"Custom pickup")+" → "+places[b]+"\n"+cars[kind]+" · "+count+" passenger"+(count==1?"":"s")+" · "+methods[methodIndex]
-   +"\n"+money(estimate(kind,count))+" base fare"+(draft!=null?"\nYour pickup pin is shared after acceptance.":"")
-   +"\nAny extra pickup charge requires separate approval.";
-  new AlertDialog.Builder(this).setTitle("Request "+name+"?").setMessage(msg)
-   .setNegativeButton("Back",null).setPositiveButton("Request ride",(d,j)->{
-    if(busy||ticket!=previewTicket||!dialog.isShowing()||!editable()){toast("Review the latest availability.");return;}
-    v=kind;n=count;dialog.dismiss();send("request",key,target,0);
+  final JSONObject request=route(kind,count,target);
+  final int payment=methodIndex;
+  new AlertDialog.Builder(this).setTitle("Check road fare")
+   .setMessage("Use TomTom to calculate road distance and travel time for this pickup and destination?")
+   .setNegativeButton("Back",null).setPositiveButton("Check fare",(d,j)->{
+    if(ticket!=previewTicket||!dialog.isShowing()||busy||!editable())return;
+    try{request.put("consent",true);}catch(Exception e){return;}
+    fleet("fareQuote",request,(data,pic)->{
+     if(ticket!=previewTicket||!dialog.isShowing()||!editable())return;
+     JSONObject quote=data==null?null:data.optJSONObject("priceQuote");
+     JSONObject rate=data==null?null:data.optJSONObject("tariff");
+     if(quote==null||rate==null||!data.has("fare")){
+      toast(data==null?"Road fare unavailable. Please try again.":data.optString("error","Check fare again."));return;
+     }
+     String details=rate.has("tier")?"Tier "+rate.optInt("tier")+" · "+money(rate.optInt("baseCents")/100.0)+" + "+money(rate.optInt("extraCents")/100.0)+" per passenger":
+       "Base "+money(rate.optInt("baseCents")/100.0)+" + distance "+money(rate.optInt("extraCents")/100.0)+" + time "+money(rate.optInt("timeCents")/100.0);
+     String msg=(target==null?"Any nearby eligible driver may accept.\n":"")+(draft==null?places[a]:"Custom pickup")+" → "+places[b]+"\n"+cars[kind]+" · "+count+" passenger"+(count==1?"":"s")+" · "+methods[payment]
+       +"\n"+rate.optInt("meters")/1000.0+" km · "+data.optInt("minutes")+" min\n"+details
+       +"\nTotal "+money(data.optDouble("fare"))+" · No extra pickup fee";
+     new AlertDialog.Builder(this).setTitle("Request "+name+"?").setMessage(msg)
+       .setNegativeButton("Back",null).setPositiveButton("Request ride",(confirm,button)->{
+        if(busy||ticket!=previewTicket||payment!=methodIndex||!dialog.isShowing()||!editable()||quote.optLong("expires")<=System.currentTimeMillis()){toast("Review the latest fare.");return;}
+        v=kind;n=count;dialog.dismiss();send("request",key,target,0,quote);
+       }).show();
+    });
    }).show();
- }
- int estimate(int kind,int count){
-  double km=draft!=null?distance(draft,b):Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
-  return 5*(int)Math.round((new int[]{55,26,23}[kind]+km*new int[]{14,9,7}[kind]+(count-1)*5)/5);
  }
  void suggestions(LinearLayout feature,LinearLayout list){
   int ticket=++homeTicket;
@@ -467,7 +481,7 @@ public class Main extends Activity {
      shot.setOnClickListener(open);feature.addView(shot,-1,dp(164));
     }else text(feature,"No vehicle photo available",14,dark,false);
     LinearLayout bar=new LinearLayout(this);feature.addView(bar,-1,-2);
-    TextView cost=text(bar,"Test estimate\n₱"+estimate(kind,n)+" · "+car.optInt("seats")+" seat"+(car.optInt("seats")==1?"":"s"),15,dark,true);
+    TextView cost=text(bar,"Road fare at review\n"+car.optInt("seats")+" seat"+(car.optInt("seats")==1?"":"s"),15,dark,true);
     cost.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
     button(bar,"View details  →",false,open).setBackground(round(dark,26));
    }
@@ -602,7 +616,7 @@ public class Main extends Activity {
   for(int i=0;i<history.length();i++){
    JSONObject j=history.optJSONObject(i);
    if(j.optInt("s")==6&&j.optInt("stars")==0&&!j.isNull("id")){
-    labels.add(j.optString("ref")+" · "+places[j.optInt("b")]+" · "+money(j.optInt("fare")));ids.add(j.optString("id"));
+    labels.add(j.optString("ref")+" · "+places[j.optInt("b")]+" · "+money(j.optDouble("fare",0)));ids.add(j.optString("id"));
    }
   }
   if(ids.isEmpty()){toast("No unrated trips yet");return;}
@@ -655,7 +669,6 @@ public class Main extends Activity {
   text(info,"Overview",17,dark,true);
   double km=draft!=null?distance(draft,b):Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
   boolean invalid=draft==null&&a==b;
-  int fare=5*(int)Math.round((new int[]{55,26,23}[i]+km*new int[]{14,9,7}[i]+(count-1)*5)/5);
   String time=invalid?"—":(int)Math.ceil(3+km*new double[]{2.6,2.8,3.2}[i])+" min";
   LinearLayout stats=new LinearLayout(this);info.addView(stats,-1,-2);
   for(String item:new String[]{"Capacity\n"+cap+(cap==1?" seat":" seats"),"Trip time\n"+time,"Payment\n"+methods[methodIndex]}){
@@ -666,11 +679,11 @@ public class Main extends Activity {
   text(info,(draft==null?places[a]:"Custom pickup")+" → "+places[b]+" · "+count+(count==1?" rider":" riders"),13,Color.DKGRAY,false);
   LinearLayout foot=new LinearLayout(this);layout.addView(foot,-1,-2);foot.setOrientation(LinearLayout.VERTICAL);
   foot.setBackground(round(dark,28));foot.setPadding(dp(18),dp(14),dp(18),dp(15));
-  text(foot,"Estimated test fare      "+(invalid?"Set route":"₱"+fare),19,white,true);
+  text(foot,invalid?"Set route":"Check road fare before booking",19,white,true);
   final int ticket=++previewTicket;
   TextView book=full(foot,"Checking availability…",true,x->{});
   book.setEnabled(false);book.setAlpha(.6f);
-  TextView any=full(foot,"Request any nearby driver",false,x->pickupConfirm(dialog,i,count,null,"any nearby driver",ticket));
+  TextView any=full(foot,"Check fare for any nearby driver",false,x->pickupConfirm(dialog,i,count,null,"any nearby driver",ticket));
   any.setVisibility(View.GONE);
   if(count>cap){
    about.setText(attribution+"Not enough seats. Change the passenger count or select another ride type.");
@@ -696,7 +709,7 @@ public class Main extends Activity {
    if(pic==null)image.setVisibility(View.GONE);
    else{image.setImageBitmap(pic);image.setContentDescription("Actual driver-shared vehicle photo");about.append("\nActual vehicle photo");}
    String name=RideActions.value(car,"driver");
-   book.setText("Request "+name+"   →");book.setAlpha(1);book.setEnabled(true);
+   book.setText("Check fare · "+name+"   →");book.setAlpha(1);book.setEnabled(true);
    book.setOnClickListener(x->pickupConfirm(dialog,i,count,ref,name,ticket));
   });
   h.postDelayed(()->{
@@ -715,7 +728,7 @@ public class Main extends Activity {
   for(int i=0;i<rows.length();i++){
    JSONObject last=rows.optJSONObject(i);
    if(last.optInt("s")==6){
-    button(root,"Latest receipt  ·  "+money(last.optInt("fare"))+"  ›",false,x->receiptSheet(last)).setTextColor(lime);
+    button(root,"Latest receipt  ·  "+money(last.optDouble("fare",0))+"  ›",false,x->receiptSheet(last)).setTextColor(lime);
     break;
    }
   }
@@ -800,16 +813,15 @@ public class Main extends Activity {
     LinearLayout dual=row();button(dual,"⇅ Swap",false,x->{if(draft!=null){toast("Reset pin to swap landmarks.");return;}int z=a;a=b;b=z;drawPage();});
     button(dual,n+" passenger"+(n==1?"":"s")+"  +",false,x->{n=n%new int[]{4,1,2}[v]+1;drawPage();});
     double km=draft!=null?distance(draft,b):Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
-    int fare=5*(int)Math.round((new int[]{55,26,23}[v]+km*new int[]{14,9,7}[v]+(n-1)*5)/5);
-    text(root,a==b&&draft==null?"Choose different stops":"₱"+fare+"   ·   "+(int)Math.ceil(3+km*new double[]{2.6,2.8,3.2}[v])+" min   ·   "+"Test estimate",17,lime,true);
+    text(root,a==b&&draft==null?"Choose different stops":"Review the road fare before booking",17,lime,true);
    }else if(s!=0){
     LinearLayout summary=panel();
 
     text(summary,(driver&&s==1?t.optString("km")+" km to pickup":pin()!=null?"Custom pickup":places[from])+" → "+places[to],18,white,true);
-    text(summary,cars[t.optInt("v")]+"  ·  "+t.optInt("n")+" pax  ·  "+t.optInt("minutes")+" min  ·  ₱"+t.optInt("fare"),17,lime,true);
+    text(summary,cars[t.optInt("v")]+"  ·  "+t.optInt("n")+" pax  ·  "+t.optInt("minutes")+" min  ·  "+money(t.optDouble("fare",0)),17,lime,true);
    }
    if(s!=0){
-    if(driver)text(root,"You earn   "+money(t.optInt("fare")-fee(t))+"  ·  "+t.optInt("rate",10)+"% test fee",16,lime,true);
+    if(driver)text(root,"You earn   "+money(t.optDouble("fare",0)-fee(t))+"  ·  "+t.optInt("rate",10)+"% test fee",16,lime,true);
     progress(s);
    }
    showPayment(s);
@@ -899,7 +911,7 @@ public class Main extends Activity {
    text(item,"●   "+pickupName(ride),17,white,true);
    text(item,"◉   "+places[ride.optInt("b")],17,white,true);
    if(!done){text(item,"Cancelled or expired",14,muted,false);continue;}
-   text(item,"Completed  ·  "+cars[ride.optInt("v")]+"  ·  "+ride.optString("method")+"  ·  "+money(ride.optInt("fare")),14,lime,true);
+   text(item,"Completed  ·  "+cars[ride.optInt("v")]+"  ·  "+ride.optString("method")+"  ·  "+money(ride.optDouble("fare",0)),14,lime,true);
    if(ride.optInt("stars")>0)text(item,"★ "+ride.optInt("stars")+" / 5",14,white,true);
    sheetAction(item,"View Receipt",true,x->receiptSheet(ride));
   }
@@ -918,7 +930,7 @@ public class Main extends Activity {
   JSONObject snap=ride.optJSONObject("receipt");if(snap==null)snap=new JSONObject();
   JSONObject car=snap.optJSONObject("vehicle");
   String vehicle=cars[ride.optInt("v")]+(car==null?"":" · "+car.optString("make")+" · "+vehicleSummary(car));
-  int total=ride.optInt("fare"),extra=ride.optInt("extra");
+  double total=ride.optDouble("fare",0),extra=ride.optInt("extra");
   String[][] rows={{"Ride ID",ride.optString("id",ride.optString("ref"))},{"Date & time",rideDate(ride)},
    {"Passenger",snap.optString("passenger",t.optString("name"))},{"Driver",snap.optString("driver","Not recorded")},
    {"Vehicle",vehicle},{"Pickup",pickupName(ride)},{"Drop-off",places[ride.optInt("b")]},
@@ -944,7 +956,14 @@ public class Main extends Activity {
     c.setRequestMethod("POST");c.setInstanceFollowRedirects(false);c.setConnectTimeout(9000);c.setReadTimeout(12000);
     c.setRequestProperty("Authorization","Bearer "+session);c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);
     try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
-    PilotAccess.status(c,access);
+    int status=PilotAccess.status(c,access);
+    if(op.equals("fareQuote")&&status!=200){
+     try(Scanner error=new Scanner(c.getErrorStream(),"UTF-8")){
+      JSONObject failed=new JSONObject(error.useDelimiter("\\A").next());
+      runOnUiThread(()->{if(!isDestroyed()&&session.equals(key))callback.done(failed,null);});
+     }
+     return;
+    }
     JSONObject result;
     try(Scanner reader=new Scanner(c.getInputStream(),"UTF-8")){result=new JSONObject(reader.useDelimiter("\\A").next());}
     JSONObject src=result.optJSONObject("available");if(src==null)src=result;
@@ -977,7 +996,8 @@ public class Main extends Activity {
   });
  }
  void send(String op,String id){send(op,id,null,0);}
- void send(String op,String id,String target,int amount){
+ void send(String op,String id,String target,int amount){send(op,id,target,amount,null);}
+ void send(String op,String id,String target,int amount,JSONObject quote){
   if(busy){if(!op.equals("get"))toast("Syncing, retry shortly");return;}
   busy=true;JSONObject q=new JSONObject();
   try{if(draft!=null&&(op.equals("online")||op.equals("request")))q.put("pin",draft);
@@ -985,6 +1005,7 @@ public class Main extends Activity {
 
    if(op.equals("request")){
     q.put("method",methods[methodIndex]);
+    if(quote!=null)q.put("priceQuote",quote);
     if(target!=null)q.put("target",target);
    }
    if(amount>0)q.put("amount",amount);

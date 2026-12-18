@@ -1101,17 +1101,24 @@ function drawTariff(data) {
 
 function drawTariffManagement(workspace, data) {
   const names = vehicleNames, policies = data.tariffPolicies;
+  function rates(p){
+    return "Base "+money(p.baseCents/100)+" including "+p.includedMeters/1000+" km · "+
+      money(p.perKmCents/100)+"/km"+(p.thresholdMeters<200000?" up to "+p.thresholdMeters/1000+" km, then "+money(p.laterKmCents/100)+"/km":"")+
+      " · "+money(p.minuteCents/100)+"/min · Per ride";
+  }
   const status=el(workspace,"div","","tariffCurrent");
   status.setAttribute("aria-label", "Current fares by vehicle");
   for(const [vehicle,name] of names.entries()){
     const item=el(status,"article","","tariffVehicle");
     el(item,"h3",name);
     const active=policies.active.find(x=>x.vehicle===vehicle);
-    el(item,"b",active?"Approved tariff · ₱"+(active.fuelCents/100).toFixed(2)+"/L":"Existing test fare");
-    if (active) {
+    el(item,"b",active?.model==="road"?rates(active):active?"Approved tariff · ₱"+(active.fuelCents/100).toFixed(2)+"/L":"Existing test fare");
+    if(active?.model==="road") el(item,"small",active.authority);
+    else if (active) {
       const distanceRule = { prorate: "Exact distance", "started-km": "Started km", "completed-km": "Completed km" };
       el(item, "small", (active.basis === "passenger" ? "Per passenger" : "Per ride") + " · " + distanceRule[active.rounding]);
       el(item, "small", active.authority);
+      el(item,"small",active.fuelSource);
     }
   }
   const panel = el(workspace, "section", "", "tariffManagement");
@@ -1127,11 +1134,56 @@ function drawTariffManagement(workspace, data) {
     if (options) for (const [value, text] of options) el(input, "option", text).value = value;
     return input;
   }
+  const road=el(workspace,"section","","tariffManagement");
+  workspace.insertBefore(road,panel);
+  el(road,"h3","Car and motorcycle rates");
+  el(road,"p","Billed once per ride using road distance and estimated minutes. Approval applies immediately to new quotes.", "tariffHelp");
+  const grid=el(road,"div","","tariffFieldGrid");
+  const kind=field(grid,"Vehicle","roadVehicle","select",[["","Choose vehicle"],["0","Car"],["1","Motorcycle"]]);
+  function number(label,id,value=""){
+    const input=field(grid,label,id,"input");
+    Object.assign(input,{type:"number",min:"0",step:"0.01",value});
+    return input;
+  }
+  const base=number("Base (₱)","roadBase"), included=number("Included km","roadIncluded","0"),
+    km=number("Additional ₱/km","roadKm"), minute=number("₱/minute","roadMinute","0"),
+    limit=number("Optional rate change at total km","roadLimit"), later=number("₱/km after change","roadLater"),
+    source=field(grid,"Verified rate reference and date","roadSource","input"),
+    distance=number("Preview km","roadDistance","5"), duration=number("Preview minutes","roadMinutes","15");
+  const total=el(road,"p","","tariffDraftTotal");
+  function roadConfig(){
+    return {model:"road",vehicle:kind.value===""?null:Number(kind.value),baseCents:cents(base.value),
+      includedMeters:included.value===""?null:Math.round(Number(included.value)*1000),perKmCents:cents(km.value),
+      thresholdMeters:limit.value?Math.round(Number(limit.value)*1000):200000,
+      laterKmCents:limit.value?cents(later.value):cents(km.value),minuteCents:cents(minute.value),
+      authority:source.value.trim(),effectiveAt:0,rev:data.rev};
+  }
+  function previewRoad(){
+    later.disabled=!limit.value;
+    const p=roadConfig(), q=globalThis.MWTariffPreview.roadQuote(p,Math.round(Number(distance.value)*1000),Number(duration.value));
+    total.textContent=q?money(q.fareCents/100)+" · "+rates(p):"Enter complete rates and a valid sample trip.";
+    return q;
+  }
+  kind.addEventListener("change",()=>{
+    const p=policies.active.find(x=>x.model==="road"&&String(x.vehicle)===kind.value);
+    base.value=p?p.baseCents/100:""; included.value=p?p.includedMeters/1000:0;
+    km.value=p?p.perKmCents/100:""; minute.value=p?p.minuteCents/100:0;
+    limit.value=p&&p.thresholdMeters<200000?p.thresholdMeters/1000:"";
+    later.value=limit.value?p.laterKmCents/100:""; source.value=p?.authority||"";
+    previewRoad();
+  });
+  grid.addEventListener("input",previewRoad);
+  previewRoad();
+  button(road,"Save road rates for review",()=>{
+    const p=roadConfig();
+    if(!previewRoad()||p.authority.length<5)return alert("Check rates and enter the verified source.");
+    run("tariffDraft",p);
+  },true);
   const rules = el(panel, "div", "", "tariffRules");
   el(rules, "h4", "Fare rules");
   const ruleFields = el(rules, "div", "", "tariffFieldGrid");
   const vehicle = field(ruleFields, "Authorized vehicle", "policyVehicle", "select",
-    [["", "Choose vehicle"], ...names.map((name, i) => [String(i), name])]);
+    [["", "Choose vehicle"], ...(policies.usePilot?[["2",names[2]]]:names.map((name,i)=>[String(i),name]))]);
   const fuel = field(ruleFields, "Verified fuel price (₱/L)", "policyFuel", "input");
   Object.assign(fuel, { type: "number", min: "0.01", max: "1000", step: "0.01", inputMode: "decimal" });
   const basis = field(ruleFields, "Charge per", "policyBasis", "select",
@@ -1182,7 +1234,11 @@ function drawTariffManagement(workspace, data) {
     const active=policies.active.find(p=>String(p.vehicle)===vehicle.value);
     const rows=active?.matrix??globalThis.MWTariffPreview.tiers;
     rows.forEach((r,i)=>r.forEach((x,j)=>inputs[i][j].value=(x/100).toFixed(2)));
-    if(active){fuel.value=(active.fuelCents/100).toFixed(2);basis.value=active.basis;rounding.value=active.rounding;authority.value=active.authority;fuelSource.value=active.fuelSource}
+    if(policies.usePilot){
+      basis.disabled=rounding.disabled=true;
+      for(const input of inputs.flat())input.readOnly=true;
+    }
+    if(active&&active.model!=="road"){fuel.value=(active.fuelCents/100).toFixed(2);basis.value=active.basis;rounding.value=active.rounding;authority.value=active.authority;fuelSource.value=active.fuelSource}
     update();
   });
   function cents(value){return /^\d+(?:\.\d{1,2})?$/.test(value)?Math.round(Number(value)*100):null}
@@ -1223,6 +1279,18 @@ function drawTariffManagement(workspace, data) {
   for(const draft of policies.drafts){
     const row=el(queue,"article","","tariffRecord");
     const desc=el(row,"div","");
+    if(policies.usePilot&&draft.vehicle!==2&&draft.model!=="road"){
+      el(desc,"p",names[draft.vehicle]+" · Old fuel draft. Prepare road rates instead.");continue;
+    }
+    if(draft.model==="road"){
+      el(desc,"b",names[draft.vehicle]+" · "+rates(draft));
+      el(desc,"p",draft.authority);
+      button(row,"Approve road rates",()=>{
+        if(confirm("Apply authorized rates to new "+names[draft.vehicle]+" rides? "+rates(draft)))
+          run("tariffApprove",{id:draft.version,rev:data.rev,attest:true});
+      },true);
+      continue;
+    }
     el(desc,"b",names[draft.vehicle]+" · ₱"+(draft.fuelCents/100).toFixed(2)+"/L");
     el(desc,"p",draft.authority+" · "+draft.fuelSource+" · "+draft.basis+" · "+draft.rounding);
     el(desc,"small",draft.effectiveAt?new Date(draft.effectiveAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Immediate upon approval");
@@ -1239,6 +1307,10 @@ function drawTariffManagement(workspace, data) {
   for(const item of policies.history){
     const row=el(history,"article","","tariffRecord");
     el(row,"b",names[item.vehicle]+" · "+(item.status==="scheduled"?"Scheduled":"Approved"));
+    if(item.model==="road"){
+      el(row,"small",rates(item)+" · "+item.authority+" · "+new Date(item.effectiveAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT");
+      continue;
+    }
     el(row,"small","₱"+(item.fuelCents/100).toFixed(2)+"/L · "+new Date(item.effectiveAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT");
     el(row,"small",item.authority);
     const review=el(row,"details","","tariffReview");el(review,"summary","View approved rate table");

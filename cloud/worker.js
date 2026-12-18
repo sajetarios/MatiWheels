@@ -3,7 +3,7 @@ import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
 import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoices, sponsoredSelection } from "./discovery.js";
 import { requestRoute, routingSnapshot, routingUsage, requestFareDistance } from "./routing.js";
-import { activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
+import { pilotPolicy, validatePilotPolicy, activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
 
 const DAY = 86400000;
 // Browser clients send a random selector as Bearer. The other half stays
@@ -479,7 +479,7 @@ class Pilot {
       key = driver ? "d" : "p",
       t = await this.active(u);
     const out = { name: u.name, role: u.role, approved: 1, discoveryPolicy };
-    if (!driver && !t) out.tariffVehicles=(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
+    if (!driver && !t) out.tariffVehicles=this.roadFares?[0,1,2]:(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
       const { balance, vehicle, photoTag } = u;
       const valid = approved(u) || !!t;
@@ -633,7 +633,8 @@ class Pilot {
   async book(u, q) {
     check(q.favorite == null || typeof q.favorite === "boolean");
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
-    const legacy = quote(q), policy = await activeTariff(this.db,q.v);
+    const legacy = quote(q), saved = await activeTariff(this.db,q.v);
+    const policy=this.roadFares?pilotPolicy(q.v,saved):saved;
     if (q.op === "fareQuote") {
       check(policy,"No approved tariff is active for this vehicle.");
       check(q.consent===true,"Confirm road-distance calculation first.");
@@ -689,7 +690,7 @@ class Pilot {
     this.save(pick.d);
     this.guard("SELECT 1 FROM settings WHERE rev=?", this.settingRev);
     // The database clock also protects a scheduled activation between preview and insert.
-    this.guard("SELECT 1 WHERE coalesce(("+activeSQL.replace("<=?","<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)") +"),'')=?",q.v,policy?.version||"");
+    this.guard("SELECT 1 WHERE coalesce(("+activeSQL.replace("<=?","<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)") +"),'')=?",q.v,saved?.version||"");
     if (policy) this.guard("SELECT 1 WHERE ? > CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)",q.priceQuote.expires);
     if (q.favorite === true) this.guard("SELECT 1 FROM links WHERE p=? AND d=? AND preferred=1", u.id, pick.d.id);
     this.add(
@@ -1305,7 +1306,7 @@ class Pilot {
       drivers,
       discoveryPolicy,
       favoritePolicy: FAVORITE_POLICY,
-      tariffPolicies: await tariffReport(this.db),
+      tariffPolicies: await tariffReport(this.db,Date.now(),this.roadFares),
       sponsorshipCapacity: [0, 1, 2].map((vehicle) => {
         const { queuePosition, ...capacity } = this.sponsorshipSummary(vehicle, null, sponsorshipRows);
         return capacity;
@@ -1334,6 +1335,7 @@ class Pilot {
       this.guard("SELECT 1 FROM settings WHERE rev=?",q.rev);
       if (op==="tariffDraft") {
         detail=validateDraft(q);
+        if(this.roadFares)validatePilotPolicy(detail);
         this.audit("tariffDraft",id(),detail);
       } else {
         check(q.attest===true && typeof k==="string","Confirm the official authority and charging rules before approval.");
@@ -1341,6 +1343,7 @@ class Pilot {
         check(row,"Tariff draft not found.");
         this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM audit WHERE action='tariffApprove' AND target=?)",k);
         detail=validateDraft(JSON.parse(row.detail));
+        if(this.roadFares)validatePilotPolicy(detail);
         if (!detail.effectiveAt) detail.effectiveAt=Math.floor(Date.now()/1000)*1000;
         this.audit("tariffApprove",k,detail);
       }
@@ -1661,6 +1664,7 @@ export default {
       const origin = request.headers.get("Origin");
       check(!origin || origin === url.origin, "Origin denied.", 403);
       const pilot = new Pilot(env);
+      pilot.roadFares = url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
       const result = await pilot.route(request, path);
       const response = Response.json(result, { headers });
       for (const cookie of pilot.cookies) response.headers.append("Set-Cookie", cookie);

@@ -36,5 +36,21 @@
     return { tier: index + 1, baseCents, perKmCents, extraMeters, extraCents,
       fareCents: (baseCents + extraCents) * multiplier };
   }
-  globalThis.MWTariffPreview = Object.freeze({ tiers, quote, validMatrix });
+  // Rates are centavos. Round the combined distance charge once.
+  function roadQuote(p, meters, minutes) {
+    const {vehicle,baseCents,includedMeters,perKmCents,thresholdMeters,
+      laterKmCents,minuteCents}=p;
+    const valid=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
+    if (![0,1].includes(vehicle) || !valid(meters,1,200000) || !valid(minutes,1,1440) ||
+        !valid(baseCents,1,100000) || !valid(includedMeters,0,199999) ||
+        !valid(perKmCents,1,100000) || !valid(minuteCents,0,100000) ||
+        !valid(thresholdMeters,includedMeters+1,200000) || !valid(laterKmCents,1,100000)) return null;
+    const first=Math.max(0,Math.min(meters,thresholdMeters)-includedMeters);
+    const later=Math.max(0,meters-thresholdMeters);
+    const extraCents=Math.round((first*perKmCents+later*laterKmCents)/1000);
+    const timeCents=minutes*minuteCents;
+    return {model:"road",baseCents,extraCents,timeCents,minutes,includedMeters,
+      perKmCents,thresholdMeters,laterKmCents,minuteCents,fareCents:baseCents+extraCents+timeCents};
+  }
+  globalThis.MWTariffPreview = Object.freeze({ tiers, quote, validMatrix, roadQuote });
 })();

@@ -9,6 +9,15 @@ export async function activeTariff(db, vehicle, now=Date.now()) {
 }
 export function validateDraft(q, now=Date.now()) {
   const {vehicle,fuelCents,basis,rounding,effectiveAt,authority,fuelSource}=q;
+  if(q.model==="road"){
+    const {baseCents,includedMeters,perKmCents,thresholdMeters,laterKmCents,minuteCents}=q;
+    check(matrix.roadQuote(q,1000,1) && effectiveAt===0 &&
+      typeof authority==="string" && authority.trim().length>=5 && authority.length<=240,
+      "Complete the road rates and verified fare reference.");
+    return {model:"road",vehicle,baseCents,includedMeters,perKmCents,thresholdMeters,
+      laterKmCents,minuteCents,authority:authority.trim(),basis:"trip",effectiveAt};
+  }
+  check(q.model==null,"Unknown pricing model.");
   const rows=q.matrix??matrix.tiers;
   check(integer(vehicle,0,2) && matrix.validMatrix(rows) && matrix.quote(fuelCents,3000,{matrix:rows}) &&
     ["trip","passenger"].includes(basis) && ["prorate","started-km","completed-km"].includes(rounding) &&
@@ -18,15 +27,15 @@ export function validateDraft(q, now=Date.now()) {
     "Choose the vehicle, verified fuel price, charging rules, official reference and effective date.");
   return {vehicle,fuelCents,basis,rounding,effectiveAt,authority:authority.trim(),fuelSource:fuelSource.trim(),matrix:rows.map(r=>r.slice())};
 }
-export async function tariffReport(db,now=Date.now()) {
+export async function tariffReport(db,now=Date.now(),usePilot=false) {
   const active=await Promise.all([0,1,2].map(v=>activeTariff(db,v,now)));
   const rows=(await db.prepare("SELECT target,action,at,detail FROM audit WHERE action IN ('tariffDraft','tariffApprove') ORDER BY seq DESC LIMIT 100").all()).results;
   const approved=new Set(rows.filter(r=>r.action==="tariffApprove").map(r=>r.target));
   const entries=rows.map(r=>({...JSON.parse(r.detail),version:r.target,at:r.at,status:r.action==="tariffDraft"?"draft":(JSON.parse(r.detail).effectiveAt>now?"scheduled":"approved")}));
-  return {active:active.filter(Boolean),drafts:entries.filter(r=>r.status==="draft"&&!approved.has(r.version)),history:entries.filter(r=>r.status!=="draft")};
+  return {usePilot,active:usePilot?active.map((row,i)=>pilotPolicy(i,row)):active.filter(Boolean),drafts:entries.filter(r=>r.status==="draft"&&!approved.has(r.version)),history:entries.filter(r=>r.status!=="draft")};
 }
 export function priceFor(policy, meters, riders, rate, minutes) {
-  const breakdown=matrix.quote(policy.fuelCents,meters,{basis:policy.basis,rounding:policy.rounding,riders,matrix:policy.matrix});
+  const breakdown=policy.model==="road" ? matrix.roadQuote(policy,meters,minutes) : matrix.quote(policy.fuelCents,meters,{basis:policy.basis,rounding:policy.rounding,riders,matrix:policy.matrix});
   check(breakdown,"The approved tariff does not cover this trip.");
   return {fare:breakdown.fareCents/100,minutes,feeCents:Math.round(breakdown.fareCents*rate/100),
     tariff:{...breakdown,version:policy.version,vehicle:policy.vehicle,fuelCents:policy.fuelCents,basis:policy.basis,rounding:policy.rounding,meters,effectiveAt:policy.effectiveAt}};
@@ -47,3 +56,29 @@ export async function verifyFareOffer(secret,session,q,policy,rev,rate,now=Date.
   return priceFor(policy,o.meters,q.n,rate,o.minutes);
 }
 export const feeFor=t=>Number.isSafeInteger(t.feeCents)?t.feeCents:Math.round(t.rate*t.fare);
+
+// MatiWheels pilot benchmarks, per ride. No surge or pickup charge.
+// The fuel reference is a dated starting point, updated through Super Admin.
+export function pilotPolicy(vehicle, saved) {
+  if(vehicle===2){
+    const fuelCents=saved?.fuelCents??6950;
+    return {vehicle,fuelCents,basis:"passenger",rounding:"prorate",matrix:matrix.tiers,
+      authority:"Brigada Mati · October 22 · supplied eight-tier table",
+      fuelSource:saved?.fuelSource??"DOE Mindanao · Mati City RON 91 common price · Dec 1–7, 2026",
+      effectiveAt:saved?.effectiveAt??0,version:"ped40-"+(saved?.version??"6950")};
+  }
+  if(saved?.model==="road")return saved;
+  const car=vehicle===0;
+  return {vehicle,model:"road",basis:"trip",effectiveAt:0,version:car?"car40":"motor40",
+    authority:car?"MatiWheels sedan benchmark":"MatiWheels motorcycle benchmark",
+    baseCents:car?6500:5000,includedMeters:car?0:2000,perKmCents:car?1500:1000,
+    thresholdMeters:car?200000:7000,laterKmCents:1500,minuteCents:car?200:0};
+}
+
+export function validatePilotPolicy(p) {
+  if(p.vehicle===2){
+    check(p.basis==="passenger" && p.rounding==="prorate" &&
+      JSON.stringify(p.matrix)===JSON.stringify(matrix.tiers),
+      "Use the posted eight tiers, per passenger and prorated by distance.");
+  } else check(p.model==="road","Use road pricing for cars and motorcycles.");
+}

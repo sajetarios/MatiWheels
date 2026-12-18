@@ -18,6 +18,18 @@ timeout 180 curl -fsSL --connect-timeout 15 --max-time 45 \
   --retry 6 --retry-delay 15 --retry-max-time 120 \
   https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar -o "$SDK/ecj.jar"
 echo "01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948  $SDK/ecj.jar" | sha256sum -c -
+# Compile clean release inputs separately from the instrumented test builds.
+# Only unsigned packages leave this runner. The signing key stays private.
+export MW_UNSIGNED_DIR="$PWD/out/unsigned"
+mkdir -p "$MW_UNSIGNED_DIR"
+export MW_BUILD_CHECK_PASS="$(openssl rand -hex 24)"
+keytool -genkeypair -alias buildcheck -keyalg RSA -keysize 2048 -validity 2 \
+  -keystore "$work/buildcheck.p12" -storepass:env MW_BUILD_CHECK_PASS \
+  -dname 'CN=Disposable build verification'
+MW_SIGN_PASSWORD="$MW_BUILD_CHECK_PASS" KEY="$work/buildcheck.p12" \
+  MW_PILOT_ACCESS=app MW_ORIGIN=https://matiwheels-pilot.pages.dev bash build-central.sh
+unset MW_UNSIGNED_DIR MW_BUILD_CHECK_PASS
+rm -rf out/central
 echo no | avdmanager create avd -n MatiCross -k "$image" >/dev/null
 if [[ ! -w /dev/kvm ]]; then sudo chown "$USER" /dev/kvm; fi
 adb start-server

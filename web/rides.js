@@ -298,6 +298,14 @@ function paintFare(){
  check.hidden=!active||!!offer;check.disabled=fareBusy
  check.textContent=fareBusy?'Checking road fare…':'Check road fare'
  breakdown.hidden=!active;breakdown.textContent=offer?((offer.tariff.meters/1000).toFixed(2)+' km by road · Tier '+offer.tariff.tier+' · '+(offer.tariff.basis==='passenger'?'Per passenger':'Per trip')+' · No extra pickup fee'+(Number.isSafeInteger(offer.tariff.baseCents)?' · First 3 km ₱'+(offer.tariff.baseCents/100).toFixed(2)+' + extra ₱'+(offer.tariff.extraCents/100).toFixed(2):'')):'Check the road distance using TomTom to see your fare before booking.'
+ if(offer?.tariff.tier&&offer.tariff.basis==='passenger'){
+  const r=offer.tariff
+  breakdown.textContent=(r.meters/1000).toFixed(3)+' km · Tier '+r.tier+' · '+money(r.baseCents/100)+' first 3 km + '+money(r.extraCents/100)+' extra per passenger × '+selection().n
+ }
+ if(offer?.tariff.model==="road"){
+  const r=offer.tariff
+  breakdown.textContent=(r.meters/1000).toFixed(3)+' km by road · '+r.minutes+' min · Base '+money(r.baseCents/100)+' + distance '+money(r.extraCents/100)+' + time '+money(r.timeCents/100)+' · Per ride'
+ }
  if(active){$('rdCost').textContent=offer?'₱'+offer.fare.toFixed(2):'Check fare';$('rdTime').textContent=offer?offer.minutes+' min':'—'}
  if(active){$('rdBook').disabled=!offer||!confirmedCar;$('anyDriver').disabled=!offer}else $('anyDriver').disabled=false
 }
@@ -310,6 +318,8 @@ $('rdFareCheck').onclick=async()=>{
   if(session!==token||route!==fareRoute()||!$('rideDetails').open||version!==fareVersion||revision!==fareRevision)return
   if(result.priceQuote?.version!==version||result.priceQuote.rev!==revision)throw Error('Fare changed. Refresh and check again.')
   fareOffer={...result,route,session}
+  const checked=fareOffer
+  setTimeout(()=>{if(fareOffer===checked&&$('rideDetails').open){fareOffer=null;paintFare()}},Math.max(0,result.priceQuote.expires-Date.now()))
   $('rdBook').disabled=!confirmedCar
  }catch(e){if(session===token&&route===fareRoute()&&$('rideDetails').open)alert(e.message)}
  finally{fareBusy=false;if($('rideDetails').open)paintFare()}

@@ -64,6 +64,14 @@ jobs:
           bash tests/recovery.sh
       - name: Android emulator and mobile WebKit ride exchange
         run: bash tests/android-webkit.sh
+      - name: Save checked unsigned APKs for private signing
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matiwheels-unsigned
+          path: out/unsigned/*-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
 
   # Opt-in only after the owner verifies the existing production Pages project,
   # D1 binding, admin Access policy, and initial release on physical devices.
