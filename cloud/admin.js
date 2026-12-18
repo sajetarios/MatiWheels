@@ -71,6 +71,7 @@ async function run(op = "list", fields = {}, presenceOnly = false) {
         key = "";
         main.replaceChildren();
         form.style.display = "flex";
+        document.documentElement.classList.add("locked");
       }
       throw Error(data.error);
     }
@@ -82,6 +83,7 @@ async function run(op = "list", fields = {}, presenceOnly = false) {
       return await run();
     }
     form.style.display = "none";
+    document.documentElement.classList.remove("locked");
     if (presenceOnly) updatePresence(data);
     else draw(data);
   } catch (e) {

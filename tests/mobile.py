@@ -24,7 +24,7 @@ def exercise(engine,name):
         pg.on('dialog',handle)
         pg.goto(base+'/'+role+'/')
         if user is not None:
-            if role=='passenger':pg.click('#existing')
+            pg.click('#existing')
             pg.fill('#mobile','0900000000'+user)
             pg.fill('#pass',host.test_password)
             pg.click('#enter')

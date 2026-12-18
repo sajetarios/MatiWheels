@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="locked">
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width, initial-scale=1"
@@ -151,16 +151,36 @@
     #lock {
       float: right;
     }
+
+    html.locked{background:#f2f3f1}
+    html.locked body{background:#f2f3f1;color:#141615;max-width:480px;min-height:100svh;padding:0}
+    html.locked header{justify-content:center;min-height:clamp(134px,26svh,250px);padding:20px 0}
+    html.locked header svg{background:#101112;border-radius:23px;width:56px;height:36px;padding:5px 7px 5px 4px}
+    html.locked header strong{font-size:28px;letter-spacing:-1.5px;color:#101112}
+    html.locked header small,html.locked #opsTitle{display:none}
+    #adminLogin{display:flex;flex-direction:column;align-items:stretch;gap:14px;margin:0;padding:32px 24px 24px;background:#fff;color:#141615;border-radius:36px 36px 0 0}
+    #adminLogin small{color:#575e59;text-align:center;letter-spacing:.05em;font-weight:700;text-transform:uppercase}
+    #adminLogin h2{font-size:27px;letter-spacing:-1px;margin:0 0 14px;text-align:center}
+    #adminLogin label{position:relative;display:block}
+    #adminLogin label span{position:absolute;top:-9px;left:14px;background:#fff;padding:0 6px;color:#282c29;font-size:13px;font-weight:600}
+    #adminLogin input{width:100%;height:58px;background:#fff;color:#121412;border:1px solid #d3d6d3;border-radius:16px;padding:15px 13px;font-size:16px}
+    #adminLogin input:focus{outline:2px solid #839919;outline-offset:1px}
+    #adminLogin button{min-height:55px;background:#e5fc54;color:#111;border-radius:16px;font-size:17px}
+    #adminLogin p{font-size:14px;color:#575e59;text-align:center;margin:0}
+    html.locked #notice{padding:0 24px 20px;background:#fff;color:#a32b17}
+    html.locked #notice:empty{display:none}
+
   </style>
-  <h1>Pilot operations</h1>
-  <form>
-    <input
+  <h1 id="opsTitle">Pilot operations</h1>
+  <form id="adminLogin">
+    <small>Super Admin</small><h2>Welcome back</h2>
+    <label for="key"><span>Super Admin key</span><input
       type="password"
       id="key"
       placeholder="Super Admin key"
       aria-label="Super Admin key"
       required
-    /><button class="primary">Unlock</button>
+    /></label><button class="primary">Unlock</button><p>Authorized administrators only.</p>
   </form>
   <div role="alert" id="notice"></div>
   <main></main>

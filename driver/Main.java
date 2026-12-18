@@ -14,7 +14,7 @@ import java.util.*;
 import org.json.*;
 
 public class Main extends Activity {
- static final String END="https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/api/pilot";
+ static final String END="https://matiwheels-pilot.pages.dev/api/pilot";
  static final String[] places={"Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"};
  static final String[] cars={"Car","Motorcycle","Pedicab"}, stages={"Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"};
  static final String[] actions={"Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"};
@@ -191,24 +191,40 @@ public class Main extends Activity {
 
  String mode="signin";
  EditText field(LinearLayout host,String caption,String hint,int type){
-  text(host,caption,14,muted,true);
+  TextView label=text(host,caption,13,dark,true);
+  label.setPadding(dp(6),dp(9),0,dp(5));
+  FrameLayout box=new FrameLayout(this);host.addView(box,-1,-2);
   EditText input=new EditText(this);
-  input.setSingleLine();input.setInputType(type);input.setTextColor(white);input.setHintTextColor(muted);input.setHint(hint);input.setTextSize(16);
-  input.setBackground(round(dark,13));input.setPadding(dp(12),dp(13),dp(12),dp(13));input.setSaveEnabled(false);
-  input.setContentDescription(caption);host.addView(input,-1,-2);
+  input.setSingleLine();input.setInputType(type);input.setTextColor(dark);input.setHintTextColor(0xff686d68);input.setHint(hint);input.setTextSize(16);
+  GradientDrawable border=round(white,16);border.setStroke(dp(1),0xffd3d6d3);
+  input.setBackground(border);input.setPadding(dp(14),dp(14),dp(type==129?65:12),dp(14));input.setSaveEnabled(false);
+  input.setContentDescription(caption);box.addView(input,-1,dp(56));
+  if(type==129){
+   TextView show=new TextView(this);show.setText("Show");show.setTextColor(dark);show.setGravity(Gravity.CENTER);show.setTextSize(13);
+   box.addView(show,new FrameLayout.LayoutParams(dp(62),dp(56),Gravity.END));
+   show.setOnClickListener(x->{
+    int pos=input.getSelectionStart();boolean hidden=input.getTransformationMethod()!=null;
+    input.setTransformationMethod(hidden?null:android.text.method.PasswordTransformationMethod.getInstance());
+    if(pos>=0)input.setSelection(pos);show.setText(hidden?"Hide":"Show");
+   });
+  }
   return input;
  }
  void switchAuth(String next){if(!busy){mode=next;drawPage();scroll.scrollTo(0,0);}}
  void authForm(){
   boolean create=!mode.equals("signin"),link=mode.equals("link");
-  String title=link?"Link existing profile":create?(driver?"Apply as driver":"Create passenger account"):"Sign in";
-  text(root,title,27,white,true);
+  String title=link?"Link profile":create?"Apply as driver":"Sign in";
   LinearLayout form=panel();
+  form.setBackground(round(white,32));form.setPadding(dp(19),dp(24),dp(19),dp(24));
+  TextView roleLabel=text(form,"DRIVER",13,0xff575e59,true);roleLabel.setGravity(Gravity.CENTER);
+  TextView heading=text(form,link?"Link your profile":create?"Create an account":"Welcome back",26,dark,true);
+  heading.setGravity(Gravity.CENTER);heading.setPadding(0,0,0,dp(20));
   EditText name=create?field(form,"Display name","Name for your rides",97):null;
-  Spinner vehicle=new Spinner(this);
+  Spinner vehicle=new Spinner(this,Spinner.MODE_DROPDOWN);
   if(create&&driver){
-   text(form,"Driver vehicle",14,muted,true);
-   vehicle.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,cars));vehicle.setSelection(2);form.addView(vehicle,-1,dp(48));
+   text(form,"Driver vehicle",13,dark,true);
+   vehicle.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,cars));vehicle.setSelection(2);
+   GradientDrawable border=round(white,16);border.setStroke(dp(1),0xffd3d6d3);vehicle.setBackground(border);form.addView(vehicle,-1,dp(56));
   }
   EditText mobile=field(form,"Mobile number","09XX XXX XXXX",3);
   mobile.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
@@ -216,10 +232,10 @@ public class Main extends Activity {
   pass.setAutofillHints(create?"newPassword":View.AUTOFILL_HINT_PASSWORD);
   EditText repeat=create?field(form,"Confirm password","Repeat your password",129):null;
   EditText old=link?field(form,"Previous pilot code","One-time account link",129):null;
-  if(link){old.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);text(form,"Keep your profile, approval, rides and wallet. Your old code will be retired.",13,muted,false);}
-  if(create&&driver)text(form,"Next, complete your five-step application with fictional details.",14,lime,false);
-  TextView error=text(form,"",14,0xffffb490,false);
-  button(root,title,true,x->{
+  if(link){old.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);text(form,"Keep your profile, approval, rides and wallet. Your old code will be retired.",13,Color.DKGRAY,false);}
+  if(create&&driver)text(form,"Next, complete your five-step application with fictional details.",14,Color.DKGRAY,false);
+  TextView error=text(form,"",14,0xff992c14,false);
+  TextView submit=button(form,title,true,x->{
    if(busy)return;
    String password=pass.getText().toString();
    if(create&&!password.equals(repeat.getText().toString())){error.setText("Passwords do not match.");return;}
@@ -231,9 +247,18 @@ public class Main extends Activity {
     authenticate(payload,error);
    }catch(Exception ex){error.setText("Check your details.");}
   });
-  button(root,create?"Back to sign in":"Create account",false,x->switchAuth(create?"signin":"signup"));
-  if(!link)button(root,"Link existing profile",false,x->switchAuth("link"));
-  text(root,"Test rides only · Use your own number and a unique test password. No SMS verification.",13,muted,false);
+  submit.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(55)));
+  submit.setBackground(round(lime,16));
+  TextView toggle=button(form,create?"Already have an account?  Sign in":"New to MatiWheels?  Create account",false,x->switchAuth(create?"signin":"signup"));
+  plain(toggle);
+  TextView help=button(form,"Account help  ⌄",false,x->{
+   AlertDialog.Builder info=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("Account help").setMessage("Test rides only. Use your own number and a unique test password. No SMS verification.").setPositiveButton("Done",null);
+   if(!link)info.setNeutralButton("Link existing profile",(d,k)->switchAuth("link"));
+   info.show();
+  });plain(help);help.setTextSize(13);
+ }
+ void plain(TextView item){
+  item.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));item.setBackgroundColor(Color.TRANSPARENT);item.setTextColor(Color.DKGRAY);item.setTextSize(14);
  }
  void authenticate(JSONObject payload,TextView error){
   busy=true;error.setText("Connecting…");
@@ -398,15 +423,83 @@ public class Main extends Activity {
    }catch(Exception e){runOnUiThread(()->toast("Choose another exterior photo."));}
   }).start();
  }
+ boolean started=false;
+  void slideToStart(){
+   FrameLayout track=new FrameLayout(this);
+   track.setBackground(round(lime,34));root.addView(track,-1,dp(68));
+   TextView label=new TextView(this);label.setText("Slide to get started");label.setTextColor(dark);label.setTextSize(17);label.setTypeface(Typeface.DEFAULT_BOLD);label.setGravity(Gravity.CENTER);label.setPadding(dp(62),0,dp(62),0);
+   track.addView(label,new FrameLayout.LayoutParams(-1,-1));
+   TextView thumb=new TextView(this);thumb.setText("→");thumb.setTextColor(lime);thumb.setTextSize(28);thumb.setGravity(Gravity.CENTER);thumb.setBackground(round(dark,28));
+   FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.START|Gravity.CENTER_VERTICAL);p.leftMargin=dp(6);track.addView(thumb,p);
+   label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+   track.setContentDescription("Slide to get started");track.setFocusable(true);
+   Runnable next=()->{if(!busy&&!started){started=true;switchAuth("signup");}};
+   track.setOnClickListener(x->next.run());
+   final float[] down={0};final boolean[] dragging={false};
+   track.setOnTouchListener((view,event)->{
+    float x=event.getX();
+    switch(event.getActionMasked()){
+     case MotionEvent.ACTION_DOWN:
+      dragging[0]=x<=dp(70);down[0]=x;
+      if(dragging[0])track.getParent().requestDisallowInterceptTouchEvent(true);
+      return true;
+     case MotionEvent.ACTION_MOVE:
+      if(dragging[0])thumb.setTranslationX(Math.max(0,Math.min(track.getWidth()-thumb.getWidth()-dp(12),x-down[0])));
+      return true;
+     case MotionEvent.ACTION_UP:
+      boolean complete=dragging[0]&&x-down[0]>=Math.max(1,track.getWidth()-thumb.getWidth()-dp(12))*.90f;
+      dragging[0]=false;track.getParent().requestDisallowInterceptTouchEvent(false);thumb.setTranslationX(0);
+      if(complete)next.run();return true;
+     case MotionEvent.ACTION_CANCEL:
+      dragging[0]=false;track.getParent().requestDisallowInterceptTouchEvent(false);thumb.setTranslationX(0);return true;
+     default:return true;
+    }
+   });
+  }
+ ImageView sedan(){
+  ImageView img=new ImageView(this);
+  img.setImageResource(getResources().getIdentifier("cityride","drawable",getPackageName()));
+  img.setScaleType(ImageView.ScaleType.FIT_CENTER);return img;
+ }
+ void welcome(){
+  int height=getResources().getConfiguration().screenHeightDp;
+  TextView brand=text(root," MatiWheels",26,dark,true);
+  brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
+  brand.setCompoundDrawables(icon("mw_brand",dark,44,30),null,null,null);
+  brand.setPadding(dp(6),dp(16),0,dp(32));
+  sync=text(root,"  Driver  ·  Test pilot  ",13,dark,true);
+  sync.setBackground(round(lime,20));sync.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+  TextView title=text(root,"Your next trip\nstarts here.",39,dark,true);
+  title.setLetterSpacing(-.045f);title.setPadding(dp(4),dp(12),0,dp(6));
+  FrameLayout crop=new FrameLayout(this);
+  root.addView(crop,-1,dp(Math.max(200,height-440)));
+  ImageView car=sedan();
+  crop.addView(car,new FrameLayout.LayoutParams(-1,-1));
+  car.setPivotX(0);car.setScaleX(1.54f);car.setScaleY(1.54f);
+  slideToStart();
+  TextView sign=button(root,"Already have an account?  Sign in",false,x->{started=true;switchAuth("signin");});
+  sign.setTextColor(dark);sign.setBackgroundColor(Color.TRANSPARENT);
+ }
  void drawPage(){
   rides.syncChat();
+  root.setPadding(dp(14),dp(10),dp(14),dp(22));
   root.removeAllViews();
   dock.setVisibility(View.GONE);
+  boolean intro=t==null&&!started;
+  scroll.setBackgroundColor(intro?0xfff4f5f1:dark);
+  if(intro){welcome();return;}
   TextView brand=text(root," MatiWheels",22,white,true);
   brand.setCompoundDrawables(icon("mw_brand",lime,42,26),null,null,null);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
   sync=text(root,(driver?"DRIVER":"PASSENGER")+"   /   MATI CITY    •    "+(t==null?"Connecting…":"Connected"),12,muted,true);
   if(t==null){
    sync.setText(driver?"DRIVER · TEST PILOT":"PASSENGER · TEST PILOT");
+    scroll.setBackgroundColor(0xfff2f3f1);sync.setVisibility(View.GONE);
+    root.setPadding(0,0,0,0);
+    brand.setVisibility(View.GONE);
+    LinearLayout logo=row();logo.setGravity(Gravity.CENTER);logo.setMinimumHeight(dp(mode.equals("signin")?166:95));
+    TextView wheel=text(logo,"",12,dark,false);wheel.setBackground(round(dark,21));
+    wheel.setCompoundDrawables(icon("mw_brand",lime,42,26),null,null,null);wheel.setPadding(dp(5),dp(6),dp(7),dp(6));
+    TextView name=text(logo," MatiWheels",27,dark,true);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
    authForm();
    return;
   }

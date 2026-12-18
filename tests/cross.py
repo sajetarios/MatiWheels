@@ -162,7 +162,8 @@ with sync_playwright() as pw:
         pg.set_default_timeout(140000)
         pg.on("dialog", lambda d: d.accept())
         pg.goto(url + "/" + role + "/")
-        pg.click("#begin" if role == "passenger" else "#switchAuth")
+        pg.locator("#begin").press("End")
+        pg.locator("#display").wait_for(state="visible")
         for field, value in [
             ("mobile", mobile),
             ("display", name),

@@ -14,7 +14,7 @@ import java.util.*;
 import org.json.*;
 
 public class Main extends Activity {
- static final String END="https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/api/pilot";
+ static final String END="https://matiwheels-pilot.pages.dev/api/pilot";
  static final String[] places={"Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"};
  static final String[] cars={"Car","Motorcycle","Pedicab"}, stages={"Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"};
  static final String[] actions={"Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"};
@@ -218,6 +218,7 @@ public class Main extends Activity {
   String title=link?"Link profile":create?"Sign up":"Sign in";
   LinearLayout form=panel();
   form.setBackground(round(white,32));form.setPadding(dp(19),dp(24),dp(19),dp(24));
+  TextView roleLabel=text(form,"PASSENGER",13,0xff575e59,true);roleLabel.setGravity(Gravity.CENTER);
   TextView heading=text(form,link?"Link your profile":create?"Create an account":"Welcome back",26,dark,true);
   heading.setGravity(Gravity.CENTER);heading.setPadding(0,0,0,dp(20));
   EditText name=create?field(form,"Display name","Name for your rides",97):null;
@@ -369,6 +370,38 @@ public class Main extends Activity {
   button(root,pending?"Check status":check.has("draft")?"Resume application":check.has("fields")?"Edit application":"Start application",true,x->{if(pending)send("get",key);else openApplication(check);});
  }
  boolean started=false;
+  void slideToStart(){
+   FrameLayout track=new FrameLayout(this);
+   track.setBackground(round(lime,34));root.addView(track,-1,dp(68));
+   TextView label=new TextView(this);label.setText("Slide to get started");label.setTextColor(dark);label.setTextSize(17);label.setTypeface(Typeface.DEFAULT_BOLD);label.setGravity(Gravity.CENTER);label.setPadding(dp(62),0,dp(62),0);
+   track.addView(label,new FrameLayout.LayoutParams(-1,-1));
+   TextView thumb=new TextView(this);thumb.setText("→");thumb.setTextColor(lime);thumb.setTextSize(28);thumb.setGravity(Gravity.CENTER);thumb.setBackground(round(dark,28));
+   FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.START|Gravity.CENTER_VERTICAL);p.leftMargin=dp(6);track.addView(thumb,p);
+   label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+   track.setContentDescription("Slide to get started");track.setFocusable(true);
+   Runnable next=()->{if(!busy&&!started){started=true;switchAuth("signup");}};
+   track.setOnClickListener(x->next.run());
+   final float[] down={0};final boolean[] dragging={false};
+   track.setOnTouchListener((view,event)->{
+    float x=event.getX();
+    switch(event.getActionMasked()){
+     case MotionEvent.ACTION_DOWN:
+      dragging[0]=x<=dp(70);down[0]=x;
+      if(dragging[0])track.getParent().requestDisallowInterceptTouchEvent(true);
+      return true;
+     case MotionEvent.ACTION_MOVE:
+      if(dragging[0])thumb.setTranslationX(Math.max(0,Math.min(track.getWidth()-thumb.getWidth()-dp(12),x-down[0])));
+      return true;
+     case MotionEvent.ACTION_UP:
+      boolean complete=dragging[0]&&x-down[0]>=Math.max(1,track.getWidth()-thumb.getWidth()-dp(12))*.90f;
+      dragging[0]=false;track.getParent().requestDisallowInterceptTouchEvent(false);thumb.setTranslationX(0);
+      if(complete)next.run();return true;
+     case MotionEvent.ACTION_CANCEL:
+      dragging[0]=false;track.getParent().requestDisallowInterceptTouchEvent(false);thumb.setTranslationX(0);return true;
+     default:return true;
+    }
+   });
+  }
  ImageView sedan(){
   ImageView img=new ImageView(this);
   img.setImageResource(getResources().getIdentifier("cityride","drawable",getPackageName()));
@@ -389,8 +422,7 @@ public class Main extends Activity {
   ImageView car=sedan();
   crop.addView(car,new FrameLayout.LayoutParams(-1,-1));
   car.setPivotX(0);car.setScaleX(1.54f);car.setScaleY(1.54f);
-  TextView start=button(root,"Get started     →",true,x->{started=true;switchAuth("signup");});
-  start.setTextSize(18);start.setMinHeight(dp(64));start.setBackground(round(lime,34));
+  slideToStart();
   TextView sign=button(root,"Already have an account?  Sign in",false,x->{started=true;switchAuth("signin");});
   sign.setTextColor(dark);sign.setBackgroundColor(Color.TRANSPARENT);
  }

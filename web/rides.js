@@ -1,26 +1,5 @@
 const sedanPath='/passenger/cityride.webp'
 const wheelArrow='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
-$('login').insertAdjacentHTML('afterbegin',`<div id="welcome" hidden>
-<div><div class="badge">Passenger</div>
-<h1>Your next ride<br>in Mati City<span>.</span></h1></div>
-<div class="showcar"><img src="${sedanPath}" alt="Lime MatiWheels sedan"></div>
-<div class="start"><button id="begin">Get started <i>${wheelArrow}</i></button>
-<button id="existing">Already have an account? <strong>Sign in</strong></button></div></div>`)
-function openPassenger(next){
- sessionStorage.setItem('mwPassengerWelcome','seen')
- $('welcome').hidden=true
- document.body.classList.remove('intro')
- document.querySelector('meta[name="theme-color"]').content='#101112'
- setMode(next)
- window.scrollTo(0,0)
-}
-if(!token&&mode==='signin'&&!sessionStorage.getItem('mwPassengerWelcome')){
- document.body.classList.add('intro')
- $('welcome').hidden=false
- document.querySelector('meta[name="theme-color"]').content='#f4f5f1'
-}
-$('begin').onclick=()=>openPassenger('signup')
-$('existing').onclick=()=>openPassenger('signin')
 $('art').innerHTML='<img alt="" src="'+sedanPath+'">'
 v=0;capacity()
 $('map').insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
@@ -269,43 +248,3 @@ $('rdBook').onclick=()=>{if(!t?.approved||confirmedCar)bookChoice(confirmedCar)}
 $('rideJump').onclick=$('openImage').onclick=()=>openChoice(v,homeList[0]?.ref)
 if(fav()>=0&&fav()<3){v=fav();capacity()}
 if(previewIntent){previewIntent=false;displayRide(2)}
-
-const accountForm=$('auth').querySelector('section')
-accountForm.insertAdjacentHTML('afterbegin','<h1 id="accountTitle"></h1>')
-$('repeat').placeholder='Repeat your password'
-const glyphs={
- mobile:'<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/>',
- display:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2Z"/>',
- pass:'<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>'
-}
-for(const id of ['display','mobile','pass','repeat','previous']){
- const input=$(id),label=input.labels[0],wrap=document.createElement('div')
- const item=id==='pass'?input.parentElement:input
- wrap.className='mwField'
- label.before(wrap);wrap.append(label,item)
- label.htmlFor=id
- if(label.querySelector('small'))wrap.after(label.querySelector('small'))
- wrap.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24">'+(glyphs[id]||glyphs.pass)+'</svg>')
-}
-$('switchAuth').before(Object.assign(document.createElement('span'),{id:'accountPrompt'}))
-const extra=document.createElement('details')
-extra.id='helpLogin'
-extra.innerHTML='<summary>Account help</summary>'
-$('auth').after(extra)
-extra.append($('linkAccount'),$('install'),document.querySelector('#login>small'))
-function syncAccount(){
- const create=mode!=='signin'
- $('accountTitle').textContent=mode==='link'?'Link your profile':create?'Create an account':'Welcome back'
- $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'
- $('switchAuth').textContent=create?'Sign in':'Create account'
- $('enter').textContent=mode==='link'?'Link profile':create?'Sign up':'Sign in'
- $('reveal').setAttribute('aria-label',$('pass').type==='password'?'Show password':'Hide password')
- extra.open=false
-}
-syncAccount()
-new MutationObserver(syncAccount).observe($('newFields'),{attributes:true,attributeFilter:['hidden']})
-$('auth').addEventListener('click',e=>{if(e.target.closest('#switchAuth,#reveal'))syncAccount()})
-$('linkAccount').addEventListener('click',syncAccount)
-$('begin').addEventListener('click',syncAccount)
-$('existing').addEventListener('click',syncAccount)
-if(!token&&location.search.includes('login=1')){openPassenger('signin');syncAccount()}

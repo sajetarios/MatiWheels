@@ -87,25 +87,8 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 .enroll .agree input{width:22px;min-height:22px;height:22px;accent-color:var(--lime);appearance:auto;flex-shrink:0;margin:0;padding:0}
 .enroll .msg{color:#ffb897;margin:8px 0;font-size:14px}.enroll .msg.ok{color:var(--lime)}.enroll button:disabled{opacity:.5}
 #pending .enroll button{width:auto;margin:0}
-body.intro{background:#f4f5f1;color:#121412}
-.intro main{padding:0 6%;max-width:560px;padding-inline:clamp(20px,6vw,34px);overflow:hidden}
-.intro header{padding-top:max(26px,env(safe-area-inset-top));margin:0}
-.intro header strong{font-size:26px;color:#101112;letter-spacing:-1.4px}
-.intro header svg{background:#111;padding:5px 7px 5px 4px;width:56px;height:36px;border-radius:22px}
-.intro header small{color:#535650}.intro header small:before{color:#65770c}
-.intro #login>:not(#welcome),.intro footer{display:none}
-#welcome{min-height:calc(100svh - 63px);display:flex;flex-direction:column;justify-content:space-evenly;padding:5vh 0 max(10px,env(safe-area-inset-bottom));gap:14px}
-#welcome h1{font-size:clamp(37px,11.2vw,59px);letter-spacing:-.063em;line-height:1.06;margin:14px 0 0;font-weight:780}
-#welcome h1 span{color:#879906}
-.badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
-.showcar{position:relative;flex:1;display:flex;align-items:center;min-height:210px}
-.showcar img{position:relative;width:159%;max-width:none;flex:none;filter:drop-shadow(0 16px 10px #10111226)}
-.start{padding-top:12px}
-#begin,#rideJump,#routeJump{display:flex;align-items:center;border-radius:50px;gap:10px}
-#begin{position:relative;background:var(--l);color:#111;min-height:68px;justify-content:center;font-size:18px;border:1px solid #d2e751}
-#begin i{position:absolute;right:6px;display:grid;place-items:center;background:#101112;color:var(--l);width:54px;height:54px;border-radius:50%}
-#existing{margin-top:6px;background:none;color:#555953;font-size:14px;font-weight:450}
-#existing strong{color:#111;font-weight:750}
+ .badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
+#rideJump,#routeJump{display:flex;align-items:center;border-radius:50px;gap:10px}
 #login #art{background:linear-gradient(120deg,#f8f9f4,#c7ccc2);border-radius:26px;overflow:hidden;text-align:center}
 #art img{height:100%;width:100%;object-fit:contain}
 #login section,#form,#pay,#map{border-radius:25px}
@@ -163,40 +146,6 @@ body:has(#rideDetails[open]){overflow:hidden}
 #rdBook i{position:absolute;top:7px;right:7px;background:white;border-radius:50%;display:grid;place-items:center;width:46px;height:46px}
 @media(max-height:760px){#rdPhoto{height:175px}.rdInfo h3{margin:9px 0}.rdStats>div{padding:8px}.rdBottom{padding-top:10px}}
 #rideDetails .rdBottom .split{display:flex;align-items:center;justify-content:space-between}#rideDetails button{margin:0}#rideDetails #rdBook{margin-top:12px}
-body:not(.intro):has(#login:not([hidden])){background:#f2f3f1;color:#141615}
-body:not(.intro) main:has(#login:not([hidden])){padding:0;min-height:100svh;display:flex;flex-direction:column;max-width:480px}
-body:not(.intro) main:has(#login:not([hidden])) header{justify-content:center;margin:0;min-height:clamp(134px,26svh,250px);padding:20px 0}
-body:not(.intro) main:has(#newFields:not([hidden])):has(#login:not([hidden])) header{min-height:105px}
-main:has(#login:not([hidden])) header strong{font-size:28px;letter-spacing:-1.5px;color:#101112}
-main:has(#login:not([hidden])) header svg{background:#101112;width:56px;height:36px;border-radius:23px;padding:5px 7px 5px 4px}
-main:has(#login:not([hidden])) footer,main:has(#login:not([hidden])) header small,#login #identity,#login #art{display:none}
-body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padding:clamp(22px,4svh,40px) clamp(19px,6vw,30px) max(20px,env(safe-area-inset-bottom));text-align:center}
-#login #auth section{padding:0;margin:0;background:none;border:none;box-shadow:none}
-#login #accountTitle{margin:0 0 34px;font-size:27px;letter-spacing:-1px;line-height:1.25}
-#auth .mwField{position:relative;margin:0 0 21px;text-align:left}
-#auth .mwField:has(label[hidden]){display:none}
-#auth .mwField label{position:absolute;top:-9px;left:14px;z-index:1;background:white;padding:0 6px;color:#282c29;font-size:13px}
-#auth .mwField input{margin:0;color:#121412;background:white;border:1px solid #d3d6d3;border-radius:16px;padding:15px 13px 15px 46px;height:58px}
-#auth .mwField input:focus{outline:2px solid #839919;outline-offset:1px}
-.mwField>svg{position:absolute;top:18px;left:16px;width:21px;height:21px;stroke:#656b67;fill:none;stroke-width:1.65;pointer-events:none;z-index:1}
-#auth .mwField #pass{padding-right:60px}
-#auth .mwField #reveal{color:#414740;top:7px;right:4px;margin:0;font-size:13px}
-#auth input::placeholder{color:#757a76;opacity:1}
-#auth #enter{background:#e5fc54;color:#111;min-height:55px;border-radius:16px;margin:3px 0 12px;font-size:17px}
-#auth #switchAuth{width:auto;color:#151716;font-size:14px;padding:7px;margin:0}
-#accountPrompt,#helpLogin,#helpLogin #linkAccount,#login #helpLogin small,#login #newFields small{color:#575e59;font-size:14px}
-#helpLogin{border:none;background:none;padding:0;margin:8px 0}
-#helpLogin summary{cursor:pointer;justify-content:center;font-size:13px;min-height:42px}
-#helpLogin summary:after{content:'⌄'}
-#helpLogin[open] summary:after{content:'⌃'}
-#helpLogin #install,#helpLogin #install p{color:#454b46;background:#f4f5f3;border:none;border-radius:16px}
-#login #helpLogin small,#login #newFields small{display:block;text-align:left;font-size:13px;margin:0 0 20px}
-#login #newFields>small:first-child{margin-top:-14px}
-#authError{color:#a32b17;text-align:left}
-#authError:empty{display:none}
-@media(max-height:640px){body:not(.intro) main:has(#login:not([hidden])) header{min-height:90px}}
-#login #newFields .mwField:has(#oldBox[hidden])+small,main:has(#login:not([hidden])) header small:before{display:none}
-#login #newFields .mwField:has(#oldBox:not([hidden]))+small{margin-top:-12px}
 #photoNotice{position:relative;text-align:center;color:#485044;background:white;border-radius:26px;padding:12px 18px}
 #driverInfo{font-size:14px;background:#f1f6d7;padding:12px 14px;border-radius:15px;line-height:1.4}
 #card section>div>small{display:block;margin:4px 0}
@@ -278,5 +227,5 @@ body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padd
 <section id=pay hidden></section><div id=ridebox><div id=detail></div><div class=row><span id=estimate></span><b id=quote></b></div>
 <div id=stage></div></div><div id=selectionActions></div><button id=go></button><button id=cancel hidden>Cancel request</button>
 <button id=saveRoute>♡ Save route</button><div class=dock id=dock></div><dialog aria-labelledby=heading id=sheet><div class=split><h2 id=heading></h2><button id=close>Done</button></div><div id=body></div></dialog><details id=historyBlock><summary>Trip history <b id=total></b></summary><div id=history></div></details></div>
-<footer>Controlled booking test only · No paid rides. Fares and times are estimates. The dotted line shows direction. <a href="/">Open original demo</a></footer></main>
-<link rel="stylesheet" href="/journey.css?v=16"><script src="/leaf.js"></script><script src="/streets.js?v=5"></script><script src="/journey.js?v=16"></script><script src="/pilot.js?v=16"></script><script src="/rides.js?v=16"></script></html>
+<footer>Controlled booking test only · No paid rides. Fares and times are estimates. The dotted line shows direction. </footer></main>
+<link rel="stylesheet" href="/journey.css?v=16"><link rel="stylesheet" href="/auth.css?v=18"><script src="/leaf.js"></script><script src="/streets.js?v=5"></script><script src="/journey.js?v=16"></script><script src="/pilot.js?v=16"></script><script src="/auth.js?v=18"></script><script src="/rides.js?v=18"></script></html>

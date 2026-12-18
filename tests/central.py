@@ -64,7 +64,24 @@ def run(engine, name, index):
         assert install["display"] == "standalone"
         icon = p.locator('link[rel="apple-touch-icon"]').get_attribute("href")
         assert icon.startswith(path) and ctx.request.get(url + icon).ok
-        p.click("#begin" if role == "passenger" else "#switchAuth")
+        slider = p.locator("#begin")
+        slider.wait_for(state="visible")
+        box = slider.bounding_box()
+        x, y = box["x"] + 30, box["y"] + box["height"] / 2
+        p.mouse.click(x, y)
+        assert slider.is_visible() and slider.get_attribute("aria-valuenow") == "0"
+        p.mouse.move(x, y)
+        p.mouse.down()
+        p.mouse.move(x + 30, y, steps=4)
+        p.mouse.up()
+        assert slider.is_visible() and slider.get_attribute("aria-valuenow") == "0"
+        p.mouse.move(x, y)
+        p.mouse.down()
+        p.mouse.move(box["x"] + box["width"] - 15, y, steps=12)
+        p.mouse.up()
+        p.locator("#display").wait_for(state="visible")
+        assert slider.is_hidden()
+        assert p.locator("#accountTitle").inner_text() == "Create an account"
         p.fill("#mobile", mobile)
         p.fill("#display", "Mika" if role == "driver" else "Pat")
         if role == "driver":
