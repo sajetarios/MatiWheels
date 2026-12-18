@@ -75,14 +75,17 @@ def run(engine, name, origin):
     context.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-layout-session')")
     # Fail closed for all non-local resources, including OSM tiles.
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
-    mode = {"state": "available", "long": False}
+    mode = {"state": "available", "long": False, "hold_get": False}
     account = {**PASSENGER}
-    errors, requests = [], []
+    errors, requests, held_gets = [], [], []
 
     def api(route):
         body = route.request.post_data_json
         requests.append(body)
-        if body["op"] == "preview":
+        if body["op"] == "get" and mode["hold_get"]:
+            mode["hold_get"] = False
+            held_gets.append(route)
+        elif body["op"] == "preview":
             if mode["state"] == "error":
                 route.fulfill(status=503, json={"error": "Synthetic availability outage"})
                 return
@@ -104,6 +107,13 @@ def run(engine, name, origin):
                                 "fare": 100, "minutes": 7}})
         elif body["op"] == "previous":
             route.fulfill(json={"drivers": []})
+        elif body["op"] == "cancel":
+            trip = account.get("trip", {})
+            if body.get("id") != trip.get("id") or body.get("s") != trip.get("s"):
+                route.fulfill(status=409, json={"error": "Synthetic trip changed"})
+            else:
+                account.pop("trip", None)
+                route.fulfill(json=account)
         else:
             route.fulfill(json=account)
 
@@ -206,6 +216,63 @@ def run(engine, name, origin):
         assert page.locator("#homeMore").is_visible()
         assert page.locator("#mapStage #explore,#mapStage #homeMore").count() == 0
 
+        # Cancellation must survive an in-flight background refresh without
+        # becoming a later cancellation of a different ride, stage or session.
+        def active_trip(ride_id):
+            account["trip"] = {"id": ride_id, "s": 2, "a": 0, "b": 1, "v": 0,
+                               "n": 1, "fare": 100, "minutes": 7, "rate": 10,
+                               "method": "Cash", "partner": "Mika Test", "origin": [6.95, 126.21]}
+            page.wait_for_function("!busy")
+            page.evaluate("call('get')")
+            page.wait_for_function("id => t.trip?.id === id && t.trip.s === 2", arg=ride_id)
+
+        def hold_refresh():
+            page.wait_for_function("!busy")
+            mode["hold_get"] = True
+            with page.expect_request(lambda request: request.url.endswith("/api/pilot") and request.post_data_json.get("op") == "get"):
+                page.evaluate("void call('get')")
+            page.wait_for_function("busy")
+            assert len(held_gets) == 1, "Expected one deliberately held background refresh"
+
+        def cancellations():
+            return [request for request in requests if request["op"] == "cancel"]
+
+        active_trip("queued-cancel")
+        hold_refresh()
+        before_cancel = len(cancellations())
+        page.locator("#cancel").click()
+        # A second tap while waiting must not create a second mutation.
+        page.locator("#cancel").evaluate("button => button.click()")
+        assert len(cancellations()) == before_cancel
+        held_gets.pop().fulfill(json=account)
+        page.wait_for_function("!t.trip")
+        assert cancellations()[before_cancel:] == [
+            {"op": "cancel", "id": "queued-cancel", "s": 2, "role": "passenger"}
+        ], cancellations()
+        assert page.locator("#homeMore").is_visible()
+
+        for change in ["trip", "stage", "session"]:
+            active_trip("stale-cancel-" + change)
+            hold_refresh()
+            before_cancel = len(cancellations())
+            page.locator("#cancel").click()
+            if change == "trip":
+                account["trip"] = {**account["trip"], "id": "replacement-trip"}
+            elif change == "stage":
+                account["trip"] = {**account["trip"], "s": 3}
+            else:
+                page.evaluate("token='synthetic-replacement-session'")
+            held_gets.pop().fulfill(json=account)
+            page.wait_for_function("!busy && !$('cancel').disabled")
+            assert len(cancellations()) == before_cancel, (change, cancellations()[before_cancel:])
+            assert page.locator("#cancel").is_enabled(), change
+            assert page.evaluate("!!t.trip"), change
+            if change == "session":
+                page.evaluate("token='synthetic-layout-session'")
+        account.pop("trip")
+        page.evaluate("call('get')")
+        page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
+
         # Realistic error/empty/photo states must retain usable booking actions.
         for state in ["no-photo", "empty", "error"]:
             mode["state"] = state
@@ -244,7 +311,7 @@ def run(engine, name, origin):
         reachable(no_map, "#methods button:last-child")
         no_map.close()
         assert not errors, errors
-        print(name + ": home/map isolation, 7 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, long content, vehicle details, and map/error/photo fallback passed")
+        print(name + ": home/map isolation, 7 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
     finally:
         context.close()
         browser.close()

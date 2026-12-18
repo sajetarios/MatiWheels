@@ -531,10 +531,14 @@ async function requestRouting(payload,{signal}={}){
  // authority for ride state; a routing response must never replace it.
  return result
 }
+let callInFlight=null,cancelPending=null
 async function call(op,extra={}){
  if(op==='get')extra={...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
+ let finishCall
+ const currentCall={op,done:new Promise(resolve=>{finishCall=resolve})}
+ callInFlight=currentCall
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
@@ -551,7 +555,10 @@ async function call(op,extra={}){
  }
  syncMatchingWatch()
  return true
- }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{busy=false}
+ }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{
+  if(callInFlight===currentCall){callInFlight=null;busy=false}
+  finishCall()
+ }
 }
 let passengerReady=appRole!=='passenger'
 let mode='signin'
@@ -691,7 +698,24 @@ $('go').onclick=()=>{
  }
  call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
 }
-$('cancel').onclick=()=>{if(confirm($('cancel').textContent+'?'))call(driver&&t.trip.s===1?'skip':'cancel',{id:t.trip.id,s:t.trip.s})}
+$('cancel').onclick=async()=>{
+ const trip=t?.trip,session=token,role=t?.role
+ if(cancelPending||!trip||![1,2,3].includes(trip.s))return
+ const intent={id:trip.id,s:trip.s,op:driver&&trip.s===1?'skip':'cancel'}
+ if(!confirm($('cancel').textContent+'?'))return
+ cancelPending=intent;$('cancel').disabled=true
+ try{
+  // A background refresh must not consume a confirmed cancellation tap.
+  // Its existing request timeout bounds this wait; mutations are never queued.
+  const pending=callInFlight
+  if(busy&&pending?.op==='get')await pending.done
+  if(token!==session||t?.role!==role)return
+  if(t?.trip?.id!==intent.id||t.trip.s!==intent.s){
+   $('feedback').textContent='Your ride changed. Review its current status before cancelling.';return
+  }
+  await call(intent.op,{id:intent.id,s:intent.s})
+ }finally{if(cancelPending===intent){cancelPending=null;$('cancel').disabled=false}}
+}
 $('zone').onchange=()=>{draft=null;manualMatching=true;stamp++;paint(true)}
 $('a').onchange=$('clear').onclick=()=>{draft=null;manualMatching=false;stamp++;paint(true)}
 if($('manualOnline'))$('manualOnline').onclick=selectedMatching

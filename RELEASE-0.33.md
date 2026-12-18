@@ -19,6 +19,9 @@ The passenger booking flow now has:
   device safe area. The Home tab resets the actual scroll container.
 - Photo, unavailable-driver, service-error and missing-map states that leave
   booking controls accessible.
+- A confirmed cancellation waits for a background account refresh, then checks
+  the current session, ride and stage before submitting once. A second tap does
+  not submit a duplicate, and an outdated cancellation is discarded.
 
 The new viewport constraints apply to screen media. Receipt printing retains
 its complete content. Active-trip navigation keeps its existing map layout.
@@ -38,6 +41,9 @@ local test services:
   map library passed.
 - Existing discovery, chosen-driver booking, session-race, navigation, voice and
   driver/passenger map-layout browser checks passed in both engines.
+- A held-refresh regression reproduces the dropped cancellation on the previous
+  implementation. The corrected flow passes in both engines, including duplicate
+  taps and changes to the session, ride or stage while the refresh is pending.
 
 The new layout checks are included in the existing verification workflow.
 These are browser-engine checks, not a claim of a physical iPhone or Android
@@ -49,9 +55,9 @@ This is a source candidate on `feature/central-pilot`. Production was observed
 at version 0.31, revision `990e35adfc70708edd67c1300954f79cd39d3a61`, on
 19 December 2026 (Asia/Manila). A source push does not establish deployment.
 
-The pending routing release still uses the existing `MW_ROUTING_READY` gate.
-Its release-scope decision and production verification remain required. See
-[ROUTING.md](ROUTING.md). This UI change does not enable the gate.
+Production publication remains controlled by the existing `MW_ROUTING_READY`
+gate and the post-deployment verification. See [ROUTING.md](ROUTING.md).
+This UI change leaves the routing configuration unchanged.
 
 The web build stamps 0.33 into the page and versioned asset URLs. Native Android
 packages must be built and signed separately with the existing release identity;
