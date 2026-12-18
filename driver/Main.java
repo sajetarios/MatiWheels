@@ -1,0 +1,709 @@
+package ph.matiwheels;
+import android.app.*;
+import android.webkit.*;
+import android.location.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.content.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import org.json.*;
+
+public class Main extends Activity {
+ static final String END="https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/api/pilot";
+ static final String[] places={"Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"};
+ static final String[] cars={"Car","Motorcycle","Pedicab"}, stages={"Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"};
+ static final String[] actions={"Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"};
+ static final int[][] xy={{40,67},{20,36},{37,49},{13,22},{90,76},{68,40}};
+ int lime=0xffebff68,dark=0xff101112,card=0xff242528,muted=0xffbcbfc3,white=Color.WHITE;
+ boolean driver,busy,active;
+ String key="",alias="";
+ JSONObject t;
+ int a=0,b=1,v=2,n=1;
+ Handler h=new Handler(Looper.getMainLooper());
+ LinearLayout root;
+ TextView sync;
+ Runnable polling=new Runnable(){public void run(){if(active){if(enrollment==null&&!busy&&key.length()>0&&t!=null&&!t.optBoolean("register"))send("get",key);h.postDelayed(this,5000);}}};
+ int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
+ public void onCreate(Bundle state){
+  super.onCreate(state);
+  driver=getPackageName().endsWith(".driver");
+  scroll=new ScrollView(this);
+  LinearLayout frame=new LinearLayout(this);frame.setOrientation(LinearLayout.VERTICAL);frame.setBackgroundColor(dark);
+  frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  dock=new LinearLayout(this);frame.addView(dock);dock.setBackground(round(card,28));
+  ((LinearLayout.LayoutParams)dock.getLayoutParams()).setMargins(dp(12),dp(4),dp(12),dp(8));
+  frame.setOnApplyWindowInsetsListener((view,i)->{view.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
+  root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(10),dp(14),dp(22));scroll.addView(root);setContentView(frame);
+  drawPage();
+ }
+ protected void onResume(){super.onResume();active=true;if(pendingStart)beginLive();h.post(refreshLive);h.postDelayed(polling,5000);}
+ protected void onPause(){active=false;h.removeCallbacks(refreshLive);stopGps();h.removeCallbacks(polling);super.onPause();}
+ TextView text(LinearLayout host,String value,int size,int color,boolean bold){
+  TextView e=new TextView(this);e.setText(value);e.setTextSize(size);e.setTextColor(color);e.setGravity(Gravity.CENTER_VERTICAL);
+  if(bold)e.setTypeface(Typeface.DEFAULT_BOLD);e.setPadding(0,dp(5),0,dp(5));host.addView(e);return e;
+ }
+ LinearLayout row(){LinearLayout r=new LinearLayout(this);root.addView(r);return r;}
+ TextView button(LinearLayout parent,String label,boolean on,View.OnClickListener listener){
+  TextView x=text(parent,label,15,on?dark:white,true);x.setGravity(Gravity.CENTER);x.setMinHeight(dp(50));x.setPadding(dp(5),dp(10),dp(5),dp(10));
+  GradientDrawable g=new GradientDrawable();g.setColor(on?lime:card);g.setCornerRadius(dp(25));x.setBackground(g);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(parent==root?-1:0,-2,parent==root?0:1);
+  lp.setMargins(dp(2),dp(5),dp(2),dp(5));x.setLayoutParams(lp);x.setOnClickListener(listener);return x;
+ }
+ void choose(boolean pickup){
+  new AlertDialog.Builder(this).setTitle(pickup?"Pickup":"Destination").setItems(places,(d,i)->{
+   if(pickup){stopGps();draft=null;a=i;}else b=i;drawPage();
+  }).show();
+ }
+ void toast(String m){Toast.makeText(this,m,Toast.LENGTH_SHORT).show();}
+ LinearLayout dock;
+ ScrollView scroll;
+ boolean expanded;
+ final String[] art={"sedan","scooter","cab"};
+ final LinkedHashMap<String,int[]> saved=new LinkedHashMap<>();
+ GradientDrawable round(int c,int r){
+  GradientDrawable g=new GradientDrawable();g.setCornerRadius(dp(r));g.setColor(c);return g;
+ }
+ android.graphics.drawable.Drawable icon(String name,int tint,int w,int height){
+  android.graphics.drawable.Drawable x=getDrawable(getResources().getIdentifier(name,"drawable",getPackageName())).mutate();
+  if(tint!=0)x.setTint(tint);x.setBounds(0,0,dp(w),dp(height));return x;
+ }
+ ImageView photo(int v){
+  ImageView image=new ImageView(this);image.setImageDrawable(icon(art[v],0,120,66));image.setScaleType(ImageView.ScaleType.FIT_CENTER);return image;
+ }
+ LinearLayout panel(){
+  LinearLayout c=row();c.setOrientation(LinearLayout.VERTICAL);c.setBackground(round(card,18));c.setPadding(dp(14),dp(10),dp(14),dp(10));
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,dp(8),0,dp(7));c.setLayoutParams(lp);return c;
+ }
+ void field(LinearLayout form,String label,String value,boolean pickup){
+  LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.VERTICAL);form.addView(r);
+  text(r,label,12,muted,false);text(r,value+"   ⌄",16,white,true);r.setOnClickListener(x->choose(pickup));
+ }
+ String money(double m){return String.format(Locale.US,"₱%,.2f",m);}
+ final String[] methods={"Cash","GCash","Maya"};
+ int methodIndex=0;
+ double fee(JSONObject j){return j.optInt("fare")*j.optInt("rate",10)/100.0;}
+ double net(boolean today){
+  double sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
+  for(int i=0;i<list.length();i++){
+   JSONObject j=list.optJSONObject(i);
+   if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optInt("fare")-fee(j);
+  }
+  return sum;
+ }
+ void showPayment(int stage){
+  if(stage==0){
+   if(driver)return;
+   text(root,"Payment   ·   Test only",16,white,true);
+   LinearLayout options=row();
+   for(int i=0;i<methods.length;i++){
+    final int selected=i;
+    button(options,methods[i]+(i==0?"":" QR"),methodIndex==i,x->{methodIndex=selected;drawPage();}).setTextSize(13);
+   }
+   return;
+  }
+  String method=t.optString("method","Cash");
+  text(root,method+(method.equals("Cash")?"":" QR")+"   ·   Test only",16,lime,true);
+  if(stage!=5)return;
+  LinearLayout panel=panel();
+  String ride=t.optString("id"),ref=ride.substring(0,Math.min(8,ride.length()));
+  String amount=money(t.optInt("fare"));
+  text(panel,amount+"   ·   Ride "+ref,17,white,true);
+  JSONArray qr=t.optJSONArray("qr");
+  if(qr!=null&&qr.length()==33){
+   final int edge=41;
+   Bitmap bitmap=Bitmap.createBitmap(edge*8,edge*8,Bitmap.Config.ARGB_8888);
+   Canvas canvas=new Canvas(bitmap);canvas.drawColor(Color.WHITE);Paint paint=new Paint();paint.setColor(Color.BLACK);
+   for(int y=0;y<33;y++){
+    String line=qr.optString(y);
+    for(int x=0;x<Math.min(line.length(),33);x++)if(line.charAt(x)=='1')canvas.drawRect((x+4)*8,(y+4)*8,(x+5)*8,(y+5)*8,paint);
+   }
+   ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setContentDescription("Test receipt QR");panel.addView(image,-1,dp(235));
+   text(panel,"Sample QR only. Compare the ride reference. No transfer or wallet app is needed.",14,muted,false);
+  }else text(panel,"Simulate the handoff. Do not exchange money.",14,muted,false);
+  boolean offered=t.optLong("offered")>0;
+  if(offered!=driver){text(panel,driver?"Waiting for passenger":"Waiting for driver confirmation",16,lime,true);return;}
+  String label=driver?"Confirm test receipt":"Mark test payment sent";
+  button(root,label,true,x->new AlertDialog.Builder(this).setTitle(label+"?").setMessage(method+" · "+amount+" · "+ref+"\nNo real money will move.").setNegativeButton("Cancel",null).setPositiveButton("Confirm",(dialog,k)->{
+   if(t!=null&&ride.equals(t.optString("id"))&&t.optInt("s")==5)send(driver?"confirmPayment":"offerPayment",key);
+  }).show());
+ }
+ int gross(boolean today){
+  int sum=0;JSONArray list=t.optJSONArray("history");long now=(System.currentTimeMillis()+28800000L)/86400000L;
+  for(int i=0;i<list.length();i++){JSONObject j=list.optJSONObject(i);if(j.optInt("s")==6&&(!today||(j.optLong("updated")+28800000L)/86400000L==now))sum+=j.optInt("fare");}
+  return sum;
+ }
+ void earningsCard(){
+  LinearLayout c=panel(),top=new LinearLayout(this),left=new LinearLayout(this);left.setOrientation(LinearLayout.VERTICAL);
+  c.addView(top);top.addView(left,new LinearLayout.LayoutParams(0,-2,1));text(left,"Today’s test earnings",12,muted,false);text(left,money(net(true)),23,white,true);
+  ImageView image=photo(t.optInt("vehicle"));image.setBackground(round(lime,14));top.addView(image,dp(118),dp(70));
+  text(c,cars[t.optInt("vehicle")]+"   ·   Last 10 rides",13,muted,false);
+  text(c,"Test credit   "+money(t.optLong("balance")/100.0),14,lime,true);
+ }
+ void progress(int stage){
+  LinearLayout bar=row();String[] labels={"Request","Accept","Pickup","Trip","Payment","Settled"};
+  for(int j=0;j<6;j++){
+   TextView step=text(bar,(j+1<stage?"✓":j+1==stage?"●":"○")+"\n"+labels[j],10,j<stage?lime:muted,true);
+   step.setGravity(Gravity.CENTER);step.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+  }
+ }
+ void recall(){
+  if(saved.isEmpty()){toast("Save a landmark route from Home first");return;}
+  final String[] names=saved.keySet().toArray(new String[0]);
+  new AlertDialog.Builder(this).setTitle("Saved for this session").setItems(names,(dialog,i)->{
+   if(t==null||t.optInt("s")!=0||!saved.containsKey(names[i])){toast("Finish the current ride first");return;}
+   int[] route=saved.get(names[i]);stopGps();draft=null;a=route[0];b=route[1];v=route[2];n=route[3];drawPage();
+  }).setNeutralButton("Clear saved routes",(dialog,i)->saved.clear()).setNegativeButton("Done",null).show();
+ }
+ void navigation(){
+  dock.removeAllViews();dock.setVisibility(View.VISIBLE);
+  String[] labels=driver?new String[]{"Drive","Earnings","Wallet","Profile"}:new String[]{"Home","History","Saved","Profile"};
+  String[] icons=driver?new String[]{"car","chart","wallet","user"}:new String[]{"home","clock","heart","user"};
+  for(int i=0;i<4;i++){
+   final int j=i;
+   TextView item=button(dock,labels[i],i==0,x->{
+    if(t==null)return;
+    if(j==0){scroll.smoothScrollTo(0,0);return;}
+    if(j==1){history();return;}
+    if(j==2&&!driver){recall();return;}
+    int total=gross(false);
+    String body=j==2?"Commission credit   "+money(t.optLong("balance")/100.0)+"\nNew requests   "+t.optInt("currentRate")+"%\n\nLast 10 rides · Test only\nGross fares   "+money(total)+"\nCommission   "+money(total-net(false))+"\nNet earnings   "+money(net(false))+"\n\nAsk Super Admin for test credits. No withdrawals.":t.optString("name")+"\n"+(driver?"Driver · "+cars[t.optInt("vehicle")]:"Passenger")+"\nMati City · Closed pilot";
+    AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(labels[j]).setMessage(body).setPositiveButton("Done",null);
+    if(j==3)dialog.setNeutralButton("Sign out",(d,k)->{if(!busy&&t!=null){send("logout",key);}});
+    dialog.show();
+   });
+   item.setTextSize(11);item.setCompoundDrawables(null,icon("mw_"+icons[i],i==0?dark:white,20,20),null,null);item.setCompoundDrawablePadding(dp(3));
+  }
+ }
+
+ String mode="signin";
+ EditText field(LinearLayout host,String caption,String hint,int type){
+  text(host,caption,14,muted,true);
+  EditText input=new EditText(this);
+  input.setSingleLine();input.setInputType(type);input.setTextColor(white);input.setHintTextColor(muted);input.setHint(hint);input.setTextSize(16);
+  input.setBackground(round(dark,13));input.setPadding(dp(12),dp(13),dp(12),dp(13));input.setSaveEnabled(false);
+  input.setContentDescription(caption);host.addView(input,-1,-2);
+  return input;
+ }
+ void switchAuth(String next){if(!busy){mode=next;drawPage();scroll.scrollTo(0,0);}}
+ void authForm(){
+  boolean create=!mode.equals("signin"),link=mode.equals("link");
+  String title=link?"Link existing profile":create?(driver?"Apply as driver":"Create passenger account"):"Sign in";
+  text(root,title,27,white,true);
+  LinearLayout form=panel();
+  EditText name=create?field(form,"Display name","Name for your rides",97):null;
+  Spinner vehicle=new Spinner(this);
+  if(create&&driver){
+   text(form,"Driver vehicle",14,muted,true);
+   vehicle.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,cars));vehicle.setSelection(2);form.addView(vehicle,-1,dp(48));
+  }
+  EditText mobile=field(form,"Mobile number","09XX XXX XXXX",3);
+  mobile.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
+  EditText pass=field(form,"Password",create?"15–128 characters":"Enter your password",129);
+  pass.setAutofillHints(create?"newPassword":View.AUTOFILL_HINT_PASSWORD);
+  EditText repeat=create?field(form,"Confirm password","Repeat your password",129):null;
+  EditText old=link?field(form,"Previous pilot code","One-time account link",129):null;
+  if(link){old.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);text(form,"Keep your profile, approval, rides and wallet. Your old code will be retired.",13,muted,false);}
+  if(create&&driver)text(form,"Next, complete your five-step application with fictional details.",14,lime,false);
+  TextView error=text(form,"",14,0xffffb490,false);
+  button(root,title,true,x->{
+   if(busy)return;
+   String password=pass.getText().toString();
+   if(create&&!password.equals(repeat.getText().toString())){error.setText("Passwords do not match.");return;}
+   if(password.trim().length()<15||password.length()>128){error.setText("Use 15–128 characters for your password.");return;}
+   try{
+    JSONObject payload=new JSONObject().put("op",mode).put("role",driver?"driver":"passenger").put("phone",mobile.getText().toString()).put("password",password);
+    if(create)payload.put("name",name.getText().toString().trim()).put("v",driver?vehicle.getSelectedItemPosition():0);
+    if(link)payload.put("previous",old.getText().toString().trim().toLowerCase(Locale.ROOT));
+    authenticate(payload,error);
+   }catch(Exception ex){error.setText("Check your details.");}
+  });
+  button(root,create?"Back to sign in":"Create account",false,x->switchAuth(create?"signin":"signup"));
+  if(!link)button(root,"Link existing profile",false,x->switchAuth("link"));
+  text(root,"Test rides only · Use your own number and a unique test password. No SMS verification.",13,muted,false);
+ }
+ void authenticate(JSONObject payload,TextView error){
+  busy=true;error.setText("Connecting…");
+  new Thread(()->{
+   HttpURLConnection c=null;
+   try{
+    c=(HttpURLConnection)new URL(END).openConnection();
+    c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setConnectTimeout(9000);c.setReadTimeout(18000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);
+    try(OutputStream out=c.getOutputStream()){out.write(payload.toString().getBytes("UTF-8"));}
+    int status=c.getResponseCode();
+    String data;try(Scanner in=new Scanner(status==200?c.getInputStream():c.getErrorStream(),"UTF-8")){data=in.useDelimiter("\\A").next();}
+    JSONObject result=new JSONObject(data);String session=result.optString("token");
+    runOnUiThread(()->{
+     busy=false;if(isDestroyed())return;
+     if(status!=200||!session.matches("[a-f0-9]{64}")){error.setText(result.optString("error","Please try signing in again."));return;}
+     mode="signin";key=session;error.setText("Opening profile…");send("get",key);
+    });
+   }catch(Exception ex){runOnUiThread(()->{busy=false;if(!isDestroyed())error.setText("Unable to connect. Try signing in again.");});}
+   finally{if(c!=null)c.disconnect();}
+  }).start();
+ }
+
+ String vehicleSummary(JSONObject car){
+  return car.optString("color")+" "+car.optString("model")+" · "+car.optInt("year")+" · "+car.optInt("seats")+" seat"+(car.optInt("seats")==1?"":"s")+"\n"+car.optString("number");
+ }
+ String sampleDate(long time){
+  java.text.SimpleDateFormat fmt=new java.text.SimpleDateFormat("MMM d, yyyy",Locale.US);
+  fmt.setTimeZone(TimeZone.getTimeZone("Asia/Manila"));
+  return fmt.format(new Date(time));
+ }
+ Dialog enrollment;
+ void openApplication(JSONObject check){
+  if(busy||enrollment!=null||t==null||t.optBoolean("online")||t.optInt("s")!=0){toast("Go offline and finish any active ride first.");return;}
+  final int rev=check.optInt("revision");
+  final String session=key;
+  final Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+  enrollment=dialog;
+  LinearLayout host=new LinearLayout(this);host.setOrientation(LinearLayout.VERTICAL);host.setBackgroundColor(dark);
+  host.setOnApplyWindowInsetsListener((v,insets)->{v.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets;});
+  TextView heading=text(host,"   MatiWheels    /    Driver application",17,lime,true);heading.setMinHeight(dp(48));
+  final WebView editor=new WebView(this);
+  host.addView(editor,new LinearLayout.LayoutParams(-1,0,1));editor.setBackgroundColor(dark);
+  dialog.setContentView(host);
+  dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+  dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  WebSettings settings=editor.getSettings();settings.setJavaScriptEnabled(true);settings.setBlockNetworkLoads(true);settings.setAllowContentAccess(false);settings.setAllowFileAccess(false);settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+  editor.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+  editor.setWebViewClient(new WebViewClient(){
+   public boolean shouldOverrideUrlLoading(WebView vw,WebResourceRequest r){return true;}
+  });
+  dialog.setOnDismissListener(d->{editor.removeJavascriptInterface("ApplicationHost");host.removeView(editor);editor.destroy();enrollment=null;if(active&&!busy&&t!=null)send("get",key);});
+  editor.addJavascriptInterface(new Object(){
+   @JavascriptInterface public void close(){runOnUiThread(()->{if(enrollment==dialog&&!busy)dialog.dismiss();});}
+   @JavascriptInterface public void post(String message){
+    runOnUiThread(()->{
+     if(enrollment!=dialog||busy||!session.equals(key))return;
+     try{
+      JSONObject data=new JSONObject(message);
+      String op=data.getString("op");
+      if(!(op.equals("submitCheck")||op.equals("saveApplication"))||data.getInt("revision")!=rev||message.length()>4096)throw new Exception();
+      data.put("role","driver");
+      busy=true;dialog.setCancelable(false);
+      new Thread(()->{
+       HttpURLConnection c=null;String issue="";
+       try{
+        c=(HttpURLConnection)new URL(END).openConnection();c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+session);
+        c.setConnectTimeout(9000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);
+        try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
+        int status=c.getResponseCode();
+        try(Scanner reader=new Scanner(status==200?c.getInputStream():c.getErrorStream(),"UTF-8")){
+         JSONObject reply=new JSONObject(reader.useDelimiter("\\A").next());
+         if(status!=200)issue=reply.optString("error","Please refresh and try again.");
+        }
+       }catch(Exception ex){issue="Connection interrupted. Reopen the application to check its status.";}
+       finally{if(c!=null)c.disconnect();}
+       final String error=issue;
+       runOnUiThread(()->{
+        busy=false;if(isDestroyed()||enrollment!=dialog)return;dialog.setCancelable(true);
+        if(error.isEmpty()&&op.equals("submitCheck")){toast("Application submitted");dialog.dismiss();}
+        else editor.evaluateJavascript("finishForm("+JSONObject.quote(error)+")",null);
+       });
+      }).start();
+     }catch(Exception e){editor.evaluateJavascript("finishForm('Please check the form.')",null);}
+    });
+   }
+  },"ApplicationHost");
+  try(Scanner file=new Scanner(getAssets().open("application.html"),"UTF-8")){
+   String html=file.useDelimiter("\\A").next();
+   String initial=android.util.Base64.encodeToString(check.toString().getBytes("UTF-8"),android.util.Base64.NO_WRAP);
+   dialog.show();
+   editor.loadDataWithBaseURL("https://form.mati.invalid/",html.replace("__CHECK__",initial).replace("__TYPE__",String.valueOf(t.optInt("vehicle"))),"text/html","utf-8",null);
+  }catch(Exception ex){dialog.dismiss();enrollment=null;toast("Could not open application.");}
+ }
+ void verification(){
+  JSONObject check=t.optJSONObject("check");
+  if(check==null){text(root,"Waiting for approval",22,white,true);return;}
+  String state=check.optString("state");
+  boolean pending=state.equals("pending");
+  text(root,pending?"Under review":state.equals("rejected")?"Application declined":state.equals("correction")?"Changes requested":state.equals("expired")?"Renew verification":"Driver verification",26,white,true);
+  if(!check.isNull("note"))text(root,check.optString("note"),16,lime,true);
+  LinearLayout form=panel();
+  text(form,"PILOT  /  SAMPLE ONLY",13,lime,true);
+  JSONObject car=check.optJSONObject("vehicle");
+  form.addView(photo(t.optInt("vehicle")),dp(155),dp(85));
+  if(car!=null){
+   text(form,vehicleSummary(car),16,white,true);
+   JSONArray docs=check.optJSONArray("documents");
+   if(docs!=null)for(int i=0;i<docs.length();i++){
+    JSONObject d=docs.optJSONObject(i);text(form,d.optString("label")+"\n"+d.optString("code"),14,muted,false);
+   }
+   text(form,"Expires "+sampleDate(check.optLong("expires")),13,white,false);
+  }
+  text(form,pending?"Super Admin must approve your driver and vehicle samples before you go online.":"Enter your own fictional details in five steps. Sample autofill is optional. No real uploads.",15,white,false);
+  button(root,pending?"Check status":check.has("draft")?"Resume application":check.has("fields")?"Edit application":"Start application",true,x->{if(pending)send("get",key);else openApplication(check);});
+ }
+ int pictureRevision;
+ void chooseExterior(int revision){
+  pictureRevision=revision;
+  Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+  try{startActivityForResult(pick,730);}catch(Exception ex){toast("No photo picker available.");}
+ }
+ void uploadExterior(Bitmap picture){
+  try{
+   JSONObject data=new JSONObject().put("revision",pictureRevision);
+   if(picture==null)data.put("remove",true);
+   else{
+    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+    for(int quality:new int[]{78,62,48,32,22}){
+     bytes.reset();picture.compress(Bitmap.CompressFormat.JPEG,quality,bytes);if(bytes.size()<65000)break;
+    }
+    if(bytes.size()>=65000){toast("Choose a smaller image.");return;}
+    data.put("share",true).put("jpeg",android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP));
+   }
+   fleet("vehiclePhoto",data,(res,pic)->{
+    if(res==null){toast("Could not update the photo. Go offline and try a smaller image.");return;}
+    cachedTag="";cachedPhoto=null;toast(picture==null?"Vehicle photo removed":"Vehicle photo shared");if(!busy)send("get",key);
+   });
+  }catch(Exception e){toast("Could not prepare the photo.");}
+ }
+ protected void onActivityResult(int request,int result,Intent data){
+  super.onActivityResult(request,result,data);
+  if(request!=730||result!=RESULT_OK||data==null||data.getData()==null||!editable())return;
+  android.net.Uri uri=data.getData();
+  if(!"content".equals(uri.getScheme()))return;
+  final String session=key;
+  new Thread(()->{
+   try{
+    BitmapFactory.Options options=new BitmapFactory.Options();options.inJustDecodeBounds=true;
+    try(InputStream in=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,options);}
+    int max=Math.max(options.outWidth,options.outHeight);if(max<64||max>30000)throw new IOException();
+    options.inSampleSize=1;while(max/options.inSampleSize>1500)options.inSampleSize*=2;
+    options.inJustDecodeBounds=false;
+    Bitmap src;try(InputStream in=getContentResolver().openInputStream(uri)){src=BitmapFactory.decodeStream(in,null,options);}
+    double factor=Math.min(1,720.0/Math.max(src.getWidth(),src.getHeight()));
+    Bitmap img=Bitmap.createScaledBitmap(src,(int)(src.getWidth()*factor),(int)(src.getHeight()*factor),true);
+    if(Math.min(img.getHeight(),img.getWidth())<64)throw new IOException();
+    runOnUiThread(()->{
+     if(isDestroyed()||!session.equals(key)||!editable())return;
+     ImageView preview=new ImageView(this);preview.setImageBitmap(img);preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(230));
+     new AlertDialog.Builder(this).setTitle("Share this vehicle photo?").setMessage("Visible to signed-in passengers. Cover plates. No people, IDs, documents or addresses.").setView(preview).setNegativeButton("Cancel",null).setPositiveButton("Share photo",(d,w)->uploadExterior(img)).show();
+    });
+   }catch(Exception e){runOnUiThread(()->toast("Choose another exterior photo."));}
+  }).start();
+ }
+ void drawPage(){
+  root.removeAllViews();
+  dock.setVisibility(View.GONE);
+  TextView brand=text(root," MatiWheels",22,white,true);
+  brand.setCompoundDrawables(icon("mw_brand",lime,42,26),null,null,null);brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
+  sync=text(root,(driver?"DRIVER":"PASSENGER")+"   /   MATI CITY    •    "+(t==null?"Connecting…":"Connected"),12,muted,true);
+  if(t==null){
+   sync.setText(driver?"DRIVER · TEST PILOT":"PASSENGER · TEST PILOT");
+   authForm();
+   return;
+  }
+  if(t.optInt("approved")!=1)verification();
+  else{
+   navigation();
+   TextView role=text(root,(driver?"Driver":"Passenger")+"   ·   "+t.optString("name"),14,dark,true);
+   role.setBackground(round(lime,26));role.setPadding(dp(16),dp(10),dp(16),dp(10));role.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+   int s=t.optInt("s");boolean online=t.optBoolean("online"),edit=!driver&&s==0;
+   int from=edit?a:t.optInt("a"),to=edit?b:t.optInt("b");
+
+   if(!driver||s>1||s==0&&!online)mount();
+   if(driver)earningsCard();
+   text(root,s==0?(driver?(online?"Ready for rides":"You’re offline"):"Where to?"):driver&&s==1?"New request":stages[s],28,white,true);
+   JSONObject check=t.optJSONObject("check");
+   JSONObject carInfo=driver&&check!=null?check.optJSONObject("vehicle"):t.optJSONObject("vehicleCard");
+   if(carInfo!=null){
+    LinearLayout description=panel();
+    text(description,driver?"Pilot vehicle":"Match this test vehicle",13,lime,true);
+    text(description,vehicleSummary(carInfo),16,white,true);
+    if(driver&&check!=null){
+     text(description,"Sample approval expires "+sampleDate(check.optLong("expires")),13,muted,false);
+     if(s==0&&!online){
+      showExterior(description,t.optString("photoTag",""));
+      button(root,t.isNull("photoTag")?"Add vehicle photo":"Replace vehicle photo",false,x->chooseExterior(check.optInt("revision")));
+      if(!t.isNull("photoTag"))button(root,"Remove vehicle photo",false,x->{pictureRevision=check.optInt("revision");uploadExterior(null);});
+     }
+     if(s==0&&!online)button(root,check.has("draft")?"Resume application":"Change vehicle",false,x->openApplication(check));
+    }
+   }
+   if(driver&&s==0&&!online)button(root,"Location · "+(draft==null?places[a]:"Selected pin"),false,x->choose(true));
+   if(driver&&s==0&&online)text(root,"Keep this screen open to receive nearby requests.",16,white,false);
+   if(liveTrip())liveControls();
+   if(!t.isNull("partner"))text(root,"Matched with "+t.optString("partner"),16,lime,true);
+   if(edit){
+    LinearLayout line=row();
+    for(int i=0;i<3;i++){final int k=i;TextView choice=button(line,cars[i],false,x->{v=k;n=1;drawPage();});
+     choice.setTextSize(12);choice.setCompoundDrawables(null,icon(art[i],0,85,52),null,null);choice.setSelected(v==i);
+     if(v==i){GradientDrawable active=round(0xff2b3020,16);active.setStroke(dp(1),lime);choice.setTextColor(lime);choice.setBackground(active);}else choice.setBackground(round(card,16));}
+    LinearLayout form=panel();
+    field(form,"●   Pickup",draft!=null?"Custom pin":places[a],true);
+    field(form,"◎   Destination",places[b],false);
+    LinearLayout dual=row();button(dual,"⇅ Swap",false,x->{if(draft!=null){toast("Reset pin to swap landmarks.");return;}int z=a;a=b;b=z;drawPage();});
+    button(dual,n+" passenger"+(n==1?"":"s")+"  +",false,x->{n=n%new int[]{4,1,2}[v]+1;drawPage();});
+    double km=draft!=null?distance(draft,b):Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
+    int fare=5*(int)Math.round((new int[]{55,26,23}[v]+km*new int[]{14,9,7}[v]+(n-1)*5)/5);
+    text(root,a==b&&draft==null?"Choose different stops":"₱"+fare+"   ·   "+(int)Math.ceil(3+km*new double[]{2.6,2.8,3.2}[v])+" min   ·   "+"Test estimate",17,lime,true);
+   }else if(s!=0){
+    LinearLayout summary=panel();
+    if(!driver){ImageView car=photo(t.optInt("v"));summary.addView(car,dp(118),dp(65));}
+    text(summary,(driver&&s==1?t.optString("km")+" km to pickup":pin()!=null?"Custom pickup":places[from])+" → "+places[to],18,white,true);
+    text(summary,cars[t.optInt("v")]+"  ·  "+t.optInt("n")+" pax  ·  "+t.optInt("minutes")+" min  ·  ₱"+t.optInt("fare"),17,lime,true);
+   }
+   if(s!=0){
+    if(driver)text(root,"You earn   "+money(t.optInt("fare")-fee(t))+"  ·  "+t.optInt("rate",10)+"% test fee",16,lime,true);
+    progress(s);
+   }
+   showPayment(s);
+   if(s==5){ /* payment actions are above */ }
+   else if(driver&&s==0)button(root,online?"Go offline":"Go online",true,x->{if(online)send("offline",key);else share("online");});
+   else if(driver==(s>=1&&s<=4)){
+    if(!edit||a!=b||draft!=null)button(root,actions[s],true,x->{if(s==0)share("request");else send(s==1?"accept":"advance",key);});
+   }else text(root,driver?"Waiting for passenger":"Waiting for driver",17,white,true);
+   if(s>=1&&s<=3)button(root,driver&&s==1?"Decline":"Cancel ride",false,x->send(driver&&s==1?"skip":"cancel",key));
+   if(edit&&a!=b&&draft==null)button(root,"♡  Save route",false,x->{String route=places[a]+" → "+places[b]+" · "+cars[v]+" · "+n+" pax";saved.put(route,new int[]{a,b,v,n});toast("Saved for this session");});
+  }
+  button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
+  text(root,"Test rides only · No paid rides.",13,muted,false);
+ }
+ void logout(){mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=2;drawPage();}
+ void history(){
+  StringBuilder lines=new StringBuilder();int sum=0;JSONArray trips=t.optJSONArray("history");
+  for(int i=0;i<trips.length();i++){JSONObject j=trips.optJSONObject(i);if(j.optInt("s")==7){lines.append("Cancelled or expired\n");continue;}sum+=j.optInt("fare");lines.append((j.optInt("custom")==1?"Custom pickup":places[j.optInt("a")])+" → "+places[j.optInt("b")]+"   ₱"+j.optInt("fare")+"   ·   "+j.optString("method","Cash")+"   ·   "+j.optString("ref")+(driver?"   ·   Fee "+j.optInt("rate",10)+"%  "+money(fee(j))+"   ·   Net "+money(j.optInt("fare")-fee(j)):"")+"\n\n");}
+  new AlertDialog.Builder(this).setTitle(driver?"Test earnings · "+money(net(false)):"Last 10 trips  ·  ₱"+sum).setMessage(trips.length()==0?"No trips yet":lines.toString()).setPositiveButton("Done",null).show();
+ }
+ interface VehicleResult {void done(JSONObject reply,Bitmap bitmap);}
+ void fleet(String op,JSONObject data,VehicleResult callback){
+  final String session=key;
+  new Thread(()->{
+   HttpURLConnection c=null;
+   try{
+    data.put("op",op).put("role",driver?"driver":"passenger");
+    c=(HttpURLConnection)new URL(END+(op.equals("vehiclePhoto")?"/photo":"")).openConnection();
+    c.setRequestMethod("POST");c.setInstanceFollowRedirects(false);c.setConnectTimeout(9000);c.setReadTimeout(12000);
+    c.setRequestProperty("Authorization","Bearer "+session);c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);
+    try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
+    JSONObject result;
+    try(Scanner reader=new Scanner(c.getInputStream(),"UTF-8")){result=new JSONObject(reader.useDelimiter("\\A").next());}
+    JSONObject src=result.optJSONObject("available");if(src==null)src=result;
+    String photo=src.optString("jpeg","");
+    Bitmap decoded=null;
+    if(photo.startsWith("/9j/")){
+     byte[] bytes=android.util.Base64.decode(photo,0);
+     decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+    }
+    Bitmap actual=decoded;
+    runOnUiThread(()->{if(!isDestroyed()&&session.equals(key))callback.done(result,actual);});
+   }catch(Exception e){runOnUiThread(()->{if(!isDestroyed()&&session.equals(key))callback.done(null,null);});}
+   finally{if(c!=null)c.disconnect();}
+  }).start();
+ }
+ String cachedTag="";
+ Bitmap cachedPhoto;
+ void showExterior(LinearLayout host,String tag){
+  if(tag.isEmpty()||tag.equals("null")){text(host,"No vehicle photo yet",14,muted,false);return;}
+  ImageView shot=new ImageView(this);shot.setScaleType(ImageView.ScaleType.FIT_CENTER);host.addView(shot,-1,dp(180));
+  if(tag.equals(cachedTag)&&cachedPhoto!=null){shot.setImageBitmap(cachedPhoto);return;}
+  JSONObject data=new JSONObject();
+  try{data.put("id",t.optString("id"));}catch(Exception ignored){}
+  fleet(driver?"ownPhoto":"tripPhoto",data,(res,pic)->{
+   if(!host.isAttachedToWindow())return;
+   if(pic==null){shot.setVisibility(View.GONE);text(host,"Photo unavailable",14,muted,false);}
+   else{cachedTag=tag;cachedPhoto=pic;shot.setImageBitmap(pic);}
+  });
+ }
+ void send(String op,String id){
+  if(busy){if(!op.equals("get"))toast("Syncing, retry shortly");return;}
+  busy=true;JSONObject q=new JSONObject();
+  try{if(draft!=null&&(op.equals("online")||op.equals("request")))q.put("pin",draft);
+   q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a);
+
+   if(op.equals("request"))q.put("method",methods[methodIndex]);
+   
+   if(t!=null)q.put("id",t.optString("id")).put("s",t.optInt("s"));
+  }catch(Exception ex){busy=false;return;}
+  new Thread(()->{
+   HttpURLConnection c=null;
+   try{
+    c=(HttpURLConnection)new URL(END).openConnection();c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+id);c.setConnectTimeout(9000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
+    try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
+    int code=c.getResponseCode();
+    if(code==401||code==403){runOnUiThread(()->{busy=false;logout();toast("Please sign in again.");});return;}
+    if(code!=200)throw new IOException(op.equals("submitCheck")?"Refresh and go offline before submitting.":code==409?"Ride changed. Please refresh.":"Check account details, pickup and destination.");
+    String data;try(Scanner in=new Scanner(c.getInputStream(),"UTF-8")){data=in.useDelimiter("\\A").next();}
+    JSONObject next=new JSONObject(data);JSONObject trip=next.optJSONObject("trip");
+    JSONObject live=trip==null?null:(JSONObject)trip.remove("live");
+    if(trip!=null){Iterator<String> fields=trip.keys();while(fields.hasNext()){String field=fields.next();next.put(field,trip.get(field));}}
+    runOnUiThread(()->{busy=false;if(isDestroyed())return;
+     if(op.equals("logout")){logout();return;}
+     if(t!=null)t.remove("live");
+     boolean changed=t==null||!next.toString().equals(t.toString())||!sync.getText().toString().endsWith("Connected");
+     if(t==null||t.optInt("s")!=next.optInt("s")||op.equals("online")||op.equals("offline")){stopGps();draft=null;}
+     if(t!=null&&t.optInt("s")==5&&next.optInt("s")!=5)toast("Test payment confirmed");
+     key=id;t=next;
+     if(driver&&(!liveTrip()||!LiveService.ride.equals(t.optString("id")))&&!LiveService.ride.isEmpty())stopLive();
+     validUntil=0;
+     if(live!=null)try{t.put("live",live);validUntil=SystemClock.elapsedRealtime()+live.optLong("remaining");}catch(Exception ignored){}
+     if(changed)drawPage();
+     updateLive();
+    });
+   }catch(Exception e){runOnUiThread(()->{busy=false;if(op.equals("logout")){if(!isDestroyed())logout();return;}if(!isDestroyed()&&t==null){drawPage();toast("Connection lost. Sign in again.");return;}if(!isDestroyed())sync.setText(e.getClass()==IOException.class?e.getMessage():"Connection lost. Retrying…");});}
+   finally{if(c!=null)c.disconnect();}
+  }).start();
+ }
+ TextView liveStatus,toggleLive,findVehicle;
+ long validUntil;
+ boolean pendingStart;
+ String consentRide="";
+ boolean liveTrip(){return t!=null&&t.optInt("s")>=2&&t.optInt("s")<=4;}
+ void stopLive(){
+  pendingStart=false;consentRide="";
+  if(driver)stopService(new Intent(this,LiveService.class));
+ }
+ void askLive(){
+  if(!driver||!liveTrip())return;
+  if(!LiveService.ride.isEmpty()){stopLive();toast("Stopping GPS sharing");return;}
+  final String matched=t.optString("id");
+  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
+   .setPositiveButton("Share GPS",(d,i)->{
+    consentRide=matched;
+    if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0)
+     requestPermissions(new String[]{"android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION"},20);
+    else checkNotifications();
+   }).setNegativeButton("Cancel",null).show();
+ }
+ void checkNotifications(){
+  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},21);
+  else beginLive();
+ }
+ void beginLive(){
+  if(!active){pendingStart=true;return;}
+  pendingStart=false;
+  if(!driver||!liveTrip()||!consentRide.equals(t.optString("id")))return;
+  if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){toast("Enable notifications to show the GPS stop control.");return;}
+  try{startForegroundService(new Intent(this,LiveService.class).putExtra("key",key).putExtra("ride",consentRide));}
+  catch(Exception e){toast("Cannot start GPS sharing. Check permissions.");}
+ }
+ void liveControls(){
+  liveStatus=text(root,"",14,lime,true);
+  LinearLayout line=row();
+  if(driver)toggleLive=button(line,"Share live GPS",true,x->askLive());
+  findVehicle=button(line,"Find vehicle",false,x->js("map.focusCar()"));
+  updateLive();
+ }
+ final Runnable refreshLive=new Runnable(){public void run(){if(active){updateLive();h.postDelayed(this,1000);}}};
+ void updateLive(){
+  if(!liveTrip()||liveStatus==null){if(loaded)js("map.track(null)");return;}
+  boolean sharing=driver&&t.optString("id").equals(LiveService.ride);
+  JSONObject f=t.optJSONObject("live");
+  boolean ok=f!=null&&SystemClock.elapsedRealtime()<validUntil;
+  findVehicle.setVisibility(ok?View.VISIBLE:View.GONE);
+  if(driver)toggleLive.setText(sharing?"Stop sharing":"Share live GPS");
+  liveStatus.setText(sharing?LiveService.message:ok?"● Live GPS · ±"+f.optInt("accuracy")+" m":driver?"GPS sharing is off":"Waiting for driver GPS");
+  if(loaded){
+   if(ok)try{
+    JSONObject copy=new JSONObject(f.toString());copy.put("remaining",Math.max(1,validUntil-SystemClock.elapsedRealtime()));
+    js("map.track("+copy.toString()+","+t.optInt("v")+")");
+   }catch(Exception ignored){}
+   else js("map.track(null)");
+  }
+ }
+ WebView web;
+ boolean loaded;
+ JSONArray draft;
+ TextView note;
+ LocationListener listener;
+ int ticket;
+ final double[][] stops={{6.95012,126.21707},{6.9568,126.20755},{6.95196,126.21626},{6.95744,126.20773},{6.92443,126.28302},{6.93227,126.25522}};
+ boolean editable(){return t!=null&&t.optInt("approved")==1&&t.optInt("s")==0&&!t.optBoolean("online");}
+ JSONArray pin(){return editable()&&draft!=null?draft:t.optJSONArray("pin");}
+ double distance(JSONArray p,int end){return Math.hypot((p.optDouble(0)-stops[end][0])*111,(p.optDouble(1)-stops[end][1])*110.4)*1.25;}
+ void apply(double lat,double lon,boolean gps){
+  if(!active||!editable())return;
+  if(!(lat>=6.9&&lat<=6.99&&lon>=126.17&&lon<=126.31)){note.setText("Outside the Mati test area. Tap the map to choose pickup.");return;}
+  stopGps();
+  try{draft=new JSONArray().put(Math.round(lat*10000)/10000.0).put(Math.round(lon*10000)/10000.0);}catch(Exception e){return;}
+  drawPage();
+  if(gps)js("map.focus("+draft+")");
+ }
+ void js(String code){if(loaded&&!isDestroyed())web.evaluateJavascript(code,null);}
+ void position(boolean fit){
+  if(t==null||t.optInt("s")==6)return;
+  boolean edit=editable();
+  js("map.show("+(edit?a:t.optInt("a"))+","+(edit&&driver?"null":String.valueOf(edit?b:t.optInt("b")))+","+pin()+","+editable()+","+(fit?"true":"undefined")+")");
+ }
+ void mount(){
+  if(web==null){
+   web=new WebView(this);
+   web.setBackgroundColor(card);
+   WebSettings cfg=web.getSettings();
+   cfg.setAllowFileAccess(false);cfg.setAllowContentAccess(false);
+   cfg.setJavaScriptEnabled(true);cfg.setGeolocationEnabled(false);
+   cfg.setUserAgentString(cfg.getUserAgentString()+" MatiWheelsTest/0.4 ("+getPackageName()+")");
+   web.addJavascriptInterface(new Object(){
+    @JavascriptInterface public void pin(double x,double y){runOnUiThread(()->apply(x,y,false));}
+    @JavascriptInterface public void note(String message){runOnUiThread(()->{if(note!=null)note.setText(message);});}
+   },"Mati");
+   web.setWebViewClient(new WebViewClient(){
+    public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
+    public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
+     android.net.Uri uri=r.getUrl();
+     if("https".equals(uri.getScheme())&&"tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png"))return null;
+     if("https".equals(uri.getScheme())&&"local.mati.invalid".equals(uri.getHost())){
+      String file=uri.getLastPathSegment();
+      if(Arrays.asList("map.html","leaf.js","leaf.css","map.css","streets.js").contains(file))
+       try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":file.endsWith("css")?"text/css":"text/html","UTF-8",getAssets().open(file));}catch(IOException e){}
+     }
+     return new WebResourceResponse("text/plain","UTF-8",null);
+    }
+    public void onPageFinished(WebView w,String url){loaded=true;position(true);updateLive();}
+   });
+   web.setOnTouchListener((vw,e)->{vw.getParent().requestDisallowInterceptTouchEvent(e.getAction()!=MotionEvent.ACTION_UP&&e.getAction()!=MotionEvent.ACTION_CANCEL);return false;});
+   web.loadUrl("https://local.mati.invalid/map.html");
+  }
+  web.setClipToOutline(true);web.setBackground(round(0xff192a2c,20));
+  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(expanded?400:222));mapSize.topMargin=dp(12);root.addView(web,mapSize);
+  web.post(()->position(false));
+  LinearLayout tools=row();
+  if(editable()){
+   button(tools,"Use GPS",false,x->gps());
+   button(tools,"Reset pin",false,x->{stopGps();draft=null;drawPage();});
+  }
+  button(tools,"Fit pins",false,x->position(true));
+  button(tools,expanded?"Reduce":"Expand",false,x->{expanded=!expanded;drawPage();});
+  for(int j=0;j<tools.getChildCount();j++)((TextView)tools.getChildAt(j)).setTextSize(12);
+  note=text(root,(pin()==null?"A · Pickup":"A · "+pin().optDouble(0)+", "+pin().optDouble(1))+"    B · Destination"+(editable()?"\nTap or drag A to choose pickup.":""),13,muted,false);
+ }
+ void share(String op){
+  if(draft==null&&!driver){send(op,key);return;}
+  new AlertDialog.Builder(this).setTitle("Confirm location").setMessage(driver?"Use your selected position to match nearby test rides?":"Share the pickup pin with your matched driver?").setPositiveButton("Continue",(d,i)->{if(editable())send(op,key);}).setNegativeButton("Cancel",null).show();
+ }
+ void stopGps(){
+  ticket++;
+  if(listener!=null){((LocationManager)getSystemService(LOCATION_SERVICE)).removeUpdates(listener);listener=null;}
+ }
+ void gps(){
+  if(!editable())return;
+  if(checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")!=0){requestPermissions(new String[]{"android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION"},7);return;}
+  stopGps();int tok=ticket;
+  LocationManager lm=(LocationManager)getSystemService(LOCATION_SERVICE);
+  listener=new LocationListener(){
+   public void onLocationChanged(Location p){if(tok!=ticket)return;stopGps();apply(p.getLatitude(),p.getLongitude(),true);if(note!=null)note.append("  GPS ±"+Math.round(p.getAccuracy())+" m");}
+   public void onStatusChanged(String p,int s,Bundle b){}
+   public void onProviderEnabled(String p){}
+   public void onProviderDisabled(String p){}
+  };
+  boolean found=false;
+  for(String provider:new String[]{"gps","network"})try{if(lm.isProviderEnabled(provider)){lm.requestLocationUpdates(provider,0,0,listener,Looper.getMainLooper());found=true;}}catch(Exception ignored){}
+  if(!found){stopGps();toast("Enable location or tap the map.");return;}
+  note.setText("Finding location…");
+  h.postDelayed(()->{if(tok==ticket){stopGps();note.setText("No location fix. Tap the map or choose a landmark.");}},15000);
+ }
+ public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+  super.onRequestPermissionsResult(code,permissions,results);
+  if(code==20){if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0)checkNotifications();else toast("Precise GPS permission needed to share.");return;}
+  if(code==21){beginLive();return;}
+  if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");
+ }
+ protected void onDestroy(){if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
+}

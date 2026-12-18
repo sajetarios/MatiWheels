@@ -1,0 +1,95 @@
+package ph.matiwheels;
+import android.app.*;
+import android.os.*;
+import android.location.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import java.util.*;
+import java.util.concurrent.*;
+import java.io.*;
+import java.net.*;
+import org.json.*;
+
+public class LiveService extends Service implements LocationListener {
+ public static volatile String ride="",message="";
+ private final Handler ui=new Handler(Looper.getMainLooper());
+ private final ExecutorService calls=Executors.newSingleThreadExecutor();
+ private String token="",sid="",id="";
+ private LocationManager lm;
+ private Location last;
+ private boolean sending=false,started=false,ended=false;
+ private long sentTime=0,success=0;
+ public IBinder onBind(Intent intent){return null;}
+ public int onStartCommand(Intent intent,int flags,int startId){
+  if(intent==null||"STOP".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
+  if(!id.isEmpty())return START_NOT_STICKY;
+  token=intent.getStringExtra("key");id=intent.getStringExtra("ride");
+  if(token==null||id==null||id.isEmpty()||checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
+  sid=UUID.randomUUID().toString().replace("-","");
+  NotificationManager nm=getSystemService(NotificationManager.class);
+  nm.createNotificationChannel(new NotificationChannel("ride","MatiWheels GPS",NotificationManager.IMPORTANCE_LOW));
+  PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,LiveService.class).setAction("STOP"),PendingIntent.FLAG_IMMUTABLE);
+  Notification alert=new Notification.Builder(this,"ride").setSmallIcon(getApplicationInfo().icon)
+   .setContentTitle("MatiWheels · Live location").setContentText("Sharing GPS for your matched ride").setOngoing(true)
+   .addAction(new Notification.Action.Builder(android.R.drawable.ic_delete,"Stop sharing",stop).build()).build();
+  try{
+   startForeground(17,alert);
+   ride=id;message="Waiting for GPS…";
+   lm=getSystemService(LocationManager.class);
+   boolean found=false;
+   for(String provider:new String[]{"gps","network"})try{
+    if(lm.isProviderEnabled(provider)){lm.requestLocationUpdates(provider,3500,0,this,Looper.getMainLooper());found=true;}
+   }catch(Exception ignored){}
+   if(!found){stopSelf();return START_NOT_STICKY;}
+   success=SystemClock.elapsedRealtime();ui.post(pulse);
+  }catch(Exception denied){stopSelf();}
+  return START_NOT_STICKY;
+ }
+ public void onLocationChanged(Location p){
+  if(last==null||p.getTime()>last.getTime())last=p;
+ }
+ public void onStatusChanged(String p,int status,Bundle extras){}
+ public void onProviderEnabled(String p){}
+ public void onProviderDisabled(String p){}
+ final Runnable pulse=new Runnable(){public void run(){
+  if(ended)return;
+  if(SystemClock.elapsedRealtime()-success>48000||checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0){stopSelf();return;}
+  if(!sending){
+   Location p=last;
+   boolean current=p!=null&&p.getTime()>sentTime&&System.currentTimeMillis()-p.getTime()<22000&&p.hasAccuracy()&&p.getAccuracy()<=100&&p.getLatitude()>=6.9&&p.getLatitude()<=6.99&&p.getLongitude()>=126.17&&p.getLongitude()<=126.31;
+   String op=!started?"liveStart":current?"liveFix":"liveCheck";
+   if(!current&&(last==null||System.currentTimeMillis()-last.getTime()>22000||last.getTime()!=sentTime))message="Waiting for accurate GPS in Mati…";
+   sending=true;
+   calls.execute(()->{
+    int code=post(op,p);
+    ui.post(()->{
+     if(ended)return;
+     sending=false;
+     if(code==401||code==403||code==409){stopSelf();return;}
+     if(code!=200){message=code==400?"Waiting for GPS…":"GPS update delayed";return;}
+     started=true;success=SystemClock.elapsedRealtime();
+     if(op.equals("liveFix")){sentTime=p.getTime();message="Sharing GPS · ±"+Math.round(p.getAccuracy())+" m";}
+     if(op.equals("liveStart")){ui.removeCallbacks(pulse);ui.post(pulse);}
+    });
+   });
+  }
+  ui.postDelayed(this,8000);
+ }};
+ int post(String op,Location p){
+  HttpURLConnection c=null;
+  try{
+   JSONObject q=new JSONObject().put("op",op).put("sid",sid).put("id",id);
+   if(op.equals("liveFix"))q.put("pos",new JSONArray().put(p.getLatitude()).put(p.getLongitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy());
+   c=(HttpURLConnection)new URL(Main.END).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setRequestMethod("POST");
+   c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+token);
+   try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
+   return c.getResponseCode();
+  }catch(Exception e){return 0;}finally{if(c!=null)c.disconnect();}
+ }
+ public void onDestroy(){
+  ended=true;ride="";message="";ui.removeCallbacksAndMessages(null);
+  if(lm!=null)try{lm.removeUpdates(this);}catch(Exception ignored){}
+  if(!sid.isEmpty())calls.execute(()->post("liveStop",null));
+  calls.shutdown();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();
+ }
+}

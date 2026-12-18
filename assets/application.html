@@ -1,0 +1,228 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><style>body{background:#101112;color:white;margin:14px auto;padding:0 16px;max-width:520px}.enroll{font:16px system-ui,sans-serif;color:#f9f9f9;--lime:#ebff68;padding-bottom:16px}
+.enroll *{box-sizing:border-box;overflow-wrap:anywhere}
+.enroll .topline,.enroll .actions,.enroll .pair{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.enroll .topline{font-size:12px;font-weight:700;color:var(--lime);letter-spacing:.4px}
+.enroll button{appearance:none;background:#303034;border:none;color:white;font:650 14px system-ui;border-radius:28px;min-height:46px;padding:11px 16px;cursor:pointer;margin:0;width:auto}
+.enroll .bars{display:flex;gap:5px;margin:9px 0 20px}
+.enroll .bars i{flex:1;height:5px;background:#36363a;border-radius:10px}
+.enroll .bars .lit,.enroll .next{background:var(--lime);color:#101115}
+.enroll h1{font:bold 29px/1.12 system-ui;letter-spacing:-1.2px;margin:10px 0}
+.enroll p,.enroll small{color:#c6c6cc;font-size:14px;line-height:1.48;margin:8px 0}
+.enroll .panel{padding:16px;border:1px solid #333337;border-radius:20px;background:#212124;margin:14px 0}
+.enroll .field{display:block;color:#dfdfe5;font-weight:550;font-size:14px;margin:0 0 15px}
+.enroll .field:last-child{margin:0}
+.enroll .field input,.enroll .field select,#pending .enroll .field select{appearance:auto;width:100%;display:block;min-width:0;background:#111114;color:white;font:16px system-ui;border-radius:12px;border:1px solid #39393e;padding:12px;min-height:48px;margin:6px 0 0;color-scheme:dark}
+.enroll .field input:focus,.enroll .field select:focus{outline:2px solid var(--lime)}
+.enroll .field small{display:block;font-size:12px;font-weight:400;margin:5px 0 0}
+.enroll .textbtn,#pending .enroll .textbtn{font-size:14px;color:var(--lime);background:transparent;padding:6px 2px;min-height:38px;margin:0;width:auto}
+.enroll .actions button,#pending .enroll .actions button{margin:0;flex:1;width:auto}
+.enroll .actions .next,#pending .enroll .actions .next{flex:2;background:var(--lime);color:#0e0f11}
+.enroll .topline .textbtn{font-size:13px}
+.enroll .pair{padding:9px 0;border-top:1px solid #39393e;font-size:14px;align-items:start}
+.enroll .pair span{color:#babac0;flex:1}.enroll .pair strong{text-align:right;flex:1.3}
+.enroll .previews{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.enroll .preview{display:grid;gap:7px;font-size:13px;background:linear-gradient(140deg,#343733,#1f2024);border:1px solid #454842;border-radius:15px;padding:13px}
+.enroll .preview small{margin:0;color:var(--lime);font-size:10px;letter-spacing:1px}
+.enroll .preview span{color:#ccccd0;font-size:12px}
+.enroll .agree{display:flex;gap:10px;align-items:flex-start;color:#ededed;font:14px/1.45 system-ui;margin:15px 0}
+.enroll .agree input{width:22px;min-height:22px;height:22px;accent-color:var(--lime);appearance:auto;flex-shrink:0;margin:0;padding:0}
+.enroll .msg{color:#ffb897;margin:8px 0;font-size:14px}.enroll .msg.ok{color:var(--lime)}.enroll button:disabled{opacity:.5}
+#pending .enroll button{width:auto;margin:0}
+</style><main id=box></main><script>function appSpec(data){
+ const kind=['Car','Motorcycle','Pedicab'],v=kind.indexOf(data.type),ped=v===2
+ const groups=[
+  ['Personal details',[
+   ['first','First name','Alex'],['middle','Middle name (optional)','D.'],['last','Last name','Reyes'],
+   ['birth','Sample birth date','1995-05-12','date'],['phone','Sample mobile · last 4 digits','0123','digits'],
+   ['email','Sample email','alex@example.test','email'],['address','Fictional address','12 Sample Street, Mati City'],
+   ['contact','Emergency contact','Morgan Reyes'],['emergency','Contact · last 4 digits','0456','digits']]],
+  ['Driver credentials',[
+   ['license','Sample license reference','DL-1045','ref'],['category','License classification','Professional',['Professional','Non-professional']],
+   ['expiry','License expiration','','date']]],
+  ['Vehicle details',[
+   ['type','Vehicle type','Car',kind],['make','Manufacturer','Toyota'],['model','Model','Vios'],['year','Year','2023','year'],['color','Color','Silver'],
+   ['number',ped?'Body number':'Plate number',ped?'MT-124':'ABC 1234','ref'],
+   ['seats','Passenger seats','',Array.from({length:[4,1,2][v]||4},(_,i)=>String(i+1))],
+   ['ownership','Ownership','Owned',['Owned','Rented','Borrowed']]]],
+  ['Supporting documents',[
+   ['receipt','Official receipt (OR)','OR-2409','ref'],['registration','Registration (CR)','CR-3982','ref'],
+   ['insurance','Insurance reference','INS-1205','ref'],['insuredUntil','Insurance expiration','','date'],
+   ...(ped?[['permit','Pedicab permit','MT-204','ref'],['permitUntil','Permit expiration','','date']]:[]),
+   ...(['Rented','Borrowed'].includes(data.ownership)?[['authority','Owner authorization','AUTH-129','ref']]:[])]]
+ ]
+ const docs=[['Profile photo'],['License front','license'],['License back','license'],['Selfie'],['Front view'],['Rear view'],['Side view'],['Official receipt','receipt'],['Registration','registration'],['Insurance','insurance']]
+ if(ped)docs.push(['Pedicab permit','permit'])
+ if(['Borrowed','Rented'].includes(data.ownership))docs.push(['Owner authorization','authority'])
+ return {groups,docs,v}
+}
+function demoApplication(type,now=Date.now()){
+ const v=['Car','Motorcycle','Pedicab'].indexOf(type)
+ const result={type,ownership:'Owned'}
+ for(const [,fields] of appSpec(result).groups)for(const [key,,hint] of fields)result[key]=hint
+ const until=new Date(now+180*86400000).toISOString().slice(0,10)
+ Object.assign(result,{type,make:['Toyota','Honda','Mati Works'][v],model:['Vios','Click','City'][v],color:['Silver','Orange','Green'][v],seats:['4','1','2'][v],expiry:until,insuredUntil:until})
+ if(v===2)result.permitUntil=until
+ return result
+}
+function appValue(key,value,format){
+ if(!value)return '—'
+ if(format==='ref')return 'TEST-'+value
+ if(format==='digits')return '09XX XXX '+value
+ return value
+}
+function checkApplication(input,now,stage=4,partial=false){
+ if(!input||typeof input!=='object'||Array.isArray(input))return {error:'Complete the driver application.'}
+ const {groups,v}=appSpec(input),clean={}
+ const today=new Date(now+28800000).toISOString().slice(0,10)
+ for(const [step,[,fields]] of groups.entries()){
+  if(!partial&&stage!==4&&stage!==step)continue
+  for(const [k,label,,fmt] of fields){
+   let x=typeof input[k]==='string'?input[k].trim():''
+   const bad=why=>({error:label+' '+why,key:k,step})
+   if(!x&&(partial||k==='middle'))continue
+   if(!x)return bad('is required.')
+   if(x.length>(k==='address'?90:48))return bad('is too long.')
+   if(Array.isArray(fmt)){if(!fmt.includes(x))return bad('must match an available choice.')}
+   else if(fmt==='ref'){
+    x=x.toUpperCase().replace(/^TEST-/,'')
+    if(!/^[A-Z0-9][A-Z0-9 -]{1,19}$/.test(x))return bad('needs 2–20 sample letters, numbers, spaces or hyphens.')
+   }else if(fmt==='digits'){
+    if(!/^\d{4}$/.test(x))return bad('needs four digits only.')
+   }else if(fmt==='email'){
+    if(!/^[a-z0-9._+-]+@[a-z0-9.-]+\.test$/i.test(x))return bad('must end in .test.')
+   }else if(fmt==='year'){
+    if(!/^\d{4}$/.test(x)||+x<1900||+x>Number(today.slice(0,4))+1)return bad('must be a valid model year.')
+   }else if(fmt==='date'){
+    if(!/^\d{4}-\d\d-\d\d$/.test(x)||!Number.isFinite(Date.parse(x))||new Date(x).toISOString().slice(0,10)!==x)return bad('must be a valid date.')
+    if(!partial&&(k==='birth'?x>=today||x<'1900-01-01':x<today))return bad(k==='birth'?'must be in the past.':'has expired.')
+   }else if(!/^[\p{L}\p{M}0-9 .,’'#()-]+$/u.test(x)||!/[\p{L}0-9]/u.test(x))return bad('contains unsupported characters.')
+   clean[k]=x
+  }
+ }
+ if(stage===4&&Object.keys(input).some(k=>!groups.some(([,fs])=>fs.some(f=>f[0]===k))))return {error:'Use only the application fields. Uploads are disabled.'}
+ return {clean,v}
+}
+function startEnrollment(box,check,vehicle,save,exit){
+ const kind=['Car','Motorcycle','Pedicab']
+ const initial=check.draft?.fields||check.fields||{type:kind[vehicle]}
+ let values={...initial},step=check.draft?.step??0,waiting=false,notice,overwrite=false,consent=false
+ const el=(parent,tag,text,cls)=>{
+  const node=document.createElement(tag)
+  if(cls)node.className=cls
+  if(text!=null)node.textContent=text
+  parent.append(node);return node
+ }
+ const btn=(parent,label,fn,cls)=>{const b=el(parent,'button',label,cls);b.type='button';b.onclick=()=>{if(!waiting)fn()};return b}
+ function report(text,ok=false){notice.textContent=text;notice.className='msg'+(ok?' ok':'');notice.scrollIntoView({block:'nearest'})}
+ function move(n){step=n;render();window.scrollTo(0,0)}
+ function validate(index,partial=false){
+  const result=checkApplication(values,Date.now(),index,partial)
+  if(result.error){
+   if(result.step!=null&&result.step!==step)move(result.step)
+   const input=box.querySelector('[name="'+result.key+'"]')
+   if(input){input.focus();input.setAttribute('aria-invalid','true')}
+   report(result.error);return null
+  }
+  return result.clean
+ }
+ async function send(submit){
+  if(submit&&!consent)return report('Confirm the test terms to submit.')
+  const form=validate(4,!submit)
+  if(!form)return
+  waiting=true
+  for(const x of box.querySelectorAll('button,input,select'))x.disabled=true
+  try{
+   await save({op:submit?'submitCheck':'saveApplication',application:form,step,revision:check.revision,attest:submit})
+   if(!submit){check.draft={fields:form,step};report('Draft saved. You can resume on this account.',true)}
+  }catch(e){report(e.message||'Please try again.')}
+  finally{waiting=false;for(const x of box.querySelectorAll('button,input,select'))x.disabled=false}
+ }
+ function render(){
+  box.replaceChildren()
+  const root=el(box,'div',null,'enroll'),spec=appSpec(values),groups=spec.groups
+  const top=el(root,'div',null,'topline')
+  el(top,'span','STEP '+(step+1)+' / 5')
+  btn(top,'Save draft',()=>send(false),'textbtn')
+  const bars=el(root,'div',null,'bars')
+  for(let i=0;i<5;i++)el(bars,'i',null,i<=step?'lit':'')
+  el(root,'h1',step===4?'Review application':groups[step][0])
+  el(root,'p','Pilot only · Enter fictional details. Real IDs, photos and uploads are disabled.')
+  if(check.note)el(root,'p','Reviewer feedback · '+check.note,'msg')
+  if(check.state==='approved')el(root,'p','Your current approval stays active until you submit changes.')
+  if(step!==4){
+   const sample=btn(root,'Fill with sample data',()=>{
+    if(!overwrite&&Object.keys(values).some(k=>k!=='type'&&values[k])){
+     overwrite=true;sample.textContent='Replace entered details with samples?';return
+    }
+    values=demoApplication(values.type||kind[vehicle]);overwrite=false;consent=false;render();report('Sample details added to all steps. You can edit them.',true)
+   },'textbtn')
+   const panel=el(root,'div',null,'panel')
+   for(const [key,title,hint,fmt] of groups[step][1]){
+    const label=el(panel,'label',title,'field')
+    const select=Array.isArray(fmt),field=el(label,select?'select':'input')
+    field.name=key;field.autocomplete='off'
+    if(select){
+     field.add(new Option('Select…',''))
+     for(const item of fmt)field.add(new Option(item,item))
+    }else{
+     field.type=fmt==='date'?'date':fmt==='email'?'email':'text'
+     if(fmt==='digits'||fmt==='year')field.inputMode='numeric'
+     field.maxLength=fmt==='digits'||fmt==='year'?4:key==='address'?90:fmt==='ref'?20:48
+     field.placeholder=hint
+    }
+    field.value=values[key]||''
+    if(fmt==='ref')el(label,'small','Fictional reference only. We add TEST- automatically.')
+    if(fmt==='email')el(label,'small','Use a fictional address ending in .test.')
+    field[select?'onchange':'oninput']=()=>{
+     values[key]=field.value;consent=false;overwrite=false;sample.textContent='Fill with sample data'
+     notice.textContent='';field.removeAttribute('aria-invalid')
+     if(key==='type'||key==='ownership'){
+      if(key==='type'){delete values.seats;delete values.number}
+      if(values.type!=='Pedicab'){delete values.permit;delete values.permitUntil}
+      if(!['Rented','Borrowed'].includes(values.ownership))delete values.authority
+      render()
+     }
+    }
+   }
+  }else{
+   groups.forEach(([title,rows],i)=>{
+    const panel=el(root,'div',null,'panel'),bar=el(panel,'div',null,'topline')
+    el(bar,'strong',title)
+    btn(bar,'Edit',()=>move(i),'textbtn').setAttribute('aria-label','Edit '+title)
+    for(const [key,label,,fmt] of rows){
+     const line=el(panel,'div',null,'pair')
+     el(line,'span',label);el(line,'strong',appValue(key,values[key],fmt))
+    }
+   })
+  }
+  const docs=spec.docs.filter((d,i)=>step===4||step===0&&i===0||step===1&&i>=1&&i<=3||step===2&&i>=4&&i<=6||step===3&&i>=7)
+  if(docs.length){
+   el(root,'small','Sample previews · Generated for testing')
+   const list=el(root,'div',null,'previews')
+   for(const [title,k] of docs){
+    const tile=el(list,'div',null,'preview')
+    el(tile,'small','MATIWHEELS  /  TEST');el(tile,'strong',title);el(tile,'span',k&&values[k]?'TEST-'+values[k]:'Simulated only')
+   }
+  }
+  if(step===4){
+   el(root,'p','Super Admin can review your submitted application. Matched passengers see your display name and approved vehicle details. Submitting pauses new rides until approval.')
+   const label=el(root,'label',null,'agree'),tick=el(label,'input')
+   tick.type='checkbox';tick.checked=consent;tick.onchange=()=>{consent=tick.checked}
+   el(label,'span','I agree to these pilot terms and confirm I used fictional data.')
+  }
+  notice=el(root,'div','','msg');notice.setAttribute('role','status')
+  const actions=el(root,'div',null,'actions')
+  if(step)btn(actions,'Back',()=>move(step-1))
+  btn(actions,step===4?'Submit for review':step===3?'Review application':'Continue',()=>step===4?send(true):validate(step)&&move(step+1),'next')
+  if(exit)btn(root,'Close application',exit,'textbtn')
+ }
+ render()
+}
+
+let finishForm
+const check=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob("__CHECK__"),v=>v.charCodeAt(0))))
+startEnrollment(document.querySelector('main'),check,__TYPE__,data=>new Promise((resolve,reject)=>{
+ finishForm=message=>message?reject(Error(message)):resolve()
+ ApplicationHost.post(JSON.stringify(data))
+}),()=>ApplicationHost.close())
+</script></html>

@@ -1,0 +1,4 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><meta name="referrer" content="origin"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';img-src https://tile.openstreetmap.org data:"><link rel="stylesheet" href="leaf.css"><link rel="stylesheet" href="map.css"><style>body{margin:0;background:#101112}#map{height:100vh;margin:0}</style></head>
+<body><div id="map"><div class="credit">© OpenStreetMap contributors · ODbL</div></div><script src="leaf.js"></script><script src="streets.js"></script><script>
+let map=streets(document.getElementById('map'),p=>Mati.pin(p[0],p[1]),s=>Mati.note(s))
+</script></body></html>
