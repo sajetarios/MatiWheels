@@ -49,7 +49,7 @@ const mwNavigation=(()=>{
    for(const step of leg.steps){
     const turn=step.maneuver,position=turn?.location
     if(!turn||typeof turn.type!=='string'||!Array.isArray(position)||!valid([position[1],position[0]])||!Number.isFinite(step.distance)||step.distance<0||!Number.isFinite(step.duration)||step.duration<0)throw Error('Invalid route instructions')
-    steps.push({at:stepDistance,geometryAt:stepGeometry?cumulative[stepGeometry[steps.length]]:null,distance:step.distance,duration:step.duration,name:String(step.name||step.ref||'').slice(0,140),type:turn.type,modifier:turn.modifier||'',exit:turn.exit})
+    steps.push({at:stepDistance,geometryAt:stepGeometry?cumulative[stepGeometry[steps.length]]:null,distance:step.distance,duration:step.duration,name:String(step.name||step.ref||'').slice(0,140),instruction:typeof step.instruction==='string'?step.instruction.trim().slice(0,400):'',position:[position[1],position[0]],type:turn.type,modifier:turn.modifier||'',exit:turn.exit})
     stepDistance+=step.distance
    }
   }
@@ -72,7 +72,7 @@ const mwNavigation=(()=>{
   }
   return best
  }
- function instruction(step){
+ function maneuverInstruction(step){
   if(!step)return {text:'Continue to your stop',kind:'straight'}
   const name=step.name?' onto '+step.name:'',modifier=String(step.modifier||'')
   const side=modifier.includes('left')?'left':modifier.includes('right')?'right':'straight'
@@ -87,6 +87,17 @@ const mwNavigation=(()=>{
   if(side==='straight')return {text:step.name?'Continue on '+step.name:'Continue straight',kind:'straight'}
   const action=modifier.startsWith('slight')?'Keep ':modifier.startsWith('sharp')?'Turn sharply ':'Turn '
   return {text:action+side+name,kind:side}
+ }
+ function instruction(step){
+  const result=maneuverInstruction(step)
+  return step?.instruction?{...result,text:step.instruction}:result
+ }
+ function snapshot(value,now,trip){
+  if(value?.status!=='ready'||!['tomtom','osrm'].includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
+  if(!Number.isFinite(now)||![value.generatedAt,value.freshUntil,value.expiresAt].every(Number.isFinite)||value.generatedAt>now+5000||value.generatedAt<=0||value.freshUntil<value.generatedAt||value.expiresAt<=now||value.expiresAt<value.freshUntil||value.expiresAt-value.generatedAt>600000)return null
+  if(trip&&(value.tripId&&value.tripId!==trip.id||value.stage!=null&&value.stage!==trip.s))return null
+  const route=parse(value.route)
+  return {...route,provider:value.provider,trafficAware:value.provider==='tomtom'&&value.trafficAware===true,trafficDelaySeconds:Number.isFinite(value.trafficDelaySeconds)&&value.trafficDelaySeconds>=0?value.trafficDelaySeconds:0,generatedAt:value.generatedAt,freshUntil:value.freshUntil,expiresAt:value.expiresAt,revision:String(value.revision),attribution:typeof value.attribution==='string'?value.attribution.slice(0,240):''}
  }
  function guidance(route){
   let passed=route.distance*(route.length?Math.min(1,route.progress/route.length):1)
@@ -105,7 +116,7 @@ const mwNavigation=(()=>{
   const turn=continuation?{text:current.name?'Continue on '+current.name:'Continue to your stop',kind:'straight'}:instruction(next||current)
   const currentFraction=current.distance?Math.max(0,Math.min(1,1-(passed-current.at)/current.distance)):0
   const duration=current.duration*currentFraction+route.steps.slice(index+1).reduce((sum,step)=>sum+step.duration,0)
-  return {...turn,index,nextDistance:Math.max(0,(next?.at??route.distance)-passed),remaining,duration,continuation}
+  return {...turn,index,maneuverPosition:(next||current).position,nextDistance:Math.max(0,(next?.at??route.distance)-passed),remaining,duration,continuation}
  }
  function bearing(a,b){
   if(!valid(a)||!valid(b)||distance(a,b)<3)return null
@@ -124,13 +135,13 @@ const mwNavigation=(()=>{
   const amount=distance<1000?Math.max(10,Math.round(distance/10)*10)+' metres':kilometres+(kilometres===1?' kilometre':' kilometres')
   const action=display.text.replace(/[.!?]+$/,'')
   const text=display.continuation?action+' for '+amount+'.':display.kind==='arrive'&&distance<=35?'Your stop is ahead.':band==='now'?action+'.':'In '+amount+', '+action.charAt(0).toLowerCase()+action.slice(1)+'.'
-  return {key:String(display.index)+':'+band,text}
+  return {key:String(display.index)+':'+band,band,text}
  }
  function waze(point){
   if(!valid(point))return ''
   return 'https://waze.com/ul?ll='+encodeURIComponent(point.join(','))+'&navigate=yes&utm_source=matiwheels'
  }
- return {distance,metric,parse,project,instruction,guidance,bearing,voiceEligible,voiceCue,waze}
+ return {distance,metric,parse,snapshot,project,instruction,guidance,bearing,voiceEligible,voiceCue,waze}
 })()
 
 function streets(node,onPin,onNote,options={}){
@@ -138,12 +149,12 @@ function streets(node,onPin,onNote,options={}){
  // touching a destroyed context when a mobile WebView changes trip screens.
  const m=L.map(node,{boxZoom:false,preferCanvas:false,maxBounds:[[6.84,126.09],[7.05,126.39]],minZoom:11,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
  const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
- const canRoute=options.testMode===true // Public OSRM is only for consented noncommercial test rides.
  const passenger=options.passenger===true
+ const canRoute=passenger||typeof options.requestRoute==='function'
  const names=['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
  let pickup,dest,link,last='',edit=false,car=null,frame=0,expiry=0,fixAt=0,fixExpiresAt=0,accuracyRing,carHeading=null
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
- let lastRequest=-Infinity,retryTimer=0,cooldownTimer=0,consentLeg='',following=false,failures=0,message='',offline=navigator.onLine===false
+ let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
  const spokenCues=new Set()
@@ -277,8 +288,10 @@ function streets(node,onPin,onNote,options={}){
   if(tripInfo){
    accuracyRing?.remove()
    accuracyRing=L.circle(gps,{radius:Math.min(120,Math.max(5,gpsAccuracy)),color:'#84c6ff',weight:1,fillOpacity:.06,interactive:false}).addTo(m)
-   if(road&&tripInfo.s!==3&&gpsAccuracy<=35)progressRoad(previous)
-   else if(!road&&tripInfo.s!==3&&gpsAccuracy<=35)scheduleReroute()
+   if(road&&tripInfo.s!==3&&gpsAccuracy<=35){
+    progressRoad(previous)
+    if(trafficRefreshDue())scheduleReroute('refresh')
+   }else if(!road&&tripInfo.s!==3&&gpsAccuracy<=35)scheduleReroute()
    if(gpsAccuracy<=60&&message.startsWith('GPS'))message=''
    updateGuide()
    if(following)followPosition()
@@ -310,7 +323,7 @@ function streets(node,onPin,onNote,options={}){
   try{if(nativeVoice())window.Mati.stopSpeaking();else window.speechSynthesis?.cancel()}catch{}
  }
  function canSpeak(){
-  return mwNavigation.voiceEligible({enabled:voiceEnabled,stage:tripInfo?.s,hasGps:!!gps,accuracy:gpsAccuracy,fixExpiresAt,now:Date.now(),routeReady:!!road&&road.leg===leg,offRoute:road?.offRoute,routing:!!request,hidden:document.hidden,offline:offline||navigator.onLine===false})
+  return mwNavigation.voiceEligible({enabled:voiceEnabled,stage:tripInfo?.s,hasGps:!!gps,accuracy:gpsAccuracy,fixExpiresAt,now:Date.now(),routeReady:!!road&&road.leg===leg&&road.expiresAt>Date.now(),offRoute:road?.offRoute,routing:!!request,hidden:document.hidden,offline:offline||navigator.onLine===false})
  }
  function say(text,direction=false){
   if(!voiceAvailable())return false
@@ -384,12 +397,7 @@ function streets(node,onPin,onNote,options={}){
   panel.querySelector('.mw-load').focus({preventScroll:true})
  }
  async function startNavigation(){
-  if(starting||!tripInfo||!canRoute)return false
-  if(passenger){
-   if(consentLeg!==leg)showConsent()
-   else loadRoad(false)
-   return true
-  }
+  if(starting||!tripInfo||!canRoute||passenger)return false
   if(tripInfo.s===3)return false
   const startLeg=leg,operation=++startVersion
   if(!voiceEnabled)enableVoice()
@@ -417,25 +425,28 @@ function streets(node,onPin,onNote,options={}){
   clearTimeout(retryTimer);clearTimeout(cooldownTimer);retryTimer=0;cooldownTimer=0
   panel?.remove();routeLayer?.remove();departure?.remove()
   delete node.parentElement.dataset.navigation
-  panel=null;routeLayer=null;departure=null;road=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity
+  panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
+  node.querySelector('.mw-route-credit')?.remove()
  }
  function guide(r){
   if(!r||typeof r.id!=='string'||!r.id||![2,3,4].includes(r.s)||!inside(r.pin||stops[r.a])||!inside(stops[r.b])){
    if(tripInfo){clearGuidance();tripInfo=null;leg='';lastGps=null;last='';voiceEnabled=false;voiceFault='';clearCar()}
    return
   }
-  const key=r.id+':'+(r.s===2?'pickup':'destination')+':'+JSON.stringify([r.pin||stops[r.a],stops[r.b]])
+  const key=r.id+':'+r.s+':'+JSON.stringify([r.pin||stops[r.a],stops[r.b]])
   if(key===leg){
    const stageChanged=r.s!==tripInfo.s
    tripInfo=r
+   acceptRouting(r.routing)
    if(stageChanged&&r.s===4&&road&&gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35)progressRoad(gps)
    if(stageChanged&&r.s===4&&gps)setFollowing(true)
    updateGuide();if(stageChanged)followPosition();return
   }
   const changedRide=r.id!==tripInfo?.id
   clearGuidance()
-  if(changedRide){tripInfo=null;lastGps=null;voiceEnabled=false;voiceFault='';carHeading=null;clearCar()}
+  if(changedRide){tripInfo=null;lastGps=null;voiceEnabled=false;voiceFault='';carHeading=null;consentRide='';clearCar()}
   tripInfo=r;leg=key;last=''
+  if(consentRide===r.id)consentLeg=leg
   panel=document.createElement('section')
   panel.className='mw-guide mw-navigation'
   panel.setAttribute('aria-label',passenger?'Passenger trip tracking':'Driver navigation')
@@ -444,6 +455,7 @@ function streets(node,onPin,onNote,options={}){
     <span class="mw-stage"></span><strong class="mw-instruction"></strong>
     <span class="mw-turn-distance"></span><span class="mw-target"></span>
    </div><button class="mw-repeat" type="button" aria-label="Repeat direction" title="Repeat direction"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg></button></div>
+   <p class="mw-traffic-status" role="status"></p>
   </div>
   <div class="mw-map-actions">
    <button class="mw-recenter" type="button" aria-label="Recenter" aria-pressed="false" title="Recenter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>Recenter</span></button>
@@ -458,17 +470,15 @@ function streets(node,onPin,onNote,options={}){
     <details class="mw-steps" hidden><summary>Route steps</summary><ol></ol></details>
    </div></details>
    <p class="mw-voice-status" role="status" hidden></p>
-   <div class="mw-consent" hidden><strong>Enable test road guidance?</strong><p></p>
+   <div class="mw-consent" hidden><strong>Enable road guidance?</strong><p></p>
     <button class="mw-load" type="button">Load route</button> <button class="mw-dismiss" type="button">Not now</button>
    </div>
   </div>`
-  panel.querySelector('.mw-consent p').textContent=passenger
-   ?'Sends the driver’s shared location and this leg’s stop to OSRM to estimate arrival. If the vehicle leaves the route, its shared location is sent again. Noncommercial test rides only.'
-   :'Sends this leg’s start and destination to OSRM. If you leave the route, your current position is sent again to update it. Noncommercial test rides only.'
+  panel.querySelector('.mw-consent p').textContent='MatiWheels sends your current location and this ride’s stop to TomTom, or a configured routing service, to calculate directions. Your current position is sent again for traffic updates and rerouting. Your passenger sees the same route and ETA. Voice uses your device.'
   panel.querySelector('.mw-repeat').hidden=passenger
   node.parentElement.dataset.navigation=passenger?'passenger':'driver'
   node.after(panel)
-  panel.querySelector('.mw-road').hidden=!canRoute
+  panel.querySelector('.mw-road').hidden=!canRoute||passenger
   panel.querySelector('.mw-road').onclick=()=>{
    if(consentLeg===leg)loadRoad(false)
    else showConsent()
@@ -480,7 +490,7 @@ function streets(node,onPin,onNote,options={}){
    const control=start.closest('[hidden]')?panel.querySelector('.mw-options>summary'):start
    control.focus({preventScroll:true})
   }
-  panel.querySelector('.mw-load').onclick=()=>{consentLeg=leg;panel.querySelector('.mw-consent').hidden=true;loadRoad(false);updateGuide()}
+  panel.querySelector('.mw-load').onclick=()=>{consentLeg=leg;consentRide=tripInfo.id;panel.querySelector('.mw-consent').hidden=true;loadRoad(false);updateGuide()}
   panel.querySelector('.mw-recenter').onclick=focusCar
   panel.querySelector('.mw-overview').onclick=()=>{setFollowing(false);updateGuide(true)}
   panel.querySelector('.mw-start').onclick=startNavigation
@@ -494,18 +504,23 @@ function streets(node,onPin,onNote,options={}){
   })
   if(m.getZoom()==null)m.setView(r.pin||stops[r.a],15,{animate:false})
   routeLayer=L.layerGroup().addTo(m)
+  acceptRouting(r.routing)
   if(r.s!==3&&gps)setFollowing(true)
   updateGuide(true);followPosition()
  }
  function updateGuide(fit=false){
   if(!tripInfo||!panel)return
+  if(road&&road.expiresAt<=Date.now()){
+   stopSpeech();road=null;spokenCues.clear();node.querySelector('.mw-route-credit')?.remove()
+   message=passenger?'Waiting for your driver to update the route.':'The previous route expired. Share precise GPS to load a new route.'
+  }
   const r=tripInfo,[from,to,start,end]=endpoints(),hasGps=!!gps&&fixExpiresAt>Date.now(),goodGps=hasGps&&gpsAccuracy<=35
   const display=road?mwNavigation.guidance(road):null
   const direct=inside(from)?m.distance(from,to):null
   const offlineNow=offline||navigator.onLine===false
   const offRoute=road?.offRoute>=2
   const liveEta=!!display&&goodGps&&!offlineNow&&r.s!==3&&!request&&road.offRoute===0
-  const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':'Guidance ready'):'Route preview'
+  const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':'Guidance ready'):passenger&&!road?'Waiting for driver route':'Route preview'
   const target=r.s===2?(r.pin?'Custom pickup pin':names[r.a]):names[r.b]
   panel.dataset.state=status.toLowerCase().replaceAll(' ','-')
   panel.querySelector('.mw-stage').textContent=r.s===2?'To pickup':r.s===3?'At pickup · Next stop':'On trip · Drop-off'
@@ -531,21 +546,27 @@ function streets(node,onPin,onNote,options={}){
    const timing=liveEta?'ETA '+arrival:r.s===3?'Road estimate':'Last route estimate'
    stats.textContent=(liveEta&&display.remaining<20?'Nearby':minutes+' min')+' · '+mwNavigation.metric(display.remaining)+' · '+timing
   }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' direct · No road ETA'
-  let notice=message||(road?'Test road guidance · No live traffic':'Load a road route for an arrival estimate.')
+  const trafficFresh=!!road&&road.trafficAware&&Date.now()<road.freshUntil&&!offlineNow
+  panel.querySelector('.mw-traffic-status').textContent=road
+   ?road.provider==='osrm'?'OSRM road estimate · No live traffic'
+    :trafficFresh?'TomTom traffic ETA'+(road.trafficDelaySeconds>0?' · '+Math.max(1,Math.ceil(road.trafficDelaySeconds/60))+' min delay at last update':'')
+     :'TomTom estimate · Traffic update pending'
+   :passenger?'Route and ETA will sync from your driver.':'Traffic-aware routes from TomTom'
+  let notice=message||(road?(passenger?'The route is shared with your driver.':'Route updates every 90 seconds while moving, or 5 minutes when stopped. Rerouting starts after confirmed deviation.'):(passenger?'Waiting for your driver to start navigation.':'Start navigation for an arrival estimate.'))
   if(!canRoute)notice='Road guidance is unavailable in this build.'
   if(offlineNow)notice=road?'Offline · Loaded route kept. Road tiles and rerouting need a connection.':'Offline · Road guidance needs a connection.'
   panel.querySelector('.mw-navnotice').textContent=notice
   const open=panel.querySelector('.mw-road')
   open.textContent=request?'Routing…':road?'Refresh route':'Road route'
-  const cooldown=15000-(Date.now()-lastRequest)
-  const canLoad=inside(from)&&(!passenger||r.s!==2||goodGps)
+  const cooldown=Math.max(nextRequestAt,road?lastRequest+90000:0)-Date.now()
+  const canLoad=inside(from)&&goodGps&&r.s!==3&&!passenger&&!document.hidden
   open.disabled=!!request||!canLoad||offlineNow||cooldown>0
-  if(cooldown>0&&!cooldownTimer)cooldownTimer=setTimeout(()=>{cooldownTimer=0;updateGuide()},cooldown+50)
+  if(cooldown>0&&!cooldownTimer)cooldownTimer=setTimeout(()=>{cooldownTimer=0;updateGuide()},Math.min(3600000,cooldown+50))
   panel.querySelector('.mw-recenter').disabled=!hasGps
   const startButton=panel.querySelector('.mw-start')
-  startButton.textContent=request?'Routing…':passenger?'Load road ETA':starting?'Starting…':road&&!hasGps?'Resume GPS':!road?'Start navigation':'Resume navigation'
-  startButton.disabled=!!request||starting||offlineNow||passenger&&(!canLoad||cooldown>0)
-  panel.querySelector('.mw-primary-actions').hidden=!canRoute||(passenger?!!road:r.s===3||!!road&&hasGps&&!voiceFault)
+  startButton.textContent=request?'Routing…':starting?'Starting…':road&&!hasGps?'Resume GPS':!road?'Start navigation':'Resume navigation'
+  startButton.disabled=!!request||starting||offlineNow
+  panel.querySelector('.mw-primary-actions').hidden=!canRoute||passenger||r.s===3||!!road&&hasGps&&!voiceFault
   if(!passenger){
    speakDirection()
    const voiceButton=panel.querySelector('.mw-voice')
@@ -577,56 +598,112 @@ function streets(node,onPin,onNote,options={}){
   if(!inside(from)&&!road){if(fit&&!following)m.fitBounds([start,end],{padding:[48,50],maxZoom:17,animate:false});return}
   const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
-  if(!hasGps&&r.s===2&&!car)departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
+  if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
   if(road)for(const [color,weight] of [['#0c1516',10],['#ebff68',6]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
   if(fit&&!following)m.fitBounds([...points,start,end],{padding:[48,50],maxZoom:17,animate:false})
  }
- async function loadRoad(automatic=false){
-  if(!tripInfo||!canRoute||consentLeg!==leg||request||offline||navigator.onLine===false)return
-  const [from,to]=endpoints()
-  const goodGps=!!gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()
-  if(!inside(from)||automatic&&(!goodGps||tripInfo.s===3)||passenger&&tripInfo.s===2&&!goodGps)return
-  if(Date.now()-lastRequest<15000)return
-  clearTimeout(retryTimer);retryTimer=0
-  lastRequest=Date.now()
-  const current=request=new AbortController(),requestLeg=leg
-  const timer=setTimeout(()=>current.abort(),9000)
-  message='';updateGuide()
+ function routingMessage(state){
+  if(state?.reason==='fresh-gps-required')return 'Waiting for a fresh, precise driver location to update the route.'
+  if(['route-pending','request-throttled'].includes(state?.reason))return 'A route update is waiting. Loaded directions remain available until they expire.'
+  if(['routing-disabled','provider-not-configured','provider-configuration-required'].includes(state?.reason))return 'Routing setup is not ready yet.'
+  if(['start-navigation','waiting-for-driver'].includes(state?.reason))return passenger?'Waiting for your driver to start navigation.':'Start navigation to share precise GPS and load a route.'
+  if(state?.reason?.includes('budget')||state?.reason?.includes('limit')||state?.reason?.includes('quota'))return 'Routing allowance protected.'+(road?' The last route remains available until it expires.':' Route updates are paused at the free-plan safety limit.')
+  return road?'Could not refresh the route. Loaded directions are kept until they expire.':'Road route is unavailable. Try again when connected.'
+ }
+ function acceptRouting(state){
+  if(!state||!tripInfo||state.tripId&&state.tripId!==tripInfo.id||state.stage!=null&&state.stage!==tripInfo.s)return false
+  if(state.status!=='ready'){
+   routingState=state
+   if(!request)message=routingMessage(state)
+   return false
+  }
+  if(road&&state.generatedAt<road.generatedAt)return true
+  if(road&&String(state.revision)===road.revision){
+   routingState=state
+   if(state.reason&&!['traffic-aware','fallback-no-live-traffic'].includes(state.reason)){
+    message=routingMessage(state)
+    if(Number.isFinite(state.retryAfterMs))nextRequestAt=Math.max(nextRequestAt,Date.now()+Math.min(3600000,Math.max(0,state.retryAfterMs)))
+   }
+   return true
+  }
   try{
-   const pair=[from,to].map(([y,x])=>x+','+y).join(';')
-   const res=await fetch('https://router.project-osrm.org/route/v1/driving/'+pair+'?overview=full&geometries=geojson&steps=true',{credentials:'omit',referrerPolicy:'origin',signal:current.signal})
-   if(!res.ok)throw Error('Road route unavailable')
-   const data=await res.json()
-   if(request!==current||leg!==requestLeg)return
-   const parsed=mwNavigation.parse(data)
-   parsed.loadedAt=Date.now()+':'+(++routeSerial);parsed.start=from;parsed.leg=requestLeg
-   spokenCues.clear();lastSpeechAt=-Infinity
-   road=parsed;request=null;failures=0;message=''
-   if(gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35&&tripInfo.s!==3){
-    progressRoad(from)
-    // The vehicle can move again while OSRM is responding.
-    if(automatic&&road.offRoute&&mwNavigation.distance(from,gps)>Math.max(32,gpsAccuracy*1.6)){
-     road.offRoute=2;scheduleReroute()
+   const parsed=mwNavigation.snapshot(state,Date.now(),tripInfo)
+   if(!parsed)return false
+   const previous=road?.offRoute===0?mwNavigation.guidance(road):null,previousCue=mwNavigation.voiceCue(previous)
+   const alreadySpoken=previousCue&&spokenCues.has(leg+':'+road.loadedAt+':'+previousCue.key),previousSpeechAt=lastSpeechAt
+   parsed.loadedAt=String(state.revision)+':'+(++routeSerial);parsed.start=parsed.points[0];parsed.leg=leg
+   stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
+   road=parsed;routingState=state;failures=0;message=''
+   lastRequest=Math.max(lastRequest,parsed.generatedAt)
+   nextRequestAt=Math.max(nextRequestAt,parsed.generatedAt+30000)
+   let credit=node.querySelector('.mw-route-credit')
+   if(!credit){credit=document.createElement('span');credit.className='mw-route-credit';node.querySelector('.credit')?.append(credit)}
+   credit.textContent=parsed.provider==='tomtom'?' · © TomTom':' · OSRM'
+   if(gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35&&tripInfo.s!==3)progressRoad(parsed.start)
+   if(alreadySpoken&&road.offRoute===0){
+    const current=mwNavigation.guidance(road),cue=mwNavigation.voiceCue(current)
+    // A traffic-only revision must not repeat the same upcoming turn. A new
+    // maneuver, distance band or confirmed reroute still gets a fresh cue.
+    if(cue&&cue.band===previousCue.band&&current.text===previous.text&&current.kind===previous.kind&&mwNavigation.distance(current.maneuverPosition,previous.maneuverPosition)<10){
+     spokenCues.add(leg+':'+road.loadedAt+':'+cue.key);lastSpeechAt=previousSpeechAt
     }
    }
-   if(!automatic&&gps)setFollowing(true)
-   updateGuide(!automatic)
-   if(following)focusCar()
-  }catch{
-   if(request!==current||leg!==requestLeg)return
-   request=null;failures++
-   if(automatic&&failures<3)scheduleReroute()
-   message=road?'Could not refresh the route. Loaded directions are kept. Retry when connected.':'Road route unavailable. Check your connection and try again.'
-   updateGuide()
-  }finally{clearTimeout(timer)}
+   return true
+  }catch{message='The route could not be displayed. Waiting for a valid update.';return false}
  }
- function scheduleReroute(){
-  if(retryTimer||request||!canRoute||consentLeg!==leg||tripInfo?.s===3||offline||navigator.onLine===false)return
-  const wait=Math.max(0,Math.min(120000,15000*2**Math.min(failures,3))-(Date.now()-lastRequest))
+ async function loadRoad(automatic=false,reason=road?'refresh':'start'){
+  if(!tripInfo||!canRoute||passenger||typeof options.requestRoute!=='function'||consentLeg!==leg||request||offline||navigator.onLine===false||document.hidden)return
+  const goodGps=!!gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()
+  if(!goodGps||tripInfo.s===3){message='Share a fresh, precise GPS location to load the road route.';updateGuide();return}
+  const now=Date.now(),minNext=Math.max(nextRequestAt,reason==='refresh'?lastRequest+90000:0)
+  if(now<minNext)return
+  clearTimeout(retryTimer);retryTimer=0
+  if(!automatic)failures=0
+  lastRequest=now;nextRequestAt=now+30000
+  const current=request=new AbortController(),requestLeg=leg,requestStage=tripInfo.s,from=gps.slice()
+  const timer=setTimeout(()=>current.abort(),14000)
+  message='';updateGuide()
+  try{
+   const result=await options.requestRoute({op:'route',role:'driver',id:tripInfo.id,s:requestStage,consent:true,reason},{signal:current.signal})
+   if(current.signal.aborted||request!==current||leg!==requestLeg||tripInfo?.s!==requestStage)return
+   request=null
+   const state=result?.routing??result
+   const ready=acceptRouting(state)
+   if(!ready){
+    routingState=state;failures++
+    const delay=Number.isFinite(state?.retryAfterMs)?Math.max(2000,state.retryAfterMs):30000
+    nextRequestAt=Date.now()+Math.min(3600000,delay)
+    message=routingMessage(state)
+    if(state?.status==='waiting'&&failures<3)scheduleReroute(reason)
+   }else{
+    if(automatic&&road.offRoute&&mwNavigation.distance(from,gps)>Math.max(32,gpsAccuracy*1.6)){road.offRoute=2;scheduleReroute('off-route')}
+    if(!automatic&&gps)setFollowing(true)
+   }
+   updateGuide(!automatic&&ready)
+   if(following)followPosition()
+  }catch{
+   if(request!==current||leg!==requestLeg||tripInfo?.s!==requestStage)return
+   request=null;failures++
+   if(automatic&&failures<3)scheduleReroute(reason)
+   message=road?'Could not refresh the route. Loaded directions are kept until they expire.':'Road route unavailable. Check your connection and try again.'
+   updateGuide()
+  }finally{
+   clearTimeout(timer)
+   if(request===current){request=null;updateGuide()}
+  }
+ }
+ function trafficRefreshDue(){
+  return !!road&&road.offRoute===0&&Date.now()>=road.freshUntil&&(mwNavigation.distance(road.start,gps||road.start)>=25||Date.now()-road.generatedAt>=300000)
+ }
+ function scheduleReroute(reason=road?'off-route':'start'){
+  if(retryTimer||request||!canRoute||passenger||consentLeg!==leg||tripInfo?.s===3||offline||navigator.onLine===false||document.hidden||failures>=3)return
+  const now=Date.now()
+  const wait=Math.max(0,nextRequestAt-now,reason==='refresh'?90000-(now-lastRequest):0,failures&&routingState?.status!=='waiting'?Math.min(120000,30000*2**Math.min(failures,2))-(now-lastRequest):0)
   retryTimer=setTimeout(()=>{
    retryTimer=0
-   if((!road||road.offRoute>=2)&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now())loadRoad(true)
-  },wait)
+   const eligible=!road||reason==='refresh'&&trafficRefreshDue()||road.offRoute>=2
+   if(eligible&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now())loadRoad(true,reason)
+  },Math.min(3600000,wait))
  }
  function progressRoad(previous){
   if(!road.length){
@@ -656,7 +733,7 @@ function streets(node,onPin,onNote,options={}){
   updateGuide()
  }
  function visibility(){
-  if(document.hidden){stopSpeech();spokenCues.clear()}
+  if(document.hidden){stopSpeech();spokenCues.clear();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0}
   updateGuide()
  }
  m.on('resize',followPosition)

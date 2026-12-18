@@ -1,0 +1,292 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { routingConfig, permittedOSRM, normalizeTomTom, normalizeOSRM,
+  routingSnapshot, routingUsage, requestRoute, distanceFromRoute } from "../cloud/routing.js";
+
+const tomtom = () => ({ routes: [{ summary: { lengthInMeters: 1000,
+  travelTimeInSeconds: 180, trafficDelayInSeconds: 20, noTrafficTravelTimeInSeconds: 160 },
+  legs: [{ points: [{ latitude: 6.95, longitude: 126.21 },
+    { latitude: 6.95, longitude: 126.215 }, { latitude: 6.9568, longitude: 126.20755 }] }],
+  guidance: { instructions: [
+    { pointIndex: 0, routeOffsetInMeters: 0, travelTimeInSeconds: 0,
+      maneuver: "DEPART", message: "Head east on Test Street", street: "Test Street" },
+    { pointIndex: 1, routeOffsetInMeters: 400, travelTimeInSeconds: 60,
+      maneuver: "TURN_LEFT", message: "Turn left onto Market Road", street: "Market Road" },
+    { pointIndex: 2, routeOffsetInMeters: 1000, travelTimeInSeconds: 180,
+      maneuver: "ARRIVE", message: "You have arrived" },
+  ] } }] });
+const osrm = () => normalizeTomTom(tomtom()).route;
+const secret = "synthetic-routing-secret-not-an-account-key";
+const env = { TOMTOM_API_KEY: secret };
+const fallback = { OSRM_BASE_URL: "https://routing.matiwheels.example",
+  OSRM_COMMERCIAL_USE_CONFIRMED: "true", OSRM_FREE_PLAN_CONFIRMED: "true" };
+
+// Use real SQLite transactions with D1's prepare/bind/batch interface. This
+// checks actual SQL constraints and rollback, including concurrent callers,
+// without allowing a synthetic test to reach an external routing provider.
+function database(t) {
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  for (const file of ["0001.sql", "0002-routing.sql", "0002-routing.sql"])
+    sqlite.exec(readFileSync("cloud/migrations/" + file, "utf8"));
+  const make = (query, args = []) => ({ query, args,
+    bind(...values) { return make(query, values); },
+    async first() { return sqlite.prepare(query).get(...args) || null; },
+    async all() { return { results: sqlite.prepare(query).all(...args) }; },
+    async run() { return { meta: sqlite.prepare(query).run(...args) }; },
+  });
+  const db = { prepare: query => make(query), async batch(jobs) {
+    sqlite.exec("BEGIN IMMEDIATE");
+    try {
+      const results = jobs.map(job => ({ meta: sqlite.prepare(job.query).run(...job.args) }));
+      sqlite.exec("COMMIT"); return results;
+    } catch (error) { sqlite.exec("ROLLBACK"); throw error; }
+  } };
+  return { db, sqlite };
+}
+function ride(sqlite, i, now, overrides = {}) {
+  const driver = { id: "driver-" + i, role: "driver" }, passenger = "passenger-" + i;
+  const trip = { id: "ride-" + i, d: driver.id, p: passenger, s: 4,
+    a: 0, b: 1, v: 0, sid: "sharing-" + i,
+    live: { pos: [6.95,126.21], accuracy: 12, at: now, time: now }, ...overrides };
+  for (const [id, role] of [[driver.id,"driver"],[passenger,"passenger"]])
+    sqlite.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,?,?,?,?,?)")
+      .run(id, role, id, "salt", "verifier", "{}");
+  sqlite.prepare("INSERT INTO rides(id,p,d,stage,stamp,data) VALUES(?,?,?,?,?,?)")
+    .run(trip.id, passenger, driver.id, trip.s, now, JSON.stringify(trip));
+  const session = "session-" + i;
+  sqlite.prepare("INSERT INTO sessions VALUES(?,?,?)").run(session, driver.id, now + 86400000);
+  return { trip, driver, session, consent: true, reason: "start" };
+}
+
+test("routing configuration is conservative and free-plan caps cannot be raised past guardrails", () => {
+  const config = routingConfig(env);
+  assert.equal(config.tomtom.monthlyLimit, 18000);
+  assert.equal(config.tomtom.dailyLimit, 600);
+  assert.equal(config.fallbackConfigured, false);
+  assert.equal(routingConfig({ ...env, TOMTOM_MONTHLY_LIMIT: "900000" }).tomtom.monthlyLimit, 18000);
+  assert.equal(routingConfig({ ...env, TOMTOM_MONTHLY_LIMIT: "invalid" }).tomtom.monthlyLimit, 0);
+  assert.equal(routingConfig({ ...env, TOMTOM_DAILY_LIMIT: "0" }).tomtom.dailyLimit, 0);
+  assert.equal(routingConfig({}).primaryConfigured, false);
+  assert.equal(permittedOSRM(fallback), fallback.OSRM_BASE_URL);
+  assert.equal(permittedOSRM({ ...fallback, OSRM_COMMERCIAL_USE_CONFIRMED: "false" }), null);
+  assert.equal(permittedOSRM({ ...fallback, OSRM_FREE_PLAN_CONFIRMED: "false" }), null);
+  for (const url of ["http://routing.matiwheels.example", "https://router.project-osrm.org",
+    "https://routing.openstreetmap.de/routed-car", "https://sub.router.project-osrm.org",
+    "https://routing.osrmroute.com", "https://user:secret@routes.example.com", "https://127.0.0.1",
+    "https://[::1]", "https://localhost", "https://router.internal", "https://host.example.com?key=secret"])
+    assert.equal(permittedOSRM({ ...fallback, OSRM_BASE_URL: url }), null, url);
+});
+
+test("TomTom traffic and cumulative instructions become exact shared navigation segments", () => {
+  const result = normalizeTomTom(tomtom()), row = result.route.routes[0];
+  assert.equal(result.trafficDelaySeconds, 20);
+  assert.equal(result.noTrafficDuration, 160);
+  assert.equal(row.duration, 180);
+  assert.deepEqual(row.legs[0].steps.map(s => s.distance), [400,600,0]);
+  assert.deepEqual(row.legs[0].steps.map(s => s.duration), [60,120,0]);
+  assert.equal(row.legs[0].steps[1].instruction, "Turn left onto Market Road");
+  assert.equal(row.legs[0].steps[1].maneuver.modifier, "left");
+  assert.ok(distanceFromRoute(result.route, [6.95,126.212]) < 0.001);
+  assert.ok(distanceFromRoute(result.route, [6.97,126.24]) > 60);
+  for (const breakIt of [
+    d => d.routes[0].summary.travelTimeInSeconds = -1,
+    d => d.routes[0].legs[0].points[1].longitude = Infinity,
+    d => d.routes[0].guidance.instructions[1].pointIndex = 900,
+    d => d.routes[0].guidance.instructions[1].travelTimeInSeconds = 900,
+    d => d.routes[0].guidance.instructions[1].message = "",
+    d => d.routes[0].guidance.instructions = [],
+  ]) { const data = tomtom(); breakIt(data); assert.throws(() => normalizeTomTom(data)); }
+  const sanitized = tomtom();
+  sanitized.key = secret;
+  sanitized.routes[0].summary.debugUrl = "https://example.com/?key=" + secret;
+  assert.ok(!JSON.stringify(normalizeTomTom(sanitized)).includes(secret));
+  assert.equal(normalizeOSRM(osrm()).trafficDelaySeconds, null);
+});
+
+test("driver route is authenticated, deduplicated and shared with the same snapshot revision", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), context = ride(sqlite, 1, now);
+  let calls = 0, outbound;
+  const fetcher = async (url, options) => {
+    calls++; outbound = { url: new URL(url), options };
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return Response.json(tomtom());
+  };
+  const responses = await Promise.all(Array.from({ length: 12 }, () => requestRoute(db, env, context, now, fetcher)));
+  assert.equal(calls, 1);
+  const ready = responses.find(r => r.routing.status === "ready").routing;
+  assert.equal(ready.provider, "tomtom");
+  assert.equal(ready.tripId, context.trip.id);
+  assert.equal(ready.stage, 4);
+  assert.equal(ready.trafficAware, true);
+  assert.equal(ready.route.routes[0].duration, 180);
+  assert.equal(outbound.url.hostname, "api.tomtom.com");
+  assert.equal(outbound.url.searchParams.get("traffic"), "true");
+  assert.equal(outbound.url.searchParams.get("departAt"), "now");
+  assert.equal(outbound.url.searchParams.get("key"), secret);
+  assert.equal(outbound.options.redirect, "error");
+  const shared = await routingSnapshot(db, env, context.trip, now);
+  assert.equal(shared.revision, ready.revision);
+  assert.deepEqual(shared.route, ready.route);
+  await requestRoute(db, env, { ...context, reason: "refresh" }, now + 1000, fetcher);
+  assert.equal(calls, 1);
+  assert.equal((await routingUsage(db, env, now)).providers[0].dailyUsed, 1);
+  assert.ok(!JSON.stringify(responses).includes(secret));
+  const stale = await routingSnapshot(db, env, context.trip, now + 100000);
+  assert.equal(stale.trafficAware, false);
+  assert.equal(stale.trafficStale, true);
+  assert.equal((await routingSnapshot(db, env, context.trip, now + 610000)).route, null);
+  await assert.rejects(requestRoute(db, env, { ...context, driver: { id: "outsider", role: "driver" } }, now, fetcher));
+  await assert.rejects(requestRoute(db, env, { ...context, driver: { id: context.trip.p, role: "passenger" } }, now, fetcher));
+  await assert.rejects(requestRoute(db, env, { ...context, consent: false }, now, fetcher));
+  assert.equal(calls, 1);
+});
+
+test("daily and monthly reservations stop before the cap including cross-isolate races", async t => {
+  const { db, sqlite } = database(t), now = Date.now();
+  const contexts = Array.from({ length: 8 }, (_, i) => ride(sqlite, i, now));
+  const config = { ...env, TOMTOM_DAILY_LIMIT: "2", TOMTOM_MONTHLY_LIMIT: "2" };
+  let calls = 0;
+  const fetcher = async () => { calls++; return Response.json(tomtom()); };
+  const results = await Promise.all(contexts.map((context, i) => requestRoute(db, config, context, now + i * 1000, fetcher)));
+  assert.equal(calls, 2);
+  assert.equal(results.filter(r => r.routing.status === "ready").length, 2);
+  const usage = await routingUsage(db, config, now);
+  assert.equal(usage.providers[0].dailyUsed, 2);
+  assert.equal(usage.providers[0].monthlyUsed, 2);
+  assert.equal(usage.providers[0].monthlyRemaining, 0);
+  assert.equal(usage.providers[0].success, 2);
+  assert.ok(usage.alerts.some(a => a.level === "protected"));
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM routing_abort").get().n, 0);
+});
+
+test("global pacing prevents concurrent calls and arbitrary off-route refreshes do not spend quota", async t => {
+  const { db, sqlite } = database(t), now = Date.now();
+  const contexts = Array.from({ length: 5 }, (_, i) => ride(sqlite, i, now));
+  let calls = 0;
+  const fetcher = async () => { calls++; return Response.json(tomtom()); };
+  const results = await Promise.all(contexts.map(context => requestRoute(db, env, context, now, fetcher)));
+  assert.equal(calls, 1);
+  const winner = contexts[results.findIndex(r => r.routing.status === "ready")];
+  winner.trip.live.at = winner.trip.live.time = now + 31000;
+  sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(winner.trip), winner.trip.id);
+  await requestRoute(db, env, { ...winner, reason: "off-route" }, now + 31000, fetcher);
+  assert.equal(calls, 1);
+  // A parallel road about 50m away exceeds the precise-fix threshold, but a
+  // marginal 35m fix cannot cause the same deviation to trigger rerouting.
+  winner.trip.live = { ...winner.trip.live, pos: [6.94955,126.212], accuracy: 35, at: now + 32000, time: now + 32000 };
+  sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(winner.trip), winner.trip.id);
+  const deviation = distanceFromRoute(results.find(r => r.routing.status === "ready").routing.route, winner.trip.live.pos);
+  assert.ok(deviation > 45 && deviation < 55);
+  await requestRoute(db, env, { ...winner, reason: "off-route" }, now + 32000, fetcher);
+  assert.equal(calls, 1);
+  winner.trip.live.accuracy = 9;
+  winner.trip.live.at = winner.trip.live.time = now + 33000;
+  sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(winner.trip), winner.trip.id);
+  const reroute = await requestRoute(db, env, { ...winner, reason: "off-route" }, now + 33000, fetcher);
+  assert.equal(reroute.routing.status, "ready");
+  assert.equal(calls, 2);
+});
+
+test("rolling budget and other-key reserve protect monthly reset ambiguity", async t => {
+  const { db, sqlite } = database(t), now = Date.now();
+  const date = new Date(now - 10 * 86400000).toISOString().slice(0,10);
+  sqlite.prepare("INSERT INTO routing_usage(provider,kind,period,used) VALUES('tomtom','day',?,4)").run(date);
+  const context = ride(sqlite, 1, now);
+  let calls = 0;
+  const result = await requestRoute(db, { ...env, TOMTOM_MONTHLY_LIMIT: "5", TOMTOM_EXTERNAL_RESERVE: "1" }, context, now,
+    async () => { calls++; return Response.json(tomtom()); });
+  assert.equal(calls, 0);
+  assert.equal(result.routing.reason, "free-limit-protected");
+});
+
+test("failed calls stay reserved and 429 cools down without leaking provider errors or keys", async t => {
+  const { db, sqlite } = database(t), now = Date.now();
+  const first = ride(sqlite, 1, now), second = ride(sqlite, 2, now);
+  let calls = 0;
+  const fetcher = async () => { calls++; return new Response(secret, { status: 429, headers: { "Retry-After": "300" } }); };
+  const one = await requestRoute(db, env, first, now, fetcher);
+  const two = await requestRoute(db, env, second, now + 1000, fetcher);
+  assert.equal(calls, 1);
+  assert.equal(one.routing.reason, "provider-cooldown");
+  assert.equal(two.routing.reason, "provider-cooldown");
+  assert.ok(!JSON.stringify([one,two]).includes(secret));
+  const usage = (await routingUsage(db, env, now)).providers[0];
+  assert.equal(usage.dailyUsed, 1);
+  assert.equal(usage.failures, 1);
+  assert.ok(usage.cooldownUntil >= now + 300000 && usage.cooldownUntil < now + 301000);
+});
+
+test("HTTP-date Retry-After is respected without retrying against the provider cooldown", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), context = ride(sqlite, 1, now);
+  const until = now + 600000;
+  await requestRoute(db, env, context, now, async () =>
+    new Response("", { status: 429, headers: { "Retry-After": new Date(until).toUTCString() } }));
+  const usage = (await routingUsage(db, env, now)).providers[0];
+  assert.ok(usage.cooldownUntil >= until - 2000 && usage.cooldownUntil <= until + 1000);
+  assert.equal(usage.dailyUsed, 1);
+});
+
+test("permitted fallback runs only after primary fails and never labels its ETA as live traffic", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), context = ride(sqlite, 1, now);
+  const calls = [];
+  const result = await requestRoute(db, { ...env, ...fallback }, context, now, async url => {
+    const host = new URL(url).hostname; calls.push(host);
+    if (host === "api.tomtom.com") throw Error("synthetic timeout " + secret);
+    return Response.json(osrm());
+  });
+  assert.deepEqual(calls, ["api.tomtom.com", "routing.matiwheels.example"]);
+  assert.equal(result.routing.provider, "osrm");
+  assert.equal(result.routing.trafficAware, false);
+  assert.equal(result.routing.trafficDelaySeconds, null);
+  assert.equal(result.routing.reason, "fallback-no-live-traffic");
+  assert.ok(!JSON.stringify(result).includes(secret));
+  const usage = await routingUsage(db, { ...env,...fallback }, now);
+  assert.equal(usage.providers[0].dailyUsed, 1);
+  assert.equal(usage.providers[0].failures, 1);
+  assert.equal(usage.providers[1].dailyUsed, 1);
+  assert.equal(usage.providers[1].success, 1);
+});
+
+test("a changed trip stage or sharing session cannot resurrect an in-flight route", async t => {
+  for (const change of ["stage", "session"]) {
+    const { db, sqlite } = database(t), now = Date.now(), context = ride(sqlite, change, now);
+    let calls = 0;
+    const result = await requestRoute(db, { ...env,...fallback }, context, now, async () => {
+      calls++;
+      if (change === "stage") sqlite.prepare("UPDATE rides SET stage=5 WHERE id=?").run(context.trip.id);
+      else sqlite.prepare("DELETE FROM sessions WHERE digest=?").run(context.session);
+      return Response.json(tomtom());
+    });
+    assert.equal(result.routing.reason, "ride-changed");
+    assert.equal(result.routing.route, null);
+    assert.equal(calls, 1);
+    assert.equal(sqlite.prepare("SELECT count(*) n FROM routing_routes").get().n, 0);
+    const usage = (await routingUsage(db, env, now)).providers[0];
+    assert.equal(usage.dailyUsed, 1);
+    assert.equal(usage.success, 1);
+    assert.equal(usage.failures, 0);
+  }
+});
+
+test("usage storage failure, disabled routing and weak GPS fail closed before sending locations", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), context = ride(sqlite, 1, now);
+  let calls = 0;
+  const fetcher = async () => { calls++; return Response.json(tomtom()); };
+  context.trip.live.accuracy = 40;
+  assert.equal((await requestRoute(db, env, context, now, fetcher)).routing.reason, "fresh-gps-required");
+  context.trip.live.accuracy = 12;
+  context.trip.live.time = now - 31000;
+  assert.equal((await requestRoute(db, env, context, now, fetcher)).routing.reason, "fresh-gps-required");
+  context.trip.live.time = now + 6000;
+  assert.equal((await requestRoute(db, env, context, now, fetcher)).routing.reason, "fresh-gps-required");
+  context.trip.live.time = now;
+  assert.equal((await requestRoute(db, { ...env, ROUTING_DISABLED: "true" }, context, now, fetcher)).routing.reason, "routing-disabled");
+  const broken = { ...db, batch: async () => { throw Error("D1 unavailable"); } };
+  assert.equal((await requestRoute(broken, env, context, now, fetcher)).routing.reason, "usage-storage-unavailable");
+  sqlite.exec("DROP TABLE routing_usage");
+  assert.equal((await requestRoute(db, env, context, now, fetcher)).routing.reason, "usage-storage-unavailable");
+  assert.equal(calls, 0);
+});

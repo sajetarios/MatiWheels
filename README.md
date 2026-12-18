@@ -1,5 +1,14 @@
 # MatiWheels · Cloud pilot candidate
 
+## Current routing release · 0.32
+
+The [routing operations guide](ROUTING.md) describes TomTom integration,
+centralized driver/passenger routes, voice navigation, Super Admin API usage,
+free-plan protection, and the checked production/Android release requirements.
+The existing production origin is `https://matiwheels-pilot.pages.dev`.
+Provider setup and successful release checks are required before publication.
+The v0.14 sections below are historical baseline documentation.
+
 The [Cloudflare setup and recovery guide](CLOUD.md) covers the rebuilt Worker, D1 schema, private media, Super Admin console and v0.15 Android build option. This is a separate test candidate. The instructions below describe the unchanged v0.14 baseline and original endpoint.
 
 ## MatiWheels 0.14 · Passenger and Driver pilot

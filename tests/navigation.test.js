@@ -179,3 +179,31 @@ test('remaining time follows the physical maneuver when step and geometry length
  assert.ok(Math.abs(nav.guidance(route).duration-90)<1e-6);
  assert.ok(Math.abs(nav.guidance(route).remaining-400)<1e-6);
 });
+
+test('provider guidance stays intact while retaining maneuver icons',()=>{
+ const data=routeData();
+ data.routes[0].legs[0].steps[1].instruction='Bear left toward Mati Public Market.';
+ const route=nav.parse(data);
+ assert.equal(nav.guidance(route).text,'Bear left toward Mati Public Market.');
+ assert.equal(nav.guidance(route).kind,'left');
+});
+
+test('shared routing rejects expired, malformed and cross-trip snapshots',()=>{
+ const now=2000000,trip={id:'ride-a',s:2};
+ const base={status:'ready',tripId:trip.id,stage:trip.s,provider:'tomtom',trafficAware:true,
+  trafficDelaySeconds:30,route:routeData(),revision:1,generatedAt:now-10000,
+  freshUntil:now+80000,expiresAt:now+590000};
+ const route=nav.snapshot(base,now,trip);
+ assert.equal(route.provider,'tomtom');
+ assert.equal(route.trafficAware,true);
+ assert.equal(route.trafficDelaySeconds,30);
+ assert.equal(route.duration,240,'Traffic delay is already in the provider duration');
+ for(const change of [{status:'waiting'},{provider:'demo'},{tripId:'ride-b'},{stage:4},
+  {expiresAt:now},{generatedAt:now+6000},{freshUntil:0},{revision:null},
+  {expiresAt:now+700000},{generatedAt:NaN}]){
+  assert.equal(nav.snapshot({...base,...change},now,trip),null,JSON.stringify(change));
+ }
+ assert.equal(nav.snapshot({...base,provider:'osrm'},now,trip).trafficAware,false);
+ assert.equal(nav.snapshot({...base,freshUntil:now-1},now,trip).trafficAware,true,
+  'Staleness remains distinct from provider capability and is rendered using freshUntil');
+});

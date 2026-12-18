@@ -1,5 +1,11 @@
 # MatiWheels cloud pilot
 
+For the 0.32 routing integration and the existing production Pages/D1 release,
+use [Routing operations](ROUTING.md). It supersedes the older noncommercial
+OSRM-only guidance below. The original reconstruction notes are retained as
+historical context; they are not instructions to create another production
+database or replace the existing deployment.
+
 This is a rebuild for a separate Cloudflare Free account. No legacy database, hosting credentials or previous private dashboard source is included. The original pilot remains independent. The existing build script still targets it. No public URL is reserved by this repository.
 
 ## How the clients connect

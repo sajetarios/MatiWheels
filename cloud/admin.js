@@ -7,7 +7,9 @@ let key = "",
   timer,
   focusNext = null,
   activeOperation = "",
-  queuedApproval = null;
+  queuedApproval = null,
+  latestData = null,
+  routingDays = 14;
 const eligibilityLabels = {
   accountEnabled: "Account enabled",
   verificationApproved: "Driver verification approved",
@@ -96,14 +98,14 @@ function updatePresence(data) {
     label.textContent = driver ? driver.name + " · " + (driver.online ? "Online" : "Offline") : "Driver unavailable";
   }
 }
-async function run(op = "list", fields = {}, presenceOnly = false) {
+async function run(op = tab === "Routing & usage" && latestData ? "routingUsage" : "list", fields = {}, presenceOnly = false) {
   if (busy) {
     if (op === "approve" && activeOperation === "list" && !queuedApproval) {
       // The user already confirmed this approval. Submit after the current
       // read completes; the server revalidates all criteria atomically.
       queuedApproval = {fields, session: key};
       $("#notice").textContent = "Approval confirmed. Checking the latest queue…";
-    } else if (op !== "list") {
+    } else if (!["list", "routingUsage"].includes(op)) {
       $("#notice").textContent = "Another operation is syncing. No new decision was sent. Please retry.";
     }
     return;
@@ -121,10 +123,12 @@ async function run(op = "list", fields = {}, presenceOnly = false) {
       },
       body: JSON.stringify({ op, ...fields }),
     });
-    const data = await res.json();
+    let data = await res.json();
     if (!res.ok) {
       if (res.status === 403) {
         key = "";
+        latestData = null;
+        clearTimeout(timer);
         main.replaceChildren();
         form.style.display = "flex";
         document.documentElement.classList.add("locked");
@@ -138,6 +142,8 @@ async function run(op = "list", fields = {}, presenceOnly = false) {
       busy = false;
       return await run();
     }
+    if (op === "routingUsage") data = { ...latestData, ...data };
+    latestData = data;
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
     if (presenceOnly && !focusNext) updatePresence(data);
@@ -168,6 +174,7 @@ form.onsubmit = (e) => {
   run("unlock");
 };
 function draw(data) {
+  const routingCountsOpen = main.querySelector(".routingBreakdown")?.open === true;
   main.replaceChildren();
   button(main, "Lock", lock).id = "lock";
   button(main, "Refresh", () => run());
@@ -192,6 +199,7 @@ function draw(data) {
     "Rides",
     "Wallet",
     "Sponsored",
+    "Routing & usage",
     "Activity",
   ])
     button(
@@ -202,7 +210,7 @@ function draw(data) {
         focusNext = null;
         draw(data);
         // Re-entering the queue must fetch a current eligibility snapshot.
-        if (title === "Sponsored") run();
+        if (title === "Sponsored" || title === "Routing & usage") run();
       },
       tab === title,
     );
@@ -261,6 +269,8 @@ function draw(data) {
               (stars ? " · ★ " + stars : "")
             : "Cancelled"),
       );
+  } else if (tab === "Routing & usage") {
+    drawRouting(data.routingUsage, routingCountsOpen);
   } else if (tab === "Accounts") {
     el(main, "h2", "Account access");
     el(
@@ -583,5 +593,155 @@ function draw(data) {
           }
       }
     }
+  }
+}
+
+function drawRouting(usage, countsOpen = false) {
+  const host = el(main, "div", "", "routingDashboard");
+  el(host, "h2", "Routing & API usage");
+  el(host, "p", "Traffic routes are shared between the driver and passenger. Usage refreshes every 15 seconds while this screen is open.");
+  if (!usage) {
+    el(host, "section", "Usage information is unavailable. Refresh to check routing protection.", "routingAlert");
+    return;
+  }
+  const measuredAt = Number.isFinite(usage.generatedAt) ? placementTime(usage.generatedAt) : "Unknown";
+  el(host, "small", "Last measured · " + measuredAt, "routingMeasured");
+  const summary = el(host, "section", "", "routingSummary");
+  const guardReady = usage.storageReady && usage.enabled;
+  el(summary, "span", guardReady ? "Automatic protection on" : "Provider requests paused", "routingBadge " + (guardReady ? "ready" : "paused"));
+  el(summary, "p", !usage.storageReady ? "Usage storage is unavailable. New provider requests stop until accounting is restored." :
+    !usage.enabled ? "Routing has been paused by the operator." :
+      "Daily and monthly limits stop new requests automatically. A rolling 31-day limit also protects the allowance across month changes.");
+  el(summary, "small", "Failed attempts and timeouts count toward the safety limit. No automatic plan upgrades or credit purchases are made by MatiWheels.");
+  for (const alert of usage.alerts || []) {
+    const notice = el(host, "div", (alert.provider === "tomtom" ? "TomTom" : "OSRM") + " · " + alert.message,
+      "routingAlert " + (alert.level === "notice" ? "notice" : "warning"));
+    notice.setAttribute("role", "status");
+  }
+  const cards = el(host, "div", "", "routingProviders");
+  for (const provider of ["tomtom", "osrm"]) {
+    const record = usage.providers?.find(item => item.provider === provider);
+    const configured = provider === "tomtom" ? usage.primaryConfigured : usage.fallbackConfigured;
+    const name = provider === "tomtom" ? "TomTom" : "OSRM";
+    const card = el(cards, "section", "", "routingProvider");
+    card.dataset.routingProvider = provider;
+    const heading = el(card, "div", "", "routingProviderHeading");
+    el(heading, "h3", name);
+    el(heading, "small", provider === "tomtom" ? "Primary · Traffic-aware routes" : "Fallback · No live traffic");
+    let state = "Ready", ready = true;
+    if (!usage.storageReady) { state = "Usage storage unavailable"; ready = false; }
+    else if (!usage.enabled) { state = "Paused by operator"; ready = false; }
+    else if (!configured) { state = provider === "tomtom" ? "Key not configured" : "Endpoint not configured"; ready = false; }
+    else if (!record) { state = "Usage unavailable"; ready = false; }
+    else if (!record.dailyRemaining || !record.monthlyRemaining) { state = "Paused at safety limit"; ready = false; }
+    else if (record.cooldownUntil > usage.generatedAt) { state = "Provider cooldown"; ready = false; }
+    el(card, "span", state, "routingBadge " + (ready ? "ready" : "paused"));
+    if (!configured) el(card, "p", provider === "tomtom" ?
+      "Routing activates after the private API key is configured and verified in production." :
+      "A commercially permitted endpoint on a free plan is required. Public noncommercial demo services are blocked.");
+    if (!record) continue;
+    const number = value => Math.max(0, Number(value) || 0).toLocaleString("en-PH");
+    function meter(label, used, limit, remainder, className) {
+      const group = el(card, "div", "", "routingMeter " + className);
+      el(group, "small", label);
+      el(group, "b", number(used) + " / " + number(limit));
+      const progress = el(group, "progress", "");
+      progress.max = Math.max(1, limit || 0);
+      progress.value = Math.max(0, Math.min(used || 0, progress.max));
+      progress.setAttribute("aria-label", name + " " + label);
+      el(group, "small", number(remainder) + " requests remaining");
+    }
+    meter("Today · UTC", record.dailyUsed, record.dailyLimit, record.dailyRemaining, "routingToday");
+    meter("Protected monthly budget", Math.max(record.monthlyUsed, record.rollingUsed) + record.externalReserve,
+      record.monthlyLimit, record.monthlyRemaining, "routingMonth");
+    const detail = el(card, "p", "", "routingNumbers");
+    el(detail, "span", number(record.monthlyUsed) + " this calendar month");
+    el(detail, "span", number(record.rollingUsed) + " in the last 31 days");
+    if (record.externalReserve) el(detail, "span", number(record.externalReserve) + " reserved for other apps");
+    el(detail, "span", number(record.success) + " successful · " + number(record.failures) + " failed this month");
+    if (record.cooldownUntil > usage.generatedAt)
+      el(card, "small", "Next provider attempt after " + placementTime(record.cooldownUntil), "routingCooldown");
+  }
+  if (usage.storageReady) {
+    const history = el(host, "section", "", "routingHistory");
+    const heading = el(history, "div", "", "routingHistoryHeading");
+    el(heading, "h3", "TomTom daily requests");
+    const label = el(heading, "label", "Show ");
+    const choice = el(label, "select", "");
+    choice.setAttribute("aria-label", "Usage history range");
+    for (const days of [7, 14, 31]) {
+      const option = el(choice, "option", days + " days");
+      option.value = String(days);
+    }
+    choice.value = String(routingDays);
+    const chartHost = el(history, "div", "", "routingChart");
+    const breakdown = el(history, "details", "", "routingBreakdown");
+    breakdown.open = countsOpen;
+    el(breakdown, "summary", "View daily counts");
+    const table = el(breakdown, "table", "");
+    const plot = () => {
+      chartHost.replaceChildren();
+      table.replaceChildren();
+      const record = usage.providers?.find(item => item.provider === "tomtom");
+      const dayAt = Date.parse(usage.day + "T00:00:00Z");
+      if (!record || !Number.isFinite(dayAt)) { el(chartHost, "p", "History unavailable."); return; }
+      const points = Array.from({length: routingDays}, (_, index) => {
+        const date = new Date(dayAt - (routingDays - index - 1) * 86400000).toISOString().slice(0, 10);
+        return { date, used: 0, failures: 0, ...record.daily.find(item => item.date === date) };
+      });
+      const ceiling = Math.max(1, record.dailyLimit, ...points.map(point => point.used));
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 700 190");
+      svg.setAttribute("role", "img");
+      svg.setAttribute("aria-label", "TomTom requests for the last " + routingDays + " days. Dates are UTC; the dotted line is the daily safety limit.");
+      const shape = (tag, attrs, text) => {
+        const node = document.createElementNS(svg.namespaceURI, tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        if (text !== undefined) node.textContent = text;
+        svg.append(node);
+        return node;
+      };
+      const left = 50, width = 640, top = 16, height = 140, gap = width / routingDays;
+      const limitY = top + height * (1 - record.dailyLimit / ceiling);
+      shape("line", {x1:left, x2:690, y1:limitY, y2:limitY, class:"routingChartLimit"});
+      shape("text", {x:4, y:limitY + 5}, String(record.dailyLimit));
+      shape("text", {x:32, y:top + height}, "0");
+      shape("line", {x1:left, x2:690, y1:top + height, y2:top + height, class:"routingChartAxis"});
+      points.forEach((point, index) => {
+        const barHeight = height * point.used / ceiling;
+        const attrs = {x:left + index * gap + 3, y:top + height - barHeight,
+          width:Math.max(2, gap - 6), height:barHeight, rx:3};
+        const bar = shape("rect", {...attrs, class:"routingChartBar"});
+        const title = document.createElementNS(svg.namespaceURI, "title");
+        title.textContent = point.date + " · " + point.used + " requests · " + point.failures + " failed";
+        bar.append(title);
+        if (point.failures) shape("rect", {...attrs, height:height * point.failures / ceiling,
+          y:top + height - height * point.failures / ceiling, class:"routingChartFailure"});
+        if (index === 0 || index === points.length - 1 || index === Math.floor(points.length / 2))
+          shape("text", {x:left + (index + .5) * gap, y:180, "text-anchor":"middle"}, point.date.slice(5));
+      });
+      chartHost.append(svg);
+      if (!points.some(point => point.used)) el(chartHost, "p", "No TomTom requests recorded in this period.", "routingEmpty");
+      const head = el(table, "thead", ""), row = el(head, "tr", "");
+      for (const text of ["Date · UTC", "Requests", "Failed"]) el(row, "th", text).scope = "col";
+      const body = el(table, "tbody", "");
+      for (const point of points.slice().reverse()) {
+        const tr = el(body, "tr", "");
+        for (const value of [point.date, point.used, point.failures]) el(tr, "td", value);
+      }
+    };
+    choice.onchange = () => { routingDays = Number(choice.value); plot(); };
+    plot();
+    el(history, "small", "Green: reserved requests · Orange: failed attempts · Dotted line: daily safety limit. Failures are already included in the request total.");
+  }
+  const notes = el(host, "section", "", "routingNotes");
+  el(notes, "h3", "How the allowance is protected");
+  el(notes, "p", "Alerts appear at 50%, 75% and 90% of the protected monthly budget. Requests stop when any daily, monthly or rolling limit is reached. Driver movement and route freshness control refreshes; passenger map updates reuse the same route.");
+  el(notes, "p", "These are MatiWheels-measured requests, including uncertain attempts. Other applications and TomTom keys may use the same account allowance. TomTom account analytics update daily and can differ from these counters.");
+  el(notes, "p", "Keep the TomTom account on Freemium and Cloudflare on Free. Their account limits remain authoritative. Budget changes and provider setup are managed in the deployment settings.");
+  for (const [label, href] of [["TomTom account & analytics", "https://my.tomtom.com/"],
+    ["TomTom free allowances", "https://docs.tomtom.com/pricing"]]) {
+    const link = el(notes, "a", label);
+    link.href = href; link.target = "_blank"; link.rel = "noopener noreferrer";
   }
 }

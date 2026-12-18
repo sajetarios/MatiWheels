@@ -1,4 +1,5 @@
 # Run only against a fresh local Pages simulator.
+# Use function-form wait predicates so WebKit keeps the production CSP enforced.
 import os, sys, secrets, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -13,11 +14,8 @@ def run(engine, name, index):
     secret = secrets.token_hex(12)
     mobile = "0900000000" + str(index)
     url = "http://127.0.0.1:8765"
-    opts = (
-        {"executable_path": os.environ["MW_CHROME"]}
-        if name == "chromium" and "MW_CHROME" in os.environ
-        else {}
-    )
+    binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+    opts = {"executable_path": binary} if binary else {}
     browser = engine.launch(**opts)
     ctx = browser.new_context(
         viewport={"width": 390, "height": 844},
@@ -104,7 +102,7 @@ def run(engine, name, index):
         return r.json()
 
     def get(p):
-        p.wait_for_function("!busy")
+        p.wait_for_function("() => !busy")
         p.evaluate("async()=>{await call('get')}")
 
     def go(p):
@@ -117,7 +115,7 @@ def run(engine, name, index):
 
     def step(p, s):
         go(p)
-        p.wait_for_function("t.trip?.s===" + str(s))
+        p.wait_for_function("() => t.trip?.s===" + str(s))
 
     def chat_action(p, share=False):
         operation = "shareNumber" if share else "message"
@@ -147,7 +145,7 @@ def run(engine, name, index):
             d.click("#pending .next")
         d.check("input[type=checkbox]")
         d.click("#pending .next")
-        d.wait_for_function("t.check.state==='pending'")
+        d.wait_for_function("() => t.check.state==='pending'")
         a = page("admin")
         a.get_by_text("Drivers", exact=True).click()
         a.locator("section").filter(has_text="pending").first.locator("summary").click()
@@ -160,9 +158,9 @@ def run(engine, name, index):
             str(Path(__file__).resolve().parents[1] / "web/passenger/cityride.webp")
         )
         d.get_by_text("Share vehicle photo", exact=True).click()
-        d.wait_for_function("!!t.photoTag")
+        d.wait_for_function("() => !!t.photoTag")
         d.get_by_text("Go online using selected location", exact=True).click()
-        d.wait_for_function("t.online")
+        d.wait_for_function("() => t.online")
         assert d.locator("#map").is_visible()
         assert d.evaluate("t.matchingPoint.length === 2")
         assert d.evaluate("t.matchingSource === 'manual' || (t.matchingSource === 'gps' && t.matchingReady && t.matchingAccuracy <= 100)")
@@ -182,7 +180,7 @@ def run(engine, name, index):
         assert d.locator(".mwWalletNotice").get_by_text("Pilot credits only").is_visible()
         assert d.evaluate("document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1")
         d.get_by_text("Request sponsored placement", exact=False).click()
-        d.wait_for_function("t.ad?.state==='pending'")
+        d.wait_for_function("() => t.ad?.state==='pending'")
         d.locator("#dock").get_by_role("button", name="Wallet", exact=True).click()
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "pending"
         assert d.get_by_text("Withdraw sponsorship request").is_visible()
@@ -197,7 +195,7 @@ def run(engine, name, index):
         a.locator("aside").filter(has_text="Until").last.wait_for()
         d.bring_to_front()
         get(d)
-        d.wait_for_function("t.ad?.state==='active'")
+        d.wait_for_function("() => t.ad?.state==='active'")
         d.locator("#dock").get_by_role("button", name="Wallet", exact=True).click()
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "active"
         assert not d.get_by_text("Request sponsored placement", exact=False).count()
@@ -214,8 +212,8 @@ def run(engine, name, index):
         assert "at least 10 verified" in p.locator("#monthlyRules").text_content()
         p.click("#methods button:nth-child(2)")
         go(p)
-        p.wait_for_function('confirmedCar?.driver==="Mika"')
-        p.wait_for_function("document.querySelector('#rdPhoto').naturalWidth>0")
+        p.wait_for_function('() => confirmedCar?.driver==="Mika"')
+        p.wait_for_function("() => document.querySelector('#rdPhoto').naturalWidth>0")
         assert p.locator("#rdVehicleDetails").is_visible()
         assert p.locator("#rdMake").inner_text() == p.evaluate("confirmedCar.make")
         assert p.locator("#rdModel").inner_text() == p.evaluate("confirmedCar.model")
@@ -223,7 +221,7 @@ def run(engine, name, index):
         assert p.locator("#rdYear").inner_text() == str(p.evaluate("confirmedCar.year"))
         assert "Mika" in p.locator("#driverInfo").inner_text()
         p.click("#rdBook")
-        p.wait_for_function("t.trip?.s===1")
+        p.wait_for_function("() => t.trip?.s===1")
         get(d)
         assert not d.locator(".mw-guide").count()
         assert not d.locator("#map").is_visible()
@@ -238,20 +236,54 @@ def run(engine, name, index):
         d.locator(".mw-stage").filter(has_text="To pickup").wait_for()
         assert d.locator("#map .mw-dot").count() == 2
         assert "Mati Baywalk" in d.locator(".mw-guide").inner_text()
-        routes = []
-        def road(route):
-            routes.append(route.request.url)
-            route.fulfill(json={"code": "Ok", "routes": [{
+        routes, provider_requests = [], []
+        routing_snapshot = None
+        ctx.on("request", lambda request: provider_requests.append(request.url)
+               if request.url.startswith(("https://api.tomtom.com/", "https://router.project-osrm.org/")) else None)
+
+        def routing_api(route):
+            nonlocal routing_snapshot
+            request = route.request
+            payload = request.post_data_json
+            if payload.get("op") != "route" and not (payload.get("op") == "get" and routing_snapshot):
+                route.continue_()
+                return
+            # Real authentication, live GPS and ride-stage validation still run
+            # through the local Worker. Only the provider result is synthetic;
+            # provider parsing, quota reservation and D1 sharing are tested with
+            # actual D1 bindings in the Node routing suite.
+            upstream = route.fetch()
+            assert upstream.ok, (payload.get("op"), upstream.status)
+            response = upstream.json()
+            if payload.get("op") == "route":
+                assert payload["role"] == "driver" and request.headers["authorization"] == "Bearer " + dk
+                assert response.get("routing") is not None
+                routes.append(payload)
+                stamp = now()
+                routing_snapshot = {
+                    "status": "ready", "provider": "tomtom", "tripId": payload["id"], "stage": payload["s"],
+                    "trafficAware": True, "trafficStale": False, "trafficDelaySeconds": 45,
+                    "generatedAt": stamp, "freshUntil": stamp + 90000, "expiresAt": stamp + 600000,
+                    "revision": "synthetic-central-route", "retryAfterMs": 90000,
+                    "attribution": "Routing © TomTom", "reason": "traffic-aware",
+                    "route": {"code": "Ok", "routes": [{
                 "geometry": {"coordinates": [[126.21, 6.95], [126.213, 6.952], [126.21707, 6.95012]]},
                 "duration": 300, "distance": 1250,
                 "legs": [{"steps": [
-                    {"name": "Sample Road", "distance": 1250, "duration": 300,
+                    {"name": "Sample Road", "instruction": "Continue on Sample Road", "distance": 1250, "duration": 300,
                      "maneuver": {"type": "depart", "location": [126.21, 6.95]}},
                     {"name": "", "distance": 0, "duration": 0,
                      "maneuver": {"type": "arrive", "location": [126.21707, 6.95012]}}
                 ]}]
-            }]})
-        d.route("https://router.project-osrm.org/**", road)
+                    }]},
+                }
+                response = {"routing": routing_snapshot}
+            elif (response.get("trip", {}).get("id") == routing_snapshot["tripId"]
+                  and response["trip"]["s"] == routing_snapshot["stage"] and response["trip"].get("live")):
+                response["trip"]["routing"] = routing_snapshot
+            route.fulfill(response=upstream, json=response)
+
+        ctx.route(url + "/api/pilot", routing_api)
         get(p)
         assert p.locator("#dock [aria-label=Messages]").is_visible()
         assert d.locator("#dock [aria-label=Messages]").is_visible()
@@ -292,7 +324,7 @@ def run(engine, name, index):
         # Exercise the browser location provider, including WebKit timestamp units.
         d.bring_to_front()
         d.click("#startGps")
-        d.wait_for_function("!!sharing?.sent")
+        d.wait_for_function("() => !!sharing?.sent")
         get(d)
         d.locator(".mw-navstatus").filter(has_text="Route preview").wait_for()
         assert "Mati Baywalk" in d.locator(".mw-instruction").inner_text()
@@ -303,7 +335,18 @@ def run(engine, name, index):
         d.get_by_text("Load route", exact=True).click()
         d.locator(".mw-instruction").filter(has_text="Sample Road").wait_for()
         assert "5 min" in d.locator(".mw-distance").inner_text()
-        assert len(routes) == 1 and "126.21,6.95;126.21707,6.95012" in routes[0]
+        assert routes == [dict(op="route", role="driver", id=ride, s=2, consent=True, reason="start")]
+        assert "TomTom traffic ETA" in d.locator(".mw-traffic-status").inner_text()
+        assert "1 min delay at last update" in d.locator(".mw-traffic-status").inner_text()
+        get(d)
+        get(p)
+        assert p.evaluate("t.trip.routing.revision") == d.evaluate("t.trip.routing.revision") == "synthetic-central-route"
+        assert "5 min" in p.locator(".mw-distance").inner_text()
+        assert "TomTom traffic ETA" in p.locator(".mw-traffic-status").inner_text()
+        assert p.locator(".mw-road").is_hidden()
+        assert not provider_requests, provider_requests
+        assert len(routes) == 1, "Passenger map must consume the shared route without requesting the provider"
+        ctx.unroute(url + "/api/pilot", routing_api)
         live = api(pk, op="get", role="passenger")["trip"]["live"]
         assert abs(live["time"] - now()) < 30000 and live["pos"] == [6.95, 126.21]
         with d.expect_response(
@@ -382,13 +425,13 @@ def run(engine, name, index):
         p.wait_for_selector("#pay canvas")
         assert p.evaluate("t.trip.qr.length") == 33
         go(p)
-        p.wait_for_function("!!t.trip.offered")
+        p.wait_for_function("() => !!t.trip.offered")
         get(d)
         go(d)
-        d.wait_for_function("!t.trip")
+        d.wait_for_function("() => !t.trip")
         api(dk, 409, role="driver", op="confirmPayment", id=ride)
         get(p)
-        p.wait_for_function("!t.trip")
+        p.wait_for_function("() => !t.trip")
         d.locator("#dock [aria-label=Earnings]").click()
         assert "Net" in d.locator(".journey").first.inner_text()
         d.click("#close")
@@ -401,7 +444,7 @@ def run(engine, name, index):
         p.click("#close")
         p.get_by_text("Rate completed ride", exact=False).click()
         p.get_by_text("5/5", exact=False).click()
-        p.wait_for_function("t.history[0].stars===5")
+        p.wait_for_function("() => t.history[0].stars===5")
         p.locator("#dock [aria-label=Profile]").click()
         assert "Pat" in p.locator(".identity").inner_text()
         p.locator(".links button").first.click()
@@ -418,13 +461,13 @@ def run(engine, name, index):
         p.get_by_text("← Ride history", exact=True).click()
         p.click("#close")
         go(d)
-        d.wait_for_function("!t.online")
+        d.wait_for_function("() => !t.online")
         a.bring_to_front()
         a.get_by_text("Drivers", exact=True).click()
         a.locator("[data-driver-presence]").filter(has_text="Mika · Offline").wait_for(timeout=25000)
         p.bring_to_front()
         p.click("#go")
-        p.wait_for_function("document.querySelector('#rideDetails').dataset.availability==='empty'")
+        p.wait_for_function("() => document.querySelector('#rideDetails').dataset.availability==='empty'")
         assert not p.locator("#rdVehicleDetails").is_visible()
         assert not p.locator("#rdPhoto").is_visible()
         assert p.locator("#rdBook").is_disabled()
@@ -432,22 +475,22 @@ def run(engine, name, index):
         p.click("#rdBack")
         d.select_option("#zone", "4")
         go(d)
-        d.wait_for_function("t.online")
+        d.wait_for_function("() => t.online")
         p.click("#pastDrivers")
         p.get_by_text("Set as preferred").click()
         p.get_by_text("Remove preference").wait_for()
         p.get_by_text("Preview this driver").click()
-        p.wait_for_function("confirmedCar?.far")
+        p.wait_for_function("() => confirmedCar?.far")
         p.click("#rdBook")
-        p.wait_for_function("t.trip?.s===1")
+        p.wait_for_function("() => t.trip?.s===1")
         get(d)
         d.get_by_text("Propose extra pickup fee").click()
-        d.wait_for_function("t.trip?.extra===20")
+        d.wait_for_function("() => t.trip?.extra===20")
         get(p)
         p.get_by_text("Approve total", exact=False).click()
-        p.wait_for_function("t.trip?.fare===120 && t.trip.s===2")
+        p.wait_for_function("() => t.trip?.fare===120 && t.trip.s===2")
         p.click("#cancel")
-        p.wait_for_function("!t.trip")
+        p.wait_for_function("() => !t.trip")
         p.locator("#dock [aria-label=History]").click()
         assert not p.locator(".journey").first.get_by_text("View Receipt").count()
         p.locator(".filters").get_by_text("Completed").click()

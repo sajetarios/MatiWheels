@@ -471,7 +471,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{testMode:true,passenger:!driver,onStartNavigation:startLiveNavigation})
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,onStartNavigation:startLiveNavigation,requestRoute:driver?requestRouting:undefined})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -519,6 +519,17 @@ function paint(force){
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+' settled · ₱'+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
+}
+async function requestRouting(payload,{signal}={}){
+ const session=token,ride=t?.trip
+ if(!driver||!ride||ride.id!==payload.id||ride.s!==payload.s||document.hidden)throw Error('Trip changed')
+ const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session},body:JSON.stringify({...payload,role:'driver'}),signal})
+ if(!response.ok||response.redirected||!response.headers.get('content-type')?.includes('application/json'))throw Error('Routing unavailable')
+ const result=await response.json()
+ if(token!==session||t?.trip?.id!==payload.id||t?.trip?.s!==payload.s)throw Error('Trip changed')
+ // The shared snapshot is returned to the map. Account polls remain the
+ // authority for ride state; a routing response must never replace it.
+ return result
 }
 async function call(op,extra={}){
  if(op==='get')extra={...extra,...matchingFields()}
@@ -788,7 +799,7 @@ async function startLiveNavigation(){
  if(sharing)return true
  const r=trackingTrip()
  if(!driver||!r||!navigator.geolocation){note('Live location is unavailable on this device.');return false}
- if(!confirm('Start navigation and share your live GPS position with your assigned passenger? If they load a test road ETA, MatiWheels sends your shared position to OSRM. Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
+ if(!confirm('Start navigation and share your live GPS position with your assigned passenger? With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
  const s=sharing={id:r.id,sid:keyForGps(),token,last:0,sent:0}
  liveMsg='Waiting for GPS permission…';renderLive()
  try{

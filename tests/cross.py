@@ -1,4 +1,5 @@
 """Disposable emulator only. Build in temporary directories and pair with WebKit."""
+# Function-form wait predicates are compatible with the production CSP.
 
 import os, shutil, tempfile, secrets, subprocess
 from pathlib import Path
@@ -191,7 +192,7 @@ with sync_playwright() as pw:
             d.click("#pending .next")
         d.check("input[type=checkbox]")
         d.click("#pending .next")
-        d.wait_for_function("t.check.state==='pending'")
+        d.wait_for_function("() => t.check.state==='pending'")
         key = api(os.environ["MW_ADMIN_KEY"], "unlock")["token"]
         driver = next(x for x in api(key, "list")["drivers"] if x["name"] == name)
         report = api(
@@ -204,18 +205,18 @@ with sync_playwright() as pw:
         p.wait_for_selector("#app")
         d.bring_to_front()
         go(d)
-        d.wait_for_function("t.online")
+        d.wait_for_function("() => t.online")
         launch("passenger")
-        d.wait_for_function("t.trip?.s===1")
+        d.wait_for_function("() => t.trip?.s===1")
         go(d)
-        d.wait_for_function("t.trip?.s===2")
+        d.wait_for_function("() => t.trip?.s===2")
         chat(d)
         d.bring_to_front()
         ctx.set_geolocation({"latitude": 6.9501, "longitude": 126.21, "accuracy": 15})
         d.click("#startGps")
-        d.wait_for_function("sharing?.started")
+        d.wait_for_function("() => sharing?.started")
         ctx.set_geolocation({"latitude": 6.9502, "longitude": 126.21, "accuracy": 15})
-        d.wait_for_function("!!sharing?.sent")
+        d.wait_for_function("() => !!sharing?.sent")
         for _ in range(45):
             if "fix received " + name in adb("logcat", "-d", "-s", "MWPair:I"):
                 break
@@ -224,33 +225,33 @@ with sync_playwright() as pw:
             raise AssertionError("Android did not see WebKit GPS")
         for stage in [3, 4, 5]:
             go(d)
-            d.wait_for_function("t.trip?.s===" + str(stage))
-        d.wait_for_function("!!t.trip.offered")
+            d.wait_for_function("() => t.trip?.s===" + str(stage))
+        d.wait_for_function("() => !!t.trip.offered")
         go(d)
-        d.wait_for_function("!t.trip")
+        d.wait_for_function("() => !t.trip")
         assert api(key, "list")["totals"][0] == total + 1
         print("PASS Android passenger to WebKit driver, GPS and settlement", flush=True)
         adb("shell", "am", "force-stop", package("passenger"))
         go(d)
-        d.wait_for_function("!t.online")
+        d.wait_for_function("() => !t.online")
         d.close()
         p.bring_to_front()
         p.evaluate("suggestions()")
         launch("driver")
-        p.wait_for_function('homeList.some(c=>c.driver==="' + name + '")')
+        p.wait_for_function('() => homeList.some(c=>c.driver==="' + name + '")')
         p.evaluate('openChoice(0,homeList.find(c=>c.driver==="' + name + '").ref)')
-        p.wait_for_function('confirmedCar?.driver==="' + name + '"')
+        p.wait_for_function('() => confirmedCar?.driver==="' + name + '"')
         p.click("#rdBook")
-        p.wait_for_function("t.trip?.s===2")
+        p.wait_for_function("() => t.trip?.s===2")
         chat(p)
         p.click("#dock [aria-label=Messages]")
         p.fill("#sheet input", "Continue ride")
         p.click("#sheet .primary")
         p.get_by_text("Continue ride", exact=False).wait_for()
         p.click("#close")
-        p.wait_for_function("t.trip?.s===5")
+        p.wait_for_function("() => t.trip?.s===5")
         go(p)
-        p.wait_for_function("!t.trip")
+        p.wait_for_function("() => !t.trip")
         report = api(key, "list")
         assert report["totals"][0] == total + 2
         assert (

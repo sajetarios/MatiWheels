@@ -1,7 +1,7 @@
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { readFile, readdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -150,9 +150,11 @@ test("Pages Worker and persistent D1", async (t) => {
     await rm(dir, { recursive: true, force: true });
   });
   await start();
-  const sql = await readFile("cloud/migrations/0001.sql", "utf8");
-  for (const query of sql.replace(/^--.*$/gm, "").split(";"))
-    if (query.trim()) await db.prepare(query).run();
+  for (const file of (await readdir("cloud/migrations")).filter(name => name.endsWith(".sql")).sort()) {
+    const sql = await readFile("cloud/migrations/" + file, "utf8");
+    for (const query of sql.replace(/^--.*$/gm, "").split(";"))
+      if (query.trim()) await db.prepare(query).run();
+  }
   async function api(token, role, op, fields = {}, status = 200) {
     const body = JSON.stringify({ role, op, ...fields });
     const path = role === "admin" ? "/admin/placements" : "/api/pilot";
@@ -657,12 +659,59 @@ test("Pages Worker and persistent D1", async (t) => {
       await d("liveFix", update);
       await d("liveFix", update, 409);
       assert.deepEqual((await p("get")).trip.live.pos, update.pos);
+      const receivedAt = Date.now(), observedAt = receivedAt - 20000;
+      await db.prepare("UPDATE rides SET data=json_set(data,'$.live.at',?,'$.live.time',?) WHERE id=?")
+        .bind(receivedAt, observedAt, ride).run();
+      const delayed = (await p("get")).trip.live;
+      assert.equal(delayed.at, receivedAt);
+      assert.equal(delayed.time, observedAt);
+      assert.ok(delayed.remaining > 0 && delayed.remaining <= 10000);
+      await db.prepare("UPDATE rides SET data=json_set(data,'$.live.at',?,'$.live.time',?) WHERE id=?")
+        .bind(receivedAt, receivedAt - 31000, ride).run();
+      assert.equal((await p("get")).trip.live, undefined);
+      assert.equal((await db.prepare("SELECT json_extract(data,'$.live') AS live FROM rides WHERE id=?").bind(ride).first()).live, null);
+      await d("liveFix", { ...update, time: Date.now() + 1 });
       assert.equal(
         (await api(who === pk ? other : pk, passenger, "get")).trip,
         undefined,
       );
+      // Only the assigned driver can start provider work. With no provider
+      // secret configured, the Worker remains usable and spends no allowance.
+      const routeRequest = { id: ride, s: 2, consent: true, reason: "start" };
+      await p("route", routeRequest, 403);
+      await d("route", { ...routeRequest, s: 4 }, 403);
+      const unavailable = await d("route", routeRequest);
+      assert.equal(unavailable.routing.reason, "provider-not-configured");
+      const usage = (await owner("routingUsage")).routingUsage;
+      assert.equal(usage.storageReady, true);
+      assert.equal(usage.primaryConfigured, false);
+      assert.equal(usage.providers[0].dailyUsed, 0);
+      const at = Date.now(), shared = { status: "ready", provider: "tomtom", tripId: ride, stage: 2,
+        revision: "synthetic-shared-route", generatedAt: at, freshUntil: at + 90000, expiresAt: at + 600000,
+        route: { code: "Ok", routes: [{ geometry: { coordinates: [[126.21,6.95],[126.21707,6.95012]] } }] } };
+      await db.prepare("INSERT INTO routing_routes(ride,stage,sharing,generated_at,expires_at,data) VALUES(?,?,?,?,?,?)")
+        .bind(ride, 2, fix.sid, at, shared.expiresAt, JSON.stringify(shared)).run();
+      const driverRoute = (await d("get")).trip.routing,
+        passengerRoute = (await p("get")).trip.routing;
+      assert.equal(driverRoute.revision, passengerRoute.revision);
+      assert.deepEqual(driverRoute.route, passengerRoute.route);
+      assert(!JSON.stringify(passengerRoute).includes(fix.sid));
       assert(!JSON.stringify(await owner("list")).includes("126.21"));
-      for (const s of [2, 3, 4]) await d("advance", { id: ride, s });
+      await d("liveStop", fix);
+      const stopped = (await p("get")).trip;
+      assert.equal(stopped.live, undefined);
+      assert.equal(stopped.routing.route, null);
+      assert.equal(stopped.routing.reason, "start-navigation");
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM routing_routes WHERE ride=?").bind(ride).first()).n, 0);
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM routing_jobs WHERE ride=?").bind(ride).first()).n, 0);
+      await d("liveStart", fix);
+      await d("liveFix", { ...update, time: Date.now() + 1 });
+      await db.prepare("INSERT INTO routing_routes(ride,stage,sharing,generated_at,expires_at,data) VALUES(?,?,?,?,?,?)")
+        .bind(ride, 2, fix.sid, at, shared.expiresAt, JSON.stringify(shared)).run();
+      await d("advance", { id: ride, s: 2 });
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM routing_routes WHERE ride=?").bind(ride).first()).n, 0);
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM routing_jobs WHERE ride=?").bind(ride).first()).n, 0);
+      for (const s of [3, 4]) await d("advance", { id: ride, s });
       const state = await p("get");
       assert(!state.trip.live && state.trip.qr.length === 33);
     },

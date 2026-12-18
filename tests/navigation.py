@@ -50,25 +50,42 @@ def payload(url):
     }]}
 
 
+def routing_payload(start, end, trip_id, stage, now, revision=1, provider="tomtom"):
+    url = "https://fixture.invalid/" + ";".join(",".join(str(v) for v in [p[1], p[0]]) for p in [start, end])
+    return {"status": "ready", "tripId": trip_id, "stage": stage,
+            "route": payload(url), "provider": provider, "trafficAware": provider == "tomtom",
+            "trafficDelaySeconds": 30 if provider == "tomtom" else 0,
+            "generatedAt": now, "freshUntil": now + 90000, "expiresAt": now + 600000,
+            "revision": str(revision), "attribution": "© TomTom" if provider == "tomtom" else "OSRM"}
+
+
 def run(engine, name, base):
-    launch = {"executable_path": os.environ["MW_CHROME"]} if name == "chromium" and "MW_CHROME" in os.environ else {}
+    binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+    launch = {"executable_path": binary} if binary else {}
     browser = engine.launch(**launch)
     context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     context.add_init_script("(" + SPEECH + ")()")
     context.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
     routes, held, errors = [], [], []
     mode = {"value": "ok"}
+    current_position = [6.95, 126.21]
 
     def route_response(route):
-        routes.append(route.request.url)
+        request = route.request.post_data_json
+        routes.append(request)
+        assert request["op"] == "route" and request["role"] == "driver" and request["consent"] is True
+        assert "pos" not in request and "origin" not in request, "Provider endpoints come from the centralized trip"
+        result = {"routing": routing_payload(current_position, [6.95012,126.21707] if request["s"] == 2 else [6.9568,126.20755],
+                                            request["id"], request["s"], page.evaluate("testNow"), len(routes))}
+        mode["last"] = result["routing"]
         if mode["value"] == "hold":
-            held.append(route)
+            held.append((route, result))
         elif mode["value"] == "fail":
             route.fulfill(status=503, body="Unavailable")
         else:
-            route.fulfill(json=payload(route.request.url))
+            route.fulfill(json=result)
 
-    context.route("https://router.project-osrm.org/**", route_response)
+    context.route(base + "/api/navigation-test", route_response)
     context.route(base + "/navigation.html", lambda route: route.fulfill(
         content_type="text/html",
         body="""<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -85,13 +102,15 @@ def run(engine, name, base):
             window.testNow=Date.now();
             Date.now=()=>testNow;
             window.startAllowed=false;window.startCalls=0;
-            window.view=streets(document.querySelector('#map'),()=>{},()=>{},{testMode:true,
+            window.testRoute=(payload,{signal}={})=>fetch('/api/navigation-test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal}).then(response=>{if(!response.ok)throw Error('Unavailable');return response.json()});
+            window.view=streets(document.querySelector('#map'),()=>{},()=>{},{requestRoute:testRoute,
                 onStartNavigation:async()=>{startCalls++;return startAllowed;}});
             window.trip={id:'navigation-test',s:2,a:0,b:1,v:0,origin:[6.95,126.21]};
             view.guide(trip);view.show(0,1,null,false,true);
         }""")
 
         def fix(position, accuracy=15, advance=2000):
+            current_position[:] = position
             page.evaluate("""arg=>{
                 testNow+=arg.advance;
                 view.track({pos:arg.position,accuracy:arg.accuracy,at:testNow,remaining:30000},0);
@@ -185,7 +204,7 @@ def run(engine, name, base):
 
         # Provider failure leaves the previously loaded route available.
         mode["value"] = "fail"
-        fix([6.959, 126.211], advance=20000)
+        fix([6.959, 126.211], advance=40000)
         fix([6.9591, 126.211])
         page.locator(".mw-navnotice").filter(has_text="Could not refresh").wait_for(state="attached")
         assert len(routes) == 3 and page.locator(".mw-steps li").count() == 3
@@ -211,7 +230,8 @@ def run(engine, name, base):
         assert len(held) == 1
         page.evaluate("trip={...trip,s:3};view.guide(trip)")
         try:
-            held.pop().fulfill(json=payload(routes[-1]))
+            pending, result = held.pop()
+            pending.fulfill(json=result)
         except Exception:
             pass  # Chromium may already have cancelled the intercepted request.
         assert "At pickup" in page.locator(".mw-stage").text_content()
@@ -247,7 +267,7 @@ def run(engine, name, base):
         # acceptance cannot open routing consent for a different trip leg.
         page.evaluate("""() => {
             delete window.Mati;view.destroy();
-            view=streets(document.querySelector('#map'),()=>{},()=>{},{testMode:true,
+            view=streets(document.querySelector('#map'),()=>{},()=>{},{requestRoute:testRoute,
                 onStartNavigation:()=>new Promise(resolve=>window.resolveStart=resolve)});
             trip={...trip,s:2};view.guide(trip);view.show(0,1,null,false,true);tts.fail=true;
         }""")
@@ -262,18 +282,136 @@ def run(engine, name, base):
         assert page.locator(".mw-consent").is_hidden()
         assert "At pickup" in page.locator(".mw-stage").text_content()
         assert page.evaluate("tts.active===null")
+        # A visible driver refreshes after 90 seconds of movement, or five
+        # minutes stopped in traffic. Neither path repeats the same voice cue.
+        page.evaluate("""() => {
+            view.destroy();testNow+=40000;
+            view=streets(document.querySelector('#map'),()=>{},()=>{},{requestRoute:testRoute});
+            trip={...trip,s:2};view.guide(trip);view.show(0,1,null,false,true);
+        }""")
+        fix([6.95,126.21])
+        road_control()
+        page.get_by_text("Load route", exact=True).click()
+        page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
+        page.locator(".mw-voice").click()
+        voice_count = len(spoken())
+        initial = len(routes)
+        fix([6.95,126.21], advance=91000)
+        assert "Traffic update pending" in page.locator(".mw-traffic-status").inner_text()
+        page.wait_for_timeout(50)
+        assert len(routes) == initial, "Stationary refresh must wait for the five-minute interval"
+        fix([6.95,126.21], advance=211000)
+        page.wait_for_function("document.querySelector('.mw-traffic-status').textContent.includes('TomTom traffic ETA')")
+        assert len(routes) == initial + 1 and routes[-1]["reason"] == "refresh"
+        assert len(spoken()) == voice_count, "Traffic updates must not repeat an unchanged upcoming maneuver"
+        fix([6.95,126.2104], advance=91000)
+        page.wait_for_function("document.querySelector('.mw-traffic-status').textContent.includes('TomTom traffic ETA')")
+        assert len(routes) == initial + 2 and routes[-1]["reason"] == "refresh"
+        assert len(spoken()) == voice_count
+        assert "delay at last update" in page.locator(".mw-traffic-status").inner_text()
+        # The service may keep the same route while protecting its allowance.
+        # Its notice and retry delay still apply to that unchanged revision.
+        page.evaluate("""state=>{
+            trip.routing={...state,reason:'free-limit-protected',retryAfterMs:300000};view.guide(trip);
+        }""", mode["last"])
+        notice = page.locator(".mw-navnotice").text_content()
+        assert "Routing allowance protected" in notice, notice
+        fix([6.95,126.211], advance=91000)
+        page.wait_for_timeout(50)
+        assert len(routes) == initial + 2, "The shared route's server retry delay must be honored"
+        page.evaluate("testHidden=true;document.dispatchEvent(new Event('visibilitychange'))")
+        fix([6.95,126.211], advance=301000)
+        page.wait_for_timeout(50)
+        assert len(routes) == initial + 2, "Hidden driver pages must not refresh routes"
+        page.evaluate("testHidden=false;testNow+=610000;view.guide(trip)")
+        assert page.locator(".mw-steps").is_hidden()
+        assert page.locator(".mw-repeat").is_disabled()
+        assert "expired" in page.locator(".mw-navnotice").text_content()
         page.evaluate("""() => {
             delete window.Mati;view.destroy();
             view=streets(document.querySelector('#map'),()=>{},()=>{});
             view.guide(trip);view.show(0,1,null,false,true);
         }""")
-        assert page.locator(".mw-road").get_attribute("hidden") is not None, "Public demo must be disabled outside explicit test mode"
+        assert page.locator(".mw-road").get_attribute("hidden") is not None, "Routing must be disabled without an authenticated transport"
         assert not page.locator("a[href*='waze.com'],.mw-waze").count()
         assert not errors, errors
         print(name, "navigation and voice PASS")
+        exercise_native_bridge(browser, name, base)
         exercise_layout(browser, name, base)
     finally:
         browser.close()
+
+
+def exercise_native_bridge(browser, name, base):
+    """Exercise the actual APK map document with a synthetic Java bridge."""
+    for role in ("driver", "passenger"):
+        ctx = browser.new_context(viewport={"width": 390, "height": 620}, is_mobile=True, has_touch=True)
+        ctx.add_init_script("(" + SPEECH + ")()")
+        ctx.add_init_script("""window.nativeRequests=[];window.nativeVoice=[];
+            window.Mati={pin(){},note(){},voiceAvailable:()=>true,
+                speak:(text,ride,stage)=>{nativeVoice.push({text,ride,stage});return true},stopSpeaking(){}};""" +
+            ("Mati.route=(id,payload)=>nativeRequests.push({id,payload:JSON.parse(payload)});" if role == "driver" else ""))
+        ctx.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
+        ctx.route(base + "/native-map.html*", lambda route: route.fulfill(
+            content_type="text/html", body=(ROOT / "assets" / "map.html").read_text()))
+        page = ctx.new_page()
+        requests, errors = [], []
+        page.on("request", lambda request: requests.append(request) if request.resource_type in ("fetch", "xhr") else None)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(base + "/native-map.html?role=" + role)
+        page.evaluate("""() => {
+            window.testNow=Date.now();Date.now=()=>testNow;
+            window.trip={id:'native-trip',s:2,a:0,b:1,v:0,origin:[6.95,126.21]};
+            map.guide(trip);map.show(0,1,null,false,true);
+            map.track({pos:[6.95,126.21],accuracy:12,at:testNow,remaining:30000},0);
+        }""")
+        state = routing_payload([6.95,126.21], [6.95012,126.21707], "native-trip", 2,
+                                page.evaluate("testNow"), "native-shared")
+        if role == "driver":
+            page.locator(".mw-options > summary").click()
+            page.locator(".mw-road").click()
+            page.get_by_text("Load route", exact=True).click()
+            page.wait_for_function("nativeRequests.length===1")
+            query = page.evaluate("nativeRequests[0]")
+            assert query["payload"] == {"op": "route", "role": "driver", "id": "native-trip", "s": 2,
+                                         "consent": True, "reason": "start"}
+            page.evaluate("data=>mwRouteReply(data.id,{routing:data.state},'')", {"id": query["id"], "state": state})
+            assert page.evaluate("pendingRoutes.size===0")
+            page.locator(".mw-voice").click()
+            assert page.evaluate("nativeVoice.some(cue=>cue.ride==='native-trip'&&cue.stage===2&&cue.text.includes('Market Road'))")
+            # Duplicate and obsolete native responses have no remaining waiter.
+            page.evaluate("data=>mwRouteReply(data.id,{routing:data.state},'')", {"id": query["id"], "state": state})
+        else:
+            page.evaluate("state=>{trip.routing=state;map.guide(trip)}", state)
+            assert page.locator(".mw-road").is_hidden()
+            assert page.locator(".mw-primary-actions").is_hidden()
+            assert page.evaluate("typeof Mati.route==='undefined'&&nativeRequests.length===0")
+        assert page.locator(".mw-steps li").count() == 3
+        assert "TomTom traffic ETA" in page.locator(".mw-traffic-status").inner_text()
+        assert page.locator(".mw-distance").inner_text().startswith("4 min")
+        if role == "driver":
+            page.evaluate("""() => {
+                trip={...trip,s:4};map.guide(trip);testNow+=31000;
+                map.track({pos:[6.95,126.21],accuracy:12,at:testNow,remaining:30000},0);
+            }""")
+            page.wait_for_function("nativeRequests.length===2")
+            query = page.evaluate("nativeRequests[1]")
+            assert query["payload"]["s"] == 4
+            page.evaluate("map.guide(null)")
+            assert page.evaluate("pendingRoutes.size===0")
+            late = routing_payload([6.95,126.21], [6.9568,126.20755], "native-trip", 4,
+                                   page.evaluate("testNow"), "native-late")
+            page.evaluate("data=>mwRouteReply(data.id,{routing:data.state},'')", {"id": query["id"], "state": late})
+            assert page.locator(".mw-navigation").count() == 0
+        else:
+            page.evaluate("""() => {
+                for(let i=0;i<2;i++){testNow+=301000;map.track({pos:[6.954,126.212],accuracy:12,at:testNow,remaining:30000},0);}
+            }""")
+            assert page.evaluate("nativeRequests.length===0")
+        assert not requests, "Native map traffic must use the authenticated Java bridge"
+        assert not errors, errors
+        ctx.close()
+    print(name, "native route bridge PASS")
 
 
 def exercise_layout(browser, name, base):
@@ -293,10 +431,7 @@ def exercise_layout(browser, name, base):
             })()""")
         ctx.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
         road_requests = []
-        def fetch_road(route):
-            road_requests.append(route.request.url)
-            route.fulfill(json=payload(route.request.url))
-        ctx.route("https://router.project-osrm.org/**", fetch_road)
+        shared_position = [6.95, 126.21]
         account = {"role": role, "name": "Navigation Test", "approved": True, "register": False,
                    "history": [], "vehicle": 0, "online": True, "balance": 5000, "currentRate": 12,
                    "trip": {"id": "local-layout-trip", "s": 4, "a": 0, "b": 1, "v": 0,
@@ -305,8 +440,21 @@ def exercise_layout(browser, name, base):
         requests = []
 
         def api(route):
-            requests.append(route.request.post_data_json)
-            route.fulfill(json=account)
+            request = route.request.post_data_json
+            requests.append(request)
+            if request["op"] == "liveFix":
+                shared_position[:] = request["pos"]
+            if request["op"] == "route":
+                assert role == "driver", "Passenger cannot initiate provider requests"
+                assert request["role"] == "driver" and request["consent"] is True
+                assert route.request.headers.get("authorization") == "Bearer synthetic-navigation-session"
+                road_requests.append(request)
+                state = routing_payload(shared_position, [6.9568,126.20755], request["id"], request["s"],
+                                        page.evaluate("Date.now()"), len(road_requests))
+                account["trip"]["routing"] = state
+                route.fulfill(json={"routing": state})
+            else:
+                route.fulfill(json=account)
 
         ctx.route(base + "/api/pilot", api)
         page = ctx.new_page()
@@ -369,23 +517,32 @@ def exercise_layout(browser, name, base):
                     Math.abs(car.y+car.height/2-box.y-box.height/2)<4
             }""", timeout=3500)
             assert not road_requests
-            page.get_by_role("button", name="Load road ETA").click()
-            assert "driver’s shared location" in page.locator(".mw-consent").inner_text()
-            page.get_by_text("Load route", exact=True).click()
+            assert page.locator(".mw-road").is_hidden()
+            assert page.locator(".mw-primary-actions").is_hidden()
+            now = page.evaluate("testNow")
+            account["trip"]["routing"] = routing_payload([6.95,126.21], [6.9568,126.20755], account["trip"]["id"], 4, now)
+            page.wait_for_function("!busy")
+            page.evaluate("call('get')")
             page.locator(".mw-distance").filter(has_text="4 min").wait_for()
-            assert len(road_requests)==1
+            assert "TomTom traffic ETA" in page.locator(".mw-traffic-status").inner_text()
+            assert not road_requests
             assert not page.locator(".mw-voice").count()
             shared_fix([6.95,126.209])
             page.locator(".mw-distance").filter(has_not_text="1.0 km").wait_for()
             shared_fix([6.953,126.209], advance=20000, accuracy=80)
             page.locator(".mw-navstatus").filter(has_text="Weak GPS").wait_for()
-            assert len(road_requests)==1
+            assert not road_requests
             shared_fix([6.953,126.209])
-            assert len(road_requests)==1
             shared_fix([6.9531,126.209])
+            page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Off route'")
+            assert not road_requests, "Passenger off-route detection must not spend the routing budget"
+            now = page.evaluate("testNow")
+            account["trip"]["routing"] = routing_payload([6.9531,126.209], [6.9568,126.20755], account["trip"]["id"], 4, now, 2, "osrm")
+            page.wait_for_function("!busy")
+            page.evaluate("call('get')")
             page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Tracking driver'")
-            assert len(road_requests)==2
-            assert "126.209,6.9531;" in road_requests[-1]
+            assert "OSRM road estimate · No live traffic" in page.locator(".mw-traffic-status").inner_text()
+            assert not road_requests
             account["trip"].pop("live")
             page.wait_for_function("!busy")
             page.evaluate("call('get')")

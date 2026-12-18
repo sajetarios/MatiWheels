@@ -1,0 +1,419 @@
+// Routing stays in the authenticated Worker. No provider key, provider URL,
+// raw response or passenger identity is returned to the browser or audit log.
+import { check, id } from "./security.js";
+
+const DAY = 86400000;
+export const ROUTE_FRESH_MS = 90000;
+export const ROUTE_RETENTION_MS = 600000;
+const REQUEST_GAP_MS = 30000;
+const LEASE_MS = 20000;
+const MAX_POINTS = 12000;
+const MAX_BODY = 1500000;
+const stops = [[6.95012,126.21707],[6.9568,126.20755],[6.95196,126.21626],
+  [6.95744,126.20773],[6.92443,126.28302],[6.93227,126.25522]];
+const nonnegative = n => Number.isFinite(n) && n >= 0;
+const within = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
+  p[0] >= 6.9 && p[0] <= 6.99 && p[1] >= 126.17 && p[1] <= 126.31;
+const coordinate = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
+  Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+const safeText = (value, max = 200) => typeof value === "string"
+  ? value.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max) : "";
+const sql = (db, query, ...args) => db.prepare(query).bind(...args);
+const guard = (db, query, ...args) => sql(db,
+  "INSERT INTO routing_abort SELECT 1 WHERE NOT EXISTS (" + query + ")", ...args);
+const periods = now => ({ day: new Date(now).toISOString().slice(0, 10),
+  month: new Date(now).toISOString().slice(0, 7),
+  rollingStart: new Date(now - 30 * DAY).toISOString().slice(0, 10) });
+const cap = (value, fallback, maximum) => value == null || value === ""
+  ? fallback : /^\d+$/.test(String(value)) ? Math.min(Number(value), maximum) : 0;
+
+export function permittedOSRM(env) {
+  // The public demos forbid commercial use. A bare URL is never sufficient:
+  // the operator must attest a separate license/owned deployment and free plan.
+  if (env.OSRM_COMMERCIAL_USE_CONFIRMED !== "true" || env.OSRM_FREE_PLAN_CONFIRMED !== "true") return null;
+  try {
+    const url = new URL(env.OSRM_BASE_URL);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+        !host.includes(".") || host.endsWith(".") || host === "localhost" ||
+        /^[\d.:\[\]]+$/.test(host) || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(host) ||
+        /(?:^|\.)(?:project-osrm\.org|openstreetmap\.de|osrmroute\.com)$/.test(host)) return null;
+    return url.href.replace(/\/+$/, "");
+  } catch { return null; }
+}
+
+export function routingConfig(env) {
+  return {
+    enabled: env.ROUTING_DISABLED !== "true",
+    primaryConfigured: typeof env.TOMTOM_API_KEY === "string" && env.TOMTOM_API_KEY.trim().length >= 16,
+    fallbackConfigured: !!permittedOSRM(env),
+    // Defaults reserve 10% of the current 20K monthly free allowance. A daily
+    // ceiling also protects legacy daily plans. Config may lower, never exceed,
+    // these guardrails. Other apps/keys require their own reserved allowance.
+    tomtom: { monthlyLimit: cap(env.TOMTOM_MONTHLY_LIMIT, 18000, 18000),
+      dailyLimit: cap(env.TOMTOM_DAILY_LIMIT, 600, 2250),
+      externalReserve: cap(env.TOMTOM_EXTERNAL_RESERVE, 0, 18000), minGapMs: 250 },
+    osrm: { monthlyLimit: cap(env.OSRM_MONTHLY_LIMIT, 18000, 18000),
+      dailyLimit: cap(env.OSRM_DAILY_LIMIT, 600, 2250), externalReserve: 0, minGapMs: 1000 },
+    refreshMs: ROUTE_FRESH_MS, rerouteMs: REQUEST_GAP_MS, retentionMs: ROUTE_RETENTION_MS,
+  };
+}
+
+function turnType(code) {
+  const value = String(code || "");
+  const side = value.includes("LEFT") ? "left" : value.includes("RIGHT") ? "right" : "straight";
+  if (value.startsWith("ARRIVE") || value.startsWith("WAYPOINT")) return { type: "arrive", modifier: side };
+  if (value === "DEPART") return { type: "depart", modifier: "straight" };
+  if (value.includes("UTURN")) return { type: "turn", modifier: "uturn" };
+  if (value.startsWith("ROUNDABOUT")) return { type: "roundabout", modifier: side };
+  if (value.includes("EXIT")) return { type: "off ramp", modifier: side };
+  if (value.startsWith("ENTER_") || value === "ENTRANCE_RAMP") return { type: "on ramp", modifier: side };
+  if (value.startsWith("KEEP_")) return { type: "fork", modifier: side };
+  return { type: "turn", modifier: (value.startsWith("SHARP_") ? "sharp " : value.startsWith("BEAR_") ? "slight " : "") + side };
+}
+
+// TomTom Guidance offsets/times are cumulative, whereas our shared navigation
+// renderer consumes per-segment distance/time. Preserve the exact geometry
+// point indices so bends and maneuver progress work identically on both maps.
+export function normalizeTomTom(data) {
+  const source = data?.routes?.[0], summary = source?.summary;
+  if (!summary || !nonnegative(summary.lengthInMeters) || summary.lengthInMeters > 200000 ||
+      !nonnegative(summary.travelTimeInSeconds) || summary.travelTimeInSeconds > DAY / 1000 ||
+      !Array.isArray(source.legs) || source.legs.length !== 1) throw Error("Invalid route");
+  const coordinates = source.legs[0]?.points?.map(p => [p.longitude, p.latitude]);
+  if (!Array.isArray(coordinates) || coordinates.length < 2 || coordinates.length > MAX_POINTS ||
+      !coordinates.every(coordinate)) throw Error("Invalid geometry");
+  const raw = source.guidance?.instructions;
+  if (!Array.isArray(raw) || !raw.length || raw.length > 500) throw Error("Missing guidance");
+  const distance = summary.lengthInMeters, duration = summary.travelTimeInSeconds;
+  const instructions = raw.map(item => {
+    if (!nonnegative(item.routeOffsetInMeters) || item.routeOffsetInMeters > distance + 1 ||
+        !nonnegative(item.travelTimeInSeconds) || item.travelTimeInSeconds > duration + 1 ||
+        !Number.isInteger(item.pointIndex) || item.pointIndex < 0 || item.pointIndex >= coordinates.length ||
+        !safeText(item.message)) throw Error("Invalid guidance");
+    return { offset: Math.min(distance, item.routeOffsetInMeters), time: Math.min(duration, item.travelTimeInSeconds),
+      index: item.pointIndex, name: safeText(item.street, 140), instruction: safeText(item.message),
+      maneuver: { ...turnType(item.maneuver),
+        ...(Number.isInteger(item.roundaboutExitNumber) ? { exit: item.roundaboutExitNumber } : {}) } };
+  });
+  if (instructions[0].offset !== 0 || instructions[0].maneuver.type !== "depart")
+    instructions.unshift({ offset: 0, time: 0, index: 0, name: "", instruction: "Continue on the road", maneuver: { type: "depart", modifier: "straight" } });
+  if (instructions.at(-1).maneuver.type !== "arrive" || instructions.at(-1).offset !== distance)
+    instructions.push({ offset: distance, time: duration, index: coordinates.length - 1,
+      name: "", instruction: "Your stop is ahead", maneuver: { type: "arrive", modifier: "straight" } });
+  instructions[0].index = 0;
+  instructions[0].time = 0;
+  instructions.at(-1).index = coordinates.length - 1;
+  instructions.at(-1).time = duration;
+  const steps = instructions.map((item, index) => {
+    const next = instructions[index + 1] || item;
+    if (next.offset < item.offset || next.time < item.time || next.index < item.index) throw Error("Unordered guidance");
+    return { distance: next.offset - item.offset, duration: next.time - item.time,
+      name: item.name, instruction: item.instruction,
+      maneuver: { ...item.maneuver, location: coordinates[item.index] },
+      geometry: { type: "LineString", coordinates: coordinates.slice(item.index, next.index + 1) } };
+  });
+  const trafficDelaySeconds = nonnegative(summary.trafficDelayInSeconds) ? summary.trafficDelayInSeconds : null;
+  return { route: { code: "Ok", routes: [{ distance, duration,
+    geometry: { type: "LineString", coordinates }, legs: [{ steps }] }] },
+    trafficDelaySeconds, noTrafficDuration: nonnegative(summary.noTrafficTravelTimeInSeconds)
+      ? summary.noTrafficTravelTimeInSeconds : null };
+}
+
+export function normalizeOSRM(data) {
+  const row = data?.routes?.[0];
+  if (data?.code !== "Ok" || !nonnegative(row?.distance) || row.distance > 200000 ||
+      !nonnegative(row?.duration) || row.duration > DAY / 1000 ||
+      !Array.isArray(row.geometry?.coordinates) || row.geometry.coordinates.length < 2 ||
+      row.geometry.coordinates.length > MAX_POINTS || !row.geometry.coordinates.every(coordinate) ||
+      !Array.isArray(row.legs) || row.legs.length !== 1 || !Array.isArray(row.legs[0].steps) ||
+      !row.legs[0].steps.length || row.legs[0].steps.length > 500) throw Error("Invalid fallback");
+  let count = 0;
+  const steps = row.legs[0].steps.map(step => {
+    if (!nonnegative(step.distance) || !nonnegative(step.duration) || !coordinate(step.maneuver?.location) ||
+        typeof step.maneuver.type !== "string" || !Array.isArray(step.geometry?.coordinates) ||
+        !step.geometry.coordinates.length || !step.geometry.coordinates.every(coordinate) ||
+        (count += step.geometry.coordinates.length) > MAX_POINTS * 2) throw Error("Invalid fallback guidance");
+    return { distance: step.distance, duration: step.duration, name: safeText(step.name || step.ref, 140),
+      maneuver: { type: safeText(step.maneuver.type, 40), modifier: safeText(step.maneuver.modifier, 40),
+        location: step.maneuver.location,
+        ...(Number.isInteger(step.maneuver.exit) ? { exit: step.maneuver.exit } : {}) },
+      geometry: { type: "LineString", coordinates: step.geometry.coordinates } };
+  });
+  return { route: { code: "Ok", routes: [{ distance: row.distance, duration: row.duration,
+    geometry: { type: "LineString", coordinates: row.geometry.coordinates }, legs: [{ steps }] }] },
+    trafficDelaySeconds: null, noTrafficDuration: null };
+}
+
+export function distanceFromRoute(route, point) {
+  const coordinates = route?.routes?.[0]?.geometry?.coordinates;
+  if (!Array.isArray(coordinates)) return Infinity;
+  const factor = Math.cos(point[0] * Math.PI / 180), x = point[1] * factor, y = point[0];
+  let best = Infinity;
+  for (let i = 1; i < coordinates.length; i++) {
+    const a = coordinates[i - 1], b = coordinates[i], ax = a[0] * factor, ay = a[1];
+    const dx = b[0] * factor - ax, dy = b[1] - ay;
+    const part = dx || dy ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))) : 0;
+    best = Math.min(best, Math.hypot(x - ax - part * dx, y - ay - part * dy) * 111195);
+  }
+  return best;
+}
+
+function envelope(config, reason, retryAfterMs = REQUEST_GAP_MS) {
+  return { status: config.enabled ? "waiting" : "unavailable", route: null, provider: null,
+    trafficAware: false, trafficDelaySeconds: null, reason, retryAfterMs,
+    primaryConfigured: config.primaryConfigured, fallbackConfigured: config.fallbackConfigured };
+}
+function freshen(value, now) {
+  return { ...value, trafficAware: value.provider === "tomtom" && value.freshUntil > now,
+    trafficStale: value.provider === "tomtom" && value.freshUntil <= now,
+    retryAfterMs: Math.max(0, value.freshUntil - now) };
+}
+
+export async function routingSnapshot(db, env, trip, now = Date.now()) {
+  const config = routingConfig(env);
+  if (!trip || ![2, 4].includes(trip.s)) return null;
+  if (!config.enabled) return envelope(config, "routing-disabled");
+  if (!trip.sid) return envelope(config, "start-navigation");
+  try {
+    const row = await sql(db,
+      "SELECT data,expires_at FROM routing_routes WHERE ride=? AND stage=? AND sharing=?",
+      trip.id, trip.s, trip.sid).first();
+    if (row?.expires_at > now) return freshen(JSON.parse(row.data), now);
+    if (row) await sql(db, "DELETE FROM routing_routes WHERE ride=? AND expires_at<=?", trip.id, now).run();
+    const job = await sql(db, "SELECT reason,next_at,until_ms FROM routing_jobs WHERE ride=? AND stage=? AND sharing=?",
+      trip.id, trip.s, trip.sid).first();
+    return envelope(config, job?.until_ms > now ? "route-pending" : job?.reason ||
+      (config.primaryConfigured || config.fallbackConfigured ? "waiting-for-driver" : "provider-not-configured"),
+      Math.max(1000, (job?.next_at || now + REQUEST_GAP_MS) - now));
+  } catch { return { ...envelope(config, "usage-storage-unavailable"), status: "unavailable" }; }
+}
+
+function activeGuard(db, { trip, driver, session }, now) {
+  return guard(db,
+    `SELECT 1 FROM rides r JOIN sessions s ON s.owner=r.d
+     WHERE r.id=? AND r.d=? AND r.stage=? AND s.digest=? AND s.expires>?
+       AND json_extract(r.data,'$.sid')=? AND json_extract(r.data,'$.live.at')>?
+       AND json_extract(r.data,'$.live.time')>? AND json_extract(r.data,'$.live.time')<=?
+       AND json_extract(r.data,'$.live.accuracy')<=35`,
+    trip.id, driver.id, trip.s, session, now, trip.sid, now - 30000, now - 30000, now + 5000);
+}
+
+async function reserveProvider(db, provider, config, context, lease, now) {
+  const limits = config[provider], { day, month, rollingStart } = periods(now);
+  const monthly = Math.max(0, limits.monthlyLimit - limits.externalReserve);
+  try {
+    await db.batch([
+      activeGuard(db, context, now),
+      guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=? AND until_ms>?", context.trip.id, lease, now),
+      guard(db, `SELECT 1 WHERE coalesce((SELECT used FROM routing_usage WHERE provider=? AND kind='day' AND period=?),0)<?
+        AND coalesce((SELECT used FROM routing_usage WHERE provider=? AND kind='month' AND period=?),0)<?
+        AND coalesce((SELECT sum(used) FROM routing_usage WHERE provider=? AND kind='day' AND period>=?),0)<?`,
+      provider, day, limits.dailyLimit, provider, month, monthly, provider, rollingStart, monthly),
+      guard(db, `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM routing_provider_state
+        WHERE provider=? AND (last_started>? OR cooldown_until>?))`, provider, now - limits.minGapMs, now),
+      sql(db, `INSERT INTO routing_provider_state(provider,last_started) VALUES(?,?)
+        ON CONFLICT(provider) DO UPDATE SET last_started=excluded.last_started`, provider, now),
+      ...[["day", day], ["month", month]].map(([kind, period]) => sql(db,
+        `INSERT INTO routing_usage(provider,kind,period,used) VALUES(?,?,?,1)
+         ON CONFLICT(provider,kind,period) DO UPDATE SET used=used+1`, provider, kind, period)),
+    ]);
+    return null;
+  } catch (error) {
+    if (!/routing_precondition/.test(String(error?.message))) return "usage-storage-unavailable";
+    // Read-only diagnostics; no retry can bypass the failed atomic guard.
+    const usage = await providerUsage(db, provider, limits, now).catch(() => null);
+    if (!usage) return "usage-storage-unavailable";
+    if (!usage.dailyRemaining || !usage.monthlyRemaining) return "free-limit-protected";
+    if (usage.cooldownUntil > now) return "provider-cooldown";
+    return "request-throttled";
+  }
+}
+
+async function outcome(db, provider, ok, at, cooldownUntil = 0, reason = "") {
+  const { day, month } = periods(at), column = ok ? "success" : "failures";
+  const jobs = [["day", day], ["month", month]].map(([kind, period]) => sql(db,
+    `UPDATE routing_usage SET ${column}=${column}+1 WHERE provider=? AND kind=? AND period=?`, provider, kind, period));
+  if (cooldownUntil) jobs.push(sql(db,
+    `UPDATE routing_provider_state SET cooldown_until=max(cooldown_until,?),reason=? WHERE provider=?`,
+    cooldownUntil, reason, provider));
+  await db.batch(jobs);
+}
+
+async function providerRequest(provider, env, context, fetcher) {
+  const { trip } = context, start = trip.live.pos.map(n => +n.toFixed(5));
+  const target = trip.s === 2 ? trip.pin || stops[trip.a] : stops[trip.b];
+  let url;
+  if (provider === "tomtom") {
+    url = new URL("https://api.tomtom.com/routing/1/calculateRoute/" + start.join(",") + ":" + target.join(",") + "/json");
+    url.search = new URLSearchParams({ key: env.TOMTOM_API_KEY, traffic: "true", departAt: "now",
+      computeTravelTimeFor: "all", instructionsType: "text", language: "en-GB",
+      routeType: "fastest", travelMode: trip.v === 1 ? "motorcycle" : "car", vehicleCommercial: "true" }).toString();
+    // Small vehicles should not be guided onto motorways by default.
+    if (trip.v !== 0) url.searchParams.set("avoid", "motorways");
+  } else {
+    url = new URL(permittedOSRM(env) + "/route/v1/driving/" +
+      [start, target].map(p => [p[1], p[0]].join(",")).join(";"));
+    url.search = new URLSearchParams({ overview: "full", geometries: "geojson", steps: "true" }).toString();
+  }
+  const response = await fetcher(url.href, { method: "GET", redirect: "error",
+    headers: { Accept: "application/json" }, signal: AbortSignal.timeout(6500) });
+  if (!response.ok) {
+    const error = Error("Provider unavailable");
+    error.status = response.status;
+    // Respect Retry-After, including a full day, without reflecting provider text.
+    const retry = response.headers.get("Retry-After");
+    const delay = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry || "") - Date.now();
+    error.retryMs = Number.isFinite(delay) ? Math.max(60000, Math.min(DAY, delay)) : 300000;
+    throw error;
+  }
+  if (Number(response.headers.get("Content-Length")) > MAX_BODY) throw Error("Response too large");
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let text = "", size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) { await reader.cancel(); throw Error("Response too large"); }
+    text += decoder.decode(value, { stream: true });
+  }
+  const data = JSON.parse(text + decoder.decode());
+  return provider === "tomtom" ? normalizeTomTom(data) : normalizeOSRM(data);
+}
+
+export async function requestRoute(db, env, context, now = Date.now(), fetcher = fetch) {
+  const { trip, driver, consent, reason, session } = context, config = routingConfig(env);
+  check(driver?.role === "driver" && trip?.d === driver.id && [2, 4].includes(trip.s) &&
+    consent === true && typeof session === "string" && typeof trip.sid === "string" &&
+    ["start", "refresh", "off-route"].includes(reason), "Start navigation for the active ride.", 409);
+  if (!config.enabled) return { routing: envelope(config, "routing-disabled") };
+  if (!within(trip.live?.pos) || !nonnegative(trip.live.accuracy) || trip.live.accuracy > 35 ||
+      !Number.isFinite(trip.live.at) || trip.live.at <= now - 30000 || trip.live.at > now + 5000 ||
+      !Number.isFinite(trip.live.time) || trip.live.time <= now - 30000 || trip.live.time > now + 5000 ||
+      !within(trip.s === 2 ? trip.pin || stops[trip.a] : stops[trip.b]))
+    return { routing: envelope(config, "fresh-gps-required", 2000) };
+  const cached = await routingSnapshot(db, env, trip, now);
+  if (cached?.reason === "usage-storage-unavailable") return { routing: cached };
+  // Match the shared navigator's deviation threshold. A different parallel
+  // road must not leave guidance paused while a stricter server returns the
+  // unchanged route. Accuracy-aware distance plus the 30s interval still bounds
+  // noise; the client requires successive off-route fixes before requesting.
+  const offRoute = cached?.route && distanceFromRoute(cached.route, trip.live.pos) >
+    Math.max(32, trip.live.accuracy * 1.6);
+  if (cached?.route && cached.freshUntil > now && !(reason === "off-route" && offRoute && now - cached.generatedAt >= REQUEST_GAP_MS))
+    return { routing: cached };
+  const lease = id();
+  try {
+    await db.batch([
+      activeGuard(db, context, now),
+      // Physical deletion is opportunistic on routing activity, in addition to
+      // immediate deletes on stop/logout/stage change/end. No location archive.
+      sql(db, "DELETE FROM routing_routes WHERE expires_at<=?", now),
+      sql(db, "DELETE FROM routing_jobs WHERE next_at<?", now - DAY),
+      sql(db, `INSERT INTO routing_jobs(ride,stage,sharing,lease,until_ms,next_at,reason) VALUES(?,?,?,?,?,?,?)
+        ON CONFLICT(ride) DO UPDATE SET stage=excluded.stage,sharing=excluded.sharing,lease=excluded.lease,
+        until_ms=excluded.until_ms,next_at=excluded.next_at,reason=excluded.reason
+        WHERE routing_jobs.until_ms<=? AND (routing_jobs.stage<>? OR routing_jobs.sharing<>? OR routing_jobs.next_at<=?)`,
+      trip.id, trip.s, trip.sid, lease, now + LEASE_MS, now + REQUEST_GAP_MS, "route-pending", now, trip.s, trip.sid, now),
+      guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=?", trip.id, lease),
+    ]);
+  } catch (error) {
+    return { routing: /routing_precondition/.test(String(error?.message))
+      ? cached?.route ? { ...cached, reason: "request-throttled" } : envelope(config, "route-pending", 2000)
+      : { ...envelope(config, "usage-storage-unavailable"), status: "unavailable" } };
+  }
+  let failure = "provider-not-configured", attempted = false;
+  for (const provider of ["tomtom", "osrm"]) {
+    if (provider === "tomtom" ? !config.primaryConfigured : !config.fallbackConfigured) continue;
+    const at = Math.max(now, Date.now());
+    const blocked = await reserveProvider(db, provider, config, context, lease, at);
+    if (blocked) {
+      failure = blocked;
+      if (blocked === "usage-storage-unavailable") break;
+      continue;
+    }
+    attempted = true;
+    let answered = false;
+    try {
+      const result = await providerRequest(provider, env, context, fetcher);
+      const generatedAt = Math.max(now, Date.now());
+      const value = { status: "ready", ...result, provider, trafficAware: provider === "tomtom",
+        tripId: trip.id, stage: trip.s,
+        trafficStale: false, generatedAt, freshUntil: generatedAt + ROUTE_FRESH_MS,
+        expiresAt: generatedAt + ROUTE_RETENTION_MS, revision: lease,
+        reason: provider === "osrm" ? "fallback-no-live-traffic" : "traffic-aware",
+        attribution: provider === "tomtom" ? "Routing © TomTom" : "Routing: OSRM · © OpenStreetMap contributors",
+        primaryConfigured: config.primaryConfigured, fallbackConfigured: config.fallbackConfigured,
+        retryAfterMs: ROUTE_FRESH_MS };
+      const serialized = JSON.stringify(value);
+      if (serialized.length > 600000) throw Error("Route too large");
+      answered = true;
+      await outcome(db, provider, true, at);
+      await db.batch([
+        activeGuard(db, context, generatedAt),
+        guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=? AND until_ms>?", trip.id, lease, generatedAt),
+        sql(db, `INSERT INTO routing_routes(ride,stage,sharing,generated_at,expires_at,data) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(ride) DO UPDATE SET stage=excluded.stage,sharing=excluded.sharing,
+          generated_at=excluded.generated_at,expires_at=excluded.expires_at,data=excluded.data`,
+        trip.id, trip.s, trip.sid, generatedAt, value.expiresAt, serialized),
+        sql(db, "UPDATE routing_jobs SET until_ms=0,reason=? WHERE ride=? AND lease=?", value.reason, trip.id, lease),
+      ]);
+      return { routing: value };
+    } catch (error) {
+      // A failed post-fetch guard must not start a fallback for a changed ride.
+      if (/routing_precondition/.test(String(error?.message))) {
+        failure = "ride-changed"; break;
+      }
+      if (answered) { failure = "usage-storage-unavailable"; break; }
+      const cooldown = error?.status === 429 ? at + (error.retryMs || 300000) :
+        [401, 403].includes(error?.status) ? at + DAY : at + 30000;
+      failure = error?.status === 429 ? "provider-cooldown" :
+        [401, 403].includes(error?.status) ? "provider-configuration-required" : "provider-unavailable";
+      try { await outcome(db, provider, false, at, cooldown, failure); }
+      catch { failure = "usage-storage-unavailable"; break; }
+    }
+  }
+  const retryAfterMs = !attempted && failure === "request-throttled" ? 1500 : REQUEST_GAP_MS;
+  try { await sql(db, "UPDATE routing_jobs SET until_ms=0,reason=?,next_at=? WHERE ride=? AND lease=?",
+    failure, Math.max(now, Date.now()) + retryAfterMs, trip.id, lease).run(); }
+  catch { failure = "usage-storage-unavailable"; }
+  const current = await routingSnapshot(db, env, trip, now);
+  return { routing: current?.route && failure !== "ride-changed" ? { ...current, reason: failure, retryAfterMs } :
+    { ...envelope(config, failure, retryAfterMs), status: failure === "route-pending" ? "waiting" : "unavailable" } };
+}
+
+async function providerUsage(db, provider, limits, now) {
+  const { day, month, rollingStart } = periods(now);
+  const rows = (await sql(db, "SELECT * FROM routing_usage WHERE provider=? AND (kind='day' AND period>=? OR kind='month' AND period=?)",
+    provider, rollingStart, month).all()).results;
+  const today = rows.find(r => r.kind === "day" && r.period === day),
+    monthly = rows.find(r => r.kind === "month" && r.period === month),
+    rolling = rows.filter(r => r.kind === "day").reduce((sum, row) => sum + row.used, 0),
+    state = await sql(db, "SELECT cooldown_until,reason FROM routing_provider_state WHERE provider=?", provider).first();
+  const used = Math.max(monthly?.used || 0, rolling) + limits.externalReserve;
+  return { provider, dailyLimit: limits.dailyLimit, monthlyLimit: limits.monthlyLimit,
+    dailyUsed: today?.used || 0, monthlyUsed: monthly?.used || 0, rollingUsed: rolling,
+    externalReserve: limits.externalReserve, dailyRemaining: Math.max(0, limits.dailyLimit - (today?.used || 0)),
+    monthlyRemaining: Math.max(0, limits.monthlyLimit - used),
+    success: monthly?.success || 0, failures: monthly?.failures || 0,
+    percent: limits.monthlyLimit ? Math.min(100, Math.round(used / limits.monthlyLimit * 100)) : 100,
+    cooldownUntil: state?.cooldown_until || 0, reason: state?.cooldown_until > now ? state.reason : "",
+    daily: rows.filter(r => r.kind === "day").map(r => ({ date: r.period, used: r.used, success: r.success, failures: r.failures })) };
+}
+
+export async function routingUsage(db, env, now = Date.now()) {
+  const config = routingConfig(env), { day, month } = periods(now);
+  try {
+    const providers = await Promise.all(["tomtom", "osrm"].map(provider => providerUsage(db, provider, config[provider], now)));
+    return { storageReady: true, ...config, providers, generatedAt: now, day, month, timezone: "UTC",
+      basis: "MatiWheels outbound request reservations; includes errors and timeouts. Other TomTom keys are not measured.",
+      protection: "Daily, calendar-month and rolling 31-day hard stops; reservations are atomic before provider calls.",
+      accountUsageRealtime: false, paidOveragesEnabled: false,
+      alerts: providers.filter(p => p.provider === "tomtom" ? config.primaryConfigured : config.fallbackConfigured)
+        .flatMap(p => [p.percent >= 90 ? { provider: p.provider, level: "critical", message: "90% of routing budget reserved" } :
+          p.percent >= 75 ? { provider: p.provider, level: "warning", message: "75% of routing budget reserved" } :
+          p.percent >= 50 ? { provider: p.provider, level: "notice", message: "50% of routing budget reserved" } : null,
+          !p.dailyRemaining || !p.monthlyRemaining ? { provider: p.provider, level: "protected", message: "Provider calls paused at the free-plan safety limit" } : null].filter(Boolean)) };
+  } catch { return { storageReady: false, ...config, providers: [], generatedAt: now, day, month,
+    timezone: "UTC", paidOveragesEnabled: false, reason: "Routing is paused because usage storage is unavailable.", alerts: [] }; }
+}

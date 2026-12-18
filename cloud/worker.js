@@ -2,6 +2,7 @@ import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
 import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoices, sponsoredSelection } from "./discovery.js";
+import { requestRoute, routingSnapshot, routingUsage } from "./routing.js";
 
 const DAY = 86400000;
 const points = [
@@ -75,6 +76,8 @@ const trip = (row) =>
 const approved = (d) =>
   !d.disabled && d.check.state === "approved" && d.check.expires > Date.now();
 const online = (d) => approved(d) && d.online && d.seen > Date.now() - 90000;
+const liveDeadline = (fix) => fix && [fix.at, fix.time].every(Number.isFinite)
+  ? Math.min(fix.at, fix.time) + 30000 : 0;
 const MATCH_FRESH = 60000;
 const MATCH_WRITE = 15000;
 // Heartbeats alone must never refresh a GPS location. Explicit fixed pins
@@ -204,6 +207,12 @@ class Pilot {
       json(data),
       id,
     );
+    // Route snapshots belong to exactly one active leg and GPS-sharing session.
+    // Closing a ride or stopping sharing physically removes its route geometry.
+    this.add("DELETE FROM routing_routes WHERE ride=? AND (stage<>? OR sharing<>? OR ? NOT IN (2,4) OR ?='')",
+      id, s, t.sid || "", s, t.sid || "");
+    this.add("DELETE FROM routing_jobs WHERE ride=? AND (stage<>? OR sharing<>? OR ? NOT IN (2,4) OR ?='')",
+      id, s, t.sid || "", s, t.sid || "");
   }
   money(d, amount, reason, event = id()) {
     d.balance += amount;
@@ -535,7 +544,9 @@ class Pilot {
         // Never expose the sharing session key or an expired location.
         view.gpsState = weakGps ? "weak" : lastFix ? "delayed" : "acquiring";
       }
-      const remaining = live && live.at + 30000 - Date.now();
+      // A delayed upload must not restart the freshness of an old observation.
+      // Keep the existing response fields; clients already honor remaining.
+      const remaining = liveDeadline(live) - Date.now();
       if (remaining > 0 && t.s >= 2 && t.s <= 4) {
         view.live = { ...live, remaining };
         if (!driver) view.gpsState = "live";
@@ -545,6 +556,7 @@ class Pilot {
         view.sharingNumber = !!contacts?.[u.role];
         view.contact = contacts?.[driver ? "passenger" : "driver"] || "";
       }
+      if ([2, 4].includes(t.s)) view.routing = await routingSnapshot(this.db, this.env, t);
       out.trip = view;
     }
     return out;
@@ -803,6 +815,12 @@ class Pilot {
     );
     if (op === "switchMode") return this.switchMode(u,q,ip,row.sessionExpiry);
     let t = await this.active(u);
+    if (op === "route") {
+      check(driver && t && q.id === t.id && q.s === t.s && [2, 4].includes(t.s),
+        "Routing is available only to the assigned driver on the current ride leg.", 403);
+      return requestRoute(this.db, this.env, { trip: t, driver: u, session: this.session,
+        consent: q.consent, reason: q.reason || "start" });
+    }
     if (t?.s === 1) {
       const d = driver ? u : await this.user(t.d);
       if (
@@ -816,7 +834,7 @@ class Pilot {
       }
     }
     if (op === "get") {
-      if (t?.live && t.live.at + 30000 <= Date.now()) {
+      if (t?.live && liveDeadline(t.live) <= Date.now()) {
         // Keep the timestamp for replay rejection, discard the stale coordinates.
         this.add(
           "UPDATE rides SET data=json_remove(data,'$.live') WHERE id=? AND rev=?",
@@ -1222,10 +1240,12 @@ class Pilot {
       rev: this.settingRev,
       totals: [totals.n, totals.gross, totals.fees],
       recent,
+      routingUsage: await routingUsage(this.db, this.env),
     };
   }
   async admin(q) {
     const { op, id: k } = q;
+    if (op === "routingUsage") return { routingUsage: await routingUsage(this.db, this.env) };
     let detail = {};
     if (op === "rate") {
       check(integer(q.rate, 0, 100) && q.rev === this.settingRev);

@@ -30,6 +30,7 @@ jobs:
           set -euo pipefail
           python tests/navigation.py
           python tests/discovery-ui.py
+          python tests/admin-routing.py
       - name: Browser and synthetic D1 restore checks
         shell: bash
         run: |
@@ -66,11 +67,14 @@ jobs:
   # Opt-in only after the owner verifies the existing production Pages project,
   # D1 binding, admin Access policy, and initial release on physical devices.
   # Configure MW_AUTO_DEPLOY=true as a repository Actions variable.
+  # Set MW_ROUTING_READY=true only after verifying the real TomTom Freemium
+  # entitlement, Routing API key, and production secret/account configuration.
+  # An absent or false readiness variable keeps checks active and skips deploy.
   # Restrict the matiwheels-production environment to feature/central-pilot.
   # Store the Cloudflare credentials only as environment secrets.
   deploy-production:
     needs: synthetic-pilot
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/central-pilot' && vars.MW_AUTO_DEPLOY == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/central-pilot' && vars.MW_AUTO_DEPLOY == 'true' && vars.MW_ROUTING_READY == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: matiwheels-production
@@ -100,33 +104,20 @@ jobs:
           : "${CF_BRANCH:?Missing environment production branch variable}"
           : "${CF_DB_ID:?Missing environment D1 ID variable}"
           test "$(git ls-remote origin refs/heads/feature/central-pilot | cut -f1)" = "$GITHUB_SHA" || { echo "Superseded revision; refusing deployment."; exit 1; }
-          python - <<'PY'
-          import json, os, re, urllib.request
-          e = os.environ
-          if not re.fullmatch(r"[a-fA-F0-9]{32}", e["CLOUDFLARE_ACCOUNT_ID"]):
-              raise SystemExit("Invalid account ID")
-          if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", e["CF_PROJECT"]):
-              raise SystemExit("Invalid project name")
-          if not re.fullmatch(r"[a-fA-F0-9-]{36}", e["CF_DB_ID"]):
-              raise SystemExit("Invalid expected D1 ID")
-          url = "https://api.cloudflare.com/client/v4/accounts/" + e["CLOUDFLARE_ACCOUNT_ID"] + "/pages/projects/" + e["CF_PROJECT"]
-          req = urllib.request.Request(url, headers={"Authorization": "Bearer " + e["CLOUDFLARE_API_TOKEN"]})
-          with urllib.request.urlopen(req, timeout=20) as res:
-              response = json.load(res)
-          p = response.get("result") or {}
-          if not response.get("success") or p.get("name") != e["CF_PROJECT"] or p.get("production_branch") != e["CF_BRANCH"]:
-              raise SystemExit("Production project or branch does not match")
-          production = p.get("deployment_configs", {}).get("production") or {}
-          db = (production.get("d1_databases") or {}).get("DB") or {}
-          if db.get("id") != e["CF_DB_ID"]:
-              raise SystemExit("Production D1 binding does not match; refusing upload")
-          print("Existing production project, branch and D1 binding verified.")
-          PY
           test -f out/pages/_worker.js
           test -f out/pages/_routes.json
           test -f out/pages/join/index.html
+          # The helper verifies the existing Pages binding and secret type, then
+          # applies only reviewed additive routing tables to that exact D1 UUID.
+          # A token without D1 access fails here, before the Pages upload.
+          node cloud/prepare-production.js
+          test "$(git ls-remote origin refs/heads/feature/central-pilot | cut -f1)" = "$GITHUB_SHA" || { echo "Superseded revision; refusing deployment."; exit 1; }
           # Deploy from outside the checkout to avoid the sample wrangler config.
-          # Keep the existing dashboard bindings and secrets; no remote migrations.
+          # Preserve the existing dashboard bindings and secret values.
           mkdir -p "$RUNNER_TEMP/mw-pages-deploy"
           cd "$RUNNER_TEMP/mw-pages-deploy"
           "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" pages deploy "$GITHUB_WORKSPACE/out/pages" --project-name "$CF_PROJECT" --branch "$CF_BRANCH" --commit-hash "$GITHUB_SHA"
+      - name: Verify the published production release
+        env:
+          CF_PROJECT: ${{ vars.MW_PAGES_PROJECT }}
+        run: node cloud/verify-production.js

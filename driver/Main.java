@@ -873,7 +873,7 @@ public class Main extends Activity {
   if(!driver||!liveTrip())return;
   if(!LiveService.ride.isEmpty()){stopLive();toast("Stopping GPS sharing");return;}
   final String matched=t.optString("id");
-  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("If your passenger loads a test road ETA, MatiWheels sends your shared position to OSRM. Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
+  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
    .setPositiveButton("Share GPS",(d,i)->{
     consentRide=matched;
     if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0)
@@ -946,6 +946,46 @@ public class Main extends Activity {
   drawPage();
   if(gps)js("map.focus("+draft+")");
  }
+ boolean routeQueryBusy;
+ void routeReply(String requestId,JSONObject result,String error){
+  js("window.mwRouteReply("+JSONObject.quote(requestId)+","+(result==null?"null":result.toString())+","+JSONObject.quote(error==null?"":error)+")");
+ }
+ void requestRouting(String requestId,String payload){
+  if(requestId==null||!requestId.matches("[A-Za-z0-9-]{1,64}")||payload==null||payload.length()>1024)return;
+  if(routeQueryBusy||!active||!driver||!liveTrip()||!loaded){routeReply(requestId,null,"Routing is unavailable.");return;}
+  final String session=key,ride=t.optString("id");final int stage=t.optInt("s");
+  final JSONObject query=new JSONObject();
+  try{
+   JSONObject input=new JSONObject(payload);String reason=input.optString("reason");
+   if(!input.optBoolean("consent")||!ride.equals(input.optString("id"))||stage!=input.optInt("s")||(stage!=2&&stage!=4)||!Arrays.asList("start","refresh","off-route").contains(reason)){
+    routeReply(requestId,null,"Trip changed.");return;
+   }
+   query.put("op","route").put("role","driver").put("id",ride).put("s",stage).put("consent",true).put("reason",reason);
+  }catch(Exception error){routeReply(requestId,null,"Routing is unavailable.");return;}
+  routeQueryBusy=true;
+  new Thread(()->{
+   HttpURLConnection connection=null;JSONObject result=null;
+   try{
+    connection=PilotAccess.open(END,access);connection.setRequestMethod("POST");connection.setRequestProperty("Authorization","Bearer "+session);
+    connection.setConnectTimeout(9000);connection.setReadTimeout(10000);connection.setInstanceFollowRedirects(false);connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json");
+    try(OutputStream out=connection.getOutputStream()){out.write(query.toString().getBytes("UTF-8"));}
+    if(PilotAccess.status(connection,access)!=200)throw new IOException();
+    try(InputStream in=connection.getInputStream();ByteArrayOutputStream body=new ByteArrayOutputStream()){
+     byte[] chunk=new byte[8192];int count;
+     while((count=in.read(chunk))!=-1){if(body.size()+count>1048576)throw new IOException();body.write(chunk,0,count);}
+     result=new JSONObject(body.toString("UTF-8"));
+    }
+   }catch(Exception ignored){}
+   finally{if(connection!=null)connection.disconnect();}
+   final JSONObject response=result;
+   runOnUiThread(()->{
+    routeQueryBusy=false;
+    if(isDestroyed())return;
+    if(!active||!session.equals(key)||!liveTrip()||!ride.equals(t.optString("id"))||stage!=t.optInt("s"))routeReply(requestId,null,"Trip changed.");
+    else routeReply(requestId,response,response==null?"Could not update the road route.":"");
+   });
+  }).start();
+ }
  void js(String code){if(loaded&&!isDestroyed())web.evaluateJavascript(code,null);}
  void position(boolean fit){
   if(t==null||t.optInt("s")==6){js("map.guide(null)");return;}
@@ -970,6 +1010,7 @@ public class Main extends Activity {
    web.addJavascriptInterface(new Object(){
     @JavascriptInterface public void pin(double x,double y){runOnUiThread(()->apply(x,y,false));}
     @JavascriptInterface public void note(String message){runOnUiThread(()->{if(note!=null)note.setText(message);});}
+    @JavascriptInterface public void route(String requestId,String payload){runOnUiThread(()->requestRouting(requestId,payload));}
     @JavascriptInterface public boolean voiceAvailable(){return navigationSpeechReady;}
     @JavascriptInterface public boolean speak(String message,String rideId,int stage){return speakNavigation(message,rideId,stage);}
     @JavascriptInterface public void stopSpeaking(){stopNavigationSpeech();}
@@ -986,7 +1027,6 @@ public class Main extends Activity {
     public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      android.net.Uri uri=r.getUrl();
-     if("https".equals(uri.getScheme())&&"router.project-osrm.org".equals(uri.getHost())&&uri.getPath().startsWith("/route/v1/driving/"))return null;
      if("https".equals(uri.getScheme())&&"tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png"))return null;
      if("https".equals(uri.getScheme())&&"local.mati.invalid".equals(uri.getHost())){
       String file=uri.getLastPathSegment();

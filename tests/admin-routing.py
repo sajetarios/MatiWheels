@@ -1,0 +1,342 @@
+"""Synthetic routing-monitor and production-CSP checks. No live accounts or APIs.
+
+Uses the built Pages headers and real frontend scripts; only API data and map
+tile bytes are fixtures. Run after npm run build.
+"""
+import base64
+import fnmatch
+import os
+import struct
+import sys
+import time
+import zlib
+from datetime import datetime, timedelta, timezone
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1] / "out/pages"
+NOW = datetime(2026, 12, 18, 12, tzinfo=timezone.utc)
+STAMP = int(NOW.timestamp() * 1000)
+UNLOCK = "synthetic-admin-unlock-only"
+SESSION = "synthetic-short-admin-session"
+HIDDEN_PROVIDER_KEY = "synthetic-provider-value-must-never-be-rendered"
+HOSTILE = '<img src=x onerror="window.injected=true">'
+
+
+def png():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00\xeb\xff\x68\xff")) + chunk(b"IEND", b"")
+
+
+PNG = png()
+HEADERS = []
+for line in (ROOT / "_headers").read_text().splitlines():
+    if line.startswith("/"):
+        HEADERS.append((line.strip(), []))
+    elif line.strip():
+        name, value = line.strip().split(":", 1)
+        HEADERS[-1][1].append((name, value.strip()))
+
+
+class PagesHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def end_headers(self):
+        path = urlsplit(self.path).path
+        for pattern, values in HEADERS:
+            if fnmatch.fnmatchcase(path, pattern):
+                # Matching Pages rules can impose more than one CSP. Preserve
+                # separate policies instead of accidentally relaxing the admin.
+                for name, value in values:
+                    self.send_header(name, value)
+        super().end_headers()
+
+
+def usage(mode="ready", today=120):
+    daily = [{"date": (NOW - timedelta(days=i)).date().isoformat(),
+              "used": today if i == 0 else i * 3, "success": max(0, (today if i == 0 else i * 3) - 1),
+              "failures": 1} for i in range(31)]
+    record = {"provider": "tomtom", "dailyLimit": 600, "monthlyLimit": 18000,
+              "dailyUsed": today, "monthlyUsed": 1200, "rollingUsed": 1400,
+              "externalReserve": 100, "dailyRemaining": 600 - today, "monthlyRemaining": 16500,
+              "success": 1180, "failures": 20, "percent": 8, "cooldownUntil": 0, "reason": "", "daily": daily}
+    other = {**record, "provider": "osrm", "dailyUsed": 0, "monthlyUsed": 0, "rollingUsed": 0,
+             "externalReserve": 0, "dailyRemaining": 600, "monthlyRemaining": 18000,
+             "success": 0, "failures": 0, "percent": 0, "daily": []}
+    result = {"storageReady": True, "enabled": True, "primaryConfigured": True,
+              "fallbackConfigured": False, "providers": [record, other], "generatedAt": STAMP,
+              "day": NOW.date().isoformat(), "month": "2026-12", "timezone": "UTC", "alerts": [],
+              # Unknown provider fields must never be dumped into the UI.
+              "TOMTOM_API_KEY": HIDDEN_PROVIDER_KEY}
+    if mode == "exhausted":
+        record.update(dailyUsed=600, dailyRemaining=0, monthlyUsed=18000, monthlyRemaining=0, percent=100)
+        result["alerts"] = [{"provider": "tomtom", "level": "protected", "message": "Provider calls paused at the free-plan safety limit"}]
+    elif mode == "unconfigured":
+        result["primaryConfigured"] = False
+    elif mode == "storage":
+        result.update(storageReady=False, providers=[], reason="Usage storage unavailable")
+    elif mode == "paused":
+        result["enabled"] = False
+    elif mode == "cooldown":
+        record.update(cooldownUntil=STAMP + 600000, reason=HOSTILE)
+        result["alerts"] = [{"provider": "tomtom", "level": "warning", "message": HOSTILE}]
+    return result
+
+
+def report(value, passengers=8):
+    return {"drivers": [], "accounts": [], "rides": [], "wallet": [], "events": [],
+            "passengers": passengers, "active": 0, "rate": 10, "rev": 0,
+            "totals": [3, 240, 2400], "recent": [], "routingUsage": value}
+
+
+def no_overflow(page, width):
+    overflow = page.evaluate("""() => Array.from(document.querySelectorAll('body,header,main,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart'))
+        .filter(el=>el.getBoundingClientRect().right>innerWidth+1||el.getBoundingClientRect().left< -1)
+        .map(el=>el.tagName+'.'+el.className)""")
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), (width, overflow)
+    assert not overflow, (width, overflow)
+
+
+def until(page, predicate):
+    # Repeated debugger evaluation/locator checks work with strict CSP. The
+    # WebKit implementation of wait_for_function can require unsafe-eval.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        page.wait_for_timeout(20)
+    raise AssertionError("Timed out waiting for the synthetic UI operation")
+
+
+def idle(page):
+    until(page, lambda: page.evaluate("!busy"))
+
+
+def monitor(browser, name, origin):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    ctx.add_init_script("""window.testHidden=false;window.cspViolations=[];
+        Object.defineProperty(document,'hidden',{configurable:true,get:()=>testHidden});
+        addEventListener('securitypolicyviolation',e=>cspViolations.push(e.effectiveDirective));""")
+    state = {"mode": "ready", "today": 120, "expired": False, "hold": False, "passengers": 8}
+    requests, held, errors = [], [], []
+
+    def api(route):
+        body = route.request.post_data_json
+        op = body["op"]
+        requests.append(op)
+        expected = UNLOCK if op == "unlock" else SESSION
+        assert route.request.all_headers().get("authorization") == "Bearer " + expected
+        assert body == {"op": op}, "Admin reads must not carry provider credentials or locations"
+        if state["expired"] and op != "unlock":
+            route.fulfill(status=403, json={"error": "Session expired"})
+        elif op == "unlock":
+            state["expired"] = False
+            route.fulfill(json={"token": SESSION})
+        elif op == "list":
+            route.fulfill(json=report(usage(state["mode"], state["today"]), state["passengers"]))
+        elif op == "routingUsage":
+            value = {"routingUsage": usage(state["mode"], state["today"])}
+            if state["hold"]:
+                held.append((route, value))
+            else:
+                route.fulfill(json=value)
+        elif op == "lock":
+            route.fulfill(json={"ok": True})
+        else:
+            raise AssertionError("Unexpected admin operation: " + op)
+
+    ctx.route(origin + "/admin/placements", api)
+    page = ctx.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.clock.install(time=NOW)
+    response = page.goto(origin + "/admin/")
+    assert "script-src 'self'" in response.headers["content-security-policy"]
+    page.locator("#key").wait_for(state="visible")
+    page.clock.fast_forward(16000)
+    assert requests == [] and page.locator("main").inner_text() == ""
+
+    def unlock():
+        page.fill("#key", UNLOCK)
+        page.get_by_role("button", name="Unlock", exact=True).click()
+        page.locator("nav").wait_for()
+        idle(page)
+
+    def refresh():
+        page.get_by_role("button", name="Refresh", exact=True).click()
+        idle(page)
+
+    unlock()
+    assert requests == ["unlock", "list"]
+    assert page.locator("#key").input_value() == ""
+    assert page.locator("nav button").count() == 8
+    page.get_by_role("button", name="Routing & usage", exact=True).click()
+    page.locator(".routingDashboard").wait_for()
+    idle(page)
+    tomtom = page.locator('[data-routing-provider="tomtom"]')
+    osrm = page.locator('[data-routing-provider="osrm"]')
+    assert tomtom.locator(".routingBadge").inner_text() == "Ready"
+    assert osrm.locator(".routingBadge").inner_text() == "Endpoint not configured"
+    assert tomtom.locator(".routingToday b").inner_text() == "120 / 600"
+    assert tomtom.locator(".routingMonth b").inner_text() == "1,500 / 18,000"
+    assert tomtom.locator(".routingToday progress").get_attribute("aria-label") == "TomTom Today · UTC"
+
+    request_count = len(requests)
+    for days in [7, 14, 31]:
+        page.get_by_label("Usage history range").select_option(str(days))
+        assert page.locator(".routingChartBar").count() == days
+        assert page.locator(".routingBreakdown tbody tr").count() == days
+        dates = page.locator(".routingBreakdown tbody tr td:first-child").all_text_contents()
+        assert dates[0] == NOW.date().isoformat()
+        assert dates[-1] == (NOW - timedelta(days=days - 1)).date().isoformat()
+    assert len(requests) == request_count, "History filtering must reuse measured data"
+    page.get_by_label("Usage history range").select_option("7")
+    page.locator(".routingBreakdown > summary").click()
+    state["today"] = 121
+    page.clock.fast_forward(15000)
+    expect(tomtom.locator(".routingToday b")).to_have_text("121 / 600")
+    assert requests.count("list") == 1 and requests[-1] == "routingUsage"
+    assert page.get_by_label("Usage history range").input_value() == "7"
+    assert page.locator(".routingBreakdown").get_attribute("open") is not None, "Live refresh must preserve expanded daily counts"
+
+    page.evaluate("testHidden=true")
+    request_count = len(requests)
+    page.clock.fast_forward(15000)
+    assert len(requests) == request_count
+    page.evaluate("testHidden=false;document.dispatchEvent(new Event('visibilitychange'))")
+    idle(page)
+    assert len(requests) == request_count + 1 and requests[-1] == "routingUsage"
+    page.get_by_role("button", name="Activity", exact=True).click()
+    page.get_by_role("heading", name="Latest 60 actions").wait_for()
+    refresh()
+    assert requests[-1] == "list"
+    page.get_by_role("button", name="Routing & usage", exact=True).click()
+    idle(page)
+
+    for mode, badge in [("exhausted", "Paused at safety limit"), ("unconfigured", "Key not configured"),
+                        ("storage", "Usage storage unavailable"), ("paused", "Paused by operator"),
+                        ("cooldown", "Provider cooldown")]:
+        state["mode"] = mode
+        refresh()
+        assert tomtom.locator(".routingBadge").inner_text() == badge
+        if mode == "storage":
+            assert page.locator(".routingHistory").count() == 0
+            assert "New provider requests stop" in page.locator(".routingSummary").inner_text()
+        elif mode == "cooldown":
+            assert HOSTILE in page.locator(".routingAlert").last.inner_text()
+            assert page.locator(".routingDashboard img").count() == 0
+            assert not page.evaluate("!!window.injected")
+
+    state.update(mode="ready", hold=True)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    until(page, lambda: bool(held))
+    assert held
+    request_count = len(requests)
+    page.clock.fast_forward(15000)
+    assert len(requests) == request_count and page.locator("#notice").inner_text() == ""
+    state["hold"] = False
+    route, value = held.pop()
+    route.fulfill(json=value)
+    idle(page)
+
+    state["expired"] = True
+    refresh()
+    page.locator("#key").wait_for(state="visible")
+    assert page.locator("main").inner_text() == ""
+    request_count = len(requests)
+    page.clock.fast_forward(15000)
+    assert len(requests) == request_count
+    state["passengers"] = 99
+    unlock()
+    assert requests[-2:] == ["unlock", "list"], "A new admin session must fetch fresh account data"
+    assert "99" in page.locator(".stats").inner_text()
+
+    for width in [320, 390, 1280]:
+        page.set_viewport_size({"width": width, "height": 900})
+        no_overflow(page, width)
+        columns = page.locator(".routingProviders").evaluate("el=>getComputedStyle(el).gridTemplateColumns.split(' ').length")
+        assert columns == (1 if width <= 650 else 2)
+    content = page.locator("body").inner_text()
+    assert all(secret not in content for secret in [UNLOCK, SESSION, HIDDEN_PROVIDER_KEY])
+    assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")
+    assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
+    with page.expect_navigation():
+        page.get_by_role("button", name="Lock", exact=True).click()
+    page.locator("#key").wait_for(state="visible")
+    assert requests[-1] == "lock" and page.locator("main").inner_text() == ""
+    request_count = len(requests)
+    page.clock.fast_forward(16000)
+    assert len(requests) == request_count
+    assert not errors, errors
+    ctx.close()
+    print(name, "admin routing monitor PASS", flush=True)
+
+
+def role_csp(browser, name, origin):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    ctx.add_init_script("window.cspViolations=[];addEventListener('securitypolicyviolation',e=>cspViolations.push(e.effectiveDirective))")
+    outbound, errors = [], []
+
+    def external(route):
+        outbound.append(route.request.url)
+        if route.request.url.startswith("https://tile.openstreetmap.org/"):
+            route.fulfill(content_type="image/png", body=PNG)
+        else:
+            route.abort()
+
+    ctx.route("https://**/*", external)
+    ctx.route(origin + "/api/pilot", lambda route: route.fulfill(json={"ok": True}))
+    for path, role in [("/", "passenger"), ("/driver/", "driver")]:
+        page = ctx.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        response = page.goto(origin + path)
+        assert "connect-src 'self'" in response.headers["content-security-policy"]
+        page.locator("#begin").wait_for(state="visible")
+        assert page.evaluate("typeof call==='function' && typeof streets==='function' && !!window.L")
+        if role == "passenger":
+            assert page.evaluate("typeof passengerHome==='function'")
+        page.locator(".showcar img").evaluate("img=>img.decode()")
+        assert page.evaluate("async()=>{const r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'get'})});return r.ok&&(await r.json()).ok}")
+        encoded = base64.b64encode(PNG).decode()
+        assert page.evaluate("""async encoded=>{
+            const bytes=Uint8Array.from(atob(encoded), c=>c.charCodeAt(0));
+            const blob=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
+            try {
+                for(const src of ['data:image/png;base64,'+encoded,blob,'https://tile.openstreetmap.org/0/0/0.png']){
+                    const image=new Image();image.src=src;await image.decode();
+                    if(image.naturalWidth!==1)return false;
+                }
+                return true;
+            }finally{URL.revokeObjectURL(blob)}
+        }""", encoded)
+        assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
+        assert page.evaluate("async()=>{try{await fetch('https://blocked.invalid/routing');return false}catch{return true}}")
+        until(page, lambda: page.evaluate("cspViolations.includes('connect-src')"))
+        assert not any("blocked.invalid" in url for url in outbound), "The browser must block direct provider connections before network dispatch"
+        page.close()
+    assert not errors, errors
+    ctx.close()
+    print(name, "passenger/driver CSP, photos and map tiles PASS", flush=True)
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(PagesHandler, directory=str(ROOT)))
+Thread(target=server.serve_forever, daemon=True).start()
+origin = "http://127.0.0.1:" + str(server.server_port)
+try:
+    with sync_playwright() as pw:
+        for name in sys.argv[1:] or ["chromium", "webkit"]:
+            binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+            browser = getattr(pw, name).launch(**({"executable_path": binary} if binary else {}))
+            try:
+                monitor(browser, name, origin)
+                role_csp(browser, name, origin)
+            finally:
+                browser.close()
+finally:
+    server.shutdown()
