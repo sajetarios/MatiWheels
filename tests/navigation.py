@@ -105,7 +105,7 @@ def run(engine, name, base):
         def spoken():
             return page.evaluate("tts.messages.filter(text=>text!=='Voice guidance on.')")
 
-        assert page.locator(".mw-stage").text_content() == "01 / To pickup"
+        assert page.locator(".mw-stage").text_content() == "To pickup"
         assert page.locator(".mw-dot").count() == 2
         assert page.locator("a[href*='waze.com'],.mw-waze").count() == 0
         assert not routes and not spoken()
@@ -148,7 +148,7 @@ def run(engine, name, base):
         assert len(spoken()) == 2
         fix([6.95, 126.213], advance=1500)
         assert len(spoken()) == 3
-        page.get_by_text("Overview", exact=True).click()
+        page.get_by_role("button", name="Overview").click()
         assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "false"
         page.locator(".mw-recenter").click()
         assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "true"
@@ -187,7 +187,7 @@ def run(engine, name, base):
         mode["value"] = "fail"
         fix([6.959, 126.211], advance=20000)
         fix([6.9591, 126.211])
-        page.locator(".mw-navnotice").filter(has_text="Could not refresh").wait_for()
+        page.locator(".mw-navnotice").filter(has_text="Could not refresh").wait_for(state="attached")
         assert len(routes) == 3 and page.locator(".mw-steps li").count() == 3
         assert page.evaluate("tts.active===null")
         before = len(spoken())
@@ -292,7 +292,11 @@ def exercise_layout(browser, name, base):
                 }});
             })()""")
         ctx.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
-        ctx.route("https://router.project-osrm.org/**", lambda route: route.fulfill(json=payload(route.request.url)))
+        road_requests = []
+        def fetch_road(route):
+            road_requests.append(route.request.url)
+            route.fulfill(json=payload(route.request.url))
+        ctx.route("https://router.project-osrm.org/**", fetch_road)
         account = {"role": role, "name": "Navigation Test", "approved": True, "register": False,
                    "history": [], "vehicle": 0, "online": True, "balance": 5000, "currentRate": 12,
                    "trip": {"id": "local-layout-trip", "s": 4, "a": 0, "b": 1, "v": 0,
@@ -318,7 +322,7 @@ def exercise_layout(browser, name, base):
             page.evaluate("scrollTo(0,0);view.resize()")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, role, width, "overflow")
             map_box = page.locator("#map").bounding_box()
-            assert map_box and map_box["height"] >= height * (.52 if role == "driver" else .4), (name, role, width, map_box)
+            assert map_box and map_box["height"] >= height * .55, (name, role, width, map_box)
             assert map_box["width"] <= width
             assert page.locator("#dock [aria-label=Messages]").is_visible()
             assert page.locator("#map .credit").is_visible()
@@ -331,10 +335,10 @@ def exercise_layout(browser, name, base):
                 assert page.locator(".mw-voice").is_visible()
                 assert page.locator(".mw-start").is_visible()
                 head = page.locator(".mw-navhead").bounding_box()
-                credit = page.locator("#map .credit").bounding_box()
                 footer = page.locator(".mw-navfooter").bounding_box()
                 assert head["y"] >= map_box["y"] - 1, (name, width, head, map_box)
-                assert footer["y"] + footer["height"] <= credit["y"] + 1, (name, width, footer, credit)
+                assert footer["y"] >= map_box["y"] + map_box["height"] - 1, (name, width, footer, map_box)
+                assert head["width"] <= map_box["width"] - 52
                 for selector in (".mw-voice", ".mw-start", ".mw-overview"):
                     assert page.locator(selector).bounding_box()["height"] >= 36
                 # The real trip action remains clickable above the fixed dock.
@@ -349,20 +353,44 @@ def exercise_layout(browser, name, base):
         else:
             page.set_viewport_size({"width":390,"height":740})
             page.evaluate("view.resize()")
-            for i, lng in enumerate([126.21,126.216]):
-                account["trip"]["live"] = {"at": 10000+i, "pos": [6.95,lng], "remaining": 27000, "accuracy": 10}
+            page.evaluate("window.testNow=Date.now();Date.now=()=>testNow")
+
+            def shared_fix(position, advance=4000, accuracy=10):
+                timestamp = page.evaluate("ms=>testNow+=ms", advance)
+                account["trip"]["live"] = {"at": timestamp, "pos": position, "remaining": 27000, "accuracy": accuracy}
                 page.wait_for_function("!busy")
                 page.evaluate("call('get')")
-                page.wait_for_function("""() => {
-                    const car=document.querySelector('.vehicle-dot')?.getBoundingClientRect()
-                    const box=document.querySelector('#map').getBoundingClientRect()
-                    return car && Math.abs(car.x+car.width/2-box.x-box.width/2)<4 &&
-                        Math.abs(car.y+car.height/2-box.y-box.height/2)<4
-                }""", timeout=3500)
+
+            shared_fix([6.95,126.21])
+            page.wait_for_function("""() => {
+                const car=document.querySelector('.vehicle-dot')?.getBoundingClientRect()
+                const box=document.querySelector('#map').getBoundingClientRect()
+                return car && Math.abs(car.x+car.width/2-box.x-box.width/2)<4 &&
+                    Math.abs(car.y+car.height/2-box.y-box.height/2)<4
+            }""", timeout=3500)
+            assert not road_requests
+            page.get_by_role("button", name="Load road ETA").click()
+            assert "driver’s shared location" in page.locator(".mw-consent").inner_text()
+            page.get_by_text("Load route", exact=True).click()
+            page.locator(".mw-distance").filter(has_text="4 min").wait_for()
+            assert len(road_requests)==1
+            assert not page.locator(".mw-voice").count()
+            shared_fix([6.95,126.209])
+            page.locator(".mw-distance").filter(has_not_text="1.0 km").wait_for()
+            shared_fix([6.953,126.209], advance=20000, accuracy=80)
+            page.locator(".mw-navstatus").filter(has_text="Weak GPS").wait_for()
+            assert len(road_requests)==1
+            shared_fix([6.953,126.209])
+            assert len(road_requests)==1
+            shared_fix([6.9531,126.209])
+            page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Tracking driver'")
+            assert len(road_requests)==2
+            assert "126.209,6.9531;" in road_requests[-1]
             account["trip"].pop("live")
             page.wait_for_function("!busy")
             page.evaluate("call('get')")
             assert not page.locator(".vehicle-dot").count()
+            assert "Last route estimate" in page.locator(".mw-distance").inner_text()
         assert not errors, errors
         ctx.close()
     print(name, "driver/passenger map layouts PASS")
