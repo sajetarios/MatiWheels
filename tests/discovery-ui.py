@@ -87,10 +87,13 @@ def run(engine, name):
     p = ctx.new_page()
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("dialog", lambda d: d.accept())
-    p.route("**/rides.js*", lambda route: route.abort(), times=1)
+    # Keep the failure in place across browser retries and speculative loads.
+    p.route("**/rides.js*", lambda route: route.fulfill(status=503, content_type="application/javascript", body=""))
     p.goto(ORIGIN + "/passenger/")
     retry = p.get_by_role("button", name="Reload passenger app")
-    assert retry.is_visible() and not requests
+    retry.wait_for(state="visible", timeout=5000)
+    assert not requests, (name, requests, errors)
+    p.unroute("**/rides.js*")
     assert "passengerHome" not in p.locator("#alert").text_content()
     # A restored account can respond before the last passenger script arrives.
     delayed = []
