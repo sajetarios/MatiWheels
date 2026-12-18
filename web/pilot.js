@@ -459,7 +459,7 @@ $('out').onclick=async()=>{if(busy)return;stopSharing();busy=true
 $('go').onclick=()=>{
  const r=t.trip
  if(!r&&driver){if(t.online)call('offline');else if(confirm('Use this location for matching while online?'))call('online',{zone:+$('zone').value,pin:draft});return}
- if(!r&&appRole==='passenger'){openChoice(v,homeList[0]?.ref);return}
+ if(!r&&appRole==='passenger'){openChoice(v);return}
  if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
  if(r.s===1&&r.direct&&r.extra)return
  if(r.s===5){

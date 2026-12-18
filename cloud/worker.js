@@ -378,7 +378,7 @@ class Pilot {
       const km = distance(q.pin || points[q.a], d.pin || points[d.zone]);
       if (km > 5 && !(r.link && q.target === d.ref)) continue;
       const { ref, votes, vehicle: v, name: driver, photoTag: tag } = d,
-        { model, year, color, seats } = d.check.vehicle;
+        { make, model, year, color, seats } = d.check.vehicle;
       const rating = votes ? Math.round((d.sum * 100) / votes) / 100 : 0,
         sponsored = ad(d)?.state === "active";
       const badge = sponsored
@@ -396,6 +396,7 @@ class Pilot {
           v,
           driver,
           tag,
+          make,
           model,
           year,
           color,
