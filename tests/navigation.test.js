@@ -232,3 +232,25 @@ test('route traffic clips passed sections, rejects malformed data and distinguis
  assert.equal(nav.remainingTraffic(invalid).length,0);
  assert.equal(nav.trafficIndicator(nav.snapshot({...base,provider:'osrm'},now),now,false,false).fresh,false);
 });
+
+test('route-wide delay levels do not fabricate street incidents or imply clear roads without coverage',()=>{
+ const now=2000000
+ const sample=(trafficDelaySeconds,trafficSections=[])=>nav.snapshot({
+  status:'ready',provider:'tomtom',trafficAware:true,trafficDelaySeconds,trafficSections,
+  route:routeData(),revision:1,generatedAt:now-1000,freshUntil:now+89000,expiresAt:now+599000
+ },now)
+ const flow=road=>nav.trafficIndicator(road,now,false,true)
+ assert.equal(flow(sample(0)).state,'clear')
+ assert.equal(flow(sample(0,null)).state,'unknown')
+ assert.equal(flow(sample(60)).state,'minor')
+ const delayed=sample(360)
+ assert.equal(flow(delayed).label,'Heavy traffic')
+ assert.equal(nav.remainingTraffic(delayed).length,0)
+ assert.equal(flow({...sample(130),duration:1000}).state,'moderate')
+ assert.equal(flow(sample(130)).state,'major')
+ const closure=sample(0,[{startPointIndex:1,endPointIndex:2,magnitudeOfDelay:4}])
+ assert.equal(flow(closure).state,'major')
+ assert.match(flow(closure).label,/Closure/)
+ assert.equal(flow({...closure,offRoute:2}).state,'stale')
+ assert.equal(nav.trafficIndicator(closure,now,true,false).state,'stale')
+})

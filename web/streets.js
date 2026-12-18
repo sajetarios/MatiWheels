@@ -130,9 +130,13 @@ const mwNavigation=(()=>{
   if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:'OSRM road estimate · No live traffic'}
   if(offline||!road.trafficAware||now>=road.freshUntil||road.offRoute>=2)return {state:'stale',fresh:false,text:offline?'Traffic unavailable offline':'TomTom estimate · Traffic update pending'}
   const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
-  const state=severity>=3?'major':severity===2?'moderate':severity===1||delay>0?'minor':sections.length||delay===null?'unknown':'clear'
-  const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0?'No reported delay':'Delay data unavailable'
-  return {state,fresh:true,text:'TomTom traffic ETA · '+note}
+  // The trip delay is a route-wide estimate. Never assign it to a street.
+  const delayLevel=delay>=300||delay>=120&&delay>=road.duration*.3?3:delay>=120?2:delay>0?1:0
+  const level=Math.max(severity,delayLevel)
+  const state=level>=3?'major':level===2?'moderate':level===1?'minor':sections.length||delay===null||!road.traffic?'unknown':'clear'
+  const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0&&road.traffic?'No reported delay':'Delay data unavailable'
+  const label=severity===4?'Closure / indefinite delay':({major:'Heavy traffic',moderate:'Moderate traffic',minor:'Minor delay',clear:'No reported delay',unknown:'Traffic unknown'})[state]
+  return {state,label,fresh:true,text:'TomTom traffic ETA · '+note}
  }
  function snapshot(value,now,trip){
   if(value?.status!=='ready'||!['tomtom','osrm'].includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
@@ -199,7 +203,7 @@ function streets(node,onPin,onNote,options={}){
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
  let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
- let cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
+ let localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
  const spokenCues=new Set()
  tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
@@ -225,7 +229,8 @@ function streets(node,onPin,onNote,options={}){
   dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:false,opacity:b===null?0:1}).addTo(m)
   pickup=L.marker(start,{title:'Pickup',icon:icon('A','#edff64'),draggable:edit,zIndexOffset:200}).addTo(m)
   if(tripInfo){
-   pickup.bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14],className:'mw-label'})
+   pickup.getElement()?.classList.add('mw-pickup-pin')
+   pickup.bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14],className:'mw-label mw-pickup-label'})
    dest.bindTooltip('Drop-off',{permanent:true,direction:'top',offset:[0,-14],className:'mw-label'})
   }
   pickup.on('dragend',()=>{const q=pickup.getLatLng();if(!choose([q.lat,q.lng]))pickup.setLatLng(start)})
@@ -321,7 +326,7 @@ function streets(node,onPin,onNote,options={}){
   clearTimeout(panTimer);headingAnchor=null;carHeading=null;headingAt=0
   if(!tripInfo){following=false;manualView=false}
   const hadFix=!!gps
-  gps=null;gpsAccuracy=Infinity;fixAt=0;fixExpiresAt=0
+  localSpeed=null;gps=null;gpsAccuracy=Infinity;fixAt=0;fixExpiresAt=0
   stopSpeech();spokenCues.clear()
   // Driver guidance retains a clearly labelled last-known marker and loaded route.
   if(car&&tripInfo&&!passenger){car.setOpacity(.4);car.getElement()?.setAttribute('title','Last known driver position · GPS paused')}
@@ -351,6 +356,7 @@ function streets(node,onPin,onNote,options={}){
   clearTimeout(expiry);expiry=setTimeout(clearCar,Math.min(30000,f.remaining))
   const previous=gps||lastGps
   gps=f.pos;lastGps=f.pos;gpsAccuracy=Number.isFinite(f.accuracy)&&f.accuracy>=0?f.accuracy:100
+  localSpeed=!passenger&&gpsAccuracy<=35&&Number.isFinite(f.speed)&&f.speed>=0&&f.speed<=85?Math.round(f.speed*3.6):null
   if(drivePreference&&tripInfo&&tripInfo.s!==3){
    if(canCenterDrive()){
     if(!cameraViewport)setDriveView(true)
@@ -548,6 +554,8 @@ function streets(node,onPin,onNote,options={}){
   clearTimeout(retryTimer);clearTimeout(cooldownTimer);retryTimer=0;cooldownTimer=0
   clearTimeout(trafficTimer);trafficTimer=0;setDriveView(false);drivePreference=false
   panel?.remove();routeLayer?.remove();departure?.remove()
+  delete stage.dataset.flow
+  delete stage.dataset.tracking
   delete stage.dataset.navigation
   panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
   stage.querySelector('.mw-route-credit')?.remove()
@@ -576,10 +584,11 @@ function streets(node,onPin,onNote,options={}){
   panel.setAttribute('aria-label',passenger?'Passenger trip tracking':'Driver navigation')
   panel.innerHTML=`<div class="mw-navhead">
    <div class="mw-maneuver"><span class="mw-turn" aria-hidden="true"></span><div>
-    <span class="mw-stage"></span><strong class="mw-instruction"></strong>
-    <span class="mw-turn-distance"></span><span class="mw-target"></span>
+    <span class="mw-stage"></span><span class="mw-turn-distance"></span>
+    <strong class="mw-instruction"></strong><span class="mw-target"></span>
    </div><button class="mw-repeat" type="button" aria-label="Repeat direction" title="Repeat direction"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg></button></div>
-   <p class="mw-traffic-status" role="status"></p>
+   <div class="mw-traffic-status" role="status"><span class="mw-signal" hidden></span><span class="mw-flow-detail"></span></div>
+   <div class="mw-speed" hidden><b></b>km/h</div>
   </div>
   <div class="mw-map-actions">
    <button class="mw-recenter" type="button" aria-label="Recenter" aria-pressed="false" title="Recenter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>Recenter</span></button>
@@ -596,11 +605,11 @@ function streets(node,onPin,onNote,options={}){
     <details class="mw-steps" hidden><summary>Route steps</summary><ol></ol></details>
    </div></details>
    <p class="mw-voice-status" role="status" hidden></p>
-   <div class="mw-consent" hidden><strong>Enable road guidance?</strong><p></p>
+   <div class="mw-consent" hidden><strong>Show route, traffic and ETA?</strong><p></p>
     <button class="mw-load" type="button">Load route</button> <button class="mw-dismiss" type="button">Not now</button>
    </div>
   </div>`
-  panel.querySelector('.mw-consent p').textContent='MatiWheels sends your current location and this ride’s stop to TomTom, or a configured routing service, to calculate directions. Your current position is sent again for traffic updates and rerouting. Your passenger sees the same route and ETA. Voice uses your device.'
+  panel.querySelector('.mw-consent p').textContent='Share your location and stop with TomTom or the configured routing service. Your current position is sent again for traffic and rerouting. Your passenger sees the route and ETA.'
   panel.querySelector('.mw-repeat').hidden=passenger
   stage.dataset.navigation=passenger?'passenger':'driver'
   node.after(panel)
@@ -677,6 +686,11 @@ function streets(node,onPin,onNote,options={}){
    else if(display&&liveEta&&display.remaining<35&&m.distance(gps,to)<50)instruction=r.s===2?'You are near the pickup':'You are near the drop-off'
    else if(display&&liveEta){instruction=display.text;turnDistance=mwNavigation.metric(display.nextDistance);kind=display.kind}
   }
+  panel.dataset.turn=turnDistance?'next':'overview'
+  const speed=panel.querySelector('.mw-speed')
+  speed.hidden=passenger||!goodGps||localSpeed===null||r.s===3
+  speed.querySelector('b').textContent=speed.hidden?'':String(localSpeed)
+  stage.dataset.tracking=hasGps&&following&&r.s===4?'yes':'no'
   panel.querySelector('.mw-turn').innerHTML=turnIcon(kind)
   panel.querySelector('.mw-turn-distance').textContent=turnDistance
   panel.querySelector('.mw-instruction').textContent=instruction
@@ -703,7 +717,12 @@ function streets(node,onPin,onNote,options={}){
    else if(passenger)detail='Driver location live · Road route unavailable'
    else detail=consentLeg!==leg?'Enable road guidance for turns and ETA':'Waiting for road directions'
   }
-  if(indicator.textContent!==detail)indicator.textContent=detail
+  stage.dataset.flow=traffic.state
+  const signal=indicator.querySelector('.mw-signal'),caption=indicator.querySelector('.mw-flow-detail')
+  signal.hidden=!road
+  const label=traffic.label||(traffic.state==='stale'?'Traffic stale':'No live traffic')
+  if(signal.textContent!==label)signal.textContent=label
+  if(caption.textContent!==detail)caption.textContent=detail
   const trafficSections=traffic.fresh?mwNavigation.remainingTraffic(road):[]
   panel.querySelector('.mw-traffic-legend').hidden=!trafficSections.length
   // Invalidate the visual report even without a new poll or GPS sample.
@@ -726,7 +745,8 @@ function streets(node,onPin,onNote,options={}){
   if(driveButton)driveButton.disabled=!cameraViewport&&!goodGps&&(starting||offlineNow||!canRoute)
   const startButton=panel.querySelector('.mw-start')
   startButton.textContent=request?'Routing…':starting?'Starting…':road&&!hasGps?'Resume GPS':!road?'Start navigation':'Resume navigation'
-  startButton.disabled=!!request||starting||offlineNow
+  if(!request&&!starting&&!road&&goodGps)startButton.textContent=consentLeg===leg?'Retry route':'Enable route'
+  startButton.disabled=!!request||starting||offlineNow||(!road&&goodGps&&consentLeg===leg&&cooldown>0)
   panel.querySelector('.mw-primary-actions').hidden=!canRoute||passenger||r.s===3||!!road&&hasGps&&!voiceFault
   if(!passenger){
    speakDirection()
@@ -760,12 +780,21 @@ function streets(node,onPin,onNote,options={}){
   const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
   if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
-  if(road)for(const [color,weight] of [['#102334',13],['#38d6fc',8]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
+  // Only verified zero delay gets a lime route. Blue is the neutral route.
+  if(road)for(const [color,weight] of [['#132b47',14],[traffic.state==='clear'?'#c0f635':'#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
   for(const section of trafficSections){
-   const color=['#64748b','#facc15','#f97316','#dc2626','#991b1b'][section.magnitude]
-   const opts={color,weight:6,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
+   const color=['#64748b','#ffce32','#ff8529','#ff3048','#ba102b'][section.magnitude]
+   const opts={color,weight:10,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
    if(section.points.length===1)L.circleMarker(section.points[0],{...opts,radius:5,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(routeLayer)
    else L.polyline(section.points,opts).addTo(routeLayer)
+  }
+  // Mark one actual reported location, never manufacture a traffic queue.
+  const worst=trafficSections.at(-1)
+  if(worst?.magnitude>=2){
+   const point=worst.points[Math.floor((worst.points.length-1)/2)]
+   const icon=L.divIcon({className:'mw-incident',iconSize:[30,30],iconAnchor:[15,15],
+    html:'<span data-level="'+worst.magnitude+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16v-5l3-6h12l3 6v5H3Zm2 0v3m14-3v3M4 11h16m-13 2h1m8 0h1" stroke="white" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg></span>'})
+   L.marker(point,{icon,interactive:false,keyboard:false,zIndexOffset:-500,title:'Reported traffic incident'}).addTo(routeLayer)
   }
   if(fit&&!following){
    const clearance=Math.min(Math.round(node.clientHeight*.31),panel.querySelector('.mw-navhead').offsetHeight+58)

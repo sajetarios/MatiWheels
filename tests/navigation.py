@@ -153,6 +153,8 @@ def run(engine, name, base):
         assert page.locator(".leaflet-control-zoom-in").is_visible()
         assert page.locator(".mw-traffic-segment").count() == 1
         assert page.locator(".mw-traffic-status").get_attribute("data-traffic") == "moderate"
+        assert page.locator(".mw-signal").inner_text() == "Moderate traffic"
+        assert page.locator(".mw-incident").count() == 1
         page.get_by_role("button", name="Drive view").click()
         assert page.locator(".mw-drive").get_attribute("aria-pressed") == "true"
         assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "waiting"
@@ -320,6 +322,7 @@ def run(engine, name, base):
         initial = len(routes)
         fix([6.95,126.21], advance=91000)
         assert "Traffic update pending" in page.locator(".mw-traffic-status").inner_text()
+        assert page.locator(".mw-incident").count() == 0
         assert page.locator(".mw-traffic-segment").count() == 0, "Stale incident colors must be removed"
         page.wait_for_timeout(50)
         assert len(routes) == initial, "Stationary refresh must wait for the five-minute interval"
@@ -565,11 +568,15 @@ def exercise_layout(browser, name, base):
             assert page.locator(".mw-primary-actions").is_hidden()
             now = page.evaluate("testNow")
             account["trip"]["routing"] = routing_payload([6.95,126.21], [6.9568,126.20755], account["trip"]["id"], 4, now)
+            account["trip"]["routing"]["trafficSections"][0]["magnitudeOfDelay"] = 3
             page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
             page.locator(".mw-distance").filter(has_text="4 min").wait_for()
             assert "TomTom traffic ETA" in page.locator(".mw-traffic-status").inner_text()
             assert not road_requests
+            assert page.locator(".mw-signal").inner_text() == "Heavy traffic"
+            assert page.locator(".mw-signal").evaluate("e=>getComputedStyle(e,'::before').backgroundColor") == "rgb(255, 48, 72)"
+            assert page.locator(".mw-traffic-segment").get_attribute("stroke") == "#ff3048"
             assert not page.locator(".mw-voice").count()
             shared_fix([6.95,126.209])
             page.locator(".mw-distance").filter(has_not_text="1.0 km").wait_for()
@@ -634,6 +641,7 @@ def exercise_local_gps(page, account, requests):
     assert not page.locator(".mw-drive-window").count()
     gps()
     assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "heading"
+    assert page.locator(".mw-speed b").inner_text() == "18"
     assert page.locator(".vehicle-dot").count() == 1
     assert page.evaluate("!t.trip.live && lastPosition === sharing.fix.time"), "Local guidance must not await a server location"
     page.locator(".mw-load").click()
