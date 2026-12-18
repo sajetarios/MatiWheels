@@ -1144,7 +1144,8 @@ public class Main extends Activity {
    web.loadUrl("https://local.mati.invalid/map.html");
   }
   web.setClipToOutline(true);web.setBackground(round(0xff192a2c,20));
-  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(expanded?400:222));mapSize.topMargin=dp(12);root.addView(web,mapSize);
+  int screenHeight=getResources().getConfiguration().screenHeightDp;
+  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(expanded?Math.max(330,screenHeight-160):liveTrip()?Math.max(280,Math.min(470,screenHeight-230)):320));mapSize.topMargin=dp(8);root.addView(web,mapSize);
   web.post(()->position(false));
   LinearLayout tools=row();
   if(editable()){

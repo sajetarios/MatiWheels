@@ -12,6 +12,14 @@ import org.json.*;
 
 public class LiveService extends Service implements LocationListener {
  public static volatile String ride="",message="";
+ private static volatile Location navigationFix;
+ public static Location navigationLocation(String rideId){
+  Location fix=navigationFix;
+  if(rideId==null||!rideId.equals(ride)||fix==null)return null;
+  long age=SystemClock.elapsedRealtimeNanos()-fix.getElapsedRealtimeNanos();
+  if(age<0||age>24000000000L||!fix.hasAccuracy()||fix.getAccuracy()>100||fix.getLatitude()<6.9||fix.getLatitude()>6.99||fix.getLongitude()<126.17||fix.getLongitude()>126.31)return null;
+  return new Location(fix);
+ }
  private final Handler ui=new Handler(Looper.getMainLooper());
  private final ExecutorService calls=Executors.newSingleThreadExecutor();
  private String token="",sid="",id="";
@@ -34,11 +42,11 @@ public class LiveService extends Service implements LocationListener {
    .addAction(new Notification.Action.Builder(android.R.drawable.ic_delete,"Stop sharing",stop).build()).build();
   try{
    startForeground(17,alert);
-   ride=id;message="Waiting for GPS…";
+   navigationFix=null;ride=id;message="Waiting for GPS…";
    lm=getSystemService(LocationManager.class);
    boolean found=false;
    for(String provider:new String[]{"gps","network"})try{
-    if(lm.isProviderEnabled(provider)){lm.requestLocationUpdates(provider,3500,0,this,Looper.getMainLooper());found=true;}
+    if(lm.isProviderEnabled(provider)){lm.requestLocationUpdates(provider,1000,0,this,Looper.getMainLooper());found=true;}
    }catch(Exception ignored){}
    if(!found){stopSelf();return START_NOT_STICKY;}
    success=SystemClock.elapsedRealtime();ui.post(pulse);
@@ -46,7 +54,7 @@ public class LiveService extends Service implements LocationListener {
   return START_NOT_STICKY;
  }
  public void onLocationChanged(Location p){
-  if(last==null||p.getTime()>last.getTime())last=p;
+  if(last==null||p.getTime()>last.getTime()){last=new Location(p);navigationFix=new Location(p);}
  }
  public void onStatusChanged(String p,int status,Bundle extras){}
  public void onProviderEnabled(String p){}
@@ -87,7 +95,7 @@ public class LiveService extends Service implements LocationListener {
   }catch(Exception e){return 0;}finally{if(c!=null)c.disconnect();}
  }
  public void onDestroy(){
-  ended=true;ride="";message="";ui.removeCallbacksAndMessages(null);
+  ended=true;ride="";message="";navigationFix=null;ui.removeCallbacksAndMessages(null);
   if(lm!=null)try{lm.removeUpdates(this);}catch(Exception ignored){}
   if(!sid.isEmpty())calls.execute(()->post("liveStop",null));
   calls.shutdown();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();

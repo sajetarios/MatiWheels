@@ -1,4 +1,4 @@
-"""Real Leaflet navigation lifecycle; all map/routing traffic is intercepted."""
+"""Local navigation/voice/layout checks; all GPS, speech and service traffic is synthetic."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,6 +9,22 @@ import os, sys
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+SPEECH = """() => {
+    window.tts={messages:[],records:[],cancels:0,active:null,fail:false};
+    window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+    Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{
+        getVoices:()=>[{lang:'en-PH',name:'Synthetic local voice',localService:true}],
+        cancel(){tts.cancels++;tts.active=null;},
+        speak(utterance){
+            if(tts.fail)throw Error('Synthetic unavailable voice');
+            tts.messages.push(utterance.text);tts.records.push(utterance);
+            tts.active=utterance;utterance.onstart?.();
+        },
+        resume(){},addEventListener(){},removeEventListener(){}
+    }});
+    window.testHidden=false;
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>testHidden});
+}"""
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -38,6 +54,7 @@ def run(engine, name, base):
     launch = {"executable_path": os.environ["MW_CHROME"]} if name == "chromium" and "MW_CHROME" in os.environ else {}
     browser = engine.launch(**launch)
     context = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    context.add_init_script("(" + SPEECH + ")()")
     context.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
     routes, held, errors = [], [], []
     mode = {"value": "ok"}
@@ -56,18 +73,20 @@ def run(engine, name, base):
         content_type="text/html",
         body="""<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1">
         <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
-        <style>body{margin:0;background:#101112;padding:12px}#map{height:350px}</style>
-        <div id="map"><div class="credit">© OpenStreetMap contributors</div></div>
+        <style>body{margin:0;background:#101112;padding:12px}#mapStage{height:620px}#map{height:100%}</style>
+        <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">© OpenStreetMap contributors</div></div></div>
         <script src="/leaf.js"></script><script src="/streets.js"></script></html>"""))
     page = context.new_page()
-    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("pageerror", lambda error: errors.append(getattr(error, "stack", str(error))))
     page.set_default_timeout(5000)
     try:
         page.goto(base + "/navigation.html")
         page.evaluate("""() => {
             window.testNow=Date.now();
             Date.now=()=>testNow;
-            window.view=streets(document.querySelector('#map'),()=>{},()=>{},{testMode:true});
+            window.startAllowed=false;window.startCalls=0;
+            window.view=streets(document.querySelector('#map'),()=>{},()=>{},{testMode:true,
+                onStartNavigation:async()=>{startCalls++;return startAllowed;}});
             window.trip={id:'navigation-test',s:2,a:0,b:1,v:0,origin:[6.95,126.21]};
             view.guide(trip);view.show(0,1,null,false,true);
         }""")
@@ -78,41 +97,86 @@ def run(engine, name, base):
                 view.track({pos:arg.position,accuracy:arg.accuracy,at:testNow,remaining:30000},0);
             }""", {"position": position, "accuracy": accuracy, "advance": advance})
 
+        def road_control():
+            if page.locator(".mw-options").get_attribute("open") is None:
+                page.locator(".mw-options > summary").click()
+            page.locator(".mw-road").click()
+
+        def spoken():
+            return page.evaluate("tts.messages.filter(text=>text!=='Voice guidance on.')")
+
         assert page.locator(".mw-stage").text_content() == "01 / To pickup"
         assert page.locator(".mw-dot").count() == 2
-        assert "126.21707" in unquote(page.locator(".mw-waze").get_attribute("href"))
-        assert not routes
+        assert page.locator("a[href*='waze.com'],.mw-waze").count() == 0
+        assert not routes and not spoken()
+        page.locator(".mw-start").click()
+        page.wait_for_function("startCalls===1")
+        assert page.locator(".mw-consent").is_hidden()
+        assert not routes and not spoken(), "Declining GPS cannot start route guidance"
+        if page.locator(".mw-voice").get_attribute("aria-pressed") == "true":
+            page.locator(".mw-voice").click()
         fix([6.95, 126.21])
-        page.get_by_text("Road route", exact=True).click()
+        road_control()
         assert "current position is sent again" in page.locator(".mw-consent").inner_text()
         page.get_by_text("Not now", exact=True).click()
         assert not routes
-        page.get_by_text("Road route", exact=True).click()
+        road_control()
         page.get_by_text("Load route", exact=True).click()
         page.locator(".mw-instruction").filter(has_text="Turn left onto Market Road").wait_for()
-        assert len(routes) == 1
+        assert len(routes) == 1 and not spoken(), "Loading a route must not enable voice automatically"
         assert "4 min" in page.locator(".mw-distance").inner_text()
         assert page.locator(".mw-steps li").count() == 3
         assert page.evaluate("document.querySelector('.mw-guide').scrollWidth <= document.querySelector('.mw-guide').clientWidth")
-        assert page.locator("#map").bounding_box()["height"] >= 250
+        assert page.locator("#map").bounding_box()["height"] >= 400
+        # Speech is opt-in; identical GPS polls cannot repeat a direction.
+        page.locator(".mw-voice").click()
+        assert page.locator(".mw-voice").get_attribute("aria-pressed") == "true"
+        assert len(spoken()) == 1 and "turn left" in spoken()[-1].lower()
+        page.evaluate("for(let i=0;i<4;i++)view.guide(trip)")
+        fix([6.95, 126.21])
+        assert len(spoken()) == 1
+        page.locator(".mw-repeat").click()
+        assert len(spoken()) == 2
+        page.evaluate("tts.records.at(-2).onerror?.({error:'interrupted'})")
+        assert page.locator(".mw-voice").get_attribute("aria-pressed") == "true"
+        # Crossing a cue boundary cancels the old spoken distance even before
+        # the anti-chatter interval permits the next announcement.
+        fix([6.95, 126.213], advance=500)
+        assert page.evaluate("tts.active===null")
+        assert len(spoken()) == 2
+        fix([6.95, 126.213], advance=1500)
+        assert len(spoken()) == 3
         page.get_by_text("Overview", exact=True).click()
         assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "false"
-        page.get_by_text("Recenter", exact=True).click()
+        page.locator(".mw-recenter").click()
         assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "true"
+
+        # Hidden pages and fixes that expire cancel speech immediately.
+        before = len(spoken())
+        page.evaluate("testHidden=true;document.dispatchEvent(new Event('visibilitychange'))")
+        assert page.evaluate("tts.active===null")
+        fix([6.95, 126.213])
+        assert len(spoken()) == before
+        page.evaluate("testHidden=false;document.dispatchEvent(new Event('visibilitychange'))")
+        page.evaluate("testNow+=31000;view.guide(trip)")
+        assert page.evaluate("tts.active===null")
+        assert page.locator(".mw-repeat").is_disabled()
 
         # Stopping GPS preserves the route without presenting it as live.
         page.evaluate("view.track(null)")
         assert page.locator(".mw-navstatus").inner_text() == "GPS paused"
         assert page.locator(".mw-steps li").count() == 3
         assert "GPS" in page.locator(".mw-instruction").inner_text()
+        assert page.evaluate("tts.active===null")
 
         # A poor fix cannot trigger a reroute.
+        before = len(spoken())
         fix([6.954, 126.212], accuracy=100, advance=20000)
         assert page.locator(".mw-navstatus").inner_text() == "Weak GPS"
-        assert len(routes) == 1
+        assert len(routes) == 1 and len(spoken()) == before
         # Two accurate off-route fixes do trigger a consented, throttled update.
         fix([6.954, 126.212])
-        assert len(routes) == 1
+        assert len(routes) == 1 and page.evaluate("tts.active===null")
         fix([6.9541, 126.212])
         page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
         assert len(routes) == 2
@@ -123,10 +187,14 @@ def run(engine, name, base):
         fix([6.9591, 126.211])
         page.locator(".mw-navnotice").filter(has_text="Could not refresh").wait_for()
         assert len(routes) == 3 and page.locator(".mw-steps li").count() == 3
+        assert page.evaluate("tts.active===null")
+        before = len(spoken())
         context.set_offline(True)
         page.locator(".mw-navstatus").filter(has_text="Offline").wait_for()
-        assert "Loaded route kept" in page.locator(".mw-navnotice").inner_text()
+        assert "Loaded route kept" in page.locator(".mw-navnotice").text_content()
         assert page.locator(".mw-steps li").count() == 3
+        fix([6.9592, 126.211])
+        assert len(spoken()) == before and page.evaluate("tts.active===null")
 
         # A late result cannot leak from pickup to the next leg.
         page.evaluate("view.guide(null)")
@@ -134,7 +202,7 @@ def run(engine, name, base):
         mode["value"] = "hold"
         page.evaluate("testNow+=40000;view.guide(trip);view.show(0,1,null,false,true)")
         fix([6.95, 126.21])
-        page.get_by_text("Road route", exact=True).click()
+        road_control()
         page.get_by_text("Load route", exact=True).click()
         page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Loading route'")
         page.wait_for_timeout(40)
@@ -147,26 +215,222 @@ def run(engine, name, base):
         assert "At pickup" in page.locator(".mw-stage").text_content()
         assert "Start trip" in page.locator(".mw-instruction").inner_text()
         assert not page.locator(".mw-steps").is_visible()
-        assert "6.9568,126.20755" in unquote(page.locator(".mw-waze").get_attribute("href"))
+        assert page.evaluate("tts.active===null")
         page.evaluate("trip={...trip,s:4};view.guide(trip)")
         assert "On trip" in page.locator(".mw-stage").text_content()
-        page.evaluate("window.nativeNavigationCalls=0;window.Mati={navigate:()=>nativeNavigationCalls++}")
-        page.locator(".mw-waze").click()
-        assert page.evaluate("nativeNavigationCalls") == 1
         page.evaluate("view.guide(null)")
         assert not page.locator(".mw-guide").count()
         assert not page.locator(".vehicle-dot").count()
+        assert page.evaluate("tts.active===null")
+        # Native WebViews use their speech bridge instead of an external app.
+        mode["value"] = "ok"
         page.evaluate("""() => {
-            view.destroy();
+            testNow+=40000;
+            window.nativeSpeech=[];window.nativeStops=0;
+            window.Mati={voiceAvailable:()=>true,speak:(text,rideId,stage)=>{
+                    nativeSpeech.push({text,rideId,stage});return true;},
+                stopSpeaking:()=>nativeStops++};
+            view.guide(trip);view.show(0,1,null,false,true);
+        }""")
+        fix([6.95, 126.21])
+        road_control()
+        page.get_by_text("Load route", exact=True).click()
+        page.locator(".mw-instruction").filter(has_text="Turn left onto Market Road").wait_for()
+        page.locator(".mw-voice").click()
+        assert page.evaluate("nativeSpeech.some(cue=>cue.text.toLowerCase().includes('turn left'))")
+        assert page.evaluate("nativeSpeech.every(cue=>cue.rideId===trip.id && cue.stage===trip.s)"), "Native speech must remain scoped to the current trip and leg"
+        page.evaluate("view.guide(null)")
+        assert page.evaluate("nativeStops>0")
+        # A device speech failure is shown as unavailable, and a delayed GPS
+        # acceptance cannot open routing consent for a different trip leg.
+        page.evaluate("""() => {
+            delete window.Mati;view.destroy();
+            view=streets(document.querySelector('#map'),()=>{},()=>{},{testMode:true,
+                onStartNavigation:()=>new Promise(resolve=>window.resolveStart=resolve)});
+            trip={...trip,s:2};view.guide(trip);view.show(0,1,null,false,true);tts.fail=true;
+        }""")
+        page.locator(".mw-voice").click()
+        assert page.locator(".mw-voice").get_attribute("aria-pressed") == "false"
+        assert page.locator(".mw-voice-status").is_visible()
+        assert not page.locator(".mw-repeat").is_enabled()
+        page.evaluate("tts.fail=false")
+        page.locator(".mw-start").click()
+        page.wait_for_function("typeof resolveStart==='function'")
+        page.evaluate("trip={...trip,s:3};view.guide(trip);resolveStart(true)")
+        assert page.locator(".mw-consent").is_hidden()
+        assert "At pickup" in page.locator(".mw-stage").text_content()
+        assert page.evaluate("tts.active===null")
+        page.evaluate("""() => {
+            delete window.Mati;view.destroy();
             view=streets(document.querySelector('#map'),()=>{},()=>{});
             view.guide(trip);view.show(0,1,null,false,true);
         }""")
-        assert not page.locator(".mw-road").is_visible(), "Public demo must be disabled outside explicit test mode"
-        assert page.locator(".mw-waze").is_visible()
+        assert page.locator(".mw-road").get_attribute("hidden") is not None, "Public demo must be disabled outside explicit test mode"
+        assert not page.locator("a[href*='waze.com'],.mw-waze").count()
         assert not errors, errors
-        print(name, "navigation PASS")
+        print(name, "navigation and voice PASS")
+        exercise_layout(browser, name, base)
     finally:
         browser.close()
+
+
+def exercise_layout(browser, name, base):
+    """Use both actual portal pages, including shared chrome and fixed dock."""
+    for role in ("driver", "passenger"):
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        ctx.add_init_script("sessionStorage.setItem('mwPilot:" + role + "','synthetic-navigation-session')")
+        ctx.add_init_script("(" + SPEECH + ")()")
+        if role == "driver":
+            ctx.add_init_script("""(() => {
+                window.gpsCleared=0;
+                Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+                    watchPosition(ok,failed){window.testGPS=ok;window.testGPSError=failed;return 1;},
+                    clearWatch(){gpsCleared++;}
+                }});
+            })()""")
+        ctx.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
+        ctx.route("https://router.project-osrm.org/**", lambda route: route.fulfill(json=payload(route.request.url)))
+        account = {"role": role, "name": "Navigation Test", "approved": True, "register": False,
+                   "history": [], "vehicle": 0, "online": True, "balance": 5000, "currentRate": 12,
+                   "trip": {"id": "local-layout-trip", "s": 4, "a": 0, "b": 1, "v": 0,
+                            "n": 1, "fare": 85, "minutes": 7, "rate": 12,
+                            "partner": "Local Test Partner", "origin": [6.95, 126.21]}}
+        requests = []
+
+        def api(route):
+            requests.append(route.request.post_data_json)
+            route.fulfill(json=account)
+
+        ctx.route(base + "/api/pilot", api)
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(getattr(error, "stack", str(error))))
+        page.on("dialog", lambda dialog: dialog.accept())
+        page.goto(base + "/" + role + "/")
+        page.locator("#app").wait_for(state="visible")
+        page.locator("#dock [aria-label=Messages]").wait_for()
+        assert not page.locator("a[href*='waze.com'],.mw-waze").count()
+        for width, height in [(390, 844), (320, 568), (844, 390)]:
+            page.set_viewport_size({"width": width, "height": height})
+            page.evaluate("scrollTo(0,0);view.resize()")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, role, width, "overflow")
+            map_box = page.locator("#map").bounding_box()
+            assert map_box and map_box["height"] >= height * (.52 if role == "driver" else .4), (name, role, width, map_box)
+            assert map_box["width"] <= width
+            assert page.locator("#dock [aria-label=Messages]").is_visible()
+            assert page.locator("#map .credit").is_visible()
+            assert "invert" not in page.locator(".leaflet-tile-pane").evaluate("e=>getComputedStyle(e).filter")
+            if role == "driver":
+                assert page.locator(".mw-voice").is_visible()
+                assert page.locator(".mw-start").is_visible()
+                head = page.locator(".mw-navhead").bounding_box()
+                credit = page.locator("#map .credit").bounding_box()
+                footer = page.locator(".mw-navfooter").bounding_box()
+                assert head["y"] >= map_box["y"] - 1, (name, width, head, map_box)
+                assert footer["y"] + footer["height"] <= credit["y"] + 1, (name, width, footer, credit)
+                for selector in (".mw-voice", ".mw-start", ".mw-overview"):
+                    assert page.locator(selector).bounding_box()["height"] >= 36
+                # The real trip action remains clickable above the fixed dock.
+                page.locator("#go").click(trial=True)
+            if os.environ.get("MW_NAV_SCREENSHOTS"):
+                output = ROOT / "out" / "navigation-qa"
+                output.mkdir(parents=True, exist_ok=True)
+                page.evaluate("scrollTo(0,0)")
+                page.screenshot(path=str(output / f"{name}-{role}-{width}x{height}.png"))
+        if role == "driver":
+            exercise_local_gps(page, account, requests)
+        assert not errors, errors
+        ctx.close()
+    print(name, "driver/passenger map layouts PASS")
+
+
+def exercise_local_gps(page, account, requests):
+    """Driver guidance follows local device fixes without waiting for a poll."""
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.evaluate("scrollTo(0,0);window.testNow=Date.now();Date.now=()=>testNow")
+    page.locator(".mw-start").click()
+    page.wait_for_function("sharing?.started && typeof testGPS === 'function'")
+    assert any(request["op"] == "liveStart" for request in requests)
+    page.locator(".mw-load").click(trial=True)
+    page.locator(".mw-dismiss").click(trial=True)
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    def gps(accuracy=15, age=0):
+        page.evaluate("""value=>{
+            testNow+=2000;
+            testGPS({coords:{latitude:6.95,longitude:126.21,accuracy:value.accuracy,
+                heading:90,speed:5},timestamp:testNow-value.age});
+        }""", {"accuracy": accuracy, "age": age})
+
+    gps()
+    assert page.locator(".vehicle-dot").count() == 1
+    assert page.evaluate("!t.trip.live && lastPosition === sharing.fix.time"), "Local guidance must not await a server location"
+    page.locator(".mw-load").click()
+    page.locator(".mw-instruction").filter(has_text="Turn left onto Market Road").wait_for()
+    assert page.locator(".mw-repeat").is_enabled()
+    assert page.evaluate("tts.messages.some(text=>text.toLowerCase().includes('turn left'))")
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.evaluate("scrollTo(0,0);view.resize()")
+    assert page.locator(".mw-instruction").evaluate("""element =>
+        getComputedStyle(element).whiteSpace !== 'nowrap' &&
+        element.scrollHeight <= element.clientHeight + 1"""), "The short road name must fit the two-line turn card"
+    head = page.locator(".mw-navhead").bounding_box()
+    footer = page.locator(".mw-navfooter").bounding_box()
+    assert head["y"] + head["height"] < footer["y"], "Turn and trip overlays must leave visible road space"
+    page.locator("#go").click(trial=True)
+    page.set_viewport_size({"width": 390, "height": 844})
+    sent = next(request for request in requests if request["op"] == "liveFix")
+    assert "heading" not in sent and "speed" not in sent, "Local guidance details are not added to shared GPS payloads"
+
+    # An older server response cannot replace the latest local position.
+    local_at = page.evaluate("sharing.fix.time")
+    account["trip"]["live"] = {"pos": [6.959, 126.3], "accuracy": 95,
+                                "at": local_at - 8000, "remaining": 22000}
+    page.wait_for_function("!busy")
+    page.evaluate("call('get')")
+    assert page.evaluate("lastPosition === sharing.fix.time")
+    assert page.locator(".mw-navstatus").text_content() == "Guidance ready"
+    assert page.locator(".mw-repeat").is_enabled()
+
+    # A weak/expired current local fix pauses guidance. A stored server fix
+    # must not silently become the driver's location again while sharing.
+    gps(accuracy=150)
+    assert page.locator(".mw-navstatus").text_content() == "GPS paused"
+    assert page.evaluate("tts.active===null")
+    account["trip"]["live"]["at"] = local_at + 1000
+    page.wait_for_function("!busy")
+    page.evaluate("call('get')")
+    assert page.locator(".mw-navstatus").text_content() == "GPS paused"
+    assert page.locator(".mw-repeat").is_disabled()
+    gps()
+    assert page.locator(".mw-repeat").is_enabled()
+    gps(age=25000)
+    assert page.locator(".mw-navstatus").text_content() == "GPS paused"
+    assert page.evaluate("tts.active===null")
+
+    page.evaluate("testGPSError({code:1})")
+    page.wait_for_function("sharing===null && gpsCleared>0")
+    assert any(request["op"] == "liveStop" for request in requests)
+    gps()  # A late callback from the stopped watch has no authority.
+    assert page.locator(".mw-navstatus").text_content() == "GPS paused"
+    assert page.locator(".mw-repeat").is_disabled()
+    # The last position can still be present in an in-flight server response
+    # after Stop sharing. It must not reactivate driver guidance or speech.
+    account["trip"]["live"] = {"pos": [6.95, 126.21], "accuracy": 10,
+                                "at": page.evaluate("testNow"), "remaining": 30000}
+    page.wait_for_function("!busy")
+    page.evaluate("call('get')")
+    page.evaluate("refreshLive()")
+    assert page.evaluate("sharing===null && lastPosition===null && tts.active===null")
+    assert page.locator(".mw-navstatus").text_content() == "GPS paused"
+    assert page.locator(".mw-repeat").is_disabled()
+    assert page.locator("#centerCar").is_hidden()
+    account["trip"]["s"] = 5
+    page.wait_for_function("!busy")
+    page.evaluate("call('get')")
+    assert not page.locator(".mw-navigation").count()
+    assert page.evaluate("!document.body.classList.contains('mw-driver-navigation')")
+    assert page.locator("#dock [aria-label=Messages]").is_visible()
 
 
 if __name__ == "__main__":

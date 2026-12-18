@@ -2,6 +2,9 @@ package ph.matiwheels;
 import android.app.*;
 import android.webkit.*;
 import android.location.*;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
+import android.media.AudioAttributes;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -22,9 +25,12 @@ public class Main extends Activity {
  int lime=0xffebff68,dark=0xff101112,card=0xff242528,muted=0xffbcbfc3,white=Color.WHITE;
  final PilotAccess access=new PilotAccess(this);
  final RideActions rides=new RideActions(this);
- boolean driver,busy,active;
+ boolean driver,busy;
+ volatile boolean active;
+ TextToSpeech navigationSpeech;
+ volatile boolean navigationSpeechReady;
  String key="",alias="";
- JSONObject t;
+ volatile JSONObject t;
  int a=0,b=1,v=2,n=1;
  Handler h=new Handler(Looper.getMainLooper());
  LinearLayout root;
@@ -34,6 +40,7 @@ public class Main extends Activity {
  public void onCreate(Bundle state){
   super.onCreate(state);
   driver=getPackageName().endsWith(".driver");
+  if(driver)initNavigationSpeech();
   scroll=new ScrollView(this);
   LinearLayout frame=new LinearLayout(this);frame.setOrientation(LinearLayout.VERTICAL);frame.setBackgroundColor(dark);
   frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -43,8 +50,32 @@ public class Main extends Activity {
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(10),dp(14),dp(22));scroll.addView(root);setContentView(frame);
   drawPage();
  }
- protected void onResume(){super.onResume();active=true;access.showIfNeeded();if(pendingStart)beginLive();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
- protected void onPause(){active=false;h.removeCallbacks(refreshLive);stopGps();h.removeCallbacks(polling);super.onPause();}
+ protected void onResume(){super.onResume();active=true;if(web!=null)web.onResume();access.showIfNeeded();if(pendingStart)beginLive();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
+ protected void onPause(){active=false;getWindow().getDecorView().setKeepScreenOn(false);stopNavigationSpeech();js("map.track(null)");if(web!=null)web.onPause();h.removeCallbacks(refreshLive);stopGps();h.removeCallbacks(polling);super.onPause();}
+ void initNavigationSpeech(){
+  navigationSpeech=new TextToSpeech(getApplicationContext(),status->h.post(()->{
+   if(status!=TextToSpeech.SUCCESS||navigationSpeech==null||isDestroyed())return;
+   try{
+    Voice selected=null;
+    Set<Voice> voices=navigationSpeech.getVoices();
+    if(voices!=null)for(Voice voice:voices){
+     if(voice.isNetworkConnectionRequired()||!"en".equals(voice.getLocale().getLanguage()))continue;
+     if(voice.getFeatures()!=null&&voice.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))continue;
+     if(selected==null||"PH".equals(voice.getLocale().getCountry())||("US".equals(voice.getLocale().getCountry())&&!"PH".equals(selected.getLocale().getCountry())))selected=voice;
+    }
+    if(selected==null||navigationSpeech.setVoice(selected)!=TextToSpeech.SUCCESS)return;
+    navigationSpeech.setSpeechRate(0.95f);
+    navigationSpeech.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+    navigationSpeechReady=true;
+   }catch(Exception ignored){navigationSpeechReady=false;}
+  }));
+ }
+ synchronized void stopNavigationSpeech(){if(navigationSpeech!=null)try{navigationSpeech.stop();}catch(Exception ignored){}}
+ synchronized boolean speakNavigation(String message,String rideId,int stage){
+  JSONObject state=t;
+  if(!active||!driver||state==null||rideId==null||!rideId.equals(state.optString("id"))||stage<2||stage>4||stage!=state.optInt("s")||!navigationSpeechReady||navigationSpeech==null||message==null||message.isEmpty()||message.length()>300)return false;
+  try{return navigationSpeech.speak(message,TextToSpeech.QUEUE_FLUSH,null,"matiwheels-navigation")==TextToSpeech.SUCCESS;}catch(Exception ignored){return false;}
+ }
  TextView text(LinearLayout host,String value,int size,int color,boolean bold){
   TextView e=new TextView(this);e.setText(value);e.setTextSize(size);e.setTextColor(color);e.setGravity(Gravity.CENTER_VERTICAL);
   if(bold)e.setTypeface(Typeface.DEFAULT_BOLD);e.setPadding(0,dp(5),0,dp(5));host.addView(e);return e;
@@ -796,9 +827,10 @@ public class Main extends Activity {
  long validUntil;
  boolean pendingStart;
  String consentRide="";
- boolean liveTrip(){return t!=null&&t.optInt("s")>=2&&t.optInt("s")<=4;}
+ boolean liveTrip(){JSONObject state=t;int stage=state==null?0:state.optInt("s");return stage>=2&&stage<=4;}
  void stopLive(){
   pendingStart=false;consentRide="";
+  stopNavigationSpeech();js("map.track(null)");
   if(driver)stopService(new Intent(this,LiveService.class));
  }
  void askLive(){
@@ -834,16 +866,27 @@ public class Main extends Activity {
  }
  final Runnable refreshLive=new Runnable(){public void run(){if(active){updateLive();h.postDelayed(this,1000);}}};
  void updateLive(){
-  if(!liveTrip()||liveStatus==null){if(loaded)js("map.track(null)");return;}
+  if(!liveTrip()||liveStatus==null){getWindow().getDecorView().setKeepScreenOn(false);if(loaded)js("map.track(null)");return;}
   boolean sharing=driver&&t.optString("id").equals(LiveService.ride);
   JSONObject f=t.optJSONObject("live");
   boolean ok=f!=null&&SystemClock.elapsedRealtime()<validUntil;
+  if(driver){
+   Location fix=sharing?LiveService.navigationLocation(t.optString("id")):null;
+   ok=fix!=null;
+   if(ok)try{
+    long age=Math.max(0,(SystemClock.elapsedRealtimeNanos()-fix.getElapsedRealtimeNanos())/1000000L);
+    f=new JSONObject().put("pos",new JSONArray().put(fix.getLatitude()).put(fix.getLongitude())).put("accuracy",fix.getAccuracy()).put("at",fix.getTime()).put("remaining",Math.max(1,30000-age));
+    if(fix.hasBearing())f.put("heading",fix.getBearing());
+    if(fix.hasSpeed())f.put("speed",fix.getSpeed());
+   }catch(Exception ignored){ok=false;}
+  }
+  getWindow().getDecorView().setKeepScreenOn(active&&sharing&&liveTrip());
   findVehicle.setVisibility(ok?View.VISIBLE:View.GONE);
   if(driver)toggleLive.setText(sharing?"Stop sharing":"Share live GPS");
   liveStatus.setText(sharing?LiveService.message:ok?"● Live GPS · ±"+f.optInt("accuracy")+" m":driver?"GPS sharing is off":"Waiting for driver GPS");
   if(loaded){
    if(ok)try{
-    JSONObject copy=new JSONObject(f.toString());copy.put("remaining",Math.max(1,validUntil-SystemClock.elapsedRealtime()));
+    JSONObject copy=new JSONObject(f.toString());if(!driver)copy.put("remaining",Math.max(1,validUntil-SystemClock.elapsedRealtime()));
     js("map.track("+copy.toString()+","+t.optInt("v")+")");
    }catch(Exception ignored){}
    else js("map.track(null)");
@@ -868,14 +911,6 @@ public class Main extends Activity {
   if(gps)js("map.focus("+draft+")");
  }
  void js(String code){if(loaded&&!isDestroyed())web.evaluateJavascript(code,null);}
- void openNavigation(){
-  if(!active||isDestroyed()||!driver||!liveTrip())return;
-  // The map cannot supply a URL or coordinates; use the current assigned leg.
-  String url=RideActions.navigationUrl(t,stops);
-  if(url.isEmpty()){toast("Navigation is unavailable. Refresh this ride.");return;}
-  try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}
-  catch(ActivityNotFoundException e){toast("Install Waze or a web browser to open navigation.");}
- }
  void position(boolean fit){
   if(t==null||t.optInt("s")==6){js("map.guide(null)");return;}
   boolean edit=editable();
@@ -899,7 +934,17 @@ public class Main extends Activity {
    web.addJavascriptInterface(new Object(){
     @JavascriptInterface public void pin(double x,double y){runOnUiThread(()->apply(x,y,false));}
     @JavascriptInterface public void note(String message){runOnUiThread(()->{if(note!=null)note.setText(message);});}
-    @JavascriptInterface public void navigate(){runOnUiThread(()->openNavigation());}
+    @JavascriptInterface public boolean voiceAvailable(){return navigationSpeechReady;}
+    @JavascriptInterface public boolean speak(String message,String rideId,int stage){return speakNavigation(message,rideId,stage);}
+    @JavascriptInterface public void stopSpeaking(){stopNavigationSpeech();}
+    @JavascriptInterface public boolean startNavigation(){
+     JSONObject state=t;
+     if(!active||isDestroyed()||!driver||state==null||state.optInt("s")<2||state.optInt("s")>4)return false;
+     if(state.optString("id").equals(LiveService.ride))return true;
+     final String requestedRide=state.optString("id");
+     runOnUiThread(()->{if(active&&liveTrip()&&requestedRide.equals(t.optString("id"))&&!requestedRide.equals(LiveService.ride))askLive();});
+     return false;
+    }
    },"Mati");
    web.setWebViewClient(new WebViewClient(){
     public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
@@ -920,7 +965,8 @@ public class Main extends Activity {
    web.loadUrl("https://local.mati.invalid/map.html");
   }
   web.setClipToOutline(true);web.setBackground(round(0xff192a2c,20));
-  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(liveTrip()?(expanded?Math.max(620,getResources().getConfiguration().screenHeightDp-110):520):(expanded?400:222)));mapSize.topMargin=dp(12);root.addView(web,mapSize);
+  int screenHeight=getResources().getConfiguration().screenHeightDp;
+  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(liveTrip()?Math.max(280,screenHeight-(expanded?120:195)):(expanded?Math.max(330,screenHeight-160):320)));mapSize.topMargin=dp(8);root.addView(web,mapSize);
   web.post(()->position(liveTrip()));
   LinearLayout tools=row();
   if(editable()){
@@ -963,5 +1009,5 @@ public class Main extends Activity {
   if(code==21){beginLive();return;}
   if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");
  }
- protected void onDestroy(){access.close();rides.closeChat();h.removeCallbacksAndMessages(null);if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
+ protected void onDestroy(){active=false;access.close();rides.closeChat();h.removeCallbacksAndMessages(null);if(enrollment!=null)enrollment.dismiss();stopGps();stopNavigationSpeech();navigationSpeechReady=false;if(navigationSpeech!=null){navigationSpeech.shutdown();navigationSpeech=null;}if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
 }

@@ -97,11 +97,53 @@ test('roundabouts, sharp turns, ramps and unnamed streets have readable directio
  assert.equal(nav.instruction({type:'off ramp',modifier:'right',name:'Terminal Road'}).text,'Take the exit on the right onto Terminal Road');
  assert.equal(nav.instruction({type:'unrecognized',modifier:'left'}).text,'Turn left');
 });
-test('Waze link uses latitude first and has an app-or-web HTTPS fallback',()=>{
- const link=new URL(nav.waze([6.95,126.21]));
- assert.equal(link.origin,'https://waze.com');
- assert.equal(link.searchParams.get('ll'),'6.95,126.21');
- assert.equal(link.searchParams.get('navigate'),'yes');
- assert.equal(nav.waze([NaN,126.21]),'');
- assert.equal(nav.waze([126.21,6.95]),'');
+test('spoken turns require explicit voice activation and a current accurate active route',()=>{
+ const ready={enabled:true,stage:2,hasGps:true,accuracy:15,fixExpiresAt:30000,
+  now:10000,routeReady:true,offRoute:0,routing:false,hidden:false,offline:false};
+ assert.equal(nav.voiceEligible(ready),true);
+ assert.equal(nav.voiceEligible({...ready,accuracy:35}),true);
+ assert.equal(nav.voiceEligible({...ready,stage:4}),true);
+ for(const change of [
+  {enabled:false},{enabled:undefined},{stage:0},{stage:1},{stage:3},{stage:5},
+  {hasGps:false},{accuracy:36},{accuracy:60},{accuracy:61},{accuracy:-1},{accuracy:Infinity},{accuracy:NaN},
+  {fixExpiresAt:10000},{fixExpiresAt:9999},{now:NaN},
+  {routeReady:false},{offRoute:1},{offRoute:2},{routing:true},
+  {hidden:true},{offline:true},
+ ]) assert.equal(nav.voiceEligible({...ready,...change}),false,JSON.stringify(change));
+});
+test('spoken prompts use actual turn distance and a stable key within a distance band',()=>{
+ const left={index:2,kind:'left',text:'Turn left onto Bay Road',nextDistance:50,remaining:900};
+ const cue=nav.voiceCue(left);
+ assert.ok(cue&&cue.key&&cue.text);
+ assert.match(cue.text,/50 met(?:re|er)s/i);
+ assert.match(cue.text,/turn left onto Bay Road/i);
+ assert.equal(nav.voiceCue({...left,nextDistance:60}).key,cue.key);
+ assert.notEqual(nav.voiceCue({...left,nextDistance:20}).key,cue.key);
+ assert.notEqual(nav.voiceCue({...left,index:3}).key,cue.key);
+ const farther=nav.voiceCue({...left,nextDistance:1500});
+ assert.match(farther.text,/1\.5 kilomet(?:re|er)s/i);
+ assert.doesNotMatch(farther.text,/1500 kilomet/i);
+});
+test('approaching a turn creates a new cue without repeating each GPS sample',()=>{
+ const base={index:0,kind:'right',text:'Turn right',remaining:1500};
+ const distances=[1000,500,200,50,15];
+ const keys=distances.map(nextDistance=>nav.voiceCue({...base,nextDistance}).key);
+ assert.equal(new Set(keys).size,distances.length);
+ const one=nav.voiceCue({...base,nextDistance:190});
+ const two=nav.voiceCue({...base,nextDistance:185});
+ assert.equal(one.key,two.key);
+});
+test('invalid or unavailable directions never produce a spoken route prompt',()=>{
+ const base={index:0,kind:'left',text:'Turn left',nextDistance:50,remaining:300};
+ assert.equal(nav.voiceCue(null),null);
+ for(const nextDistance of [NaN,Infinity,-1]){
+  assert.equal(nav.voiceCue({...base,nextDistance}),null);
+ }
+});
+test('a final road segment is spoken as continuing now, not after its remaining distance',()=>{
+ const route=nav.parse(routeData());
+ route.progress=route.length*.6;
+ const cue=nav.voiceCue(nav.guidance(route));
+ assert.match(cue.text,/^Continue on Second Road for 400 met(?:re|er)s\./i);
+ assert.doesNotMatch(cue.text,/^In /);
 });

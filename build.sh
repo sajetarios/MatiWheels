@@ -32,6 +32,7 @@ fi
 cat > "$D/AndroidManifest.xml" <<MAN
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$pkg" android:versionCode="14" android:versionName="0.14-pilot">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-feature android:name="android.hardware.location" android:required="false"/>
 $perms

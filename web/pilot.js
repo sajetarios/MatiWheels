@@ -339,11 +339,17 @@ function paint(force){
  if(!t)return
  driver=t.role==='driver'
  const tr=t.trip,s=tr?.s||0,edit=!s&&!driver,station=driver&&!s&&!t.online
+ const navigation=!!t.approved&&driver&&s>=2&&s<=4
+ const layoutChanged=document.body.classList.contains('mw-driver-navigation')!==navigation
+ document.body.classList.toggle('mw-driver-navigation',navigation)
+ document.body.classList.toggle('mw-passenger-trip',!!t.approved&&!driver&&s>=2&&s<=4)
+ $('app').dataset.stage=String(s)
+ if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation)window.scrollTo(0,0)})
  show('login',false);show('bar',true)
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
- if(!t.approved){clearChat();$('sheet').close();verificationPanel();return}
+ if(!t.approved){view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
  banner.replaceChildren();banner.hidden=!vehicle
@@ -359,7 +365,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;paint(false)},note,{testMode:true})
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;paint(false)},note,{testMode:true,onStartNavigation:startLiveNavigation})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -369,6 +375,7 @@ function paint(force){
  const waiting=driver&&!s&&t.online
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
+ if($('mapStage'))show('mapStage',displayMap)
  if(driver)view?.guide(displayMap&&s>=2&&s<=4?tr:null)
  if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force)
  $('app').dataset.waiting=String(waiting)
@@ -413,7 +420,7 @@ async function call(op,extra={}){
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
@@ -498,21 +505,38 @@ $('gps').onclick=()=>{
  if(view.choose(pos)){view.focus(pos);note('GPS ±'+Math.round(p.coords.accuracy)+' m · Check your pin.')}
  },()=>note('Location unavailable. Choose a landmark or tap the map.'),{maximumAge:10000,timeout:12000,enableHighAccuracy:true})
 }
-let sharing=null,liveTimer=0,lastPosition=null,liveMsg=''
+let sharing=null,liveTimer=0,lastPosition=null,liveMsg='',navigationWake=null
 const trackingTrip=()=>t?.trip&&[2,3,4].includes(t.trip.s)?t.trip:null
+function localNavigationFix(){
+ const p=sharing?.started&&sharing.fix
+ if(!p)return null
+ const age=Date.now()-p.time
+ if(!Number.isFinite(age)||age< -3000||age>24000)return null
+ return {pos:p.pos,accuracy:p.accuracy,at:p.time,remaining:Math.max(1,30000-Math.max(0,age)),heading:p.heading,speed:p.speed}
+}
+async function keepNavigationVisible(session){
+ if(!navigator.wakeLock||document.hidden)return
+ try{
+  const lock=await navigator.wakeLock.request('screen')
+  if(sharing!==session||document.hidden||trackingTrip()?.id!==session.id){await lock.release();return}
+  navigationWake=lock
+  lock.addEventListener('release',()=>{if(navigationWake===lock)navigationWake=null},{once:true})
+ }catch{}
+}
 function renderLive(){
  const r=trackingTrip()
  show('tracking',!!r)
  if(!r){view?.track(null);lastPosition=null;clearTimeout(liveTimer);return}
- show('startGps',driver);show('centerCar',!!r.live&&r.live.at===lastPosition)
+ const f=driver?(sharing?.started?localNavigationFix():null):r.live?.at===lastPosition?r.live:null
+ show('startGps',driver);show('centerCar',!!f)
  $('startGps').textContent=sharing?'Stop sharing':'Share live GPS'
- $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:r.live&&lastPosition===r.live.at?'● Live GPS · ±'+r.live.accuracy+' m':driver?'Share your position with your passenger.':'Waiting for driver GPS')
+ $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:f?'● Live GPS · ±'+Math.round(f.accuracy)+' m':driver?'Start navigation to share live GPS.':'Waiting for driver GPS')
 }
 function refreshLive(){
  const r=trackingTrip()
  if(sharing&&r?.id!==sharing.id)stopSharing()
- if(r?.live){
-  const f=r.live
+ const f=driver?(sharing?.started?localNavigationFix():null):r?.live
+ if(f){
   if(lastPosition!==f.at){
    lastPosition=f.at;view?.track(f,r.v)
    clearTimeout(liveTimer);liveTimer=setTimeout(()=>{lastPosition=null;view?.track(null);if(t?.trip?.live?.at===f.at)t.trip.live=null;renderLive()},f.remaining)
@@ -526,6 +550,7 @@ async function sendLive(session,op,details={}){
 }
 function stopSharing(message=''){
  const s=sharing;sharing=null;liveMsg=''
+ if(navigationWake){navigationWake.release().catch(()=>{});navigationWake=null}
  if(s){
   if(s.watch!=null)navigator.geolocation.clearWatch(s.watch)
   clearInterval(s.timer)
@@ -543,7 +568,7 @@ async function stream(s){
  if(Date.now()-s.last<8000)return
  s.sending=true;s.last=Date.now()
  try{
-  await sendLive(s,'liveFix',p)
+  await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
   if(sharing!==s)return
   s.sent=p.time;liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m';renderLive()
  }catch(e){
@@ -552,29 +577,36 @@ async function stream(s){
   else{liveMsg='GPS update delayed. Retrying…';renderLive()}
  }finally{s.sending=false}
 }
-$('startGps').onclick=async()=>{
- if(sharing)return stopSharing()
+async function startLiveNavigation(){
+ if(sharing)return true
  const r=trackingTrip()
- if(!driver||!r||!navigator.geolocation)return
- if(!confirm('Share your live GPS position with your assigned passenger until the trip ends or you stop? Keep Safari open. Hiding this page stops sharing.'))return
+ if(!driver||!r||!navigator.geolocation){note('Live location is unavailable on this device.');return false}
+ if(!confirm('Start navigation and share your live GPS position with your assigned passenger? Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
  const s=sharing={id:r.id,sid:keyForGps(),token,last:0,sent:0}
  liveMsg='Waiting for GPS permission…';renderLive()
  try{
   await sendLive(s,'liveStart')
-  if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return}
+  if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return false}
   s.started=true
   s.watch=navigator.geolocation.watchPosition(p=>{
    if(sharing!==s)return
    const pos=[p.coords.latitude,p.coords.longitude]
-   if(!inside(pos)||p.coords.accuracy>100){s.fix=null;liveMsg=!inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…';renderLive();return}
+   if(!inside(pos)||!Number.isFinite(p.coords.accuracy)||p.coords.accuracy<0||p.coords.accuracy>100){s.fix=null;liveMsg=!inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…';refreshLive();return}
    // Some WebKit location providers return epoch microseconds. Keep the
    // original fix time and let the API enforce its freshness window.
    const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
-   s.fix={pos,time,accuracy:p.coords.accuracy};stream(s)
-  },e=>{if(s!==sharing)return;if(e.code===1)stopSharing('Location permission denied.');else{liveMsg='Waiting for GPS…';renderLive()}},{enableHighAccuracy:true,maximumAge:0,timeout:14000})
+   s.fix={pos,time,accuracy:p.coords.accuracy}
+   if(Number.isFinite(p.coords.heading)&&p.coords.heading>=0&&p.coords.heading<360)s.fix.heading=p.coords.heading
+   if(Number.isFinite(p.coords.speed)&&p.coords.speed>=0)s.fix.speed=p.coords.speed
+   liveMsg='Live GPS · ±'+Math.round(p.coords.accuracy)+' m'
+   refreshLive();stream(s)
+  },e=>{if(s!==sharing)return;if(e.code===1)stopSharing('Location permission denied.');else{s.fix=null;liveMsg='Waiting for GPS…';refreshLive()}},{enableHighAccuracy:true,maximumAge:0,timeout:14000})
   s.timer=setInterval(()=>stream(s),1500)
- }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.')}
+  keepNavigationVisible(s)
+  return true
+ }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.');return false}
 }
+$('startGps').onclick=()=>sharing?stopSharing():startLiveNavigation()
 function keyForGps(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')}
 $('centerCar').onclick=()=>view?.focusCar()
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&sharing)stopSharing('Sharing paused. Tap Share live GPS to restart.');else if(!document.hidden&&t&&!editingApplication)call('get')})

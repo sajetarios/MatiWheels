@@ -278,7 +278,8 @@ def run(engine, name, index):
         d.click("#startGps")
         d.wait_for_function("!!sharing?.sent")
         get(d)
-        d.locator(".mw-instruction").filter(has_text="Live GPS").wait_for()
+        d.locator(".mw-instruction").filter(has_text="Load your road route").wait_for()
+        d.locator(".mw-options > summary").click()
         d.get_by_text("Road route", exact=True).click()
         assert not routes
         d.get_by_text("Load route", exact=True).click()
