@@ -4,7 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import unquote, urlsplit
-import os, sys
+import os, sys, time
 
 from playwright.sync_api import sync_playwright
 
@@ -129,7 +129,7 @@ def run(engine, name, base):
         assert page.locator("a[href*='waze.com'],.mw-waze").count() == 0
         assert not routes and not spoken()
         page.locator(".mw-start").click()
-        page.wait_for_function("startCalls===1")
+        page.wait_for_function("() => startCalls===1")
         assert page.locator(".mw-consent").is_hidden()
         assert not routes and not spoken(), "Declining GPS cannot start route guidance"
         if page.locator(".mw-voice").get_attribute("aria-pressed") == "true":
@@ -199,7 +199,7 @@ def run(engine, name, base):
         fix([6.954, 126.212])
         assert len(routes) == 1 and page.evaluate("tts.active===null")
         fix([6.9541, 126.212])
-        page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
+        page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
         assert len(routes) == 2
 
         # Provider failure leaves the previously loaded route available.
@@ -225,7 +225,7 @@ def run(engine, name, base):
         fix([6.95, 126.21])
         road_control()
         page.get_by_text("Load route", exact=True).click()
-        page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Loading route'")
+        page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Loading route'")
         page.wait_for_timeout(40)
         assert len(held) == 1
         page.evaluate("trip={...trip,s:3};view.guide(trip)")
@@ -277,7 +277,7 @@ def run(engine, name, base):
         assert not page.locator(".mw-repeat").is_enabled()
         page.evaluate("tts.fail=false")
         page.locator(".mw-start").click()
-        page.wait_for_function("typeof resolveStart==='function'")
+        page.wait_for_function("() => typeof resolveStart==='function'")
         page.evaluate("trip={...trip,s:3};view.guide(trip);resolveStart(true)")
         assert page.locator(".mw-consent").is_hidden()
         assert "At pickup" in page.locator(".mw-stage").text_content()
@@ -292,7 +292,7 @@ def run(engine, name, base):
         fix([6.95,126.21])
         road_control()
         page.get_by_text("Load route", exact=True).click()
-        page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
+        page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
         page.locator(".mw-voice").click()
         voice_count = len(spoken())
         initial = len(routes)
@@ -301,11 +301,11 @@ def run(engine, name, base):
         page.wait_for_timeout(50)
         assert len(routes) == initial, "Stationary refresh must wait for the five-minute interval"
         fix([6.95,126.21], advance=211000)
-        page.wait_for_function("document.querySelector('.mw-traffic-status').textContent.includes('TomTom traffic ETA')")
+        page.wait_for_function("() => document.querySelector('.mw-traffic-status').textContent.includes('TomTom traffic ETA')")
         assert len(routes) == initial + 1 and routes[-1]["reason"] == "refresh"
         assert len(spoken()) == voice_count, "Traffic updates must not repeat an unchanged upcoming maneuver"
         fix([6.95,126.2104], advance=91000)
-        page.wait_for_function("document.querySelector('.mw-traffic-status').textContent.includes('TomTom traffic ETA')")
+        page.wait_for_function("() => document.querySelector('.mw-traffic-status').textContent.includes('TomTom traffic ETA')")
         assert len(routes) == initial + 2 and routes[-1]["reason"] == "refresh"
         assert len(spoken()) == voice_count
         assert "delay at last update" in page.locator(".mw-traffic-status").inner_text()
@@ -355,6 +355,16 @@ def exercise_native_bridge(browser, name, base):
         ctx.route(base + "/native-map.html*", lambda route: route.fulfill(
             content_type="text/html", body=(ROOT / "assets" / "map.html").read_text()))
         page = ctx.new_page()
+        def wait_for_native_requests(expected):
+            # The APK document intentionally forbids unsafe-eval. Chromium's
+            # wait_for_function polling can require it; direct evaluations do
+            # not alter the CSP or the behavior under test.
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if page.evaluate("nativeRequests.length") >= expected:
+                    break
+                page.wait_for_timeout(50)
+            assert page.evaluate("nativeRequests.length") == expected
         requests, errors = [], []
         page.on("request", lambda request: requests.append(request) if request.resource_type in ("fetch", "xhr") else None)
         page.on("pageerror", lambda error: errors.append(str(error)))
@@ -371,7 +381,7 @@ def exercise_native_bridge(browser, name, base):
             page.locator(".mw-options > summary").click()
             page.locator(".mw-road").click()
             page.get_by_text("Load route", exact=True).click()
-            page.wait_for_function("nativeRequests.length===1")
+            wait_for_native_requests(1)
             query = page.evaluate("nativeRequests[0]")
             assert query["payload"] == {"op": "route", "role": "driver", "id": "native-trip", "s": 2,
                                          "consent": True, "reason": "start"}
@@ -394,7 +404,7 @@ def exercise_native_bridge(browser, name, base):
                 trip={...trip,s:4};map.guide(trip);testNow+=31000;
                 map.track({pos:[6.95,126.21],accuracy:12,at:testNow,remaining:30000},0);
             }""")
-            page.wait_for_function("nativeRequests.length===2")
+            wait_for_native_requests(2)
             query = page.evaluate("nativeRequests[1]")
             assert query["payload"]["s"] == 4
             page.evaluate("map.guide(null)")
@@ -506,7 +516,7 @@ def exercise_layout(browser, name, base):
             def shared_fix(position, advance=4000, accuracy=10):
                 timestamp = page.evaluate("ms=>testNow+=ms", advance)
                 account["trip"]["live"] = {"at": timestamp, "pos": position, "remaining": 27000, "accuracy": accuracy}
-                page.wait_for_function("!busy")
+                page.wait_for_function("() => !busy")
                 page.evaluate("call('get')")
 
             shared_fix([6.95,126.21])
@@ -521,7 +531,7 @@ def exercise_layout(browser, name, base):
             assert page.locator(".mw-primary-actions").is_hidden()
             now = page.evaluate("testNow")
             account["trip"]["routing"] = routing_payload([6.95,126.21], [6.9568,126.20755], account["trip"]["id"], 4, now)
-            page.wait_for_function("!busy")
+            page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
             page.locator(".mw-distance").filter(has_text="4 min").wait_for()
             assert "TomTom traffic ETA" in page.locator(".mw-traffic-status").inner_text()
@@ -534,17 +544,17 @@ def exercise_layout(browser, name, base):
             assert not road_requests
             shared_fix([6.953,126.209])
             shared_fix([6.9531,126.209])
-            page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Off route'")
+            page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Off route'")
             assert not road_requests, "Passenger off-route detection must not spend the routing budget"
             now = page.evaluate("testNow")
             account["trip"]["routing"] = routing_payload([6.9531,126.209], [6.9568,126.20755], account["trip"]["id"], 4, now, 2, "osrm")
-            page.wait_for_function("!busy")
+            page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
-            page.wait_for_function("document.querySelector('.mw-navstatus').textContent==='Tracking driver'")
+            page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Tracking driver'")
             assert "OSRM road estimate · No live traffic" in page.locator(".mw-traffic-status").inner_text()
             assert not road_requests
             account["trip"].pop("live")
-            page.wait_for_function("!busy")
+            page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
             assert not page.locator(".vehicle-dot").count()
             assert "Last route estimate" in page.locator(".mw-distance").inner_text()
@@ -558,7 +568,7 @@ def exercise_local_gps(page, account, requests):
     page.set_viewport_size({"width": 320, "height": 568})
     page.evaluate("scrollTo(0,0);window.testNow=Date.now();Date.now=()=>testNow")
     page.locator(".mw-start").click()
-    page.wait_for_function("sharing?.started && typeof testGPS === 'function'")
+    page.wait_for_function("() => sharing?.started && typeof testGPS === 'function'")
     assert any(request["op"] == "liveStart" for request in requests)
     page.locator(".mw-load").click(trial=True)
     page.locator(".mw-dismiss").click(trial=True)
@@ -595,7 +605,7 @@ def exercise_local_gps(page, account, requests):
     local_at = page.evaluate("sharing.fix.time")
     account["trip"]["live"] = {"pos": [6.959, 126.3], "accuracy": 95,
                                 "at": local_at - 8000, "remaining": 22000}
-    page.wait_for_function("!busy")
+    page.wait_for_function("() => !busy")
     page.evaluate("call('get')")
     assert page.evaluate("lastPosition === sharing.fix.time")
     assert page.locator(".mw-navstatus").text_content() == "Guidance ready"
@@ -607,7 +617,7 @@ def exercise_local_gps(page, account, requests):
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
     assert page.evaluate("tts.active===null")
     account["trip"]["live"]["at"] = local_at + 1000
-    page.wait_for_function("!busy")
+    page.wait_for_function("() => !busy")
     page.evaluate("call('get')")
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
     assert page.locator(".mw-repeat").is_disabled()
@@ -618,13 +628,13 @@ def exercise_local_gps(page, account, requests):
     assert page.evaluate("tts.active===null")
 
     # No watch events on a stationary device: only a new reading may be sent.
-    page.wait_for_function("!sharing.sending")
+    page.wait_for_function("() => !sharing.sending")
     page.evaluate("testNow+=16000;sharing.tick()")
     page.evaluate("freshGPS({coords:{latitude:6.95,longitude:126.21,accuracy:12},timestamp:testNow})")
-    page.wait_for_function("sharing.sent===testNow")
+    page.wait_for_function("() => sharing.sent===testNow")
     assert len([r for r in requests if r["op"]=="liveFix"])>=2
     page.evaluate("testGPSError({code:1})")
-    page.wait_for_function("sharing===null && gpsCleared>0")
+    page.wait_for_function("() => sharing===null && gpsCleared>0")
     assert any(request["op"] == "liveStop" for request in requests)
     gps()  # A late callback from the stopped watch has no authority.
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
@@ -633,7 +643,7 @@ def exercise_local_gps(page, account, requests):
     # after Stop sharing. It must not reactivate driver guidance or speech.
     account["trip"]["live"] = {"pos": [6.95, 126.21], "accuracy": 10,
                                 "at": page.evaluate("testNow"), "remaining": 30000}
-    page.wait_for_function("!busy")
+    page.wait_for_function("() => !busy")
     page.evaluate("call('get')")
     page.evaluate("refreshLive()")
     assert page.evaluate("sharing===null && lastPosition===null && tts.active===null")
@@ -641,7 +651,7 @@ def exercise_local_gps(page, account, requests):
     assert page.locator(".mw-repeat").is_disabled()
     assert page.locator("#centerCar").is_hidden()
     account["trip"]["s"] = 5
-    page.wait_for_function("!busy")
+    page.wait_for_function("() => !busy")
     page.evaluate("call('get')")
     assert not page.locator(".mw-navigation").count()
     assert page.evaluate("!document.body.classList.contains('mw-driver-navigation')")
