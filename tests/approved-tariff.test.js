@@ -15,5 +15,12 @@ test("Approved fare: category, passengers, fractional distance, centavo settleme
  assert.equal(priceFor({...policy,basis:"trip",rounding:"started-km"},3505,2,12,8).fare,23);
  assert.equal(priceFor({...policy,basis:"trip",rounding:"completed-km"},3505,2,12,8).fare,20);
  for(const [s,q,p,r,n] of [[session,{...route,n:1,priceQuote:offer},policy,2,now],["other", {...route,priceQuote:offer},policy,2,now],[session,{...route,priceQuote:{...offer,meters:9000}},policy,2,now],[session,{...route,priceQuote:offer},{...policy,version:"new"},2,now],[session,{...route,priceQuote:offer},policy,3,now],[session,{...route,priceQuote:offer},policy,2,now+180001]])await assert.rejects(()=>verifyFareOffer(secret,s,q,p,r,12,n));
- assert.throws(()=>validateDraft({...policy,fuelCents:4999},now));
+ assert.throws(()=>validateDraft({...policy,fuelCents:4999,effectiveAt:0},now));
+ const rows=policy.matrix.map(r=>r.slice());
+ rows[1][2]=2500;
+ const updated=validateDraft({...policy,matrix:rows,effectiveAt:0},now);
+ assert.equal(priceFor({...updated,version:"v2",effectiveAt:now},3000,2,12,8).fare,50);
+ assert.equal(priceFor(policy,3000,2,12,8).fare,40);
+ const gap=rows.map(r=>r.slice());gap[1][0]++;
+ assert.throws(()=>validateDraft({...updated,matrix:gap},now));
 });

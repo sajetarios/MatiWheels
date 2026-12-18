@@ -11,14 +11,21 @@
     [15000, 17499, 2500, 800],
     [17500, 20000, 3000, 900],
   ].map(row => Object.freeze(row)));
+  function validMatrix(rows) {
+    return Array.isArray(rows) && rows.length===8 && rows.every((r,i)=>
+      Array.isArray(r) && r.length===4 && r.every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100000) &&
+      r[0]>0 && r[0]<=r[1] && r[2]>0 && (i===0 || r[0]===rows[i-1][1]+1));
+  }
   function quote(fuelCents, meters, rules = {}) {
     if (!Number.isSafeInteger(fuelCents) || !Number.isSafeInteger(meters) ||
         meters <= 0 || meters > 500000) return null;
-    const index = tiers.findIndex(([lo, hi]) => fuelCents >= lo && fuelCents <= hi);
+    const rows=rules.matrix??tiers;
+    if(!validMatrix(rows))return null;
+    const index = rows.findIndex(([lo, hi]) => fuelCents >= lo && fuelCents <= hi);
     if (index < 0) return null;
-    const [, , baseCents, perKmCents] = tiers[index];
+    const [, , baseCents, perKmCents] = rows[index];
     const extraMeters = Math.max(0, meters - 3000);
-    // Illustrative fractional-kilometer proration, rounded once to centavos.
+    // Calculate in integer centavos, with the explicitly approved distance rule.
     const rounding = rules.rounding || "prorate", basis = rules.basis || "trip", riders = rules.riders ?? 1;
     if (!["prorate","started-km","completed-km"].includes(rounding) ||
         !["trip","passenger"].includes(basis) || !Number.isInteger(riders) || riders < 1 || riders > 4) return null;
@@ -29,5 +36,5 @@
     return { tier: index + 1, baseCents, perKmCents, extraMeters, extraCents,
       fareCents: (baseCents + extraCents) * multiplier };
   }
-  globalThis.MWTariffPreview = Object.freeze({ tiers, quote });
+  globalThis.MWTariffPreview = Object.freeze({ tiers, quote, validMatrix });
 })();

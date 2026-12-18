@@ -1064,7 +1064,7 @@ function drawTariffManagement(data) {
     return input;
   }
   const vehicle=field("Authorized vehicle","policyVehicle","select",[["","Choose vehicle"],...names.map((n,i)=>[String(i),n])]);
-  const fuel=field("Verified fuel price (₱/L)","policyFuel","input");Object.assign(fuel,{type:"number",min:"50",max:"200",step:"0.01",inputMode:"decimal"});
+  const fuel=field("Verified fuel price (₱/L)","policyFuel","input");Object.assign(fuel,{type:"number",min:"0.01",max:"1000",step:"0.01",inputMode:"decimal"});
   const basis=field("Charge per","policyBasis","select",[["","Choose charging basis"],["trip","Entire ride"],["passenger","Each passenger"]]);
   const rounding=field("Additional distance","policyRounding","select",[["","Choose official rule"],["prorate","Exact distance (proportional)"],["started-km","Each started kilometer"],["completed-km","Each completed kilometer"]]);
   const authority=field("Official ordinance / tariff reference","policyAuthority","input");authority.maxLength=240;
@@ -1072,10 +1072,33 @@ function drawTariffManagement(data) {
   const effective=field("Effective date & time (Philippines) — leave blank for immediate","policyEffective","input");effective.type="datetime-local";
   const sample=field("Preview distance (km)","policyDistance","input");Object.assign(sample,{type:"number",value:"5",min:"0.001",step:"0.001"});
   const riders=field("Preview passengers","policyRiders","input");Object.assign(riders,{type:"number",value:"1",min:"1",max:"4",step:"1"});
+  const editor=el(fields,"details","","tariffEditor");
+  el(editor,"summary","Edit official rate table");
+  el(editor,"p","Eight continuous fuel-price tiers, first 3 km. Edit only against an official updated tariff.");
+  const rateTable=el(editor,"div","","tariffEditorGrid"), inputs=[];
+  for(const [index,row] of globalThis.MWTariffPreview.tiers.entries()){
+    const card=el(rateTable,"div","","tariffTier");
+    el(card,"b","Tier "+(index+1));
+    inputs.push(row.map((value,i)=>{
+      const wrap=el(card,"div","","tariffField"), lab=el(wrap,"label",["Fuel from (₱/L)","Fuel to (₱/L)","First 3 km (₱)","Extra per km (₱)"][i]);
+      const input=el(wrap,"input","");input.id="policyTier"+index+"-"+i;lab.htmlFor=input.id;
+      Object.assign(input,{type:"number",step:"0.01",min:"0",max:"1000",value:(value/100).toFixed(2),inputMode:"decimal"});
+      input.addEventListener("input",()=>update());
+      return input;
+    }));
+  }
+  vehicle.addEventListener("change",()=>{
+    const active=policies.active.find(p=>String(p.vehicle)===vehicle.value);
+    const rows=active?.matrix??globalThis.MWTariffPreview.tiers;
+    rows.forEach((r,i)=>r.forEach((x,j)=>inputs[i][j].value=(x/100).toFixed(2)));
+    if(active){fuel.value=(active.fuelCents/100).toFixed(2);basis.value=active.basis;rounding.value=active.rounding;authority.value=active.authority;fuelSource.value=active.fuelSource}
+    update();
+  });
   const result=el(panel,"div","","tariffDraftResult");result.setAttribute("aria-live","polite");
-  function config(){return {vehicle:vehicle.value===""?null:Number(vehicle.value),fuelCents:Math.round(Number(fuel.value)*100),basis:basis.value,rounding:rounding.value,authority:authority.value.trim(),fuelSource:fuelSource.value.trim(),effectiveAt:effective.value?Date.parse(effective.value+":00+08:00"):0,rev:data.rev}}
+  function cents(value){return /^\d+(?:\.\d{1,2})?$/.test(value)?Math.round(Number(value)*100):null}
+  function config(){return {vehicle:vehicle.value===""?null:Number(vehicle.value),fuelCents:cents(fuel.value),basis:basis.value,rounding:rounding.value,authority:authority.value.trim(),fuelSource:fuelSource.value.trim(),effectiveAt:effective.value?Date.parse(effective.value+":00+08:00"):0,matrix:inputs.map(row=>row.map(input=>cents(input.value))),rev:data.rev}}
   function update(){
-    const c=config(),q=globalThis.MWTariffPreview.quote(c.fuelCents,Math.round(Number(sample.value)*1000),{basis:c.basis||"trip",rounding:c.rounding||"prorate",riders:Number(riders.value)});
+    const c=config(),q=globalThis.MWTariffPreview.quote(c.fuelCents,Math.round(Number(sample.value)*1000),{basis:c.basis||"trip",rounding:c.rounding||"prorate",riders:Number(riders.value),matrix:c.matrix});
     result.replaceChildren();el(result,"small","Draft preview · not a booking");
     el(result,"strong",q?"₱"+(q.fareCents/100).toFixed(2):"Enter a valid fuel price and distance","tariffDraftTotal");
     el(result,"p",q?"Tier "+q.tier+" · First 3 km ₱"+(q.baseCents/100).toFixed(2)+" · Extra distance ₱"+(q.extraCents/100).toFixed(2):"Rates outside the matrix cannot be approved.");
@@ -1084,7 +1107,7 @@ function drawTariffManagement(data) {
   update();
   button(fields,"Save draft for review",()=>{
     const c=config();
-    if(c.vehicle===null||!c.basis||!c.rounding||!c.authority||!c.fuelSource||!globalThis.MWTariffPreview.quote(c.fuelCents,3000))return alert("Complete the official tariff details first.");
+    if(c.vehicle===null||!c.basis||!c.rounding||!c.authority||!c.fuelSource||!globalThis.MWTariffPreview.quote(c.fuelCents,3000,{matrix:c.matrix}))return alert("Complete the official details and check the eight fuel tiers for gaps or overlaps.");
     run("tariffDraft",c);
   },true);
   el(main,"h3","Awaiting approval");
@@ -1095,6 +1118,9 @@ function drawTariffManagement(data) {
     el(desc,"b",names[draft.vehicle]+" · ₱"+(draft.fuelCents/100).toFixed(2)+"/L");
     el(desc,"p",draft.authority+" · "+draft.fuelSource+" · "+draft.basis+" · "+draft.rounding);
     el(desc,"small",draft.effectiveAt?new Date(draft.effectiveAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT":"Immediate upon approval");
+    const review=el(desc,"details","","tariffReview");el(review,"summary","Review full rate table");
+    for(const [i,[lo,hi,base,extra]] of (draft.matrix??globalThis.MWTariffPreview.tiers).entries())
+      el(review,"p","Tier "+(i+1)+" · ₱"+(lo/100).toFixed(2)+"–₱"+(hi/100).toFixed(2)+"/L · First 3 km "+money(base/100)+" · Extra "+money(extra/100)+"/km");
     button(row,"Approve tariff",()=>{
       if(confirm("I confirm that this tariff, fuel reference, vehicle category, charging basis, rounding and effective date are authorized. Apply it to new pilot bookings?"))run("tariffApprove",{id:draft.version,rev:data.rev,attest:true});
     },true);
@@ -1106,5 +1132,8 @@ function drawTariffManagement(data) {
     el(row,"b",names[item.vehicle]+" · "+(item.status==="scheduled"?"Scheduled":"Approved"));
     el(row,"small","₱"+(item.fuelCents/100).toFixed(2)+"/L · "+new Date(item.effectiveAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT");
     el(row,"small",item.authority);
+    const review=el(row,"details","","tariffReview");el(review,"summary","View approved rate table");
+    for(const [i,[lo,hi,base,extra]] of (item.matrix??globalThis.MWTariffPreview.tiers).entries())
+      el(review,"p","Tier "+(i+1)+" · ₱"+(lo/100).toFixed(2)+"–₱"+(hi/100).toFixed(2)+"/L · First 3 km "+money(base/100)+" · Extra "+money(extra/100)+"/km");
   }
 }

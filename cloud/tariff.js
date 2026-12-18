@@ -9,13 +9,14 @@ export async function activeTariff(db, vehicle, now=Date.now()) {
 }
 export function validateDraft(q, now=Date.now()) {
   const {vehicle,fuelCents,basis,rounding,effectiveAt,authority,fuelSource}=q;
-  check(integer(vehicle,0,2) && matrix.quote(fuelCents,3000) &&
+  const rows=q.matrix??matrix.tiers;
+  check(integer(vehicle,0,2) && matrix.validMatrix(rows) && matrix.quote(fuelCents,3000,{matrix:rows}) &&
     ["trip","passenger"].includes(basis) && ["prorate","started-km","completed-km"].includes(rounding) &&
     (effectiveAt===0 || Number.isSafeInteger(effectiveAt) && effectiveAt>=now && effectiveAt<=now+366*86400000) &&
     typeof authority==="string" && authority.trim().length>=5 && authority.length<=240 &&
     typeof fuelSource==="string" && fuelSource.trim().length>=5 && fuelSource.length<=240,
     "Choose the vehicle, verified fuel price, charging rules, official reference and effective date.");
-  return {vehicle,fuelCents,basis,rounding,effectiveAt,authority:authority.trim(),fuelSource:fuelSource.trim()};
+  return {vehicle,fuelCents,basis,rounding,effectiveAt,authority:authority.trim(),fuelSource:fuelSource.trim(),matrix:rows.map(r=>r.slice())};
 }
 export async function tariffReport(db,now=Date.now()) {
   const active=await Promise.all([0,1,2].map(v=>activeTariff(db,v,now)));
@@ -25,7 +26,7 @@ export async function tariffReport(db,now=Date.now()) {
   return {active:active.filter(Boolean),drafts:entries.filter(r=>r.status==="draft"&&!approved.has(r.version)),history:entries.filter(r=>r.status!=="draft")};
 }
 export function priceFor(policy, meters, riders, rate, minutes) {
-  const breakdown=matrix.quote(policy.fuelCents,meters,{basis:policy.basis,rounding:policy.rounding,riders});
+  const breakdown=matrix.quote(policy.fuelCents,meters,{basis:policy.basis,rounding:policy.rounding,riders,matrix:policy.matrix});
   check(breakdown,"The approved tariff does not cover this trip.");
   return {fare:breakdown.fareCents/100,minutes,feeCents:Math.round(breakdown.fareCents*rate/100),
     tariff:{...breakdown,version:policy.version,vehicle:policy.vehicle,fuelCents:policy.fuelCents,basis:policy.basis,rounding:policy.rounding,meters,effectiveAt:policy.effectiveAt}};
