@@ -82,7 +82,7 @@ function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
 
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
+function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);sessionStorage.removeItem(proofKey);location.replace(homePath)}
 let method='Cash'
 const commission=h=>h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
@@ -225,6 +225,7 @@ function startEnrollment(box,check,vehicle,save,exit){
  }
  function render(){
   box.replaceChildren()
+  if(t&&!t.approved)modeControl(box)
   const root=el(box,'div',null,'enroll'),spec=appSpec(values),groups=spec.groups
   const top=el(root,'div',null,'topline')
   el(top,'span','STEP '+(step+1)+' / 5')
@@ -233,6 +234,7 @@ function startEnrollment(box,check,vehicle,save,exit){
   for(let i=0;i<5;i++)el(bars,'i',null,i<=step?'lit':'')
   el(root,'h1',step===4?'Review application':groups[step][0])
   el(root,'p','Pilot only · Enter fictional details. Real IDs, photos and uploads are disabled.')
+  if(check.state==="suspended")el(root,"p","Driver access suspended. Review the feedback before applying again.","msg")
   if(check.note)el(root,'p','Reviewer feedback · '+check.note,'msg')
   if(check.state==='approved')el(root,'p','Your current approval stays active until you submit changes.')
   if(step!==4){
@@ -316,7 +318,7 @@ function verificationPanel(){
   add(box,'Super Admin approval is required before you can go online.')
   add(box,cardName(c.vehicle)+' · '+c.vehicle.number)
   for(const d of c.documents)add(box,d.label+' · '+d.code)
-  add(box,'Check status',()=>call('get'));return
+  add(box,'Check status',()=>call('get'));modeControl(box);return
  }
  editingApplication=true
  startEnrollment(box,c,t.vehicle,async payload=>{
@@ -525,7 +527,7 @@ async function call(op,extra={}){
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);sessionStorage.removeItem(proofKey);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
@@ -542,12 +544,72 @@ async function call(op,extra={}){
 }
 let passengerReady=appRole!=='passenger'
 let mode='signin'
-const roleChoice=()=>appRole||$('accountRole').value
+if(appRole)$('accountRole').value=appRole
+const roleChoice=()=>$('accountRole').value
+const proofKey='mwModeProof'
+function openMode(data){
+ const role=data.role
+ if(!['driver','passenger'].includes(role)||!data.token)throw Error('Please sign in again.')
+ for(const r of ['driver','passenger'])sessionStorage.removeItem('mwPilot:'+r)
+ sessionStorage.removeItem(proofKey)
+ if(data.proof)sessionStorage.setItem(proofKey,data.proof)
+ sessionStorage.setItem('mwPilot:'+role,data.token)
+ if(role!==appRole){
+   stopMatchingWatch();stopSharing();token='';t=null
+   location.replace('/'+role+'/')
+   return true
+ }
+ token=data.token
+ return false
+}
+function chooseMode(){
+ return new Promise(resolve=>{
+  const box=document.createElement('dialog')
+  box.className='modePicker'
+  box.innerHTML='<h2>How are you travelling?</h2><p>Both profiles are available.</p><form method="dialog"><button value="passenger">I want to ride</button><button value="driver">I want to drive</button><button value="">Cancel</button></form>'
+  document.body.append(box)
+  box.onclose=()=>{box.remove();resolve(box.returnValue)}
+  box.showModal()
+ })
+}
+function modeControl(body){
+ const target=driver?'Passenger':'Driver'
+ const wrap=document.createElement('div')
+ wrap.className='modePicker'
+ body.append(wrap)
+ const proof=sessionStorage.getItem(proofKey)
+ const button=add(wrap,'Switch to '+target,async()=>{
+  if(busy||!t)return
+  if(t.trip){note.textContent='Finish your ride before switching.';return}
+  if(!proof&&input.hidden){
+   input.hidden=false;input.focus()
+   note.textContent='Verify the '+target.toLowerCase()+' profile on the same mobile number. You only need to do this once per session.'
+   button.textContent='Verify and switch'
+   return
+  }
+  busy=true;button.disabled=true
+  try{
+   const r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op:'switchMode',proof,password:input.value})),redirect:'error',signal:AbortSignal.timeout(18000)})
+   const data=await r.json()
+   if(!r.ok)throw Error(data.error||'Try again.')
+   openMode(data)
+  }catch(e){note.textContent=e.message}
+  finally{busy=false;button.disabled=false;input.value=''}
+ })
+ const input=document.createElement('input')
+ input.type='password';input.placeholder=target+' password';input.autocomplete='current-password';input.hidden=true;input.maxLength=128
+ input.setAttribute('aria-label',input.placeholder)
+ input.onkeydown=e=>{if(e.key==='Enter')button.click()}
+ wrap.prepend(input)
+ const note=add(wrap,t.trip?'Finish your ride before switching.':driver&&t.online?'Switching takes you offline.':'')
+ note.setAttribute('role','status')
+ button.disabled=!!t.trip
+}
 function setMode(next){
  const create=next!=='signin',link=next==='link',isDriver=roleChoice()==='driver'
  if(mode!==next){$('pass').value=$('repeat').value=$('previous').value='';$('pass').type='password';$('reveal').textContent='Show'}
  mode=next
- show('roleBox',!appRole);show('displayBox',create);show('carBox',create&&isDriver)
+ show('roleBox',create);show('displayBox',create);show('carBox',create&&isDriver)
  show('newFields',create);show('approval',create&&isDriver);show('oldBox',link);show('linkAccount',!link)
  $('display').required=create;$('previous').required=link;$('repeat').required=create
  $('pass').autocomplete=create?'new-password':'current-password'
@@ -569,15 +631,19 @@ $('auth').onsubmit=async event=>{
  busy=true
  $('authError').textContent='';$('alert').textContent=''
  for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=true
- const payload={op:mode,role:roleChoice(),phone:$('mobile').value,password}
+ const payload={op:mode,role:mode==='signin'?'auto':roleChoice(),phone:$('mobile').value,password}
  if(mode!=='signin')Object.assign(payload,{name:$('display').value,v:$('carChoice').selectedIndex})
  if(mode==='link')payload.previous=$('previous').value.trim().toLowerCase()
  try{
-  const r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(18000)})
-  const data=await r.json().catch(()=>null)
+  const submit=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(18000)})
+  let r=await submit(),data=await r.json().catch(()=>null)
+  if(r.ok&&data?.chooseMode){
+    payload.choice=await chooseMode()
+    if(!payload.choice)return
+    r=await submit();data=await r.json().catch(()=>null)
+  }
   if(!r.ok||!data?.token)throw Error(data?.error||'Sign-in unavailable. Try again.')
-  token=data.token
-  sessionStorage.setItem(sessionName,token)
+  if(openMode({...data,role:data.role||appRole}))return
   $('pass').value=$('repeat').value=$('previous').value=$('mobile').value=$('display').value=''
   setMode('signin');busy=false;await call('get')
   if(t)window.scrollTo(0,0)

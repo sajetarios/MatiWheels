@@ -60,7 +60,8 @@ def run(engine, name, index):
         manifest = p.locator('link[rel="manifest"]').get_attribute("href")
         assert manifest == path + "manifest.webmanifest"
         install = ctx.request.get(url + manifest).json()
-        assert all(install[k] == path for k in ("start_url", "id", "scope"))
+        assert install["id"] == install["start_url"] == "/passenger/"
+        assert install["scope"] == "/" and install["name"] == "MatiWheels"
         assert install["display"] == "standalone"
         icon = p.locator('link[rel="apple-touch-icon"]').get_attribute("href")
         assert icon.startswith(path) and ctx.request.get(url + icon).ok
@@ -187,7 +188,7 @@ def run(engine, name, index):
         a.get_by_text("Sponsored", exact=True).click()
         a.locator("[data-eligibility-review]").get_by_text("Ready to approve", exact=True).wait_for()
         assert a.locator("[data-eligibility-check='noUnfinishedRide']").get_attribute("data-passed") == "true"
-        a.wait_for_function("!busy")
+        a.get_by_text("approve", exact=True).wait_for(state="visible")
         a.get_by_text("approve", exact=True).click()
         a.locator("aside").filter(has_text="Until").last.wait_for()
         d.bring_to_front()
@@ -431,6 +432,8 @@ def run(engine, name, index):
             ).status
             == 403
         )
+        # Stop polling before deliberately revoking this page’s session via API.
+        p.close()
         api(pk, op="logout", role="passenger")
         api(pk, 401, op="get", role="passenger")
         a.get_by_text("Wallet", exact=True).click()
@@ -438,6 +441,35 @@ def run(engine, name, index):
         a.locator("section").filter(has_text="Ride commission").first.wait_for()
         a.get_by_text("Lock", exact=True).click()
         a.wait_for_selector("#key")
+        # Same credentials on both profiles. Check the real chooser, cross-page
+        # handoff, old token revocation and password-free return.
+        shared = ctx.new_page()
+        shared.set_default_timeout(10000)
+        shared.on("pageerror", lambda e: errors.append(str(e)))
+        shared.goto(url + "/passenger/?login=1")
+        assert shared.locator("#roleBox").is_hidden()
+        shared.click("#switchAuth")
+        shared.select_option("#accountRole", "driver")
+        assert shared.locator("#carChoice").is_visible()
+        shared.select_option("#accountRole", "passenger")
+        assert shared.locator("#carChoice").is_hidden()
+        shared.click("#switchAuth")
+        shared.fill("#mobile", mobile)
+        shared.fill("#pass", secret)
+        shared.click("#enter")
+        shared.get_by_text("I want to drive", exact=True).click()
+        shared.wait_for_url(url + "/driver/")
+        shared.click("#dock [aria-label=Profile]")
+        previous = shared.evaluate("token")
+        shared.get_by_text("Switch to Passenger", exact=True).click()
+        shared.wait_for_url(url + "/passenger/")
+        api(previous, 401, op="get", role="driver")
+        shared.click("#dock [aria-label=Profile]")
+        shared.get_by_text("Switch to Driver", exact=True).click()
+        shared.wait_for_url(url + "/driver/")
+        shared.locator("#dock [aria-label=Profile]").wait_for()
+        assert not shared.evaluate("t.online")
+        shared.close()
         assert not errors, errors
         print(name, "central PASS")
     except Exception:

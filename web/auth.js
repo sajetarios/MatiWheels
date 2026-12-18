@@ -1,9 +1,9 @@
-// Shared presentation only. Authentication and roles remain in pilot.js.
+// Shared access to both modes.
 (()=>{
  const role=document.documentElement.dataset.role==='driver'?'Driver':'Passenger';
- const isDriver=role==='Driver', welcomeKey='mw'+role+'Welcome';
+ const welcomeKey='mw'+role+'Welcome';
  $('login').insertAdjacentHTML('afterbegin',`<div id="welcome" hidden>
- <div><div class="badge">${role}</div><h1>${isDriver?'Your next trip<br>starts here':'Your next ride<br>in Mati City'}<span>.</span></h1></div>
+ <div><div class="badge">MatiWheels</div><h1>Ride or drive<br>in Mati City<span>.</span></h1></div>
  <div class="showcar"><img src="/passenger/cityride.webp" alt="MatiWheels vehicle illustration"></div>
  <div class="start"><div id="begin" role="slider" tabindex="0" aria-label="Slide to get started" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="mwSlideLabel">Slide to get started</span><span class="mwThumb" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span></div>
  <button id="existing" type="button">Already have an account? <strong>Sign in</strong></button></div></div>`);
@@ -59,18 +59,20 @@ for(const id of ['display','mobile','pass','repeat','previous']){
 $('switchAuth').before(Object.assign(document.createElement('span'),{id:'accountPrompt'}))
 const extra=document.createElement('details')
 extra.id='helpLogin'
-extra.innerHTML='<summary>Account help</summary>'
+extra.innerHTML='<summary>Account help</summary><p>Use your mobile number and password for either mode. To add another profile, create it with the same number, then verify its password when switching.</p>'
 $('auth').after(extra)
-extra.append($('linkAccount'),$('install'),document.querySelector('#login>small'))
+$('linkAccount').style.display='none';extra.append($('install'),document.querySelector('#login>small'))
 function syncAccount(){
  const create=mode!=='signin'
+ accountForm.querySelector('.loginRole').textContent=create?(roleChoice()==='driver'?'Driver':'Passenger'):'Passenger & Driver'
  $('accountTitle').textContent=mode==='link'?'Link your profile':create?'Create an account':'Welcome back'
  $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'
  $('switchAuth').textContent=create?'Sign in':'Create account'
- $('enter').textContent=mode==='link'?'Link profile':create?(role==='Driver'?'Apply as driver':'Sign up'):'Sign in'
+ $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Apply as driver':'Sign up'):'Sign in'
  $('reveal').setAttribute('aria-label',$('pass').type==='password'?'Show password':'Hide password')
  extra.open=false
 }
+$('accountRole').addEventListener('change',syncAccount)
 syncAccount()
 new MutationObserver(syncAccount).observe($('newFields'),{attributes:true,attributeFilter:['hidden']})
 $('auth').addEventListener('click',e=>{if(e.target.closest('#switchAuth,#reveal'))syncAccount()})

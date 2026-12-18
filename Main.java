@@ -33,7 +33,7 @@ public class Main extends Activity {
  int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
  public void onCreate(Bundle state){
   super.onCreate(state);
-  driver=getPackageName().endsWith(".driver");if(!driver)v=0;
+  driver=false;if(!driver)v=0;
   scroll=new ScrollView(this);
   LinearLayout frame=new LinearLayout(this);frame.setOrientation(LinearLayout.VERTICAL);frame.setBackgroundColor(dark);
   frame.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -41,6 +41,13 @@ public class Main extends Activity {
   ((LinearLayout.LayoutParams)dock.getLayoutParams()).setMargins(dp(12),dp(4),dp(12),dp(8));
   frame.setOnApplyWindowInsetsListener((view,i)->{view.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;});
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(10),dp(14),dp(22));scroll.addView(root);setContentView(frame);
+  JSONObject handoff=Modes.take(this);
+  if(handoff!=null){
+   started=true;
+   mode=handoff.optBoolean("signup")?"signup":"signin";
+   key=handoff.optString("token");modeProof=handoff.optString("proof");
+   if(!key.isEmpty())h.post(()->send("get",key));
+  }
   drawPage();
  }
  protected void onResume(){super.onResume();active=true;access.showIfNeeded();if(editable()&&rideDialog==null&&directory==null)drawPage();if(pendingStart)beginLive();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
@@ -218,9 +225,15 @@ public class Main extends Activity {
   String title=link?"Link profile":create?"Sign up":"Sign in";
   LinearLayout form=panel();
   form.setBackground(round(white,32));form.setPadding(dp(19),dp(24),dp(19),dp(24));
-  TextView roleLabel=text(form,"PASSENGER",13,0xff575e59,true);roleLabel.setGravity(Gravity.CENTER);
+  TextView roleLabel=text(form,create?(driver?"DRIVER":"PASSENGER"):"PASSENGER & DRIVER",13,0xff575e59,true);roleLabel.setGravity(Gravity.CENTER);
   TextView heading=text(form,link?"Link your profile":create?"Create an account":"Welcome back",26,dark,true);
   heading.setGravity(Gravity.CENTER);heading.setPadding(0,0,0,dp(20));
+  if(create&&!link){
+   TextView other=button(form,driver?"I want to ride instead":"I want to drive instead",false,x->{
+    if(!busy)Modes.open(this,RideActions.fields("signup",true));
+   });
+   other.setLayoutParams(new LinearLayout.LayoutParams(-1,dp(48)));
+  }
   EditText name=create?field(form,"Display name","Name for your rides",97):null;
   EditText mobile=field(form,"Mobile number","09XX XXX XXXX",3);
   mobile.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
@@ -236,7 +249,7 @@ public class Main extends Activity {
    if(create&&!password.equals(repeat.getText().toString())){error.setText("Passwords do not match.");return;}
    if(password.trim().length()<15||password.length()>128){error.setText("Use 15–128 characters for your password.");return;}
    try{
-    JSONObject payload=new JSONObject().put("op",mode).put("role",driver?"driver":"passenger").put("phone",mobile.getText().toString()).put("password",password);
+    JSONObject payload=new JSONObject().put("op",mode).put("role",!create?"auto":driver?"driver":"passenger").put("phone",mobile.getText().toString()).put("password",password);
     if(create)payload.put("name",name.getText().toString().trim()).put("v",0);
     if(link)payload.put("previous",old.getText().toString().trim().toLowerCase(Locale.ROOT));
     authenticate(payload,error);
@@ -248,7 +261,7 @@ public class Main extends Activity {
   plain(toggle);
   TextView help=button(form,"Account help  ⌄",false,x->{
    AlertDialog.Builder info=new AlertDialog.Builder(this,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("Account help").setMessage("Test rides only. Use your own number and a unique test password. No SMS verification.").setPositiveButton("Done",null);
-   if(!link)info.setNeutralButton("Link existing profile",(d,k)->switchAuth("link"));
+
    info.show();
   });plain(help);help.setTextSize(13);
  }
@@ -256,11 +269,14 @@ public class Main extends Activity {
   item.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));item.setBackgroundColor(Color.TRANSPARENT);item.setTextColor(Color.DKGRAY);item.setTextSize(14);
  }
  void authenticate(JSONObject payload,TextView error){
+  final boolean switching="switchMode".equals(payload.optString("op"));
+  final String current=key;
   busy=true;error.setText("Connecting…");
   new Thread(()->{
    HttpURLConnection c=null;
    try{
     c=PilotAccess.open(END,access);
+    if(switching)c.setRequestProperty("Authorization","Bearer "+current);
     c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setConnectTimeout(9000);c.setReadTimeout(18000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);
     try(OutputStream out=c.getOutputStream()){out.write(payload.toString().getBytes("UTF-8"));}
     int status=PilotAccess.status(c,access);
@@ -268,7 +284,17 @@ public class Main extends Activity {
     JSONObject result=new JSONObject(data);String session=result.optString("token");
     runOnUiThread(()->{
      busy=false;if(isDestroyed())return;
-     if(status!=200||!session.matches("[a-f0-9]{64}")){error.setText(result.optString("error","Please try signing in again."));return;}
+     if(status==200&&result.optBoolean("chooseMode")){
+      Modes.choose(this,payload,q->authenticate(q,error));return;
+     }
+     if(status!=200||!session.matches("[a-f0-9]{64}")){
+      String problem=result.optString("error","Please try signing in again.");
+      if(switching)toast(problem);error.setText(problem);return;
+     }
+     if(result.optString("role",driver?"driver":"passenger").equals(driver?"passenger":"driver")){
+      stopGps();stopLive();key="";t=null;Modes.open(this,result);return;
+     }
+     modeProof=result.optString("proof");
      mode="signin";key=session;error.setText("Opening profile…");send("get",key);
     });
    }catch(Exception ex){runOnUiThread(()->{busy=false;if(!isDestroyed())error.setText("Unable to connect. Try signing in again.");});}
@@ -369,6 +395,12 @@ public class Main extends Activity {
   text(form,pending?"Super Admin must approve your driver and vehicle samples before you go online.":"Enter your own fictional details in five steps. Sample autofill is optional. No real uploads.",15,white,false);
   button(root,pending?"Check status":check.has("draft")?"Resume application":check.has("fields")?"Edit application":"Start application",true,x->{if(pending)send("get",key);else openApplication(check);});
  }
+ String modeProof="";
+ void changeMode(){
+  if(t==null||busy)return;
+  if(t.optInt("s")>0){toast("Finish your ride before switching.");return;}
+  Modes.change(this,driver,modeProof,payload->{if(!busy&&t!=null)authenticate(payload,sync);});
+ }
  boolean started=false;
   void slideToStart(){
    FrameLayout track=new FrameLayout(this);
@@ -413,9 +445,9 @@ public class Main extends Activity {
   brand.setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
   brand.setCompoundDrawables(icon("mw_brand",dark,44,30),null,null,null);
   brand.setPadding(dp(6),dp(16),0,dp(32));
-  sync=text(root,"  Passenger  ·  Test pilot  ",13,dark,true);
+  sync=text(root,"  Passenger & Driver  ·  Test pilot  ",13,dark,true);
   sync.setBackground(round(lime,20));sync.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
-  TextView title=text(root,"Your next ride\nin Mati City.",39,dark,true);
+  TextView title=text(root,"Ride or drive\nin Mati City.",39,dark,true);
   title.setLetterSpacing(-.045f);title.setPadding(dp(4),dp(12),0,dp(6));
   FrameLayout crop=new FrameLayout(this);
   root.addView(crop,-1,dp(Math.max(200,height-440)));
@@ -835,10 +867,11 @@ public class Main extends Activity {
    if(!pendingFee&&s>=1&&s<=3)button(root,driver&&s==1?"Decline":"Cancel ride",false,x->send(driver&&s==1?"skip":"cancel",key));
    if(edit&&a!=b&&draft==null)button(root,"♡  Save route",false,x->{String route=places[a]+" → "+places[b]+" · "+cars[v]+" · "+n+" pax";saved.put(route,new int[]{a,b,v,n});toast("Saved for this session");});
   }
+  if(t!=null&&t.optInt("approved")!=1)button(root,"Switch to Passenger",false,x->changeMode());
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
+ void logout(){modeProof="";rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
  LinearLayout inset(LinearLayout host,int color){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setBackground(round(color,22));box.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -874,6 +907,7 @@ public class Main extends Activity {
   text(stats,saved.size()+" routes saved this session",14,muted,false);
   sheetAction(box,"Ride history",true,x->{dlg.dismiss();history();});
   sheetAction(box,"Saved routes",false,x->{dlg.dismiss();recall();});
+  sheetAction(box,driver?"Switch to Passenger":"Switch to Driver",false,x->{dlg.dismiss();changeMode();});
   sheetAction(box,"Sign out",false,x->{if(!busy&&t!=null){dlg.dismiss();send("logout",key);}});
   sheetAction(box,"Done",false,x->dlg.dismiss());
  }

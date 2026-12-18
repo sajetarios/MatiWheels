@@ -42,6 +42,7 @@ function profilePage(body){
  const action=add(links,title,()=>$('dock').children[i].click())
  action.innerHTML=symbols[key]+'<span>'+title+'</span>›'
  }
+ modeControl(body)
  add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
 }
 function historyPage(body,filter=0){

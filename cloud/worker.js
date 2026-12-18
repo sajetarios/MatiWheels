@@ -235,7 +235,7 @@ class Pilot {
   async auth(q, ip) {
     const { role, password, op, v } = q;
     check(
-      typeof q.phone === "string" && ["driver", "passenger"].includes(role),
+      typeof q.phone === "string" && (["driver", "passenger"].includes(role) || (op === "signin" && role === "auto")),
     );
     const number = q.phone.replace(/[ ()-]/g, "").replace(/^\+?63/, "0");
     check(/^09\d{9}$/.test(number), "Use a Philippine mobile number.");
@@ -248,6 +248,32 @@ class Pilot {
     await this.throttle(ip);
     const pepper = this.env.MW_PEPPER,
       phone = await sign(pepper, "phone:" + number);
+    if (role === "auto") {
+      const rows = await this.all(
+        "SELECT id,role,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE phone=? AND role IN ('driver','passenger')", phone);
+      const matches = [];
+      // Always do both derivations, even for an unknown phone.
+      for (let i=0; i<2; i++) {
+        const row = rows[i];
+        const candidate = await verify(password, row?.salt || id(), pepper);
+        if (row && equal(candidate, row.verifier)) matches.push(row);
+      }
+      check(matches.length, "Check your sign-in details.", 401);
+      const usable = matches.filter(r => !r.disabled);
+      check(usable.length, "Account suspended. Contact the pilot coordinator.", 403);
+      let selected = usable[0];
+      if (usable.length === 2) {
+        const active = await this.first("SELECT p,d FROM rides WHERE (p IN (?,?) OR d IN (?,?)) AND stage<6 LIMIT 1",
+          usable[0].id, usable[1].id, usable[0].id, usable[1].id);
+        if (!active && !q.choice) return { chooseMode: true };
+        selected = usable.find(r => active ? [active.p,active.d].includes(r.id) : r.role === q.choice);
+        check(selected);
+        if (!active) this.noTrip(usable[0].id,usable[1].id);
+      }
+      this.actor = selected.id;
+      for (const r of usable) this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",r.id,r.rev);
+      return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+DAY,op);
+    }
     const row = await this.first(
       "SELECT id,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE role=? AND phone=?",
       role,
@@ -312,7 +338,46 @@ class Pilot {
     );
     this.audit(op, this.actor);
     await this.commit();
-    return { token };
+    return { token, role };
+  }
+  noTrip(a,b) {
+    this.guard("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM rides WHERE stage<6 AND (p IN (?,?) OR d IN (?,?)))",a,b,a,b);
+  }
+  async issueMode(target,other,expires,op) {
+    const token = id()+id();
+    const digest = await sign(this.env.MW_PEPPER,"session:"+token);
+    this.add("INSERT INTO sessions VALUES(?,?,?)",digest,target.id,expires);
+    this.audit(op,target.id);
+    const proof = other ? await sign(this.env.MW_PEPPER,"mode:"+digest+":"+other.id) : undefined;
+    await this.commit();
+    return {token,role:target.role,proof};
+  }
+  async switchMode(u,q,ip,expires) {
+    const pepper = this.env.MW_PEPPER;
+    const role = u.role === "driver" ? "passenger" : "driver";
+    const other = await this.first(
+      "SELECT id,role,rev,salt,verifier,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE role=? AND phone=(SELECT phone FROM accounts WHERE id=?)",role,u.id);
+    const expected = await sign(pepper,"mode:"+this.session+":"+(other?.id || ""));
+    if (!other || !equal(q.proof,expected)) {
+      await this.throttle(ip);
+      check(typeof q.password === "string" && q.password.length >= 15 && q.password.length <= 128,"Enter the other profile’s password.");
+      const candidate = await verify(q.password,other?.salt || id(),pepper);
+      check(other && equal(candidate,other.verifier),"Check the other profile’s password and mobile number.",403);
+    }
+    check(!other.disabled,"This profile is suspended.",403);
+    check(!await this.active(u) && !await this.active(other),"Finish the current ride before switching.");
+    this.noTrip(u.id,other.id);
+    this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",other.id,other.rev);
+    if (u.role === "driver") {
+      u.online = false;
+      clearMatching(u);
+      this.save(u);
+    } else this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",u.id,u.rev);
+    // Rotate the session atomically. Never extend its original lifetime.
+    this.guard("SELECT 1 FROM sessions WHERE digest=? AND expires>?",this.session,Date.now());
+    this.add("DELETE FROM sessions WHERE digest=?",this.session);
+    this.session = null;
+    return this.issueMode(other,u,expires,"switchMode");
   }
   async user(k) {
     return unpack(
@@ -716,10 +781,10 @@ class Pilot {
       this.add("DELETE FROM media WHERE driver=?", u.id);
     }
   }
-  async act(token, q) {
+  async act(token, q, ip) {
     this.session = await sign(this.env.MW_PEPPER, "session:" + token);
     const row = await this.first(
-      "SELECT a.id,a.profile,a.rev,a.role FROM sessions s JOIN accounts a ON a.id=s.owner WHERE s.digest=? AND s.expires>?",
+      "SELECT a.id,a.profile,a.rev,a.role,s.expires AS sessionExpiry FROM sessions s JOIN accounts a ON a.id=s.owner WHERE s.digest=? AND s.expires>?",
       this.session,
       Date.now(),
     );
@@ -732,6 +797,7 @@ class Pilot {
     check(
       q.role === u.role || (op.startsWith("live") && q.role == null && driver),
     );
+    if (op === "switchMode") return this.switchMode(u,q,ip,row.sessionExpiry);
     let t = await this.active(u);
     if (t?.s === 1) {
       const d = driver ? u : await this.user(t.d);
@@ -1394,7 +1460,7 @@ class Pilot {
     );
     this.rate = settings.rate;
     this.settingRev = settings.rev;
-    return path === "/admin/placements" ? this.admin(q) : this.act(token, q);
+    return path === "/admin/placements" ? this.admin(q) : this.act(token, q, ip);
   }
 }
 export default {

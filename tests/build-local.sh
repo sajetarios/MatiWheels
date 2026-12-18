@@ -23,7 +23,7 @@ xml.mkdir(exist_ok=True)
  <domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config>
 </network-security-config>''')
 script.write_text(script.read_text().replace('ph.matiwheels.pilot.', 'ph.matiwheels.local.')
-    .replace('MatiWheels Pilot $role','MatiWheels Local $role')
+    .replace('android:label="MatiWheels"','android:label="MatiWheels Local $role"')
     .replace('android:usesCleartextTraffic="false"','android:networkSecurityConfig="@xml/local_transport"'))
 PY
 KEY="${LOCAL_KEY:-}" bash "$D/build.sh"

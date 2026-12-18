@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
 A="$SDK/android-35/android.jar"
 D=$(mktemp -d)
 trap 'rm -rf -- "$D"' EXIT
-java -jar "$SDK/ecj.jar" -1.8 -proc:none -nowarn -bootclasspath "$A:$SDK/android-15/core-lambda-stubs.jar" -d "$D" Main.java LiveService.java PilotAccess.java RideActions.java tests/NativeChecks.java
+java -jar "$SDK/ecj.jar" -1.8 -proc:none -nowarn -bootclasspath "$A:$SDK/android-15/core-lambda-stubs.jar" -d "$D" Main.java driver/Modes.java LiveService.java PilotAccess.java RideActions.java tests/NativeChecks.java
 java -cp "$D:$JSON_JAR:$A" ph.matiwheels.NativeChecks

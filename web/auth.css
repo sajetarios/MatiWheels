@@ -66,3 +66,13 @@ body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padd
 #login #helpLogin #linkAccount{background:none}
 #auth .mwField input{font-weight:500}
 #auth .mwField #reveal{font-weight:650}
+
+dialog.modePicker{width:min(88vw,360px);border:0;border-radius:26px;padding:24px;background:#fafbf7;color:#151714}
+dialog.modePicker::backdrop{background:#101510a6}
+.modePicker button,.modePicker input{width:100%;min-height:48px;border-radius:16px;margin:5px 0;padding:12px;font-size:16px}
+.modePicker button{background:#ebff68;color:#101112;font-weight:700;border:0}
+.modePicker input{background:white;border:1px solid #888;color:#101112}
+.modePicker button:disabled{opacity:.55}
+.modePicker p{font-size:14px;line-height:1.45}
+dialog.modePicker button+button{background:#191b1a;color:white}
+dialog.modePicker button:last-child{background:transparent;color:#343934}
