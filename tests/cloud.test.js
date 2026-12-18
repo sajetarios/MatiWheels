@@ -257,6 +257,35 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.deepEqual((await d("get")).matchingPoint, [6.95012,126.21707]);
     assert.equal((await api(pk, passenger, "get", {})).matchingPoint, undefined);
   });
+  await t.test("GPS matching uses fresh coordinates without exposing them to passengers", async () => {
+    const point = [6.951, 126.216], now = Date.now();
+    const fix = { pos: point, accuracy: 12, time: now };
+    await d("online", { zone: 4, matchingFix: { ...fix, accuracy: 500 } }, 409);
+    await d("online", { zone: 4, matchingFix: { ...fix, time: now - 120000 } }, 409);
+    let state = await d("online", { zone: 4, matchingFix: fix });
+    assert.deepEqual(state.matchingPoint, point);
+    assert.equal(state.matchingSource, "gps");
+    assert.equal(state.matchingReady, true);
+    const available = await api(pk, passenger, "preview", route);
+    assert.ok(available.available);
+    assert.equal(available.available.matchingPoint, undefined);
+    assert.equal(available.available.matchingAt, undefined);
+    const passengerState = await api(pk, passenger, "get", {matchingFix:fix});
+    assert.equal(passengerState.matchingPoint, undefined);
+    const old = JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile);
+    try {
+      const stale = {...old, matchingAt: Date.now()-61000, matchingWrittenAt:Date.now()-61000, seen:Date.now()};
+      await db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(stale),driverId).run();
+      assert.equal((await d("get")).matchingReady,false);
+      assert.equal((await api(pk, passenger, "preview", route)).available,null);
+      state=await d("get",{matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
+      assert.equal(state.matchingReady,true);
+      assert.deepEqual(state.matchingPoint,[6.952,126.215]);
+      const unchanged=await d("get",{matchingFix:{pos:[6.93,126.28],accuracy:10,time:Date.now()-20000}});
+      assert.deepEqual(unchanged.matchingPoint,[6.952,126.215]);
+    }finally{await d("offline");await d("online",{zone:0});}
+    assert.equal((await d("get")).matchingSource,"manual");
+  });
   await t.test("Discovery groups enforce month evidence, ad expiry and booking eligibility", async () => {
     const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
     const profile = JSON.parse(original);

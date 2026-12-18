@@ -223,7 +223,7 @@ artwork[0]=sedanPath
 document.body.insertAdjacentHTML('beforeend',`<dialog id="rideDetails" aria-labelledby="rideHeading">
 <div class="rdLayout">
 <div class="rdTop"><button id="rdBack" aria-label="Back">‹</button><strong id="rideHeading"></strong><button id="rdHeart" aria-label="Favorite this ride type">♡</button></div>
-<div class="rdStage"><img id="rdPhoto" alt=""><div><button id="rdPrev" aria-label="Previous ride type">‹</button><span></span><button id="rdNext" aria-label="Next ride type">›</button></div></div>
+<div class="rdStage"><small class="actualPhotoLabel" id="rdActual" hidden>Actual vehicle photo</small><img id="rdPhoto" alt=""><div><button id="rdPrev" aria-label="Previous ride type">‹</button><span></span><button id="rdNext" aria-label="Next ride type">›</button></div></div>
 <section class="rdInfo"><small>MatiWheels · Mati City</small><h2 id="rdName"></h2><p id="rdAbout"></p>
 <div id="rdAlternatives" hidden></div><section id="rdVehicleDetails" hidden><h3>Vehicle details</h3><div class="rdFacts"><div>Manufacturer<strong id="rdMake"></strong></div><div>Model<strong id="rdModel"></strong></div><div>Model year<strong id="rdYear"></strong></div><div>Color<strong id="rdColor"></strong></div></div></section><h3>Trip overview</h3>
 <div class="rdStats"><div><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 7 0 0 1 16 0v2"/></svg>Capacity<strong id="rdSeats"></strong></div>
@@ -257,6 +257,7 @@ function renderAlternativeCars(cars,selected,j){
 }
 function setDetailState(state){
  rdDialog.dataset.availability=state
+ $('rdActual').hidden=true
  $('rdVehicleDetails').hidden=state!=='available'
  $('rdRefresh').hidden=!['empty','error'].includes(state)
  $('rdSeats').parentElement.hidden=state!=='available'&&state!=='illustration'
@@ -333,7 +334,7 @@ async function updateAvailable(j,count){
   renderAlternativeCars(result.choices||[],car,j)
   if(car.jpeg)latestPhoto={tag:car.tag,jpeg:car.jpeg}
   if(!car.tag||car.tag!==latestPhoto?.tag){empty('No vehicle photo yet');return}
-  photo.src='data:image/jpeg;base64,'+latestPhoto.jpeg;photo.alt='Driver-shared '+car.model+' exterior';photo.hidden=false;notice.hidden=true
+  photo.src='data:image/jpeg;base64,'+latestPhoto.jpeg;photo.alt='Driver-shared '+car.model+' exterior';photo.hidden=false;notice.hidden=true;$('rdActual').hidden=false
  }catch(e){if(seq===previewSeq&&requestToken===token){setDetailState('error');$('rdName').textContent='Availability could not be checked';$('rdBook').firstElementChild.textContent='Check route';empty('Cannot check availability');statusInfo(e.message)}}
 }
 setInterval(()=>{if(!document.hidden&&$('rideDetails').open&&t?.approved){wanted=confirmedCar?.ref||wanted;displayRide(choice)}},15000)

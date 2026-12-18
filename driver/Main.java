@@ -50,8 +50,8 @@ public class Main extends Activity {
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(10),dp(14),dp(22));scroll.addView(root);setContentView(frame);
   drawPage();
  }
- protected void onResume(){super.onResume();active=true;if(web!=null)web.onResume();access.showIfNeeded();if(pendingStart)beginLive();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
- protected void onPause(){active=false;getWindow().getDecorView().setKeepScreenOn(false);stopNavigationSpeech();js("map.track(null)");if(web!=null)web.onPause();h.removeCallbacks(refreshLive);stopGps();h.removeCallbacks(polling);super.onPause();}
+ protected void onResume(){super.onResume();active=true;if(web!=null)web.onResume();access.showIfNeeded();if(pendingStart)beginLive();if(wantMatchingStart)startMatchingWatch();else syncMatchingWatch();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
+ protected void onPause(){active=false;getWindow().getDecorView().setKeepScreenOn(false);stopNavigationSpeech();js("map.track(null)");if(web!=null)web.onPause();h.removeCallbacks(refreshLive);stopMatchingWatch();stopGps();h.removeCallbacks(polling);super.onPause();}
  void initNavigationSpeech(){
   navigationSpeech=new TextToSpeech(getApplicationContext(),status->h.post(()->{
    if(status!=TextToSpeech.SUCCESS||navigationSpeech==null||isDestroyed())return;
@@ -411,6 +411,40 @@ public class Main extends Activity {
   Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
   try{startActivityForResult(pick,730);}catch(Exception ex){toast("No photo picker available.");}
  }
+ Bitmap studioPhoto(Bitmap source,boolean cleanup){
+  int w=source.getWidth(),height=source.getHeight(),n=w*height;
+  int[] pixels=new int[n];source.getPixels(pixels,0,w,0,0,w,height);
+  boolean removed=false;
+  if(cleanup){
+   int bg=pixels[0];boolean plain=Color.alpha(bg)>=245;
+   for(int at:new int[]{w-1,n-w,n-1})plain&=Color.alpha(pixels[at])>=245&&backdropDiff(pixels[at],bg)<=18;
+   if(plain){
+    int[] queue=new int[n];boolean[] seen=new boolean[n];int tail=0,head=0;
+    for(int i=0;i<n;i++)if((i<w||i>=n-w||i%w==0||i%w==w-1)&&backdropDiff(pixels[i],bg)<=22){seen[i]=true;queue[tail++]=i;}
+    while(head<tail){
+     int at=queue[head++],x=at%w;
+     for(int next:new int[]{x>0?at-1:-1,x<w-1?at+1:-1,at>=w?at-w:-1,at<n-w?at+w:-1}){
+      if(next>=0&&!seen[next]&&backdropDiff(pixels[next],bg)<=22){seen[next]=true;queue[tail++]=next;}
+     }
+    }
+    if(tail>=n*.06&&tail<=n*.76&&!seen[(height/2)*w+w/2]){
+     for(int i=0;i<tail;i++)pixels[queue[i]]&=0xffffff;
+     removed=true;
+    }
+   }
+  }
+  Bitmap foreground=Bitmap.createBitmap(pixels,w,height,Bitmap.Config.ARGB_8888);
+  Bitmap stage=Bitmap.createBitmap(840,546,Bitmap.Config.ARGB_8888);
+  Canvas canvas=new Canvas(stage);canvas.drawColor(0xfff2f3ef);
+  float scale=Math.min(840f*.92f/w,546f*.92f/height),sw=w*scale,sh=height*scale;
+  if(removed||source.hasAlpha()){
+   Paint platform=new Paint(Paint.ANTI_ALIAS_FLAG);platform.setColor(0xffe8ebcd);
+   canvas.drawOval(new RectF(100,390,740,506),platform);
+  }
+  canvas.drawBitmap(foreground,null,new RectF((840-sw)/2,(546-sh)/2,(840+sw)/2,(546+sh)/2),new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG));
+  foreground.recycle();return stage;
+ }
+ int backdropDiff(int color,int bg){return Math.max(Math.abs(Color.red(color)-Color.red(bg)),Math.max(Math.abs(Color.green(color)-Color.green(bg)),Math.abs(Color.blue(color)-Color.blue(bg))));}
  void uploadExterior(Bitmap picture){
   try{
    JSONObject data=new JSONObject().put("revision",pictureRevision);
@@ -446,10 +480,14 @@ public class Main extends Activity {
     double factor=Math.min(1,720.0/Math.max(src.getWidth(),src.getHeight()));
     Bitmap img=Bitmap.createScaledBitmap(src,(int)(src.getWidth()*factor),(int)(src.getHeight()*factor),true);
     if(Math.min(img.getHeight(),img.getWidth())<64)throw new IOException();
+    Bitmap studio=studioPhoto(img,true),original=studioPhoto(img,false);
     runOnUiThread(()->{
      if(isDestroyed()||!session.equals(key)||!editable())return;
-     ImageView preview=new ImageView(this);preview.setImageBitmap(img);preview.setAdjustViewBounds(true);preview.setMaxHeight(dp(230));
-     new AlertDialog.Builder(this).setTitle("Share this vehicle photo?").setMessage("Visible to signed-in passengers. Cover plates. No people, IDs, documents or addresses.").setView(preview).setNegativeButton("Cancel",null).setPositiveButton("Share photo",(d,w)->uploadExterior(img)).show();
+     LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+     ImageView preview=new ImageView(this);preview.setImageBitmap(studio);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);content.addView(preview,-1,dp(230));
+     final boolean[] cleaned={true};
+     button(content,"Use original background",false,x->{cleaned[0]=!cleaned[0];preview.setImageBitmap(cleaned[0]?studio:original);((TextView)x).setText(cleaned[0]?"Use original background":"Try plain-background cleanup");});
+     new AlertDialog.Builder(this).setTitle("Review actual vehicle photo").setMessage("Use a front three-quarter photo with all wheels and mirrors visible. Check every detail. Plain background cleanup never generates a vehicle. Cover plates; no faces, IDs or addresses.").setView(content).setNegativeButton("Cancel",null).setPositiveButton("Share photo",(dialog,which)->{if(editable())uploadExterior(cleaned[0]?studio:original);}).show();
     });
    }catch(Exception e){runOnUiThread(()->toast("Choose another exterior photo."));}
   }).start();
@@ -546,7 +584,7 @@ public class Main extends Activity {
    if(s==0){
     text(root,online?"Ready for rides":"You’re offline",26,white,true);
     earningsCard();
-    button(root,online?"Go offline":"Go online",!online,x->{if(online)send("offline",key);else share("online");});
+    button(root,online?"Go offline":"Go online",!online,x->{if(online)send("offline",key);else chooseMatchingMode();});
     if(!online)button(root,"Location · "+(draft==null?places[a]:"Selected pin"),false,x->choose(true));
    }
    if(s>1||s==0&&(!online||t.has("matchingPoint")))mount();
@@ -571,7 +609,12 @@ public class Main extends Activity {
      if(s==0&&!online)button(root,check.has("draft")?"Resume application":"Change vehicle",false,x->openApplication(check));
     }
    }
-   if(driver&&s==0&&online)text(root,"Matching near your selected location. Keep this screen open.",16,white,false);
+   if(driver&&s==0&&online){
+    boolean gpsMode="gps".equals(t.optString("matchingSource"));
+    text(root,!t.optBoolean("matchingReady",true)?"Waiting for fresh GPS before matching rides.":"Online · Waiting for ride requests",16,white,true);
+    text(root,gpsMode?"Current GPS matching · ±"+t.optInt("matchingAccuracy")+" m · Keep this screen open.":"Fixed matching location · Does not follow movement.",13,muted,false);
+    text(root,"Passenger browsing is private. Assigned ride offers appear here.",13,muted,false);
+   }
    if(liveTrip())liveControls();
    if(s>1&&!t.isNull("partner"))text(root,"Matched with "+t.optString("partner"),16,lime,true);
    if(edit){
@@ -609,7 +652,7 @@ public class Main extends Activity {
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=2;drawPage();}
+ void logout(){wantMatchingStart=false;stopMatchingWatch();rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=2;drawPage();}
  LinearLayout inset(LinearLayout host,int color){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setBackground(round(color,22));box.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -780,6 +823,9 @@ public class Main extends Activity {
   if(busy){if(!op.equals("get"))toast("Syncing, retry shortly");return;}
   busy=true;JSONObject q=new JSONObject();
   try{if(draft!=null&&(op.equals("online")||op.equals("request")))q.put("pin",draft);
+   if(driver&&matchingSample!=null&&System.currentTimeMillis()-matchingSample.optLong("time")<=30000&&
+     ((op.equals("online")&&useMatchingFix)||(op.equals("get")&&active&&t!=null&&t.optInt("s")==0&&t.optBoolean("online")&&"gps".equals(t.optString("matchingSource"))&&matchingSample.optLong("time")>t.optLong("matchingAt"))))q.put("matchingFix",matchingSample);
+   useMatchingFix=false;
    q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a);
 
    if(op.equals("request")){
@@ -813,6 +859,7 @@ public class Main extends Activity {
      if(t==null||t.optInt("s")!=next.optInt("s")||op.equals("online")||op.equals("offline")){stopGps();draft=null;}
      if(t!=null&&t.optInt("s")==5&&next.optInt("s")!=5)toast("Test payment confirmed");
      key=id;t=next;
+     syncMatchingWatch();
      if(driver&&(!liveTrip()||!LiveService.ride.equals(t.optString("id")))&&!LiveService.ride.isEmpty())stopLive();
      validUntil=0;
      if(live!=null)try{t.put("live",live);validUntil=SystemClock.elapsedRealtime()+live.optLong("remaining");}catch(Exception ignored){}
@@ -978,6 +1025,61 @@ public class Main extends Activity {
   for(int j=0;j<tools.getChildCount();j++)((TextView)tools.getChildAt(j)).setTextSize(12);
   note=text(root,t.optInt("s")==0&&t.optBoolean("online")?"A · Your matching location":(pin()==null?"A · Pickup":"A · "+pin().optDouble(0)+", "+pin().optDouble(1))+"    B · Destination"+(editable()?"\nTap or drag A to choose pickup.":""),13,muted,false);
  }
+ LocationListener matchingListener;
+ JSONObject matchingSample;
+ boolean wantMatchingStart,useMatchingFix;
+ int matchingTicket;
+ void chooseMatchingMode(){
+  if(busy||!editable())return;
+  new AlertDialog.Builder(this).setTitle("Go online").setMessage("Use current GPS for nearby ride matching while this screen is open. Your exact idle location is not shown to passengers. A fixed location will not follow your movement.")
+   .setPositiveButton("Use current GPS",(dialog,which)->{wantMatchingStart=true;startMatchingWatch();})
+   .setNeutralButton("Use selected location",(dialog,which)->{wantMatchingStart=false;stopMatchingWatch();useMatchingFix=false;if(editable())send("online",key);})
+   .setNegativeButton("Cancel",null).show();
+ }
+ void stopMatchingWatch(){
+  matchingTicket++;matchingSample=null;useMatchingFix=false;
+  if(matchingListener!=null){try{((LocationManager)getSystemService(LOCATION_SERVICE)).removeUpdates(matchingListener);}catch(Exception ignored){}matchingListener=null;}
+ }
+ boolean matchingGPSActive(){return active&&driver&&t!=null&&t.optInt("s")==0&&t.optBoolean("online")&&"gps".equals(t.optString("matchingSource"));}
+ void syncMatchingWatch(){
+  if(wantMatchingStart)return;
+  if(!matchingGPSActive()){stopMatchingWatch();return;}
+  if(matchingListener==null)startMatchingWatch();
+ }
+ void matchingUnavailable(){
+  boolean starting=wantMatchingStart;wantMatchingStart=false;stopMatchingWatch();
+  if(starting&&active&&editable())new AlertDialog.Builder(this).setTitle("Current GPS unavailable")
+   .setMessage("Try again for an accurate location, or deliberately use your selected fixed location.")
+   .setPositiveButton("Use selected location",(dialog,which)->{if(editable())send("online",key);})
+   .setNegativeButton("Cancel",null).show();
+ }
+ void startMatchingWatch(){
+  if(!active||!driver||(!wantMatchingStart&&!matchingGPSActive())||matchingListener!=null)return;
+  if(checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")!=0){
+   if(wantMatchingStart)requestPermissions(new String[]{"android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION"},27);
+   return;
+  }
+  LocationManager lm=(LocationManager)getSystemService(LOCATION_SERVICE);
+  final int generation=++matchingTicket;
+  matchingListener=new LocationListener(){
+   public void onLocationChanged(Location loc){
+    if(generation!=matchingTicket||!active||(!wantMatchingStart&&!matchingGPSActive()))return;
+    double lat=loc.getLatitude(),lon=loc.getLongitude();float accuracy=loc.getAccuracy();long now=System.currentTimeMillis(),at=loc.getTime();
+    if(lat<6.9||lat>6.99||lon<126.17||lon>126.31||!loc.hasAccuracy()||!Float.isFinite(accuracy)||accuracy<0||accuracy>100||at<now-30000||at>now+5000)return;
+    try{matchingSample=new JSONObject().put("pos",new JSONArray().put(Math.round(lat*10000)/10000.0).put(Math.round(lon*10000)/10000.0)).put("accuracy",Math.ceil(accuracy)).put("time",at);}catch(Exception ignored){return;}
+    if(wantMatchingStart&&!busy&&editable()){
+     wantMatchingStart=false;useMatchingFix=true;send("online",key);
+    }
+   }
+   public void onStatusChanged(String provider,int state,Bundle extras){}
+   public void onProviderEnabled(String provider){}
+   public void onProviderDisabled(String provider){}
+  };
+  boolean found=false;
+  for(String provider:new String[]{"gps","network"})try{if(lm.isProviderEnabled(provider)){lm.requestLocationUpdates(provider,10000,0,matchingListener,Looper.getMainLooper());found=true;}}catch(Exception ignored){}
+  if(!found){matchingUnavailable();return;}
+  if(wantMatchingStart)h.postDelayed(()->{if(generation==matchingTicket&&wantMatchingStart)matchingUnavailable();},15000);
+ }
  void share(String op){
   if(draft==null&&!driver){send(op,key);return;}
   new AlertDialog.Builder(this).setTitle("Confirm location").setMessage(driver?"Use your selected position to match nearby test rides?":"Share the pickup pin with your matched driver?").setPositiveButton("Continue",(d,i)->{if(editable())send(op,key);}).setNegativeButton("Cancel",null).show();
@@ -1005,9 +1107,10 @@ public class Main extends Activity {
  }
  public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
   super.onRequestPermissionsResult(code,permissions,results);
+  if(code==27){if(checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0){if(active)startMatchingWatch();}else matchingUnavailable();return;}
   if(code==20){if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0)checkNotifications();else toast("Precise GPS permission needed to share.");return;}
   if(code==21){beginLive();return;}
   if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");
  }
- protected void onDestroy(){active=false;access.close();rides.closeChat();h.removeCallbacksAndMessages(null);if(enrollment!=null)enrollment.dismiss();stopGps();stopNavigationSpeech();navigationSpeechReady=false;if(navigationSpeech!=null){navigationSpeech.shutdown();navigationSpeech=null;}if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
+ protected void onDestroy(){active=false;wantMatchingStart=false;stopMatchingWatch();access.close();rides.closeChat();h.removeCallbacksAndMessages(null);if(enrollment!=null)enrollment.dismiss();stopGps();stopNavigationSpeech();navigationSpeechReady=false;if(navigationSpeech!=null){navigationSpeech.shutdown();navigationSpeech=null;}if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
 }

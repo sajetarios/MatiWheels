@@ -156,10 +156,12 @@ def run(engine, name, index):
         )
         d.get_by_text("Share vehicle photo", exact=True).click()
         d.wait_for_function("!!t.photoTag")
-        go(d)
+        d.get_by_text("Go online using selected location", exact=True).click()
         d.wait_for_function("t.online")
         assert d.locator("#map").is_visible()
         assert d.evaluate("t.matchingPoint.length === 2")
+        assert d.evaluate("t.matchingSource === 'manual' || (t.matchingSource === 'gps' && t.matchingReady && t.matchingAccuracy <= 100)")
+        assert d.get_by_text("Passenger browsing is private.", exact=False).count() >= 1
         d.click("#messagesTab")
         d.get_by_text("No active chat").wait_for()
         d.click("#close")

@@ -1,0 +1,6 @@
+# MatiWheels 0.24 — shared matching location and authentic vehicle previews
+
+- GPS is recommended when a driver goes online. A fresh fix (reported accuracy up to 100 m) is used for matching; GPS-mode offers pause after 60 seconds without a fix. Updates ride existing foreground state polls, with writes capped to one per 15 seconds. Explicit fixed pilot locations remain available and labelled. A passenger can choose a pickup distinct from current GPS.
+- Browsing stays private. Only a submitted ride request is offered, and exact pickup stays hidden until acceptance. No individual passenger presence tracking.
+- Local exterior-photo preparation uses actual photos. Conservative plain-background cleanup has an original-background preview option; complex backgrounds may need a new photo. The existing encrypted JPEG contract remains compatible; transparent images are composited. No generated vehicle or inferred 360-degree gallery. Original source stays on the driver's device; no separate server-side original retention.
+- No new infrastructure, paid image service, database migration, or alternate public pilot. Preserve trip navigation, voice, safety and matching fairness. Run the existing synthetic release gate and verify a real two-device test before expanding the pilot. Android in-place updates require the original private signing identity. Test rides only.

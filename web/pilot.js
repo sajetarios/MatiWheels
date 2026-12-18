@@ -10,6 +10,69 @@ const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
 const forApp=payload=>appRole?{...payload,role:appRole}:payload
 if(navigator.standalone&&$('install'))$('install').hidden=true
 let token=sessionStorage.getItem(sessionName)||'',t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
+let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGeneration=0,matchingReading=false,matchingStarting=false
+function matchingSampleFrom(p){
+ const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
+ const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+ if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<0||accuracy>100||!Number.isFinite(time)||Date.now()-time>30000||time-Date.now()>5000)return null
+ return {pos:rounded(pos),accuracy:Math.ceil(accuracy),time}
+}
+function stopMatchingWatch(){
+ matchingGeneration++;matchingSample=null;matchingReading=false;matchingStarting=false
+ if(matchingWatch!==null)navigator.geolocation?.clearWatch(matchingWatch)
+ matchingWatch=null
+}
+function shouldMatchGPS(){return !!(t?.role==='driver'&&t.online&&!t.trip&&t.matchingSource==='gps'&&!document.hidden)}
+function rememberMatching(p,g){
+ if(g!==matchingGeneration||!shouldMatchGPS())return
+ const fix=matchingSampleFrom(p)
+ if(fix&&(!matchingSample||fix.time>matchingSample.time))matchingSample=fix
+}
+function refreshMatchingSample(){
+ if(!shouldMatchGPS()||matchingReading||!navigator.geolocation?.getCurrentPosition)return
+ if(matchingSample&&Date.now()-matchingSample.time<20000)return
+ const g=matchingGeneration;matchingReading=true
+ navigator.geolocation.getCurrentPosition(p=>{if(g!==matchingGeneration)return;matchingReading=false;rememberMatching(p,g)},()=>{
+  if(g===matchingGeneration)matchingReading=false
+ },{enableHighAccuracy:true,maximumAge:0,timeout:10000})
+}
+function syncMatchingWatch(){
+ if(!shouldMatchGPS()){if(matchingWatch!==null)stopMatchingWatch();return}
+ if(matchingWatch===null&&navigator.geolocation?.watchPosition){
+  const g=matchingGeneration
+  matchingWatch=navigator.geolocation.watchPosition(p=>rememberMatching(p,g),()=>{}, {enableHighAccuracy:true,maximumAge:0,timeout:12000})
+ }
+ refreshMatchingSample()
+}
+function matchingFields(){
+ syncMatchingWatch()
+ return shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=30000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
+}
+async function selectedMatching(){
+ if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
+ if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement.')){
+  manualMatching=false;await call('online',{zone:+$('zone').value,pin:draft})
+ }
+}
+async function goOnlineGPS(){
+ if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
+ if(manualMatching)return selectedMatching()
+ if(!confirm('Use your current GPS for nearby ride matching while this screen is open? Your exact idle location is not shown to passengers.'))return
+ const g=++matchingGeneration,session=token
+ matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
+ const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
+ const done=async fix=>{
+  if(!valid())return
+  matchingStarting=false;$('go').disabled=false
+  if(fix){manualMatching=false;await call('online',{zone:+$('zone').value,matchingFix:fix});return}
+  note('No accurate current GPS. Retry or explicitly use a fixed matching location.')
+  await selectedMatching()
+ }
+ if(!navigator.geolocation?.getCurrentPosition||document.hidden){await done(null);return}
+ navigator.geolocation.getCurrentPosition(p=>done(matchingSampleFrom(p)),()=>done(null),{enableHighAccuracy:true,maximumAge:0,timeout:10000})
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMatchingWatch();if(t?.role==='driver'&&!t.trip&&!t.online)$('go').disabled=false}else syncMatchingWatch()})
+window.addEventListener('pagehide',stopMatchingWatch)
 const note=s=>$('note').textContent=s
 for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
 $('b').value=1
@@ -19,7 +82,7 @@ function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
 
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
+function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
 let method='Cash'
 const commission=h=>h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
@@ -293,45 +356,86 @@ function vehiclePicture(parent,tag,job){
   draw(r.jpeg)
  }).catch(()=>holder.textContent='Photo unavailable')
 }
+// Conservative local cleanup of a plain edge-connected backdrop only.
+function studioBackdrop(canvas) {
+ const ctx=canvas.getContext('2d',{willReadFrequently:true}),w=canvas.width,h=canvas.height,n=w*h
+ const image=ctx.getImageData(0,0,w,h),a=image.data
+ const corners=[0,w-1,n-w,n-1].map(i=>Array.from(a.slice(i*4,i*4+4)))
+ if(corners.some(c=>c[3]<245))return false
+ const bg=corners[0],difference=i=>Math.max(Math.abs(a[i*4]-bg[0]),Math.abs(a[i*4+1]-bg[1]),Math.abs(a[i*4+2]-bg[2]))
+ if(corners.some(c=>Math.max(...c.slice(0,3).map((x,i)=>Math.abs(x-bg[i])))>18))return false
+ const seen=new Uint8Array(n),queue=new Int32Array(n);let head=0,tail=0
+ const addPixel=i=>{if(!seen[i]&&difference(i)<=22){seen[i]=1;queue[tail++]=i}}
+ for(let x=0;x<w;x++){addPixel(x);addPixel(n-w+x)}
+ for(let y=0;y<h;y++){addPixel(y*w);addPixel(y*w+w-1)}
+ while(head<tail){const i=queue[head++],x=i%w;if(x)addPixel(i-1);if(x<w-1)addPixel(i+1);if(i>=w)addPixel(i-w);if(i<n-w)addPixel(i+w)}
+ if(tail<n*.06||tail>n*.76||seen[Math.floor(h/2)*w+Math.floor(w/2)])return false
+ for(let i=0;i<tail;i++)a[queue[i]*4+3]=0
+ ctx.putImageData(image,0,0);return true
+}
+function studioJPEG(raw,cleanup){
+ for(const size of [840,720,540,400]){
+  const scale=Math.min(1,size/Math.max(raw.width,raw.height))
+  const source=document.createElement('canvas')
+  source.width=Math.round(raw.width*scale);source.height=Math.round(raw.height*scale)
+  if(Math.min(source.width,source.height)<64)break
+  const src=source.getContext('2d',{willReadFrequently:true});src.drawImage(raw,0,0,source.width,source.height)
+  const removed=cleanup&&studioBackdrop(source)
+  const c=document.createElement('canvas');c.width=size;c.height=Math.round(size*0.65)
+  const ctx=c.getContext('2d');ctx.fillStyle='#f2f3ef';ctx.fillRect(0,0,c.width,c.height)
+  // A subtle brand-colored studio platform is visible only through the
+  // removed or pre-existing transparent backdrop.
+  ctx.beginPath();ctx.ellipse(c.width*.5,c.height*.82,c.width*.38,c.height*.105,0,0,Math.PI*2)
+  ctx.fillStyle='#e8ebcd';ctx.fill()
+  const fit=Math.min(c.width*.92/source.width,c.height*.92/source.height)
+  const sw=source.width*fit,sh=source.height*fit
+  ctx.drawImage(source,(c.width-sw)/2,(c.height-sh)/2,sw,sh)
+  const uri=c.toDataURL('image/jpeg',.75);if(uri.length>87500)continue
+  const b=atob(uri.split(',')[1]);let i=2
+  while(b.charCodeAt(i)===255&&b.charCodeAt(i+1)>=224&&b.charCodeAt(i+1)<=239)i+=2+b.charCodeAt(i+2)*256+b.charCodeAt(i+3)
+  return {uri:'data:image/jpeg;base64,'+btoa(b.slice(0,2)+b.slice(i)),removed}
+ }
+ throw Error('Choose another exterior photo.')
+}
 function editExterior(){
  const rev=t.check.revision,box=sheet('Vehicle photo')
  add(box,cardName(t.check.vehicle))
- add(box,'Share only your vehicle exterior with signed-in passengers. Cover plates and avoid people, addresses, IDs and documents. The image is resized and location metadata removed.')
+ add(box,'Take a clear front three-quarter photo of your actual vehicle. Keep all wheels, mirrors, and bodywork visible against a plain backdrop. Cover plates; no faces, addresses or IDs. Your display copy is resized and location metadata removed.')
  const pick=document.createElement('input');pick.type='file';pick.accept='image/jpeg,image/png,image/webp';pick.setAttribute('aria-label','Choose exterior photo')
- const img=new Image();img.style.cssText='width:100%;max-height:220px;object-fit:contain';img.hidden=true
+ const img=new Image();img.style.cssText='width:100%;max-height:260px;object-fit:contain;background:#f2f3ef;border-radius:18px';img.hidden=true
  box.append(pick,img)
  const status=add(box,'')
+ const toggle=add(box,'Use original background',()=>{cleanup=!cleanup;renderPreview()})
+ toggle.hidden=true
+ let rawPhoto=null,cleanup=true,photoSeq=0
+ function renderPreview(){
+  if(!rawPhoto)return
+  try{
+   const result=studioJPEG(rawPhoto,cleanup);img.src=result.uri;img.hidden=false;share.disabled=false
+   toggle.hidden=false;toggle.textContent=cleanup?'Use original background':'Try plain-background cleanup'
+   status.textContent=result.removed?'Studio preview · Check every vehicle detail before sharing.':cleanup?'Original vehicle retained · Plain-background cleanup was not suitable.':'Original background retained.'
+  }catch{status.textContent='Choose another exterior photo.';share.disabled=true}
+ }
  async function save(extra){
-  pick.disabled=share.disabled=true
+  pick.disabled=share.disabled=toggle.disabled=true
   try{await fleetAPI('vehiclePhoto',{...extra,revision:rev});storedTag=storedJPEG='';$('sheet').close();await call('get')}
-  catch(e){status.textContent=e.message;pick.disabled=false;share.disabled=!img.src}
+  catch(e){status.textContent=e.message;pick.disabled=toggle.disabled=false;share.disabled=!img.src}
  }
  const share=add(box,'Share vehicle photo',()=>save({share:true,jpeg:img.src.split(',')[1]}))
  share.disabled=true
  if(t.photoTag)add(box,'Remove vehicle photo',()=>save({remove:true}))
  pick.onchange=async()=>{
-  share.disabled=true;img.hidden=true;img.removeAttribute('src');status.textContent=''
+  const seq=++photoSeq
+  share.disabled=true;toggle.hidden=true;rawPhoto=null;img.hidden=true;img.removeAttribute('src');status.textContent=''
   const file=pick.files[0];if(!file)return
   if(!/^image\/(jpeg|png|webp)$/.test(file.type)||file.size>12000000){status.textContent='Choose a JPEG, PNG or WebP under 12 MB.';return}
   const raw=new Image(),url=URL.createObjectURL(file)
   try{
    raw.src=url;await raw.decode()
-   const c=document.createElement('canvas')
-   for(const size of [840,720,540,400]){
-    const scale=Math.min(1,size/Math.max(raw.width,raw.height))
-    c.width=Math.round(raw.width*scale);c.height=Math.round(raw.height*scale)
-    if(Math.min(c.width,c.height)<64)break
-    c.getContext('2d').drawImage(raw,0,0,c.width,c.height)
-    const uri=c.toDataURL('image/jpeg',.75)
-    if(uri.length>87500)continue
-    const b=atob(uri.split(',')[1])
-    let i=2
-    while(b.charCodeAt(i)===255&&b.charCodeAt(i+1)>=224&&b.charCodeAt(i+1)<=239)i+=2+b.charCodeAt(i+2)*256+b.charCodeAt(i+3)
-    img.src='data:image/jpeg;base64,'+btoa(b.slice(0,2)+b.slice(i))
-    img.hidden=false;share.disabled=false;return
-   }
-   throw Error()
-  }catch{status.textContent='Choose another exterior photo.'}finally{URL.revokeObjectURL(url)}
+   if(seq!==photoSeq||!box.isConnected)return
+   if(raw.width*raw.height>40000000)throw Error()
+   rawPhoto=raw;cleanup=true;renderPreview()
+  }catch{if(seq===photoSeq)status.textContent='Choose another exterior photo.'}finally{URL.revokeObjectURL(url)}
  }
 }
 
@@ -365,7 +469,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;paint(false)},note,{testMode:true,onStartNavigation:startLiveNavigation})
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{testMode:true,onStartNavigation:startLiveNavigation})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -391,7 +495,7 @@ function paint(force){
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
   if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?'Matching near your selected location. Keep this screen open.':edit?'Tap or drag A to set pickup. B is your destination.':'A · Pickup   B · Destination')
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'GPS location paused · Not eligible for new offers until a fresh fix arrives.'):'A · Fixed matching location · Does not follow movement.'):edit?'A · Selected pickup (not necessarily your current location). B · Destination.':'A · Pickup   B · Destination')
  $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
  Array.from($('a').options).forEach((o,i)=>{if(i!==+$('a').value)o.text=places[i]})
  $('swap').disabled=!!draft
@@ -401,10 +505,10 @@ function paint(force){
  const q=s?tr:pin?customFare(pin,b,v,+$('n').value):quote(a,b,v,+$('n').value)
  $('quote').textContent=edit||s?'₱'+q.fare:''
  $('estimate').textContent=edit||s?q.minutes+' min · Test estimate':''
- $('detail').textContent=edit?'':station?'Share your selected position for matching within 5 km.':!s?'Searching for nearby passengers…':(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?' · Request expires after 10 minutes.':'')
+ $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.matchingReady===false?'Waiting for fresh GPS before matching rides.':'Online · Waiting for ride requests. Passenger browsing is private.'):(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?' · Request expires after 10 minutes.':'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
  $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
- $('go').disabled=driver?s===5:s===0?!pin&&a===b:s!==5
+ $('go').disabled=driver?s===5||matchingStarting:s===0?!pin&&a===b:s!==5
  show('cancel',s>0&&s<=3);$('cancel').textContent=pending?'Decline offer':'Cancel ride'
  paymentPanel(edit,tr)
  renderExtras(s,edit,tr)
@@ -415,12 +519,13 @@ function paint(force){
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
 }
 async function call(op,extra={}){
+ if(op==='get')extra={...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
@@ -431,6 +536,7 @@ async function call(op,extra={}){
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':'No active ride.'):''
    t=data;paint();refreshLive()
  }
+ syncMatchingWatch()
  return true
  }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{busy=false}
 }
@@ -477,12 +583,12 @@ $('auth').onsubmit=async event=>{
  }catch(e){$('authError').textContent=e.message}
  finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
 }
-$('out').onclick=async()=>{if(busy)return;stopSharing();busy=true
+$('out').onclick=async()=>{if(busy)return;stopMatchingWatch();stopSharing();busy=true
  try{await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op:'logout'})),keepalive:true,signal:AbortSignal.timeout(5000)})}
  finally{logout()}}
 $('go').onclick=()=>{
  const r=t.trip
- if(!r&&driver){if(t.online)call('offline');else if(confirm('Use this location for matching while online?'))call('online',{zone:+$('zone').value,pin:draft});return}
+ if(!r&&driver){if(t.online){stopMatchingWatch();call('offline')}else goOnlineGPS();return}
  if(!r&&appRole==='passenger'){openChoice(v);return}
  if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
  if(r.s===1&&r.direct&&r.extra)return
@@ -493,7 +599,9 @@ $('go').onclick=()=>{
  call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
 }
 $('cancel').onclick=()=>{if(confirm($('cancel').textContent+'?'))call(driver&&t.trip.s===1?'skip':'cancel',{id:t.trip.id,s:t.trip.s})}
-$('zone').onchange=$('a').onchange=$('clear').onclick=()=>{draft=null;stamp++;paint(true)}
+$('zone').onchange=()=>{draft=null;manualMatching=true;stamp++;paint(true)}
+$('a').onchange=$('clear').onclick=()=>{draft=null;manualMatching=false;stamp++;paint(true)}
+if($('manualOnline'))$('manualOnline').onclick=selectedMatching
 $('fit').onclick=()=>paint(true)
 $('swap').onclick=()=>{let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
 $('gps').onclick=()=>{
@@ -502,8 +610,9 @@ $('gps').onclick=()=>{
  navigator.geolocation.getCurrentPosition(p=>{
  if(stamp!==ticket)return
  const pos=[p.coords.latitude,p.coords.longitude]
- if(view.choose(pos)){view.focus(pos);note('GPS ±'+Math.round(p.coords.accuracy)+' m · Check your pin.')}
- },()=>note('Location unavailable. Choose a landmark or tap the map.'),{maximumAge:10000,timeout:12000,enableHighAccuracy:true})
+ if(!Number.isFinite(p.coords.accuracy)||p.coords.accuracy>100){note('GPS accuracy is too low. Retry or choose a pickup manually.');return}
+ if(view.choose(pos)){if(driver)manualMatching=false;view.focus(pos);note('Current GPS ±'+Math.round(p.coords.accuracy)+' m · Check your selected pin.')}
+ },()=>note('Location unavailable. Choose a landmark or tap the map.'),{maximumAge:0,timeout:12000,enableHighAccuracy:true})
 }
 let sharing=null,liveTimer=0,lastPosition=null,liveMsg='',navigationWake=null
 const trackingTrip=()=>t?.trip&&[2,3,4].includes(t.trip.s)?t.trip:null

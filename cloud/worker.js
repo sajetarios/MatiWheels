@@ -75,6 +75,35 @@ const trip = (row) =>
 const approved = (d) =>
   !d.disabled && d.check.state === "approved" && d.check.expires > Date.now();
 const online = (d) => approved(d) && d.online && d.seen > Date.now() - 90000;
+const MATCH_FRESH = 60000;
+const MATCH_WRITE = 15000;
+// Heartbeats alone must never refresh a GPS location. Explicit fixed pins
+// and legacy clients remain supported for controlled pilot tests.
+const matchingReady = (d, now = Date.now()) =>
+  online(d) && (d.matchingSource !== "gps" ||
+    (Number.isFinite(d.matchingAt) && d.matchingAt > now - MATCH_FRESH &&
+      pin(d.pin) && Number.isFinite(d.matchingAccuracy) && d.matchingAccuracy <= 100));
+function matchingFix(value, now = Date.now()) {
+  if (!value || !pin(value.pos) || !Number.isFinite(value.accuracy) ||
+      value.accuracy < 0 || value.accuracy > 100 ||
+      !Number.isFinite(value.time) || value.time < now - 30000 || value.time > now + 5000) return null;
+  return { pos: value.pos.map(x => Math.round(x * 10000) / 10000),
+    accuracy: Math.ceil(value.accuracy), time: value.time };
+}
+function clearMatching(u) {
+  delete u.pin;
+  delete u.matchingSource;
+  delete u.matchingAt;
+  delete u.matchingAccuracy;
+  delete u.matchingWrittenAt;
+}
+function storeMatching(u, fix, now = Date.now()) {
+  u.matchingSource = "gps";
+  u.pin = fix.pos;
+  u.matchingAt = fix.time;
+  u.matchingAccuracy = fix.accuracy;
+  u.matchingWrittenAt = now;
+}
 const ad = (d) =>
   d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
 
@@ -337,7 +366,14 @@ class Pilot {
         photoTag,
         online: online(u),
         // Only this driver's own stationary matching location, never a passenger pin.
-        ...(!t && online(u) ? { matchingPoint: u.pin || points[u.zone] } : {}),
+        ...(!t && online(u) ? {
+          matchingPoint: u.pin || points[u.zone],
+          matchingSource: u.matchingSource === "gps" ? "gps" : "manual",
+          matchingReady: matchingReady(u),
+          ...(u.matchingSource === "gps" ? {
+            matchingAt: u.matchingAt, matchingAccuracy: u.matchingAccuracy,
+          } : {}),
+        } : {}),
         ad: ad(u),
         sponsorship: this.sponsorshipSummary(vehicle, u.id, await this.sponsorshipRows(vehicle)),
         currentRate: this.rate,
@@ -416,7 +452,7 @@ class Pilot {
     for (const r of rows) {
       const d = unpack(r);
       if (
-        !online(d) ||
+        !matchingReady(d) ||
         d.vehicle !== q.v ||
         d.check.vehicle.seats < q.n ||
         d.balance < fare * this.rate
@@ -634,6 +670,7 @@ class Pilot {
       };
       u.vehicle = v;
       u.online = false;
+      clearMatching(u);
       delete u.photoTag;
       this.add("DELETE FROM media WHERE driver=?", u.id);
     }
@@ -677,20 +714,38 @@ class Pilot {
         );
         await this.commit();
       }
-      if (driver && u.online && Date.now() - u.seen >= 30000) {
+      if (driver && u.online) {
+        const now = Date.now();
+        let changed = false;
         if (!online(u)) {
           u.online = false;
-          delete u.pin;
-        } else u.seen = Date.now();
-        this.save(u);
-        await this.commit();
+          clearMatching(u);
+          changed = true;
+        } else {
+          if (now - u.seen >= 30000) {
+            u.seen = now;
+            changed = true;
+          }
+          // Use existing polls and limit writes to one per 15 seconds.
+          // No passenger location is collected by this operation.
+          const fix = !t && u.matchingSource === "gps" ? matchingFix(q.matchingFix, now) : null;
+          if (fix && fix.time > (u.matchingAt || 0) &&
+              now - (u.matchingWrittenAt || 0) >= MATCH_WRITE) {
+            storeMatching(u, fix, now);
+            changed = true;
+          }
+        }
+        if (changed) {
+          this.save(u);
+          await this.commit();
+        }
       }
       return this.state(u);
     }
     if (op === "logout") {
       if (driver) {
         u.online = false;
-        delete u.pin;
+        clearMatching(u);
         this.save(u);
         if (t) {
           delete t.sid;
@@ -740,15 +795,16 @@ class Pilot {
         );
         if (op === "online") {
           check(integer(q.zone, 0, 5) && (q.pin == null || pin(q.pin)));
-          Object.assign(u, {
-            online: true,
-            zone: q.zone,
-            pin: q.pin || null,
-            seen: Date.now(),
-          });
+          const now = Date.now();
+          const fix = q.matchingFix == null ? null : matchingFix(q.matchingFix, now);
+          check(q.matchingFix == null || fix, "Fresh, accurate GPS is required. Retry or explicitly use a selected landmark.");
+          clearMatching(u);
+          Object.assign(u, { online: true, zone: q.zone, pin: q.pin || null,
+            matchingSource: "manual", seen: now });
+          if (fix) storeMatching(u, fix, now);
         } else if (op === "offline") {
           u.online = false;
-          delete u.pin;
+          clearMatching(u);
         } else {
           check(!online(u) && q.revision === u.check.revision);
           if (q.remove === true) {
@@ -789,7 +845,7 @@ class Pilot {
             color,
             model,
             v: d.vehicle,
-            status: r.busy ? "Busy" : online(d) ? "Online" : "Offline",
+            status: r.busy ? "Busy" : matchingReady(d) ? "Online" : online(d) ? "Location paused" : "Offline",
           };
         }),
       };
@@ -1070,7 +1126,7 @@ class Pilot {
       }
       if (u.role === "driver") {
         u.online = false;
-        delete u.pin;
+        clearMatching(u);
       }
       this.save(u);
       this.add("DELETE FROM sessions WHERE owner=?", k);
@@ -1132,7 +1188,7 @@ class Pilot {
         c.state = "suspended";
         c.note = q.note.slice(0, 160);
         d.online = false;
-        delete d.pin;
+        clearMatching(d);
         delete d.ad;
         detail = { note: c.note };
       } else {

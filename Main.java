@@ -653,7 +653,7 @@ public class Main extends Activity {
    btn.setBackground(round(btn==heart&&favoriteRide==i?lime:white,24));
   }
   back.setContentDescription("Back");heart.setContentDescription("Favorite this ride type");
-  ImageView image=new ImageView(this);layout.addView(image,new LinearLayout.LayoutParams(-1,dp(174),1));
+  ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackground(round(0xfff2f3ef,24));layout.addView(image,new LinearLayout.LayoutParams(-1,dp(220),1));
   LinearLayout arrows=new LinearLayout(this);arrows.setBackground(round(lime,28));
   LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(dp(106),dp(50));params.gravity=Gravity.CENTER_HORIZONTAL;
   params.bottomMargin=dp(13);layout.addView(arrows,params);
@@ -708,7 +708,7 @@ public class Main extends Activity {
     +"\n"+RideActions.driverLine(car)+"\nPilot approved"+(RideActions.flag(car,"far")?" · Over 5 km away. Extra pickup requires your approval.":"")
     +(pic==null?"\nNo vehicle photo available":""));
    if(pic==null)image.setVisibility(View.GONE);
-   else{image.setImageBitmap(pic);image.setContentDescription("Driver-shared vehicle exterior");}
+   else{image.setImageBitmap(pic);image.setContentDescription("Actual driver-shared vehicle photo");about.append("\nActual vehicle photo");}
    String name=RideActions.value(car,"driver");
    book.setText("Request "+name+"   →");book.setAlpha(1);book.setEnabled(true);
    book.setOnClickListener(x->pickupConfirm(dialog,i,count,ref,name,ticket));
@@ -1171,7 +1171,7 @@ public class Main extends Activity {
   stopGps();int tok=ticket;
   LocationManager lm=(LocationManager)getSystemService(LOCATION_SERVICE);
   listener=new LocationListener(){
-   public void onLocationChanged(Location p){if(tok!=ticket)return;stopGps();apply(p.getLatitude(),p.getLongitude(),true);if(note!=null)note.append("  GPS ±"+Math.round(p.getAccuracy())+" m");}
+   public void onLocationChanged(Location p){if(tok!=ticket||!p.hasAccuracy()||p.getAccuracy()>100||System.currentTimeMillis()-p.getTime()>30000)return;stopGps();apply(p.getLatitude(),p.getLongitude(),true);if(note!=null)note.append("  Current GPS ±"+Math.round(p.getAccuracy())+" m · Check selected pickup");}
    public void onStatusChanged(String p,int s,Bundle b){}
    public void onProviderEnabled(String p){}
    public void onProviderDisabled(String p){}
