@@ -143,3 +143,21 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 .mw-traffic-legend [data-level="2"]::before{background:#f97316}
 .mw-traffic-legend [data-level="3"]::before{background:#dc2626}
 .mw-traffic-legend [data-level="4"]::before{background:#991b1b}
+
+/* Active rides use a cool, quieter street layer beneath the cyan route. */
+.mw-mapstage[data-navigation] .leaflet-tile-pane{filter:grayscale(.78) contrast(1.22) brightness(.94)}
+.mw-mapstage[data-navigation] .mw-stop div{width:34px;height:34px;border:2px solid #10171e;box-sizing:border-box;box-shadow:0 0 0 3px white,0 4px 12px #0c203966}
+.mw-mapstage[data-navigation] .mw-label{background:#101820!important;border:none!important;border-radius:20px!important;padding:5px 11px!important}
+.mw-mapstage[data-navigation] .mw-navhead{width:min(430px,calc(100% - 66px));box-sizing:border-box;background:linear-gradient(115deg,#10171e,#20343c);border-radius:18px;border:1px solid #ffffff47;box-shadow:0 5px 18px #0b192740}
+.mw-mapstage[data-navigation] .mw-navfooter{background:#10171e;border-color:#344552}
+.mw-mapstage[data-navigation] .mw-navstatus{color:#9eeaff}
+.mw-mapstage[data-navigation] .mw-turn-distance{color:#ebff68;font-weight:800}
+.mw-mapstage[data-navigation] .mw-map-actions button,.mw-mapstage[data-navigation] .leaflet-control-zoom a{background:#10171ef5!important;color:white!important;border-color:#38434c!important}
+.mw-mapstage[data-navigation] .mw-map-actions button[aria-pressed=true]{color:#ebff68!important}
+@media(min-height:650px) and (min-width:350px){
+ .mw-mapstage[data-navigation] .mw-navhead{padding:11px 12px}
+ .mw-mapstage[data-navigation] .mw-turn{width:42px;height:42px;border-radius:14px}
+ .mw-mapstage[data-navigation] .mw-instruction{font-size:18px}
+ .mw-mapstage[data-navigation] .mw-turn-distance{font-size:17px}
+ .mw-mapstage[data-navigation] .mw-distance{font-size:15px}
+}

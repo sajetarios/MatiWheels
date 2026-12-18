@@ -506,6 +506,9 @@ def exercise_layout(browser, name, base):
         page.locator("#app").wait_for(state="visible")
         page.locator("#dock [aria-label=Messages]").wait_for()
         assert not page.locator("a[href*='waze.com'],.mw-waze").count()
+        if role == "passenger":
+            assert "Waiting for a fresh driver location" in page.locator(".mw-traffic-status").inner_text()
+            assert page.locator(".mw-stop svg").count() == 2
         for width, height in [(390, 844), (393, 684), (360, 740), (320, 568), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             page.evaluate("scrollTo(0,0);view.resize()")
@@ -613,6 +616,7 @@ def exercise_local_gps(page, account, requests):
         }""", {"accuracy": accuracy, "age": age})
 
     gps()
+    assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "heading"
     assert page.locator(".vehicle-dot").count() == 1
     assert page.evaluate("!t.trip.live && lastPosition === sharing.fix.time"), "Local guidance must not await a server location"
     page.locator(".mw-load").click()
