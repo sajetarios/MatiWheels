@@ -48,3 +48,17 @@
 #driverDiscovery button:focus-visible{outline:2px solid var(--l);outline-offset:3px}
 @media(max-width:360px){.shelfHeading h3{font-size:15px}.shelfLabel{font-size:9px;padding:4px 6px}.featuredDriver{flex-basis:88%}}
 @media(prefers-reduced-motion:reduce){.driverRail{scroll-behavior:auto}}
+
+/* Favorites keep the existing lime/charcoal identity and large touch targets. */
+#sheet[data-page=favorite-drivers] .favoriteIntro,#sheet .favoriteHint{font-size:13px;line-height:1.5;color:#c5c9c4}
+#sheet[data-page=favorite-drivers] .favoriteCount{font-size:12px;color:var(--l);font-weight:700;margin:8px 0}
+#sheet .favoriteDriver{margin:12px 0;padding:14px;background:#242824;border:1px solid #424a36;border-radius:16px}
+#sheet .favoriteIdentity{display:flex;gap:10px;align-items:center;min-width:0}
+#sheet .favoriteIdentity>div{min-width:0;overflow-wrap:anywhere}
+#sheet .favoriteIdentity strong,#sheet .favoriteIdentity small{display:block}
+#sheet .favoriteIdentity small{color:#c1c5bf;margin-top:4px;line-height:1.4}
+#sheet .favoriteAvailability{font-size:13px;color:#d5e7b5;margin:9px 0}
+#sheet .favoriteDriver button{min-height:44px;width:100%;white-space:normal}
+#sheet .favoriteDriver .favoriteRequest{background:var(--l);color:#161a11}
+#sheet .favoriteDriver button:focus-visible{outline:2px solid var(--l);outline-offset:3px}
+#driverInfo .favoriteHint{display:block;font-size:12px;line-height:1.5;color:inherit;margin-top:8px}

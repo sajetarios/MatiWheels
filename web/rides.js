@@ -19,10 +19,10 @@ $('feature').before($('cars'))
 $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
 $('routeJump').onclick=$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
-let wanted=null,wantedPlacement='',confirmedCar=null,homeSeq=0,previousSeq=0,homeList=[],homePhoto=null,homeRequest='',homeLoadedAt=0,homeSession=''
+let wanted=null,wantedPlacement='',favoriteMode=false,confirmedCar=null,homeSeq=0,previousSeq=0,homeList=[],homePhoto=null,homeRequest='',homeLoadedAt=0,homeSession=''
 function resetDiscovery(){
  homeSeq++;previousSeq++;homeRequest='';homeLoadedAt=0;homeSession='';homeList=[];homePhoto=null;suggestions.route='';renderDiscovery.signature=''
- confirmedCar=null;wanted=null;wantedPlacement=''
+ confirmedCar=null;wanted=null;wantedPlacement='';favoriteMode=false
  $('sponsoredDrivers')?.replaceChildren();$('monthlyDrivers')?.replaceChildren()
  if($('rideDetails')?.open)$('rideDetails').close()
 }
@@ -35,7 +35,7 @@ function vehicleLine(c){
  const badges=[c.monthlyTopRated===true?'Top rated for 30 days':'']
  return [...badges,c.driver,ratingLabel(c),c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
 }
-$('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Previous & preferred drivers</button>')
+$('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Favorite drivers & past rides</button>')
 $('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" aria-labelledby="discoveryTitle">
  <div class="discoveryHeading"><div><small>YOUR NEXT RIDE</small><h2 id="discoveryTitle">Meet your driver</h2></div><button id="refreshDiscovery" type="button" aria-label="Refresh featured drivers">↻</button></div>
  <p id="discoveryScope"></p>
@@ -145,14 +145,15 @@ function bookChoice(car){
  if(!draft&&$('a').value===$('b').value)return alert('Choose different stops first.')
  if(+$('n').value>[4,1,2][choice])return alert('Select a vehicle with enough seats.')
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
- if(car&&!confirm('Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
+ const favorite=!!car&&favoriteMode
+ if(car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
  if(!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
  $('rideDetails').close();v=choice;capacity()
- call('request',{...selection(),pin:draft,method,target:car?.ref||null})
+ call('request',{...selection(),pin:draft,method,target:car?.ref||null,...(favorite?{favorite:true}:{})})
 }
 function openChoice(j,ref,placement=''){
- wanted=ref||null;wantedPlacement=ref&&placement==='sponsored'?'sponsored':'';displayRide(j)
+ favoriteMode=!!ref&&placement==='favorite';wanted=ref||null;wantedPlacement=ref&&placement==='sponsored'?'sponsored':'';displayRide(j)
 }
 async function suggestions(force=false){
  if(!t||t.trip||!t.approved||driver)return
@@ -198,13 +199,18 @@ async function suggestions(force=false){
 setInterval(()=>{if(!document.hidden&&!$('rideDetails').open)suggestions()},20000)
 async function previousDrivers(){
  const seq=++previousSeq,requestToken=token
- const box=sheet('Previous drivers')
- const current=()=>seq===previousSeq&&requestToken===token&&$('sheet').open&&$('heading').textContent==='Previous drivers'
+ const box=sheet('Your drivers')
+ $('sheet').dataset.page='favorite-drivers'
+ const current=()=>seq===previousSeq&&requestToken===token&&$('sheet').open&&$('sheet').dataset.page==='favorite-drivers'
  add(box,'Checking availability…')
  try{
   const res=await fleetAPI('previous')
   if(!current())return
   box.replaceChildren()
+  const limit=res.favoritePolicy?.maxFavorites??10
+  const favorites=res.drivers.filter(c=>c.preferred).length
+  part(box,'p','favoriteIntro','Save drivers you trust after a completed trip. Request an available favorite at the standard test fare.')
+  part(box,'p','favoriteCount',favorites+' of '+limit+' favorites saved')
   if(!res.drivers.length)add(box,'Drivers appear here after your first settled trip.')
   const search=document.createElement('input')
   search.type='search';search.placeholder='Search name or vehicle';search.setAttribute('aria-label',search.placeholder)
@@ -213,18 +219,32 @@ async function previousDrivers(){
    list.replaceChildren()
    for(const c of res.drivers.slice().sort((a,b)=>Number(b.preferred)-Number(a.preferred))){
    if(![c.driver,c.color,c.model].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))continue
-   const box=document.createElement('section');list.append(box)
-   add(box,(c.preferred?'♥ ':'')+c.driver+' · '+c.status+' · '+c.color+' '+c.model)
-   add(box,c.preferred?'Remove preference':'Set as preferred',async()=>{
-    if(!current())return
-    try{await fleetAPI('prefer',{id:c.link,on:!c.preferred});if(current())previousDrivers()}catch(e){if(current())alert(e.message)}
+   const box=part(list,'section','favoriteDriver')
+   const row=part(box,'div','favoriteIdentity')
+   part(row,'span','driverInitials',(c.driver||'Driver').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase())
+   const copy=part(row,'div','')
+   part(copy,'strong','',c.driver)
+   part(copy,'small','',[c.color,c.model,vehicles[c.v]].filter(Boolean).join(' · '))
+   part(box,'p','favoriteAvailability',c.status==='Online'?'Available to check':c.status==='Busy'?'On another ride':c.status==='Location paused'?'Location unavailable':'Offline')
+   const save=add(box,c.preferred?'Remove favorite':'Save as favorite',async()=>{
+    if(!current()||save.disabled)return
+    save.disabled=true
+    try{await fleetAPI('prefer',{id:c.link,on:!c.preferred});if(current())previousDrivers()}catch(e){if(current())alert(e.message)}finally{if(current())save.disabled=false}
    })
-   if(c.status==='Online')add(box,'Preview this driver',()=>{$('sheet').close();openChoice(c.v,c.ref)})
+   save.setAttribute('aria-pressed',String(c.preferred))
+   save.disabled=!c.preferred&&favorites>=limit
+   if(c.preferred&&c.status==='Online'&&c.favoriteRequests!==false){
+    const book=add(box,'Request favorite',()=>{$('sheet').close();openChoice(c.v,c.ref,'favorite')})
+    book.className='primary favoriteRequest'
+   }else if(c.preferred&&c.favoriteRequests===false)part(box,'small','favoriteHint','Not taking favorite requests right now.')
+   // The existing distant pickup path is a separate, consented, test-only flow.
+   if(c.status==='Online')add(box,'View driver & vehicle',()=>{$('sheet').close();openChoice(c.v,c.ref)})
    }
    if(res.drivers.length&&!list.childElementCount)add(list,'No matches.')
   }
   search.oninput=render;render()
   add(box,'Refresh availability',previousDrivers)
+  add(box,'Find a nearby ride',()=>{$('sheet').close();openChoice(v,null)})
  }catch(e){if(current())box.textContent=e.message}
 }
 $('pastDrivers').onclick=previousDrivers
@@ -272,7 +292,7 @@ $('rdPhoto').insertAdjacentHTML('afterend','<strong id="photoNotice"></strong>')
 $('rdAbout').insertAdjacentHTML('afterend','<div id="driverInfo" aria-live="polite"></div>')
 const rdDialog=$('rideDetails')
 $('rdVehicleDetails').before(Object.assign(document.createElement('button'),{id:'rdRefresh',textContent:'Refresh available vehicles'}))
-$('rdRefresh').onclick=()=>openChoice(choice)
+$('rdRefresh').onclick=()=>favoriteMode?displayRide(choice):openChoice(choice)
 function renderAlternativeCars(cars,selected,j){
  const list=$('rdAlternatives');list.replaceChildren()
  const alternatives=cars.filter(c=>c.ref&&c.ref!==selected?.ref&&c.seats>=+$('n').value)
@@ -295,14 +315,14 @@ function setDetailState(state){
  $('rdHeart').disabled=state!=='available'&&state!=='illustration'
  if(state!=='available'){$('rdAlternatives').hidden=true;$('rdAlternatives').replaceChildren()}
 }
-$('rideDetails').addEventListener('close',()=>{previewSeq++;latestPhoto=null;wantedPlacement='';$('rdPhoto').removeAttribute('src')})
+$('rideDetails').addEventListener('close',()=>{previewSeq++;latestPhoto=null;wantedPlacement='';favoriteMode=false;$('rdPhoto').removeAttribute('src')})
 async function updateAvailable(j,count){
  confirmedCar=null
  setDetailState(t?.approved?'checking':'illustration')
  $('anyDriver').hidden=true
  $('rdBook').disabled=!!t?.approved
  if(t?.approved)$('rdBook').firstElementChild.textContent='Checking availability…'
- const seq=++previewSeq,requestToken=token,requestedPlacement=wantedPlacement,requestedDriver=wanted,info=$('driverInfo'),notice=$('photoNotice'),photo=$('rdPhoto')
+ const seq=++previewSeq,requestToken=token,requestedPlacement=wantedPlacement,requestedDriver=wanted,requestedFavorite=favoriteMode,info=$('driverInfo'),notice=$('photoNotice'),photo=$('rdPhoto')
  const openedFromAd=requestedPlacement==='sponsored'&&!!requestedDriver
  function originNote(){
   if(openedFromAd)part(info,'small','detailAdExplanation','Opened from a sponsored placement. Driver ratings and automatic matching are independent of sponsorship.')
@@ -331,20 +351,21 @@ async function updateAvailable(j,count){
  $('rdName').textContent='Checking '+vehicles[j].toLowerCase()+' availability'
  $('rdAbout').textContent='Searching for vehicles that can serve your trip.'
  try{
-  const result=await fleetAPI('preview',{...selection(),v:j,n:count,pin:draft,target:wanted,known:latestPhoto?.tag})
+  const result=await fleetAPI('preview',{...selection(),v:j,n:count,pin:draft,target:wanted,known:latestPhoto?.tag,...(requestedFavorite?{favorite:true}:{})})
   if(seq!==previewSeq||requestToken!==token||!$('rideDetails').open)return
   const car=result.available
   if(!car||!car.ref||(wanted&&car.ref!==wanted)||car.seats<count){
    setDetailState('empty');empty(wanted?'This driver is unavailable':'No available '+vehicles[j].toLowerCase()+' nearby')
    $('rdName').textContent=wanted?'Selected driver unavailable':'No matching vehicles'
    $('rdAbout').textContent='No vehicle is confirmed for this trip. Try another ride type or refresh availability.'
-   statusInfo('Only eligible online drivers with enough seats near your pickup are shown.')
+   statusInfo(requestedFavorite?'Your favorite must be available, within 5 km of pickup and have enough seats. Try again or choose a nearby ride.':'Only eligible online drivers with enough seats near your pickup are shown.')
+   $('anyDriver').hidden=!requestedFavorite
    $('rdBook').firstElementChild.textContent='Driver unavailable'
    renderAlternativeCars(result.choices||[],null,j);return
   }
   setDetailState('available');$('anyDriver').hidden=false
   confirmedCar=car;$('rdBook').disabled=false;$('rdBook').firstElementChild.textContent='Request '+car.driver
-  $('rideHeading').textContent='Vehicle details'
+  $('rideHeading').textContent=requestedFavorite?'Request your favorite':'Vehicle details'
   $('rdName').textContent=car.make&&car.model&&!car.model.toLowerCase().startsWith(car.make.toLowerCase())?car.make+' '+car.model:car.model
   $('rdMake').textContent=car.make||'Not provided'
   $('rdModel').textContent=car.model||'Not provided'
@@ -356,11 +377,12 @@ async function updateAvailable(j,count){
   // Attribution describes how this detail view was opened. It remains true
   // if the campaign expires during a refresh, without renewing its placement.
   const paidPlacement=openedFromAd&&requestedDriver===car.ref
-  const driverLabel=document.createElement('small');driverLabel.textContent=paidPlacement?'Sponsored · Ad':'Available driver'
+  const driverLabel=document.createElement('small');driverLabel.textContent=paidPlacement?'Sponsored · Ad':requestedFavorite?'♥ Your favorite driver':'Available driver'
   if(paidPlacement)driverLabel.className='detailAdLabel'
   const driverName=document.createElement('strong');driverName.textContent=car.driver
   const driverMeta=document.createElement('span');driverMeta.textContent=vehicleLine({...car,driver:null})+' · Pilot approved'+(car.far?' · Over 5 km away. Any extra pickup fee requires your approval.':'')
   info.append(driverLabel,driverName,driverMeta)
+  if(requestedFavorite)part(info,'small','favoriteHint','Standard test fare. Your driver has 30 seconds to accept. No automatic reassignment.')
   if(paidPlacement)originNote()
   renderAlternativeCars(result.choices||[],car,j)
   if(car.jpeg)latestPhoto={tag:car.tag,jpeg:car.jpeg}

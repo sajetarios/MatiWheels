@@ -50,6 +50,8 @@ def run(engine, name):
         if mode["expired_ad"]:
             rows = [{**c, "sponsored": False} if c["ref"] == CAR["ref"] else c for c in rows]
         available = next((c for c in rows if not target or c["ref"] == target), None)
+        if body.get("favorite"):
+            available = {**available, "preferred": True} if available else None
         result = {"available": available, "choices": rows,
                   "sponsored": [] if mode["empty_ads"] else [c for c in rows if c["sponsored"]],
                   "monthlyTopRated": [c for c in rows if c["monthlyTopRated"]],
@@ -209,6 +211,17 @@ def run(engine, name):
     assert "Top rated for 30 days" in p.locator("#driverInfo").inner_text()
     p.click("#rdBack")
     p.wait_for_function("!$('rideDetails').open && wantedPlacement === ''")
+    # Favorite requests explicitly preserve the selected driver and no-fee policy.
+    p.click("#pastDrivers")
+    p.get_by_text("Request favorite", exact=True).click()
+    p.wait_for_function("confirmedCar?.ref === 'paid-test' && favoriteMode")
+    assert "No automatic reassignment" in p.locator("#driverInfo").inner_text()
+    with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "request") as favorite_booking:
+        p.click("#rdBook")
+    assert favorite_booking.value.post_data_json["target"] == "paid-test"
+    assert favorite_booking.value.post_data_json["favorite"] is True
+    p.reload()
+    p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     # A reopened previous-driver sheet cannot receive the prior passenger's history.
     mode["hold_previous"] = True
     with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "previous"):
