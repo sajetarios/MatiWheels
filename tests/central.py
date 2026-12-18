@@ -143,7 +143,7 @@ def run(engine, name, index):
         d.get_by_text("Fill with sample data").click()
         for _ in range(4):
             d.click("#pending .next")
-        d.check("input[type=checkbox]")
+        d.check("#pending .agree input[type=checkbox]")
         d.click("#pending .next")
         d.wait_for_function("() => t.check.state==='pending'")
         a = page("admin")
