@@ -540,6 +540,7 @@ async function call(op,extra={}){
  return true
  }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{busy=false}
 }
+let passengerReady=appRole!=='passenger'
 let mode='signin'
 const roleChoice=()=>appRole||$('accountRole').value
 function setMode(next){
@@ -562,7 +563,7 @@ $('reveal').onclick=()=>{const open=$('pass').type==='password';$('pass').type=o
 setMode('signin')
 $('auth').onsubmit=async event=>{
  event.preventDefault()
- if(busy)return
+ if(!passengerReady||busy)return
  const password=$('pass').value
  if(mode!=='signin'&&password!==$('repeat').value){$('authError').textContent='Passwords do not match.';return}
  busy=true
@@ -982,6 +983,25 @@ $('saveRoute').onclick=()=>{
 if(token.length===32){
  setMode('link');$('previous').value=token;token=''
  $('authError').textContent='Set a mobile number and password to keep your previous profile.'
+}
+// Restoring a session can finish before the browser executes rides.js.
+// Wait for its final initialization, including passenger controls and favorites.
+if(appRole==='passenger'){
+ $('enter').disabled=true
+ document.addEventListener('DOMContentLoaded',()=>{
+  if(!passengerReady){
+   show('login',false)
+   document.body.classList.remove('intro')
+   const retry=document.createElement('button')
+   retry.type='button'
+   retry.textContent='Reload passenger app'
+   retry.onclick=()=>location.reload()
+   $('alert').replaceChildren('The ride screen couldn’t load. Check your connection and try again. ',retry)
+   return
+  }
+  $('enter').disabled=false
+  if(token)call('get')
+ },{once:true})
 }else if(token)call('get')
 function refreshSession(){if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')}
 setInterval(refreshSession,5000)

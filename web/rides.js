@@ -372,3 +372,4 @@ $('rdBook').onclick=()=>{if(!t?.approved||confirmedCar)bookChoice(confirmedCar)}
 $('rideJump').onclick=$('openImage').onclick=()=>openChoice(v,homeList[0]?.ref)
 if(fav()>=0&&fav()<3){v=fav();capacity()}
 if(previewIntent){previewIntent=false;displayRide(2)}
+passengerReady=true

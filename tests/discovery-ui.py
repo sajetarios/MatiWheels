@@ -87,7 +87,23 @@ def run(engine, name):
     p = ctx.new_page()
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("dialog", lambda d: d.accept())
+    p.route("**/rides.js*", lambda route: route.abort(), times=1)
     p.goto(ORIGIN + "/passenger/")
+    retry = p.get_by_role("button", name="Reload passenger app")
+    assert retry.is_visible() and not requests
+    assert "passengerHome" not in p.locator("#alert").text_content()
+    # A restored account can respond before the last passenger script arrives.
+    delayed = []
+    p.route("**/rides.js*", lambda route: delayed.append(route))
+    with p.expect_navigation(wait_until="commit"):
+        retry.click(no_wait_after=True)
+    p.wait_for_function("typeof call === 'function' && typeof passengerHome === 'undefined'")
+    p.wait_for_timeout(350)
+    assert not requests, (name, "Passenger session started before rides.js", requests, p.locator("#alert").text_content())
+    assert len(delayed) == 1
+    delayed.pop().continue_()
+    p.wait_for_load_state("domcontentloaded")
+    p.unroute("**/rides.js*")
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     assert p.locator("#sponsoredDrivers .featuredDriver").count() == 1
     assert p.locator("#monthlyDrivers .featuredDriver").count() == 2
