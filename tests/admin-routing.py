@@ -59,7 +59,7 @@ class PagesHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def usage(mode="ready", today=120):
+def usage(mode="ready", today=120, measured_at=STAMP):
     daily = [{"date": (NOW - timedelta(days=i)).date().isoformat(),
               "used": today if i == 0 else i * 3, "success": max(0, (today if i == 0 else i * 3) - 1),
               "failures": 1} for i in range(31)]
@@ -71,21 +71,33 @@ def usage(mode="ready", today=120):
              "externalReserve": 0, "dailyRemaining": 600, "monthlyRemaining": 18000,
              "success": 0, "failures": 0, "percent": 0, "daily": []}
     result = {"storageReady": True, "enabled": True, "primaryConfigured": True,
-              "fallbackConfigured": False, "providers": [record, other], "generatedAt": STAMP,
+              "fallbackConfigured": False, "providers": [record, other], "generatedAt": measured_at,
               "day": NOW.date().isoformat(), "month": "2026-12", "timezone": "UTC", "alerts": [],
               # Unknown provider fields must never be dumped into the UI.
               "TOMTOM_API_KEY": HIDDEN_PROVIDER_KEY}
     if mode == "exhausted":
         record.update(dailyUsed=600, dailyRemaining=0, monthlyUsed=18000, monthlyRemaining=0, percent=100)
         result["alerts"] = [{"provider": "tomtom", "level": "protected", "message": "Provider calls paused at the free-plan safety limit"}]
+    elif mode == "daily-exhausted":
+        record.update(dailyUsed=600, dailyRemaining=0)
+    elif mode == "monthly-exhausted":
+        record.update(monthlyUsed=17900, rollingUsed=17900, monthlyRemaining=0, percent=100)
+    elif mode == "monthly-tight":
+        record.update(monthlyUsed=17875, rollingUsed=17875, monthlyRemaining=25, percent=100)
     elif mode == "unconfigured":
         result["primaryConfigured"] = False
     elif mode == "storage":
         result.update(storageReady=False, providers=[], reason="Usage storage unavailable")
     elif mode == "paused":
         result["enabled"] = False
+    elif mode == "configuration":
+        record.update(cooldownUntil=measured_at + 600000, reason="provider-configuration-required")
+    elif mode == "provider-unavailable":
+        record.update(cooldownUntil=measured_at + 30000, reason="provider-unavailable")
+    elif mode == "missing-numeric":
+        del record["dailyRemaining"]
     elif mode == "cooldown":
-        record.update(cooldownUntil=STAMP + 600000, reason=HOSTILE)
+        record.update(cooldownUntil=measured_at + 600000, reason=HOSTILE)
         result["alerts"] = [{"provider": "tomtom", "level": "warning", "message": HOSTILE}]
     return result
 
@@ -114,7 +126,7 @@ def no_overflow(page, width):
         snapshot = page.evaluate("""() => ({
             viewport: [innerWidth, innerHeight, document.documentElement.clientWidth],
             scrollWidth: document.documentElement.scrollWidth,
-            bounds: Array.from(document.querySelectorAll('body,header,main,.adminOverview,.overviewPanel,.rideChart,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart'))
+            bounds: Array.from(document.querySelectorAll('body,header,main,.adminOverview,.overviewPanel,.rideChart,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart,.routingChartScale,.routingChartDates'))
                 .map(el=>{const rect=el.getBoundingClientRect();return {
                     element:el.tagName+'.'+el.className,left:rect.left,right:rect.right
                 }})
@@ -152,8 +164,17 @@ def monitor(browser, name, origin):
     ctx.add_init_script("""window.testHidden=false;window.cspViolations=[];
         Object.defineProperty(document,'hidden',{configurable:true,get:()=>testHidden});
         addEventListener('securitypolicyviolation',e=>cspViolations.push(e.effectiveDirective));""")
-    state = {"mode": "ready", "today": 120, "expired": False, "hold": False, "passengers": 8, "closed": 2}
+    state = {"mode": "ready", "today": 120, "expired": False, "hold": False,
+             "failed": False, "measured_at": None, "passengers": 8, "closed": 2}
     requests, held, errors = [], [], []
+
+    def observed_usage():
+        # Normal responses are measured when the synthetic request reaches the
+        # server. Held responses retain this original time when delivered later.
+        measured_at = state["measured_at"]
+        if measured_at is None:
+            measured_at = page.evaluate("Date.now()")
+        return usage(state["mode"], state["today"], measured_at)
 
     def api(route):
         body = route.request.post_data_json
@@ -168,10 +189,12 @@ def monitor(browser, name, origin):
             state["expired"] = False
             route.fulfill(json={"token": SESSION})
         elif op == "list":
-            route.fulfill(json=report(usage(state["mode"], state["today"]), state["passengers"], state["closed"]))
+            route.fulfill(json=report(observed_usage(), state["passengers"], state["closed"]))
         elif op == "routingUsage":
-            value = {"routingUsage": usage(state["mode"], state["today"])}
-            if state["hold"]:
+            value = {"routingUsage": observed_usage()}
+            if state["failed"]:
+                route.fulfill(status=503, json={"error": "Synthetic usage refresh unavailable"})
+            elif state["hold"]:
                 held.append((route, value))
             else:
                 route.fulfill(json=value)
@@ -260,11 +283,19 @@ def monitor(browser, name, origin):
     idle(page)
     tomtom = page.locator('[data-routing-provider="tomtom"]')
     osrm = page.locator('[data-routing-provider="osrm"]')
-    assert tomtom.locator(".routingBadge").inner_text() == "Ready"
-    assert osrm.locator(".routingBadge").inner_text() == "Endpoint not configured"
-    assert tomtom.locator(".routingToday b").inner_text() == "120 / 600"
-    assert tomtom.locator(".routingMonth b").inner_text() == "1,500 / 18,000"
-    assert tomtom.locator(".routingToday progress").get_attribute("aria-label") == "TomTom Today · UTC"
+    assert tomtom.locator(".routingBadge").inner_text() == "Requests allowed"
+    assert osrm.locator(".routingBadge").inner_text() == "Backup off"
+    assert osrm.locator(".routingMeter").count() == 0, "An inactive backup must not advertise a usable allowance"
+    assert tomtom.locator(".routingToday b").inner_text() == "480 requests"
+    assert tomtom.locator(".routingMonth b").inner_text() == "16,500 requests"
+    assert tomtom.locator(".routingToday progress").get_attribute("aria-label") == "TomTom Available today"
+    assert tomtom.locator(".routingToday progress").evaluate("el=>[el.value,el.max]") == [120, 600]
+    assert tomtom.locator(".routingMonth progress").evaluate("el=>[el.value,el.max]") == [1500, 18000]
+    assert "one ride can use several" in page.locator(".routingDashboard").inner_text()
+    assert "monthly reset does not clear the 31-day limit" in tomtom.locator(".routingBudgetDetail").text_content()
+    daily_reset = tomtom.locator(".routingBudgetNote").first.inner_text()
+    assert all(text in daily_reset for text in ["Dec 19", "8:00", "PHT", "Other limits still apply"])
+    expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
 
     request_count = len(requests)
     for days in [7, 14, 31]:
@@ -274,15 +305,27 @@ def monitor(browser, name, origin):
         dates = page.locator(".routingBreakdown tbody tr td:first-child").all_text_contents()
         assert dates[0] == NOW.date().isoformat()
         assert dates[-1] == (NOW - timedelta(days=days - 1)).date().isoformat()
+        assert page.locator(".routingChart svg text").count() == 0, "Chart labels must remain readable HTML rather than shrink with the SVG"
+        assert page.locator(".routingChartScale span").all_text_contents() == ["0–600 requests", "Daily limit · 600"]
+        axis_dates = page.locator(".routingChartDates time").evaluate_all("els=>els.map(el=>el.dateTime)")
+        assert axis_dates == [(NOW - timedelta(days=days - index - 1)).date().isoformat()
+                              for index in [0, days // 2, days - 1]]
     assert len(requests) == request_count, "History filtering must reuse measured data"
     page.get_by_label("Usage history range").select_option("7")
     page.locator(".routingBreakdown > summary").click()
-    state["today"] = 121
-    page.clock.fast_forward(15000)
-    expect(tomtom.locator(".routingToday b")).to_have_text("121 / 600")
-    assert requests.count("list") == initial_list_count and requests[-1] == "routingUsage"
-    assert page.get_by_label("Usage history range").input_value() == "7"
-    assert page.locator(".routingBreakdown").get_attribute("open") is not None, "Live refresh must preserve expanded daily counts"
+    tomtom.locator(".routingBudgetDetail > summary").click()
+    for offset, focus in enumerate(["history-range", "budget-tomtom", "daily-counts"]):
+        control = page.locator('[data-routing-focus="' + focus + '"]')
+        control.focus()
+        state["today"] = 121 + offset
+        page.clock.fast_forward(15000)
+        expect(tomtom.locator(".routingToday b")).to_have_text(str(600 - state["today"]) + " requests")
+        idle(page)
+        assert requests.count("list") == initial_list_count and requests[-1] == "routingUsage"
+        assert page.get_by_label("Usage history range").input_value() == "7"
+        assert page.locator(".routingBreakdown").get_attribute("open") is not None, "Live refresh must preserve expanded daily counts"
+        assert tomtom.locator(".routingBudgetDetail").get_attribute("open") is not None, "Live refresh must preserve expanded budget details"
+        expect(control).to_be_focused()
 
     page.evaluate("testHidden=true")
     request_count = len(requests)
@@ -298,31 +341,116 @@ def monitor(browser, name, origin):
     page.get_by_role("button", name="Routing & usage", exact=True).click()
     idle(page)
 
-    for mode, badge in [("exhausted", "Paused at safety limit"), ("unconfigured", "Key not configured"),
+    for mode, badge in [("exhausted", "Daily limit reached"), ("daily-exhausted", "Daily limit reached"),
+                        ("monthly-exhausted", "Monthly safety limit reached"), ("monthly-tight", "Requests allowed"),
+                        ("unconfigured", "Key not configured"),
                         ("storage", "Usage storage unavailable"), ("paused", "Paused by operator"),
+                        ("configuration", "Key needs attention"), ("provider-unavailable", "Provider temporarily unavailable"),
+                        ("missing-numeric", "Usage unavailable"),
                         ("cooldown", "Provider cooldown")]:
         state["mode"] = mode
         refresh()
         assert tomtom.locator(".routingBadge").inner_text() == badge
+        assert osrm.locator(".routingBadge").inner_text() == "Backup off"
+        assert osrm.locator(".routingMeter").count() == 0
         if mode == "storage":
             assert page.locator(".routingHistory").count() == 0
             assert "New provider requests stop" in page.locator(".routingSummary").inner_text()
+        elif mode in ["exhausted", "daily-exhausted", "monthly-exhausted"]:
+            assert tomtom.locator(".routingToday b").inner_text() == "0 requests"
+            if mode == "daily-exhausted":
+                assert tomtom.locator(".routingMonth b").inner_text() == "16,500 requests"
+        elif mode == "monthly-tight":
+            assert tomtom.locator(".routingToday b").inner_text() == "25 requests", "Today's usable allowance must respect the remaining monthly/rolling cap"
+            assert tomtom.locator(".routingMonth b").inner_text() == "25 requests"
+        elif mode == "configuration":
+            assert "TomTom rejected the key or its API access" in tomtom.inner_text()
+        elif mode == "missing-numeric":
+            assert tomtom.locator(".routingMeter").count() == 0, "Missing accounting must not be displayed as zero usage or available capacity"
+            assert "History unavailable" in page.locator(".routingChart").inner_text()
         elif mode == "cooldown":
             assert HOSTILE in page.locator(".routingAlert").last.inner_text()
             assert page.locator(".routingDashboard img").count() == 0
             assert not page.evaluate("!!window.injected")
 
-    state.update(mode="ready", hold=True)
+    state["mode"] = "ready"
+    refresh()
+    measured = page.locator(".routingMeasured").inner_text()
+    available = tomtom.locator(".routingToday b").inner_text()
+    state["hold"] = True
     page.get_by_role("button", name="Refresh", exact=True).click()
     until(page, lambda: bool(held))
     assert held
+    expect(page.locator(".routingFreshness")).to_contain_text("Updating usage")
+    assert page.locator(".routingDashboard.outdated").count() == 0
     request_count = len(requests)
     page.clock.fast_forward(15000)
     assert len(requests) == request_count and page.locator("#notice").inner_text() == ""
+    # With a response held, the last confirmed measurement eventually becomes
+    # stale even though the app's refresh timer keeps running.
+    page.clock.fast_forward(31000)
+    until(page, lambda: page.locator(".routingDashboard.outdated").count() == 1)
+    expect(page.locator(".routingFreshness")).to_contain_text("Reading is out of date")
+    assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
+    assert page.locator(".routingMeasured").inner_text() == measured
+    assert tomtom.locator(".routingToday b").inner_text() == available
+    assert len(requests) == request_count, "A slow request must not spawn overlapping refreshes"
     state["hold"] = False
     route, value = held.pop()
     route.fulfill(json=value)
     idle(page)
+    assert page.locator(".routingDashboard.outdated").count() == 1, "A delayed success must not make an old measurement look fresh"
+    expect(page.locator(".routingFreshness")).to_contain_text("Reading is out of date")
+    assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
+    refresh()
+    assert page.locator(".routingDashboard.outdated").count() == 0
+    expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
+    assert page.locator(".routingMeasured").inner_text() != measured
+
+    # A quickly returned but already-old server measurement is also stale.
+    state["measured_at"] = page.evaluate("Date.now() - 60000")
+    refresh()
+    assert page.locator(".routingDashboard.outdated").count() == 1
+    expect(page.locator(".routingFreshness")).to_contain_text("Reading is out of date")
+    state["measured_at"] = None
+    refresh()
+    assert page.locator(".routingDashboard.outdated").count() == 0
+    expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
+
+    # A failed read leaves the measured snapshot intact. Starting a retry must
+    # keep the failure warning visible until an actual success replaces it.
+    measured = page.locator(".routingMeasured").inner_text()
+    state.update(failed=True, today=200)
+    refresh()
+    assert page.locator("#notice").inner_text() == "Synthetic usage refresh unavailable"
+    expect(page.locator(".routingFreshness")).to_contain_text("Update failed")
+    assert page.locator(".routingDashboard.outdated").count() == 1
+    assert page.locator(".routingMeasured").inner_text() == measured
+    assert tomtom.locator(".routingToday b").inner_text() == available
+    page.clock.fast_forward(2000)
+    idle(page)
+    state.update(failed=False, hold=True)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    until(page, lambda: bool(held))
+    request_count = len(requests)
+    page.clock.fast_forward(15000)
+    assert len(requests) == request_count and page.locator("#notice").inner_text() == ""
+    expect(page.locator(".routingFreshness")).to_contain_text("Update failed")
+    expect(page.locator(".routingFreshness")).to_contain_text("Retrying")
+    assert page.locator(".routingFreshness.warning.pending").count() == 1
+    assert page.locator(".routingDashboard.outdated").count() == 1
+    assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
+    assert page.locator(".routingMeasured").inner_text() == measured
+    assert tomtom.locator(".routingToday b").inner_text() == available
+    state["hold"] = False
+    route, value = held.pop()
+    route.fulfill(json=value)
+    idle(page)
+    expect(tomtom.locator(".routingToday b")).to_have_text("400 requests")
+    assert page.locator(".routingMeasured").inner_text() != measured
+    assert page.locator(".routingDashboard.outdated,.routingFreshness.warning,.routingFreshness.pending").count() == 0
+    assert tomtom.locator(".routingBadge").inner_text() == "Requests allowed"
+    expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
 
     state["expired"] = True
     refresh()
@@ -341,6 +469,11 @@ def monitor(browser, name, origin):
         no_overflow(page, width)
         columns = page.locator(".routingProviders").evaluate("el=>getComputedStyle(el).gridTemplateColumns.split(' ').length")
         assert columns == (1 if width <= 650 else 2)
+        labels = page.locator(".routingChartScale span,.routingChartDates time")
+        assert labels.count() == 5
+        fonts = labels.evaluate_all("els=>els.map(el=>({text:el.textContent,size:parseFloat(getComputedStyle(el).fontSize)}))")
+        assert all(label["size"] >= 14 for label in fonts), (width, fonts)
+        assert page.locator(".routingChart svg text").count() == 0
     content = page.locator("body").inner_text()
     assert all(secret not in content for secret in [UNLOCK, SESSION, HIDDEN_PROVIDER_KEY])
     assert page.evaluate("localStorage.length===0 && sessionStorage.length===0")

@@ -270,37 +270,65 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .eligibilityReview button { margin: 7px 5px 0 0; white-space: normal; }
     .approvalMessage:empty { display: none; }
     .focusedRecord { outline: 2px solid #ebff68; outline-offset: 3px; }
+    .stats.routingFleetStats { grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin:16px 0; }
+    .routingFleetStats div { display:flex; flex-direction:column; justify-content:space-between; gap:4px; min-width:0; padding:10px 12px; border-radius:14px; }
+    .routingFleetStats small { font-size:14px; line-height:1.4; overflow-wrap:anywhere; }
+    .routingFleetStats b { margin:0; font-size:22px; line-height:1.2; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+    .routingDashboard { min-width:0; font-size:16px; }
     .routingDashboard h2 { margin-bottom: 8px; }
     .routingDashboard h3 { margin: 0 0 6px; font-size: 19px; }
-    .routingDashboard p { margin: 10px 0; }
-    .routingMeasured { display:block; margin: 0 0 16px; }
+    .routingDashboard p { margin:10px 0; line-height:1.55; overflow-wrap:anywhere; }
+    .routingDashboard small { font-size:14px; }
+    .routingMode { display:inline-block; max-width:100%; padding:7px 11px; border:1px solid #4d554c; border-radius:30px; background:#2a302b; color:#dce3d7; font-size:14px; font-weight:650; line-height:1.4; overflow-wrap:anywhere; }
+    .routingDashboard .routingFreshness { padding:10px 12px; border-left:3px solid #71826d; border-radius:8px; background:#1c231e; color:#d4dfcf; font-size:14px; }
+    .routingDashboard .routingFreshness.pending { border-color:#8a926a; background:#282d22; color:#e1e7d1; }
+    .routingDashboard .routingFreshness.warning { border-color:#c99872; background:#342b24; color:#ffddc5; }
+    .routingMeasured { display:block; margin:0 0 16px; font-size:14px; }
     .routingSummary,.routingProvider,.routingHistory,.routingNotes { display:block; min-width:0; }
     .routingSummary { border:1px solid #576332; background:#202719; }
-    .routingBadge { display:inline-block; border-radius:30px; padding:7px 11px; font-size:13px; font-weight:700; }
+    .routingSummary.paused { border-color:#77513c; background:#30261f; }
+    .routingSummary h3 { font-size:21px; line-height:1.3; overflow-wrap:anywhere; }
+    .routingSummary p:last-child { margin-bottom:0; }
+    .routingBadge { display:inline-block; max-width:100%; border-radius:30px; padding:7px 11px; font-size:14px; font-weight:700; line-height:1.4; overflow-wrap:anywhere; }
     .routingBadge.ready { background:#ebff68; color:#19200d; }
     .routingBadge.paused { background:#4c3528; color:#ffcfb4; }
+    .routingBadge.neutral,.routingDashboard.outdated .routingBadge.ready { background:#353c36; color:#e0e4dc; }
+    .routingSummary.neutral,.routingDashboard.outdated .routingSummary { border-color:#535c53; background:#252b26; }
     .routingProviders { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
     .routingProviders section { margin:0; }
-    .routingProviderHeading { margin-bottom:14px; }
+    .routingProviderHeading { min-width:0; margin-bottom:14px; }
     .routingProviderHeading small { display:block; }
-    .routingProvider>p { font-size:14px; }
-    .routingMeter { margin-top:18px; }
-    .routingMeter small { display:block; }
-    .routingMeter b { font-size:27px; margin:5px 0; font-variant-numeric:tabular-nums; }
+    .routingProvider>p { font-size:16px; }
+    .routingMeter { min-width:0; margin-top:18px; }
+    .routingMeter small { display:block; overflow-wrap:anywhere; }
+    .routingMeter>small:first-child { color:#e2e8de; font-size:16px; }
+    .routingMeter b { margin:6px 0; font-size:clamp(24px,3vw,28px); line-height:1.2; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
     .routingMeter progress { display:block; width:100%; height:10px; margin:9px 0; border:none; border-radius:12px; background:#45483f; accent-color:#ebff68; overflow:hidden; }
     .routingMeter progress::-webkit-progress-bar { background:#45483f; }
     .routingMeter progress::-webkit-progress-value { background:#ebff68; border-radius:12px; }
     .routingMeter progress::-moz-progress-bar { background:#ebff68; }
-    .routingNumbers { display:grid; gap:5px; font-size:13px; }
+    .routingDashboard.outdated .routingMeter progress { accent-color:#a6b09f; }
+    .routingDashboard.outdated .routingMeter progress::-webkit-progress-value { background:#a6b09f; }
+    .routingDashboard.outdated .routingMeter progress::-moz-progress-bar { background:#a6b09f; }
+    .routingDashboard .routingNumbers { display:grid; gap:5px; min-width:0; font-size:14px; }
+    .routingDashboard .routingBudgetNote { margin:8px 0 0; color:#c8d0c2; font-size:14px; line-height:1.55; overflow-wrap:anywhere; }
+    .routingBudgetDetail { min-width:0; margin-top:12px; font-size:14px; line-height:1.55; }
+    .routingBudgetDetail>summary,.routingBreakdown>summary { min-height:44px; padding:9px 0; font-size:16px; line-height:1.5; }
+    .routingBudgetDetail p { font-size:14px; }
     .routingCooldown { color:#ffcfb4; }
     .routingAlert { border:1px solid #77513c; background:#352a22; color:#ffdabd; padding:12px 16px; margin:10px 0; border-radius:16px; overflow-wrap:anywhere; }
     .routingAlert.notice { border-color:#586139; color:#e8f9b8; background:#272d1e; }
-    .routingHistoryHeading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
-    .routingHistoryHeading label { font-size:14px; color:#d4d7cf; }
-    .routingHistoryHeading select { font:inherit; color:#fafafa; background:#343539; padding:8px 12px; border:1px solid #65685f; border-radius:12px; }
-    .routingChart { margin:16px 0; position:relative; }
-    .routingChart svg { display:block; width:100%; min-height:150px; }
-    .routingChart text { fill:#c2c5c7; font:13px system-ui; font-variant-numeric:tabular-nums; }
+    .routingHistoryHeading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; min-width:0; }
+    .routingHistoryHeading label { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; font-size:16px; color:#d4d7cf; }
+    .routingHistoryHeading select { min-height:44px; max-width:100%; font:inherit; color:#fafafa; background:#343539; padding:8px 12px; border:1px solid #65685f; border-radius:12px; }
+    .routingChart { margin:16px 0; position:relative; min-width:0; }
+    .routingChart svg { display:block; width:100%; max-width:100%; height:160px; }
+    .routingChartScale,.routingChartDates { min-width:0; color:#cbd1c6; font:14px/1.45 system-ui; font-variant-numeric:tabular-nums; }
+    .routingChartScale { display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:6px; }
+    .routingChartDates { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-top:8px; }
+    .routingChartScale>*,.routingChartDates>* { min-width:0; overflow-wrap:anywhere; }
+    .routingChartDates>:nth-child(2) { text-align:center; }
+    .routingChartScale>:last-child,.routingChartDates>:last-child { text-align:right; }
     .routingChartLimit { stroke:#8b956e; stroke-width:1.5; stroke-dasharray:5 4; }
     .routingChartAxis { stroke:#5a5d55; }
     .routingChartBar { fill:#ebff68; }
@@ -310,8 +338,12 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .routingBreakdown table { width:100%; border-collapse:collapse; margin-top:12px; font-size:14px; font-variant-numeric:tabular-nums; }
     .routingBreakdown th,.routingBreakdown td { padding:8px 5px; border-bottom:1px solid #44483f; text-align:right; }
     .routingBreakdown th:first-child,.routingBreakdown td:first-child { text-align:left; }
-    .routingNotes a { display:inline-block; color:#ebff68; padding:10px 16px 10px 0; overflow-wrap:anywhere; }
-    @media(max-width:650px) { .routingProviders { grid-template-columns:1fr; } .routingDashboard section { padding:16px; } }
+    .routingNotes a { display:inline-block; min-height:44px; color:#ebff68; padding:10px 16px 10px 0; overflow-wrap:anywhere; }
+    @media(max-width:650px) {
+      .stats.routingFleetStats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .routingProviders { grid-template-columns:1fr; }
+      .routingDashboard section { padding:16px; }
+    }
 
     html.locked{background:#f2f3f1}
     html.locked body{background:#f2f3f1;color:#141615;max-width:480px;min-height:100svh;padding:0}

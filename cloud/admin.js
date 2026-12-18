@@ -10,6 +10,9 @@ let key = "",
   queuedApproval = null,
   latestData = null,
   routingDays = 14,
+  routingReadAt = null,
+  routingReadFailed = false,
+  routingReadPending = false,
   overviewDays = 7,
   recentStatus = "all";
 let tariffFuel = "65.00", tariffDistance = "5.00";
@@ -68,6 +71,33 @@ function button(host, label, click, on = false) {
   b.onclick = click;
   return b;
 }
+function clearRoutingReading() {
+  routingReadAt = null;
+  routingReadFailed = false;
+  routingReadPending = false;
+}
+function updateRoutingFreshness() {
+  if (!key || document.hidden || form.style.display !== "none") return;
+  const host = main.querySelector(".routingDashboard"),
+    label = host?.querySelector(".routingFreshness");
+  if (!label) return;
+  const stale = routingReadAt === null || performance.now() - routingReadAt > 45000,
+    outdated = routingReadFailed || stale;
+  const message = routingReadFailed
+    ? "Update failed · Showing the last reading." + (routingReadPending ? " Retrying…" : " Use Refresh to check again.")
+    : stale ? "Reading is out of date." + (routingReadPending ? " Checking for an update…" : " Use Refresh to check current usage.")
+    : routingReadPending ? "Updating usage… Last confirmed reading shown."
+    : "Usage is up to date · Checks every 15 seconds while this screen is open.";
+  if (label.textContent !== message) label.textContent = message;
+  label.classList.toggle("warning", outdated);
+  label.classList.toggle("pending", routingReadPending);
+  host.classList.toggle("outdated", outdated);
+  for (const badge of host.querySelectorAll("[data-routing-status]")) {
+    const value = (outdated ? "Last check: " : "") + badge.dataset.routingStatus;
+    if (badge.textContent !== value) badge.textContent = value;
+  }
+}
+setInterval(updateRoutingFreshness, 1000);
 function lock() {
   if (key)
     fetch("/admin/placements", {
@@ -80,9 +110,11 @@ function lock() {
       keepalive: true,
     }).catch(() => {});
   key = "";
+  clearRoutingReading();
   location.reload();
 }
 function refreshVisible() {
+  updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
   if (tab === "Fares & tariffs") return;
@@ -117,8 +149,17 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   }
   busy = true;
   activeOperation = op;
+  const requestSession = key,
+    requestStartedAt = performance.now(),
+    requestWallTime = Date.now(),
+    isRead = op === "list" || op === "routingUsage";
+  if (isRead) {
+    routingReadPending = true;
+    updateRoutingFreshness();
+  }
   let readSucceeded = false;
   const notice = $("#notice");
+  notice.textContent = "";
   try {
     const res = await fetch("/admin/placements", {
       method: "POST",
@@ -129,10 +170,12 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       body: JSON.stringify({ op, ...fields }),
     });
     let data = await res.json();
+    if (key !== requestSession) return;
     if (!res.ok) {
       if (res.status === 403) {
         key = "";
         latestData = null;
+        clearRoutingReading();
         clearTimeout(timer);
         main.replaceChildren();
         form.style.display = "flex";
@@ -141,21 +184,31 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       throw Error(data.error);
     }
     if (op === "unlock") {
+      clearRoutingReading();
       key = data.token;
       clearTimeout(timer);
       timer = setTimeout(lock, 595000);
       busy = false;
       return await run();
     }
+    if (isRead) {
+      const measured = data.routingUsage;
+      if (measured && Number.isFinite(measured.generatedAt)) {
+        // A slow response does not make an old measurement fresh. A monotonic
+        // age also survives changes to the device's wall clock after the read.
+        routingReadAt = requestStartedAt - Math.max(0, requestWallTime - measured.generatedAt);
+        routingReadFailed = false;
+      } else routingReadFailed = true;
+    }
     if (op === "routingUsage") data = { ...latestData, ...data };
     latestData = data;
-    notice.textContent = "";
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
     if (presenceOnly && !focusNext) updatePresence(data);
     else { draw(data); restoreFocus(); }
     readSucceeded = op === "list";
   } catch (e) {
+    if (key && key === requestSession && isRead) routingReadFailed = true;
     notice.textContent = e.message;
     if (op === "approve") {
       const row = Array.from(main.querySelectorAll("[data-admin-record]")).find(node => node.dataset.adminRecord === fields.id);
@@ -163,6 +216,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       if (message) message.textContent = e.message + " Refresh eligibility before retrying.";
     }
   } finally {
+    if (key === requestSession && isRead) routingReadPending = false;
+    updateRoutingFreshness();
     busy = false;
     activeOperation = "";
     const pending = queuedApproval;
@@ -330,6 +385,8 @@ function selectTab(title) {
 
 function draw(data) {
   const routingCountsOpen = main.querySelector(".routingBreakdown")?.open === true;
+  const routingBudgetOpen = main.querySelector(".routingBudgetDetail")?.open === true,
+    routingFocus = main.contains(document.activeElement) ? document.activeElement.dataset.routingFocus : "";
   const dailyCountsOpen = main.querySelector(".overviewDaily")?.open === true;
   const tableScroll = main.querySelector(".recentScroll")?.scrollLeft ?? 0;
   const focusId = document.activeElement?.id;
@@ -343,7 +400,9 @@ function draw(data) {
     el(status, "small", "Refreshes every 15 seconds while open");
   }
   const actions = el(toolbar, "div", "", "adminActions");
-  button(actions, "Refresh", () => run()).id = "refresh";
+  const refresh = button(actions, "Refresh", () => run());
+  refresh.id = "refresh";
+  refresh.dataset.routingFocus = "refresh";
   button(actions, "Lock", lock).id = "lock";
   const nav = el(main, "nav", "");
   nav.setAttribute("aria-label", "Admin sections");
@@ -363,6 +422,7 @@ function draw(data) {
     if (title === "Overview") item.id = "overview-tab";
   }
   const stats = el(main, "div", "", "stats");
+  stats.classList.toggle("routingFleetStats", tab === "Routing & usage");
   for (const [label, value, context] of [
     ["Online drivers", data.drivers.filter((d) => d.online).length, data.drivers.length + " driver accounts"],
     ["Active rides", data.active, "Open requests and trips"],
@@ -382,7 +442,9 @@ function draw(data) {
   } else if (tab === "Fares & tariffs") {
     drawTariff(data);
   } else if (tab === "Routing & usage") {
-    drawRouting(data.routingUsage, routingCountsOpen);
+    drawRouting(data.routingUsage, routingCountsOpen, routingBudgetOpen);
+    if (routingFocus) Array.from(main.querySelectorAll("[data-routing-focus]"))
+      .find(node => node.dataset.routingFocus === routingFocus)?.focus({preventScroll: true});
   } else if (tab === "Accounts") {
     el(main, "h2", "Account access");
     el(
@@ -708,23 +770,56 @@ function draw(data) {
   }
 }
 
-function drawRouting(usage, countsOpen = false) {
+function completeRoutingRecord(record) {
+  return !!record && ["dailyUsed", "dailyLimit", "dailyRemaining", "monthlyUsed", "rollingUsed",
+    "externalReserve", "monthlyLimit", "monthlyRemaining", "success", "failures", "cooldownUntil"]
+    .every(field => Number.isFinite(record[field]) && record[field] >= 0) && Array.isArray(record.daily);
+}
+function routingProviderStatus(usage, provider, record) {
+  const configured = provider === "tomtom" ? usage.primaryConfigured : usage.fallbackConfigured;
+  if (provider === "osrm" && !configured) return {label: "Backup off", tone: "neutral"};
+  if (!usage.storageReady) return {label: "Usage storage unavailable", tone: "paused"};
+  if (!usage.enabled) return {label: "Paused by operator", tone: "paused"};
+  if (!configured) return {label: "Key not configured", tone: "paused"};
+  if (!Number.isFinite(usage.generatedAt) || !completeRoutingRecord(record))
+    return {label: "Usage unavailable", tone: "neutral"};
+  if (!record.dailyRemaining) return {label: "Daily limit reached", tone: "paused"};
+  if (!record.monthlyRemaining) return {label: "Monthly safety limit reached", tone: "paused"};
+  if (record.cooldownUntil > usage.generatedAt) return {
+    label: record.reason === "provider-configuration-required" ?
+      (provider === "tomtom" ? "Key needs attention" : "Endpoint needs attention") :
+      record.reason === "provider-unavailable" ? "Provider temporarily unavailable" : "Provider cooldown",
+    tone: "paused",
+  };
+  return {label: "Requests allowed", tone: "ready"};
+}
+function drawRouting(usage, countsOpen = false, budgetOpen = false) {
   const host = el(main, "div", "", "routingDashboard");
   el(host, "h2", "Routing & API usage");
-  el(host, "p", "Traffic routes are shared between the driver and passenger. Usage refreshes every 15 seconds while this screen is open.");
+  el(host, "p", "Track route requests and the limits that protect your free allowance.");
+  const freshness = el(host, "p", "", "routingFreshness");
+  freshness.setAttribute("role", "status");
   if (!usage) {
     el(host, "section", "Usage information is unavailable. Refresh to check routing protection.", "routingAlert");
+    updateRoutingFreshness();
     return;
   }
-  const measuredAt = Number.isFinite(usage.generatedAt) ? placementTime(usage.generatedAt) : "Unknown";
+  const measuredAt = Number.isFinite(usage.generatedAt) ? new Date(usage.generatedAt).toLocaleString("en-PH", {
+    timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
+  }) + " PHT" : "Unknown";
   el(host, "small", "Last measured · " + measuredAt, "routingMeasured");
-  const summary = el(host, "section", "", "routingSummary");
-  const guardReady = usage.storageReady && usage.enabled;
-  el(summary, "span", guardReady ? "Automatic protection on" : "Provider requests paused", "routingBadge " + (guardReady ? "ready" : "paused"));
+  el(host, "span", usage.fallbackConfigured ? "TomTom primary · OSRM backup configured" :
+    "TomTom-only pilot · Backup off", "routingMode");
+  const primary = usage.providers?.find(item => item.provider === "tomtom"),
+    primaryStatus = routingProviderStatus(usage, "tomtom", primary),
+    summary = el(host, "section", "", "routingSummary " + primaryStatus.tone);
+  const headline = el(summary, "h3", "TomTom · " + primaryStatus.label);
+  headline.dataset.routingStatus = "TomTom · " + primaryStatus.label;
   el(summary, "p", !usage.storageReady ? "Usage storage is unavailable. New provider requests stop until accounting is restored." :
     !usage.enabled ? "Routing has been paused by the operator." :
-      "Daily and monthly limits stop new requests automatically. A rolling 31-day limit also protects the allowance across month changes.");
-  el(summary, "small", "Failed attempts and timeouts count toward the safety limit. No automatic plan upgrades or credit purchases are made by MatiWheels.");
+      "Automatic budget protection is on. New requests stop at the daily, monthly or rolling 31-day limit.");
+  el(summary, "small", "Requests allowed means the key is configured and no app limit or cooldown is blocking it. Each new route still depends on TomTom and a fresh driver GPS reading.");
+  el(host, "p", "Requests are route calculations, traffic refreshes and reroutes — one ride can use several. Driver and passenger maps share each route.", "routingBudgetNote");
   for (const alert of usage.alerts || []) {
     const notice = el(host, "div", (alert.provider === "tomtom" ? "TomTom" : "OSRM") + " · " + alert.message,
       "routingAlert " + (alert.level === "notice" ? "notice" : "warning"));
@@ -739,40 +834,56 @@ function drawRouting(usage, countsOpen = false) {
     card.dataset.routingProvider = provider;
     const heading = el(card, "div", "", "routingProviderHeading");
     el(heading, "h3", name);
-    el(heading, "small", provider === "tomtom" ? "Primary · Traffic-aware routes" : "Fallback · No live traffic");
-    let state = "Ready", ready = true;
-    if (!usage.storageReady) { state = "Usage storage unavailable"; ready = false; }
-    else if (!usage.enabled) { state = "Paused by operator"; ready = false; }
-    else if (!configured) { state = provider === "tomtom" ? "Key not configured" : "Endpoint not configured"; ready = false; }
-    else if (!record) { state = "Usage unavailable"; ready = false; }
-    else if (!record.dailyRemaining || !record.monthlyRemaining) { state = "Paused at safety limit"; ready = false; }
-    else if (record.cooldownUntil > usage.generatedAt) { state = "Provider cooldown"; ready = false; }
-    el(card, "span", state, "routingBadge " + (ready ? "ready" : "paused"));
+    el(heading, "small", provider === "tomtom" ? "Primary · Traffic-aware routes" : "Backup · No live traffic");
+    const state = routingProviderStatus(usage, provider, record),
+      badge = el(card, "span", state.label, "routingBadge " + state.tone);
+    badge.dataset.routingStatus = state.label;
     if (!configured) el(card, "p", provider === "tomtom" ?
       "Routing activates after the private API key is configured and verified in production." :
-      "A commercially permitted endpoint on a free plan is required. Public noncommercial demo services are blocked.");
-    if (!record) continue;
+      "OSRM is not active in this pilot. If TomTom is paused, new routes wait; an existing route is used only while it remains valid.");
+    if (provider === "osrm" && !configured) {
+      el(card, "small", "A free endpoint with confirmed commercial permission is required before a backup can be enabled.");
+      if (completeRoutingRecord(record) && (record.monthlyUsed || record.rollingUsed))
+        el(card, "small", record.monthlyUsed.toLocaleString("en-PH") + " previous requests this month. No new OSRM requests are enabled.");
+      continue;
+    }
+    if (!completeRoutingRecord(record)) continue;
     const number = value => Math.max(0, Number(value) || 0).toLocaleString("en-PH");
-    function meter(label, used, limit, remainder, className) {
+    function meter(label, used, limit, remainder, className, explanation) {
       const group = el(card, "div", "", "routingMeter " + className);
       el(group, "small", label);
-      el(group, "b", number(used) + " / " + number(limit));
+      el(group, "b", number(remainder) + " requests");
+      el(group, "small", explanation || "remaining in this allowance");
       const progress = el(group, "progress", "");
       progress.max = Math.max(1, limit || 0);
       progress.value = Math.max(0, Math.min(used || 0, progress.max));
       progress.setAttribute("aria-label", name + " " + label);
-      el(group, "small", number(remainder) + " requests remaining");
+      el(group, "small", number(used) + " / " + number(limit) + " reserved");
     }
-    meter("Today · UTC", record.dailyUsed, record.dailyLimit, record.dailyRemaining, "routingToday");
-    meter("Protected monthly budget", Math.max(record.monthlyUsed, record.rollingUsed) + record.externalReserve,
+    const availableToday = Math.min(record.dailyRemaining, record.monthlyRemaining);
+    meter("Available today", record.dailyUsed, record.dailyLimit, availableToday, "routingToday",
+      "within both the daily and monthly safety allowances");
+    const dayAt = Date.parse(usage.day + "T00:00:00Z");
+    if (Number.isFinite(dayAt)) el(card, "small", "Daily count resets " + placementTime(dayAt + 86400000) +
+      ". Other limits still apply.", "routingBudgetNote");
+    if (record.dailyLimit > 0 && record.dailyUsed / record.dailyLimit >= .75 && record.dailyRemaining > 0)
+      el(card, "p", "Today's daily limit is nearly reached. New requests pause when the remaining allowance runs out.", "routingBudgetNote");
+    meter("Monthly & 31-day safety", Math.max(record.monthlyUsed, record.rollingUsed) + record.externalReserve,
       record.monthlyLimit, record.monthlyRemaining, "routingMonth");
-    const detail = el(card, "p", "", "routingNumbers");
+    const budget = el(card, "details", "", "routingBudgetDetail");
+    budget.open = budgetOpen;
+    const budgetChoice = el(budget, "summary", "How this allowance is counted");
+    budgetChoice.dataset.routingFocus = "budget-" + provider;
+    el(budget, "p", "Uses the larger of this calendar month's requests or the last 31 days, plus any reserve for other apps. The monthly reset does not clear the 31-day limit.");
+    const detail = el(budget, "div", "", "routingNumbers");
     el(detail, "span", number(record.monthlyUsed) + " this calendar month");
     el(detail, "span", number(record.rollingUsed) + " in the last 31 days");
     if (record.externalReserve) el(detail, "span", number(record.externalReserve) + " reserved for other apps");
     el(detail, "span", number(record.success) + " successful · " + number(record.failures) + " failed this month");
     if (record.cooldownUntil > usage.generatedAt)
       el(card, "small", "Next provider attempt after " + placementTime(record.cooldownUntil), "routingCooldown");
+    if (provider === "tomtom" && record.reason === "provider-configuration-required")
+      el(card, "p", "TomTom rejected the key or its API access. Check the account and encrypted key settings before the next attempt.", "routingBudgetNote");
   }
   if (usage.storageReady) {
     const history = el(host, "section", "", "routingHistory");
@@ -781,6 +892,7 @@ function drawRouting(usage, countsOpen = false) {
     const label = el(heading, "label", "Show ");
     const choice = el(label, "select", "");
     choice.setAttribute("aria-label", "Usage history range");
+    choice.dataset.routingFocus = "history-range";
     for (const days of [7, 14, 31]) {
       const option = el(choice, "option", days + " days");
       option.value = String(days);
@@ -789,21 +901,22 @@ function drawRouting(usage, countsOpen = false) {
     const chartHost = el(history, "div", "", "routingChart");
     const breakdown = el(history, "details", "", "routingBreakdown");
     breakdown.open = countsOpen;
-    el(breakdown, "summary", "View daily counts");
+    el(breakdown, "summary", "View daily counts").dataset.routingFocus = "daily-counts";
     const table = el(breakdown, "table", "");
     const plot = () => {
       chartHost.replaceChildren();
       table.replaceChildren();
       const record = usage.providers?.find(item => item.provider === "tomtom");
       const dayAt = Date.parse(usage.day + "T00:00:00Z");
-      if (!record || !Number.isFinite(dayAt)) { el(chartHost, "p", "History unavailable."); return; }
+      if (!completeRoutingRecord(record) || !Number.isFinite(dayAt)) { el(chartHost, "p", "History unavailable."); return; }
       const points = Array.from({length: routingDays}, (_, index) => {
         const date = new Date(dayAt - (routingDays - index - 1) * 86400000).toISOString().slice(0, 10);
         return { date, used: 0, failures: 0, ...record.daily.find(item => item.date === date) };
       });
       const ceiling = Math.max(1, record.dailyLimit, ...points.map(point => point.used));
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 700 190");
+      svg.setAttribute("viewBox", "0 0 700 160");
+      svg.setAttribute("preserveAspectRatio", "none");
       svg.setAttribute("role", "img");
       svg.setAttribute("aria-label", "TomTom requests for the last " + routingDays + " days. Dates are UTC; the dotted line is the daily safety limit.");
       const shape = (tag, attrs, text) => {
@@ -813,12 +926,13 @@ function drawRouting(usage, countsOpen = false) {
         svg.append(node);
         return node;
       };
-      const left = 50, width = 640, top = 16, height = 140, gap = width / routingDays;
+      const scale = el(chartHost, "div", "", "routingChartScale");
+      el(scale, "span", "0–" + ceiling.toLocaleString("en-PH") + " requests");
+      el(scale, "span", "Daily limit · " + record.dailyLimit.toLocaleString("en-PH"));
+      const left = 6, width = 688, top = 8, height = 144, gap = width / routingDays;
       const limitY = top + height * (1 - record.dailyLimit / ceiling);
-      shape("line", {x1:left, x2:690, y1:limitY, y2:limitY, class:"routingChartLimit"});
-      shape("text", {x:4, y:limitY + 5}, String(record.dailyLimit));
-      shape("text", {x:32, y:top + height}, "0");
-      shape("line", {x1:left, x2:690, y1:top + height, y2:top + height, class:"routingChartAxis"});
+      shape("line", {x1:left, x2:left + width, y1:limitY, y2:limitY, class:"routingChartLimit", "vector-effect":"non-scaling-stroke"});
+      shape("line", {x1:left, x2:left + width, y1:top + height, y2:top + height, class:"routingChartAxis", "vector-effect":"non-scaling-stroke"});
       points.forEach((point, index) => {
         const barHeight = height * point.used / ceiling;
         const attrs = {x:left + index * gap + 3, y:top + height - barHeight,
@@ -829,10 +943,15 @@ function drawRouting(usage, countsOpen = false) {
         bar.append(title);
         if (point.failures) shape("rect", {...attrs, height:height * point.failures / ceiling,
           y:top + height - height * point.failures / ceiling, class:"routingChartFailure"});
-        if (index === 0 || index === points.length - 1 || index === Math.floor(points.length / 2))
-          shape("text", {x:left + (index + .5) * gap, y:180, "text-anchor":"middle"}, point.date.slice(5));
       });
       chartHost.append(svg);
+      const dates = el(chartHost, "div", "", "routingChartDates");
+      for (const point of [points[0], points[Math.floor(points.length / 2)], points.at(-1)]) {
+        const label = el(dates, "time", new Date(point.date + "T00:00:00Z").toLocaleDateString("en-PH", {
+          timeZone:"UTC", month:"short", day:"numeric",
+        }));
+        label.dateTime = point.date;
+      }
       if (!points.some(point => point.used)) el(chartHost, "p", "No TomTom requests recorded in this period.", "routingEmpty");
       const head = el(table, "thead", ""), row = el(head, "tr", "");
       for (const text of ["Date · UTC", "Requests", "Failed"]) el(row, "th", text).scope = "col";
@@ -844,18 +963,20 @@ function drawRouting(usage, countsOpen = false) {
     };
     choice.onchange = () => { routingDays = Number(choice.value); plot(); };
     plot();
-    el(history, "small", "Green: reserved requests · Orange: failed attempts · Dotted line: daily safety limit. Failures are already included in the request total.");
+    el(history, "small", "Dates use UTC. Green: reserved requests · Orange: failed attempts · Dotted line: daily safety limit. Failures are included in the total.");
   }
   const notes = el(host, "section", "", "routingNotes");
   el(notes, "h3", "How the allowance is protected");
   el(notes, "p", "Alerts appear at 50%, 75% and 90% of the protected monthly budget. Requests stop when any daily, monthly or rolling limit is reached. Driver movement and route freshness control refreshes; passenger map updates reuse the same route.");
   el(notes, "p", "These are MatiWheels-measured requests, including uncertain attempts. Other applications and TomTom keys may use the same account allowance. TomTom account analytics update daily and can differ from these counters.");
   el(notes, "p", "Keep the TomTom account on Freemium and Cloudflare on Free. Their account limits remain authoritative. Budget changes and provider setup are managed in the deployment settings.");
+  el(notes, "p", "Failed attempts and timeouts count toward the safety limit. MatiWheels does not buy credits or upgrade a plan automatically.");
   for (const [label, href] of [["TomTom account & analytics", "https://my.tomtom.com/"],
     ["TomTom free allowances", "https://docs.tomtom.com/pricing"]]) {
     const link = el(notes, "a", label);
     link.href = href; link.target = "_blank"; link.rel = "noopener noreferrer";
   }
+  updateRoutingFreshness();
 }
 
 function drawTariff(data) {
