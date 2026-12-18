@@ -1,0 +1,18 @@
+{
+  "name": "matiwheels-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node cloud/build.js",
+    "test": "npm run build && node --test tests/cloud.test.js"
+  },
+  "dependencies": {
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261216.0",
+    "prettier": "3.10.3",
+    "wrangler": "4.176.0"
+  }
+}

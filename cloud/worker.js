@@ -1,0 +1,1189 @@
+import qr from "qrcode-generator";
+import { checkApplication } from "mw-validator";
+import { check, id, sign, verify, integer, equal, photo } from "./security.js";
+
+const DAY = 86400000;
+const points = [
+  [6.95012, 126.21707],
+  [6.9568, 126.20755],
+  [6.95196, 126.21626],
+  [6.95744, 126.20773],
+  [6.92443, 126.28302],
+  [6.93227, 126.25522],
+];
+const xy = [
+  [40, 67],
+  [20, 36],
+  [37, 49],
+  [13, 22],
+  [90, 76],
+  [68, 40],
+];
+const distance = ([a, b], [x, y]) => Math.hypot((a - x) * 111, (b - y) * 110.4);
+const pin = (p) =>
+  Array.isArray(p) &&
+  p.length === 2 &&
+  p.every(Number.isFinite) &&
+  p[0] >= 6.9 &&
+  p[0] <= 6.99 &&
+  p[1] >= 126.17 &&
+  p[1] <= 126.31;
+function quote({ a, b, v, n, pin: loc }) {
+  check(
+    integer(a, 0, 5) &&
+      integer(b, 0, 5) &&
+      integer(v, 0, 2) &&
+      integer(n, 1, [4, 1, 2][v]) &&
+      (loc == null ? a !== b : pin(loc)),
+  );
+  const km = loc
+    ? distance(loc, points[b]) * 1.25
+    : Math.hypot(xy[a][0] - xy[b][0], xy[a][1] - xy[b][1]) / 12;
+  return {
+    fare:
+      5 * Math.round(([55, 26, 23][v] + km * [14, 9, 7][v] + 5 * (n - 1)) / 5),
+    minutes: Math.ceil(3 + km * [2.6, 2.8, 3.2][v]),
+  };
+}
+function matrix(t) {
+  const code = qr(4, "M");
+  code.addData(
+    "TEST ONLY " + t.method + " " + t.id.slice(0, 8) + " PHP " + t.fare,
+  );
+  code.make();
+  return Array.from({ length: 33 }, (_, i) =>
+    Array.from({ length: 33 }, (_, j) => (code.isDark(i, j) ? 1 : 0)).join(""),
+  );
+}
+const json = JSON.stringify;
+const unpack = (row) => ({
+  ...JSON.parse(row.profile),
+  id: row.id,
+  rev: row.rev,
+  role: row.role,
+});
+const trip = (row) =>
+  row && {
+    ...JSON.parse(row.data),
+    id: row.id,
+    s: row.stage,
+    p: row.p,
+    d: row.d,
+    rev: row.rev,
+  };
+const approved = (d) =>
+  !d.disabled && d.check.state === "approved" && d.check.expires > Date.now();
+const online = (d) => approved(d) && d.online && d.seen > Date.now() - 90000;
+const ad = (d) =>
+  d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
+
+class Pilot {
+  constructor(env) {
+    this.env = env;
+    this.db = env.DB;
+    this.jobs = [];
+    this.actor = "admin";
+  }
+  sql(statement, ...values) {
+    return this.db.prepare(statement).bind(...values);
+  }
+  first(...args) {
+    return this.sql(...args).first();
+  }
+  async all(...args) {
+    return (await this.sql(...args).all()).results;
+  }
+  add(...args) {
+    this.jobs.push(this.sql(...args));
+  }
+  guard(query, ...args) {
+    this.add(
+      "INSERT INTO stale SELECT 1 WHERE NOT EXISTS (" + query + ")",
+      ...args,
+    );
+  }
+  async commit() {
+    if (!this.jobs.length) return;
+    if (this.session)
+      this.guard(
+        "SELECT 1 FROM sessions WHERE digest=? AND expires>?",
+        this.session,
+        Date.now(),
+      );
+    try {
+      await this.db.batch(this.jobs);
+    } catch (e) {
+      if (/stale_revision|UNIQUE constraint/.test(e.message)) check(false);
+      throw e;
+    }
+    this.jobs = [];
+  }
+  audit(action, target, detail = {}) {
+    this.add(
+      "INSERT INTO audit(at,actor,action,target,detail) VALUES(?,?,?,?,?)",
+      Date.now(),
+      this.actor,
+      action,
+      target,
+      json(detail),
+    );
+  }
+  save(u) {
+    const { id, rev, role, ...profile } = u;
+    this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?", id, rev);
+    this.add(
+      "UPDATE accounts SET profile=?,rev=rev+1 WHERE id=?",
+      json(profile),
+      id,
+    );
+  }
+  store(t) {
+    const { id, p, d, rev, s, ...data } = t;
+    this.guard("SELECT 1 FROM rides WHERE id=? AND rev=?", id, rev);
+    this.add(
+      "UPDATE rides SET stage=?,d=?,stamp=?,data=?,rev=rev+1 WHERE id=?",
+      s,
+      d,
+      Date.now(),
+      json(data),
+      id,
+    );
+  }
+  money(d, amount, reason, event = id()) {
+    d.balance += amount;
+    check(integer(d.balance, 0, 100000000));
+    this.add(
+      "INSERT INTO wallet VALUES(?,?,?,?,?,?)",
+      event,
+      d.id,
+      Date.now(),
+      reason,
+      amount,
+      d.balance,
+    );
+  }
+  async throttle(ip) {
+    const now = Date.now(),
+      bucket = await sign(this.env.MW_PEPPER, "ip:" + ip);
+    const row = await this.first(
+      "INSERT INTO attempts VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN until_ms<=? THEN 1 ELSE hits+1 END,until_ms=CASE WHEN until_ms<=? THEN excluded.until_ms ELSE until_ms END RETURNING hits",
+      bucket,
+      now + 60000,
+      now,
+      now,
+    );
+    check(row.hits <= 12, "Try again in a minute.", 429);
+    this.add("DELETE FROM attempts WHERE until_ms<=?", now);
+    this.add("DELETE FROM sessions WHERE expires<=?", now);
+  }
+  async auth(q, ip) {
+    const { role, password, op, v } = q;
+    check(
+      typeof q.phone === "string" && ["driver", "passenger"].includes(role),
+    );
+    const number = q.phone.replace(/[ ()-]/g, "").replace(/^\+?63/, "0");
+    check(/^09\d{9}$/.test(number), "Use a Philippine mobile number.");
+    check(
+      typeof password === "string" &&
+        password.length >= 15 &&
+        password.length <= 128,
+      "Use 15–128 characters.",
+    );
+    await this.throttle(ip);
+    const pepper = this.env.MW_PEPPER,
+      phone = await sign(pepper, "phone:" + number);
+    const row = await this.first(
+      "SELECT id,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE role=? AND phone=?",
+      role,
+      phone,
+    );
+    const salt = row?.salt || id(),
+      verifier = await verify(password, salt, pepper);
+    this.actor = row?.id || id();
+    if (op === "signup") {
+      check(
+        !row &&
+          typeof q.name === "string" &&
+          /^[\p{L}\p{M}0-9 .,’'-]{2,28}$/u.test(q.name.trim()),
+        "Check account details or sign in.",
+      );
+      const u = { name: q.name.trim() };
+      if (role === "driver") {
+        check(integer(v, 0, 2));
+        Object.assign(u, {
+          vehicle: v,
+          balance: 50000,
+          votes: 0,
+          sum: 0,
+          ref: id(),
+          online: false,
+          check: { state: "new", revision: 1 },
+        });
+      }
+      this.add(
+        "INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,?,?,?,?,?)",
+        this.actor,
+        role,
+        phone,
+        salt,
+        verifier,
+        json(u),
+      );
+      if (role === "driver")
+        this.money(
+          { balance: 0, id: this.actor },
+          50000,
+          "Opening test credits",
+        );
+    } else {
+      check(
+        row && !row.disabled && equal(verifier, row.verifier),
+        "Check your sign-in details.",
+        401,
+      );
+      this.guard(
+        "SELECT 1 FROM accounts WHERE id=? AND rev=?",
+        row.id,
+        row.rev,
+      );
+    }
+    const token = id() + id();
+    this.add(
+      "INSERT INTO sessions VALUES(?,?,?)",
+      await sign(pepper, "session:" + token),
+      this.actor,
+      Date.now() + DAY,
+    );
+    this.audit(op, this.actor);
+    await this.commit();
+    return { token };
+  }
+  async user(k) {
+    return unpack(
+      await this.first(
+        "SELECT id,rev,role,profile FROM accounts WHERE id=?",
+        k,
+      ),
+    );
+  }
+  async active(u) {
+    const key = u.role === "driver" ? "d" : "p";
+    return trip(
+      await this.first(
+        "SELECT * FROM rides WHERE " + key + "=? AND stage<6",
+        u.id,
+      ),
+    );
+  }
+  async readPhoto(d) {
+    if (!d.photoTag) return null;
+    const data = await this.first(
+      "SELECT ciphertext FROM media WHERE driver=? AND tag=?",
+      d.id,
+      d.photoTag,
+    );
+    return data
+      ? photo(this.env.MW_MEDIA, d.photoTag, data.ciphertext, true)
+      : null;
+  }
+  async state(u) {
+    const driver = u.role === "driver",
+      key = driver ? "d" : "p",
+      t = await this.active(u);
+    const out = { name: u.name, role: u.role, approved: 1 };
+    if (driver) {
+      const { balance, vehicle, photoTag } = u;
+      const valid = approved(u) || !!t;
+      Object.assign(out, {
+        balance,
+        vehicle,
+        photoTag,
+        online: online(u),
+        ad: ad(u),
+        currentRate: this.rate,
+        approved: +valid,
+        check:
+          !valid && u.check.state === "approved"
+            ? { ...u.check, state: "expired" }
+            : u.check,
+      });
+    }
+    const history = await this.all(
+      "SELECT id,stamp,stage,data FROM rides WHERE " +
+        key +
+        "=? AND stage>=6 ORDER BY stamp DESC LIMIT 10",
+      u.id,
+    );
+    out.history = history.map((r) => ({
+      ...JSON.parse(r.data),
+      s: r.stage,
+      id: r.id,
+      updated: r.stamp,
+      ref: r.id.slice(0, 8),
+    }));
+    if (t) {
+      const {
+        p,
+        d,
+        rev,
+        sid,
+        lastFix,
+        expires,
+        rotate,
+        skipped,
+        live,
+        ...view
+      } = t;
+      const car = driver ? u : await this.user(d);
+      if (t.s === 1) {
+        view.canQuote = driver && t.direct && t.km > 5 && !t.extra;
+        if (driver) {
+          delete view.a;
+          delete view.pin;
+          view.km = Math.round(t.km * 10) / 10;
+        } else {
+          const { number, ...details } = car.check.vehicle;
+          view.pendingCar = details;
+        }
+      } else
+        view.vehicleCard = { ...car.check.vehicle, photoTag: car.photoTag };
+      if (!driver || t.s > 1)
+        view.partner = driver ? (await this.user(p)).name : car.name;
+      if (live && live.at + 30000 > Date.now())
+        view.live = { ...live, remaining: live.at + 30000 - Date.now() };
+      if (t.s === 5 && t.method !== "Cash") view.qr = matrix(t);
+      out.trip = view;
+    }
+    return out;
+  }
+  async choices(u, q) {
+    const { fare } = quote(q),
+      rows = await this.all(
+        `SELECT a.id,a.profile,a.rev,a.role,l.link,l.preferred FROM accounts a
+   LEFT JOIN links l ON l.d=a.id AND l.p=?
+   WHERE a.role='driver' AND json_extract(a.profile,'$.online')=1
+   AND NOT EXISTS (SELECT 1 FROM rides WHERE d=a.id AND stage<6)`,
+        u.id,
+      );
+    const choices = [];
+    for (const r of rows) {
+      const d = unpack(r);
+      if (
+        !online(d) ||
+        d.vehicle !== q.v ||
+        d.check.vehicle.seats < q.n ||
+        d.balance < fare * this.rate
+      )
+        continue;
+      const km = distance(q.pin || points[q.a], d.pin || points[d.zone]);
+      if (km > 5 && !(r.link && q.target === d.ref)) continue;
+      const { ref, votes, vehicle: v, name: driver, photoTag: tag } = d,
+        { model, year, color, seats } = d.check.vehicle;
+      const rating = votes ? Math.round((d.sum * 100) / votes) / 100 : 0,
+        sponsored = ad(d)?.state === "active";
+      const badge = sponsored
+        ? "Sponsored"
+        : votes >= 3 && d.sum / votes >= 4.8
+          ? "Top rated"
+          : "";
+      choices.push({
+        d,
+        km,
+        rank: sponsored ? 2 : badge ? 1 : 0,
+        card: {
+          ref,
+          votes,
+          v,
+          driver,
+          tag,
+          model,
+          year,
+          color,
+          seats,
+          rating,
+          sponsored,
+          badge,
+          previous: !!r.link,
+          preferred: !!r.preferred,
+          far: km > 5,
+        },
+      });
+    }
+    return choices.sort(
+      (a, b) => b.rank - a.rank || b.card.rating - a.card.rating || a.km - b.km,
+    );
+  }
+  async book(u, q) {
+    const choices = await this.choices(u, q),
+      pick = choices.find((x) => q.target == null || x.card.ref === q.target);
+    if (q.op === "preview") {
+      const card = pick?.card;
+      if (card?.tag && card.tag !== q.known)
+        card.jpeg = await this.readPhoto(pick.d);
+      return { available: card || null, choices: choices.map((x) => x.card) };
+    }
+    check(
+      pick && ["Cash", "GCash", "Maya"].includes(q.method),
+      "Driver unavailable. Select again.",
+    );
+    const { a, b, v, n, method } = q,
+      tid = id();
+    const data = {
+      a,
+      b,
+      v,
+      n,
+      method,
+      pin: q.pin || null,
+      custom: !!q.pin,
+      ...quote(q),
+      rate: this.rate,
+      direct: !!q.target,
+      km: pick.km,
+      expires: Date.now() + 600000,
+      rotate: Date.now() + 45000,
+    };
+    this.guard(
+      "SELECT 1 FROM accounts WHERE id=? AND rev=?",
+      pick.d.id,
+      pick.d.rev,
+    );
+    this.guard("SELECT 1 FROM settings WHERE rev=?", this.settingRev);
+    this.add(
+      "INSERT INTO rides(id,p,d,stage,stamp,data) VALUES(?,?,?,1,?,?)",
+      tid,
+      u.id,
+      pick.d.id,
+      Date.now(),
+      json(data),
+    );
+    this.audit("request", tid, { fare: data.fare, rate: data.rate });
+    await this.commit();
+    return this.state(u);
+  }
+  close(t, d, paid) {
+    if (paid) {
+      this.money(d, -t.rate * t.fare, "Ride commission", t.id);
+      this.save(d);
+      this.add(
+        "INSERT INTO links(p,d,link) VALUES(?,?,?) ON CONFLICT(p,d) DO NOTHING",
+        t.p,
+        t.d,
+        id(),
+      );
+    }
+    const {
+      id: ride,
+      p,
+      d: driver,
+      rev,
+      a,
+      b,
+      v,
+      n,
+      method,
+      fare,
+      rate,
+      custom,
+      offered,
+    } = t;
+    this.store({
+      id: ride,
+      p,
+      d: driver,
+      rev,
+      a,
+      b,
+      v,
+      n,
+      method,
+      fare,
+      rate,
+      custom,
+      offered,
+      s: paid ? 6 : 7,
+      extra: paid ? t.extra || 0 : 0,
+    });
+  }
+  async rotate(t, d) {
+    if (!t.direct && t.expires > Date.now() && !t.extra) {
+      const skipped = [...(t.skipped || []), t.d];
+      const candidate = (await this.choices({ id: t.p }, t)).find(
+        (r) => !skipped.includes(r.d.id) && r.d.balance >= t.rate * t.fare,
+      );
+      if (candidate) {
+        this.guard(
+          "SELECT 1 FROM accounts WHERE id=? AND rev=?",
+          candidate.d.id,
+          candidate.d.rev,
+        );
+        this.store({
+          ...t,
+          d: candidate.d.id,
+          skipped,
+          km: candidate.km,
+          rotate: Date.now() + 45000,
+        });
+        this.audit("reassign", t.id);
+        return;
+      }
+    }
+    this.close(t, d, false);
+    this.audit("release", t.id);
+  }
+  async application(u, q) {
+    const c = u.check,
+      draft = q.op === "saveApplication";
+    check(
+      !online(u) &&
+        c.state !== "pending" &&
+        q.revision === c.revision &&
+        integer(q.step, 0, 4),
+    );
+    const {
+      clean: f,
+      v,
+      error,
+    } = checkApplication(q.application, Date.now(), 4, draft);
+    check(!error, error);
+    if (draft) c.draft = { fields: f, step: q.step };
+    else {
+      check(q.attest === true);
+      const { color, make, model, type, number, year, seats } = f;
+      u.check = {
+        state: "pending",
+        fields: f,
+        revision: c.revision + 1,
+        vehicle: {
+          color,
+          make,
+          model,
+          type,
+          number,
+          year: +year,
+          seats: +seats,
+        },
+        documents: [
+          "license",
+          "receipt",
+          "registration",
+          "insurance",
+          "permit",
+          "authority",
+        ]
+          .filter((k) => f[k])
+          .map((k) => ({ label: k, code: "TEST-" + f[k] })),
+      };
+      u.vehicle = v;
+      u.online = false;
+      delete u.photoTag;
+      this.add("DELETE FROM media WHERE driver=?", u.id);
+    }
+  }
+  async act(token, q) {
+    this.session = await sign(this.env.MW_PEPPER, "session:" + token);
+    const row = await this.first(
+      "SELECT a.id,a.profile,a.rev,a.role FROM sessions s JOIN accounts a ON a.id=s.owner WHERE s.digest=? AND s.expires>?",
+      this.session,
+      Date.now(),
+    );
+    check(row, "Sign in again.", 401);
+    const u = unpack(row),
+      driver = u.role === "driver",
+      { op } = q;
+    this.actor = u.id;
+    check(!u.disabled, "Sign in again.", 401);
+    check(
+      q.role === u.role || (op.startsWith("live") && q.role == null && driver),
+    );
+    let t = await this.active(u);
+    if (t?.s === 1) {
+      const d = driver ? u : await this.user(t.d);
+      if (
+        !online(d) ||
+        t.expires <= Date.now() ||
+        (!t.direct && t.rotate <= Date.now())
+      ) {
+        await this.rotate(t, d);
+        await this.commit();
+        t = await this.active(u);
+      }
+    }
+    if (op === "get") {
+      if (t?.live && t.live.at + 30000 <= Date.now()) {
+        // Keep the timestamp for replay rejection, discard the stale coordinates.
+        this.add(
+          "UPDATE rides SET data=json_remove(data,'$.live') WHERE id=? AND rev=?",
+          t.id,
+          t.rev,
+        );
+        await this.commit();
+      }
+      if (driver && u.online && Date.now() - u.seen >= 30000) {
+        if (!online(u)) {
+          u.online = false;
+          delete u.pin;
+        } else u.seen = Date.now();
+        this.save(u);
+        await this.commit();
+      }
+      return this.state(u);
+    }
+    if (op === "logout") {
+      if (driver) {
+        u.online = false;
+        delete u.pin;
+        this.save(u);
+        if (t) {
+          delete t.sid;
+          delete t.lastFix;
+          delete t.live;
+          this.store(t);
+        }
+      }
+      this.add("DELETE FROM sessions WHERE digest=?", this.session);
+      this.session = null;
+      this.audit(op, u.id);
+      await this.commit();
+      return {};
+    }
+    if (driver && ["submitCheck", "saveApplication"].includes(op)) {
+      check(!t);
+      this.guard(
+        "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
+        u.id,
+      );
+      await this.application(u, q);
+      this.save(u);
+    } else if (
+      driver &&
+      [
+        "online",
+        "offline",
+        "vehiclePhoto",
+        "ownPhoto",
+        "promote",
+        "withdrawAd",
+      ].includes(op)
+    ) {
+      check(approved(u));
+      if (op === "ownPhoto") return { jpeg: await this.readPhoto(u) };
+      if (op === "promote") {
+        check(!ad(u) && q.amount === 25 && u.balance >= 2500);
+        u.ad = { id: id(), state: "pending" };
+      } else if (op === "withdrawAd") {
+        check(u.ad?.state === "pending");
+        delete u.ad;
+      } else {
+        check(!t);
+        this.guard(
+          "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
+          u.id,
+        );
+        if (op === "online") {
+          check(integer(q.zone, 0, 5) && (q.pin == null || pin(q.pin)));
+          Object.assign(u, {
+            online: true,
+            zone: q.zone,
+            pin: q.pin || null,
+            seen: Date.now(),
+          });
+        } else if (op === "offline") {
+          u.online = false;
+          delete u.pin;
+        } else {
+          check(!online(u) && q.revision === u.check.revision);
+          if (q.remove === true) {
+            delete u.photoTag;
+            this.add("DELETE FROM media WHERE driver=?", u.id);
+          } else {
+            check(q.share === true);
+            u.photoTag = id();
+            const ciphertext = await photo(
+              this.env.MW_MEDIA,
+              u.photoTag,
+              q.jpeg,
+            );
+            this.add(
+              "INSERT INTO media VALUES(?,?,?) ON CONFLICT(driver) DO UPDATE SET tag=excluded.tag,ciphertext=excluded.ciphertext",
+              u.id,
+              u.photoTag,
+              ciphertext,
+            );
+          }
+        }
+      }
+      this.save(u);
+    } else if (!driver && op === "previous") {
+      const rows = await this.all(
+        "SELECT a.id,a.role,a.rev,a.profile,l.link,l.preferred,EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy FROM links l JOIN accounts a ON l.d=a.id WHERE l.p=?",
+        u.id,
+      );
+      return {
+        drivers: rows.map((r) => {
+          const d = unpack(r),
+            { color, model } = d.check.vehicle;
+          return {
+            driver: d.name,
+            ref: d.ref,
+            link: r.link,
+            preferred: !!r.preferred,
+            color,
+            model,
+            v: d.vehicle,
+            status: r.busy ? "Busy" : online(d) ? "Online" : "Offline",
+          };
+        }),
+      };
+    } else if (!driver && op === "prefer") {
+      check(typeof q.on === "boolean");
+      this.guard("SELECT 1 FROM links WHERE p=? AND link=?", u.id, q.id);
+      this.add(
+        "UPDATE links SET preferred=? WHERE p=? AND link=?",
+        +q.on,
+        u.id,
+        q.id,
+      );
+    } else if (!driver && op === "reviewRide") {
+      const r = trip(
+        await this.first(
+          "SELECT * FROM rides WHERE id=? AND p=? AND stage=6",
+          q.id,
+          u.id,
+        ),
+      );
+      check(r && !r.stars && integer(q.stars, 1, 5));
+      const d = await this.user(r.d);
+      d.votes++;
+      d.sum += q.stars;
+      this.save(d);
+      this.guard("SELECT 1 FROM rides WHERE id=? AND rev=?", r.id, r.rev);
+      this.add(
+        "UPDATE rides SET data=json_set(data,'$.stars',?),rev=rev+1 WHERE id=?",
+        q.stars,
+        r.id,
+      );
+    } else if (!driver && !t && ["preview", "request"].includes(op))
+      return this.book(u, q);
+    else {
+      check(t && q.id === t.id);
+      const d = driver ? u : await this.user(t.d),
+        { s } = t;
+      if (op === "tripPhoto" && !driver && s >= 2)
+        return { jpeg: await this.readPhoto(d) };
+      if (op.startsWith("live")) {
+        check(
+          driver &&
+            integer(s, 2, 4) &&
+            typeof q.sid === "string" &&
+            /^[0-9a-f]{32}$/.test(q.sid),
+        );
+        if (op === "liveStart") {
+          delete t.live;
+          t.sid = q.sid;
+          t.lastFix = 0;
+        } else {
+          check(q.sid === t.sid);
+          if (op === "liveStop") {
+            delete t.live;
+            delete t.sid;
+            delete t.lastFix;
+          } else if (op === "liveFix") {
+            check(
+              pin(q.pos) &&
+                Number.isFinite(q.accuracy) &&
+                q.accuracy >= 0 &&
+                q.accuracy <= 100 &&
+                Number.isFinite(q.time) &&
+                Math.abs(Date.now() - q.time) <= 30000 &&
+                q.time > t.lastFix,
+            );
+            t.live = {
+              pos: q.pos,
+              accuracy: q.accuracy,
+              time: q.time,
+              at: Date.now(),
+            };
+            t.lastFix = q.time;
+          } else {
+            check(op === "liveCheck");
+            return {};
+          }
+        }
+        this.store(t);
+        if (op !== "liveFix") this.audit(op, t.id);
+        await this.commit();
+        return {};
+      }
+      if (op === "confirmPayment" && driver && s === 5 && t.offered)
+        this.close(t, d, true);
+      else if (op === "cancel" && s <= 3 && (!driver || s >= 2) && q.s === s)
+        this.close(t, d, false);
+      else if (op === "skip" && s === 1 && driver) await this.rotate(t, d);
+      else {
+        if (
+          op === "proposePickup" &&
+          driver &&
+          s === 1 &&
+          t.direct &&
+          t.km > 5 &&
+          !t.extra
+        ) {
+          check(
+            integer(q.amount, 1, 100) &&
+              d.balance >= (t.fare + q.amount) * t.rate,
+          );
+          t.extra = q.amount;
+        } else if (
+          op === "approvePickup" &&
+          !driver &&
+          s === 1 &&
+          t.extra &&
+          t.extra === q.amount
+        ) {
+          t.fare += t.extra;
+          t.s = 2;
+        } else if (op === "accept" && driver && s === 1 && !t.extra) t.s = 2;
+        else if (op === "advance" && driver && integer(s, 2, 4) && s === q.s) {
+          t.s++;
+          if (t.s === 5) {
+            delete t.live;
+            delete t.sid;
+            delete t.lastFix;
+          }
+        } else if (op === "offerPayment" && !driver && s === 5 && !t.offered)
+          t.offered = Date.now();
+        else check(false);
+        this.store(t);
+      }
+    }
+    this.audit(op, /^[a-f0-9]{32}$/.test(q.id) ? q.id : u.id, {
+      amount: q.amount,
+      stars: q.stars,
+      stage: q.s,
+    });
+    await this.commit();
+    return this.state(await this.user(u.id));
+  }
+  async report() {
+    const rows = await this.all(
+      "SELECT id,rev,role,profile FROM accounts WHERE role='driver'",
+    );
+    const drivers = rows.map((r) => {
+      const u = unpack(r),
+        { id, name, balance, check, votes, sum, rev } = u;
+      delete check.draft;
+      if (check.state === "approved" && check.expires <= Date.now())
+        check.state = "expired";
+      return {
+        id,
+        name,
+        balance,
+        check,
+        votes,
+        rating: votes ? +(sum / votes).toFixed(2) : 0,
+        rev,
+        ad: ad(u),
+        online: online(u),
+      };
+    });
+    const rides = (await this.all("SELECT * FROM rides WHERE stage<6")).map(
+      (row) => {
+        const { id, p, d, s, fare, extra, method, offered, rev } = trip(row);
+        return { id, p, d, s, fare, extra, method, offered, rev };
+      },
+    );
+    const totals = await this.first(
+      "SELECT count(*) AS n, coalesce(sum(json_extract(data,'$.fare')),0) AS gross,coalesce(sum(json_extract(data,'$.fare')*json_extract(data,'$.rate')),0) AS fees FROM rides WHERE stage=6",
+    );
+    const recent = (
+      await this.all(
+        "SELECT * FROM rides WHERE stage>=6 ORDER BY stamp DESC LIMIT 30",
+      )
+    ).map((r) => {
+      const t = trip(r);
+      return [
+        r.id.slice(0, 8),
+        t.s,
+        t.fare,
+        t.s === 6 ? t.fare * t.rate : 0,
+        t.method,
+        t.extra,
+        t.stars,
+      ];
+    });
+    const events = await this.all(
+      "SELECT * FROM audit ORDER BY seq DESC LIMIT 60",
+    );
+    const wallet = await this.all(
+      "SELECT * FROM wallet ORDER BY at DESC LIMIT 60",
+    );
+    const accounts = await this.all(
+      "SELECT id,role,rev,json_extract(profile,'$.name') AS name,coalesce(json_extract(profile,'$.disabled'),0) AS disabled FROM accounts ORDER BY role,name",
+    );
+    const passengers = accounts.length - drivers.length;
+    return {
+      drivers,
+      accounts,
+      rides,
+      wallet,
+      events,
+      passengers,
+      active: rides.length,
+      rate: this.rate,
+      rev: this.settingRev,
+      totals: [totals.n, totals.gross, totals.fees],
+      recent,
+    };
+  }
+  async admin(q) {
+    const { op, id: k } = q;
+    let detail = {};
+    if (op === "rate") {
+      check(integer(q.rate, 0, 100) && q.rev === this.settingRev);
+      this.guard("SELECT 1 FROM settings WHERE rev=?", q.rev);
+      this.add("UPDATE settings SET rate=?,rev=rev+1 WHERE id=1", q.rate);
+      detail = { from: this.rate, to: q.rate };
+      this.rate = q.rate;
+      this.settingRev++;
+    } else if (["disable", "enable", "signOut"].includes(op)) {
+      check(typeof q.note === "string" && q.note.trim().length >= 3);
+      const u = await this.user(k);
+      check(u.rev === q.rev);
+      this.guard(
+        "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE (p=? OR d=?) AND stage<6)",
+        k,
+        k,
+      );
+      if (op !== "signOut") {
+        check(!!u.disabled === (op === "enable"));
+        u.disabled = op === "disable";
+      }
+      if (u.role === "driver") {
+        u.online = false;
+        delete u.pin;
+      }
+      this.save(u);
+      this.add("DELETE FROM sessions WHERE owner=?", k);
+      detail = { note: q.note.slice(0, 160) };
+    } else if (op === "cancelRide") {
+      const t = trip(await this.first("SELECT * FROM rides WHERE id=?", k));
+      check(
+        t &&
+          t.rev === q.rev &&
+          t.s < 4 &&
+          typeof q.note === "string" &&
+          q.note.trim().length >= 3,
+      );
+      detail = { note: q.note.slice(0, 160), stage: t.s };
+      this.close(t, null, false);
+    } else if (op !== "list") {
+      const row = await this.first(
+        "SELECT id,rev,role,profile FROM accounts WHERE id=? AND role='driver'",
+        k,
+      );
+      check(row);
+      const d = unpack(row),
+        c = d.check;
+      if (["verify", "correction", "rejectDriver"].includes(op)) {
+        check(c.state === "pending" && c.revision === q.revision);
+        if (op === "verify") {
+          c.expires = Math.min(
+            Date.now() + 90 * DAY,
+            ...[c.fields.expiry, c.fields.insuredUntil, c.fields.permitUntil]
+              .filter(Boolean)
+              .map((x) => Date.parse(x + "T00:00:00+08:00") + DAY),
+          );
+          check(c.expires > Date.now());
+          c.state = "approved";
+        } else {
+          c.state = op === "correction" ? "correction" : "rejected";
+          c.note = String(q.note || "").slice(0, 160);
+        }
+        detail = { revision: c.revision, note: c.note };
+      } else if (op === "credit") {
+        check(
+          q.rev === d.rev &&
+            q.balance === d.balance &&
+            integer(q.amount, 1, 10000),
+        );
+        this.money(d, q.amount * 100, "Admin test credit");
+        detail = { amount: q.amount };
+      } else if (op === "suspend") {
+        check(
+          d.rev === q.rev &&
+            approved(d) &&
+            typeof q.note === "string" &&
+            q.note.trim().length >= 3,
+        );
+        this.guard(
+          "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
+          k,
+        );
+        c.state = "suspended";
+        c.note = q.note.slice(0, 160);
+        d.online = false;
+        delete d.pin;
+        delete d.ad;
+        detail = { note: c.note };
+      } else {
+        const placement = ad(d);
+        check(placement && placement.id === q.placement);
+        if (op === "approve" && placement.state === "pending") {
+          check(approved(d) && d.balance >= 2500);
+          this.guard(
+            "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
+            k,
+          );
+          this.money(d, -2500, "Sponsored placement", placement.id);
+          placement.state = "active";
+          placement.ends = Date.now() + DAY;
+        } else if (
+          (op === "reject" && placement.state === "pending") ||
+          (op === "revoke" && placement.state === "active")
+        )
+          delete d.ad;
+        else check(false);
+        detail = { placement: q.placement };
+      }
+      this.save(d);
+    }
+    if (op !== "list") {
+      this.audit(op, k || "commission", detail);
+      await this.commit();
+    }
+    return this.report();
+  }
+  async route(request, path) {
+    check(
+      request.method === "POST" &&
+        request.headers.get("Content-Type")?.split(";")[0] ===
+          "application/json",
+      "Use JSON POST.",
+      405,
+    );
+    // HTTP/2 uploads can omit Content-Length. Apply the same cap while streaming.
+    const limit = path.endsWith("/photo") ? 100000 : 8192;
+    check(
+      request.body && Number(request.headers.get("Content-Length")) <= limit,
+      "Check request size.",
+      413,
+    );
+    const reader = request.body.getReader();
+    let length = 0,
+      text = "";
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      check(length <= limit, "Check request size.", 413);
+      text += decoder.decode(value, { stream: true });
+    }
+    const q = JSON.parse(text + decoder.decode());
+    check(q?.id == null || (typeof q.id === "string" && q.id.length <= 64));
+    check(q?.amount == null || Number.isSafeInteger(q.amount));
+    check(q?.s == null || Number.isSafeInteger(q.s));
+    check(q?.stars == null || Number.isSafeInteger(q.stars));
+    check(q && typeof q.op === "string" && q.op.length < 32);
+    const token =
+      request.headers
+        .get("Authorization")
+        ?.match(/^Bearer ([a-zA-Z0-9._-]+)$/)?.[1] || "";
+    const ip = request.headers.get("CF-Connecting-IP") || "local";
+    const { MW_ADMIN_KEY: key, MW_PEPPER: pepper, MW_MEDIA: media } = this.env;
+    check(
+      [key, pepper, media].every(
+        (v) => typeof v === "string" && v.length >= 32,
+      ) && new Set([key, pepper, media]).size === 3,
+      "Service not configured.",
+      503,
+    );
+    if (path === "/admin/placements") {
+      if (q.op === "unlock") {
+        await this.throttle(ip);
+        check(equal(key, token), "Check your admin key.", 403);
+        const session = id() + id();
+        this.add(
+          "INSERT INTO owners VALUES(?,?)",
+          await sign(key, session),
+          Date.now() + 600000,
+        );
+        this.add("DELETE FROM owners WHERE expires<=?", Date.now());
+        this.audit("unlock", "console");
+        await this.commit();
+        return { token: session };
+      }
+      const digest = await sign(key, token);
+      check(
+        token.length === 64 &&
+          (await this.first(
+            "SELECT 1 FROM owners WHERE digest=? AND expires>?",
+            digest,
+            Date.now(),
+          )),
+        "Unlock the console again.",
+        403,
+      );
+      if (q.op === "lock") {
+        this.add("DELETE FROM owners WHERE digest=?", digest);
+        this.audit("lock", "console");
+        await this.commit();
+        return {};
+      }
+      if (q.op !== "list")
+        this.guard(
+          "SELECT 1 FROM owners WHERE digest=? AND expires>?",
+          digest,
+          Date.now(),
+        );
+    } else {
+      if (q.op === "link")
+        check(false, "Legacy accounts remain on the original pilot.");
+      if (["signup", "signin"].includes(q.op)) return this.auth(q, ip);
+      check(token.length === 64, "Sign in again.", 401);
+    }
+    const settings = await this.first(
+      "SELECT rate,rev FROM settings WHERE id=1",
+    );
+    this.rate = settings.rate;
+    this.settingRev = settings.rev;
+    return path === "/admin/placements" ? this.admin(q) : this.act(token, q);
+  }
+}
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url),
+      path = url.pathname;
+    if (!["/api/pilot", "/api/pilot/photo", "/admin/placements"].includes(path))
+      return env.ASSETS.fetch(request);
+    const headers = {
+      "Content-Type": "application/json",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+    };
+    try {
+      const origin = request.headers.get("Origin");
+      check(!origin || origin === url.origin, "Origin denied.", 403);
+      return Response.json(await new Pilot(env).route(request, path), {
+        headers,
+      });
+    } catch (e) {
+      if (e instanceof Response)
+        return new Response(e.body, { status: e.status, headers });
+      const invalid =
+        e instanceof TypeError ||
+        e instanceof SyntaxError ||
+        e.name === "InvalidCharacterError";
+      return Response.json(
+        {
+          error: invalid
+            ? "Invalid input."
+            : "Service unavailable. Please refresh.",
+        },
+        { status: invalid ? 409 : 503, headers },
+      );
+    }
+  },
+};

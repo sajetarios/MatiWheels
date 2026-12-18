@@ -1,4 +1,8 @@
-# MatiWheels 0.14 · Passenger and Driver pilot
+# MatiWheels · Cloud pilot candidate
+
+The [Cloudflare setup and recovery guide](CLOUD.md) covers the rebuilt Worker, D1 schema, private media, Super Admin console and v0.15 Android build option. This is a separate test candidate. The instructions below describe the unchanged v0.14 baseline and original endpoint.
+
+## MatiWheels 0.14 · Passenger and Driver pilot
 
 This update continues the two native apps in the supplied v0.13 archive. It keeps the original package IDs and pilot URL. It also includes editable copies of the corresponding public Passenger and Driver web clients and a local service for testing. No hosted site, live data, or private Super Admin installation was modified.
 

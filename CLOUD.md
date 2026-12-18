@@ -1,0 +1,70 @@
+# MatiWheels cloud pilot
+
+This is a rebuild for a separate Cloudflare Free account. No legacy database, hosting credentials or previous private dashboard source is included. The original pilot remains independent. The existing build script still targets it. No public URL is reserved by this repository.
+
+## How the clients connect
+
+Pages hosts the original role pages, icons and manifests at `/passenger/` and `/driver/`, plus the operations console at `/admin/`. The output directory contains an advanced-mode Worker. Only `/api/*` and `/admin/placements` invoke it. All three interfaces use the same D1 binding, DB. Passenger and Driver use JSON POST at `/api/pilot` and `/api/pilot/photo`. Use one approved HTTPS origin with no cross-origin redirects. Install each iPhone role separately from its own Safari URL.
+
+After checks, set MW_ORIGIN to that HTTPS origin and run `bash build-central.sh` with the SDK layout in README.md. The script builds in a scratch directory. Both v0.15 APKs retain the v0.14 pilot application IDs and labels. Use the existing private signing certificate for an in-place update. Without it, test on a clean device profile. Do not uninstall an existing pilot or distribute disposable signed builds. Existing sessions and legacy profile linking cannot transfer to a different issuer.
+
+## Security and scope
+
+- Use fictional pilot data only. Sign-up does not prove phone ownership. No live identity checks, document uploads, SMS or payment provider integration. Driver review covers sample fields, vehicle, references and expiration dates. Approval lasts up to 90 days. Suspended drivers must submit for review again. Disabling an account ends sessions and blocks sign-in. Access changes require a reason and no active trip.
+- A single Super Admin exchanges a random secret for a revocable ten-minute session kept in page memory. Use Lock on exit. Require an independent Cloudflare Access policy with MFA over the entire admin path, including the POST handler and every alias, before exposing it to real operators. Keep preview builds separate from the live DB and secrets. The audit records one owner role, not individual operators.
+- Web Crypto derives password verifiers with PBKDF2-SHA256, 100,000 iterations and unique salts, followed by a secret HMAC. Phone indexes and session lookups use domain-separated HMACs. Sessions expire after one day. Authentication and admin unlock share a 12-attempt per IP minute window. Restrict pilot access and check CPU usage on the target plan before inviting users.
+- Passenger discovery returns the selected driver's shared exterior only. The Worker checks baseline JPEG segments and dimensions, strips metadata, encrypts each photo with AES-GCM and stores the ciphertext in D1. No public media bucket or direct download path. Each driver can have one photo. Remove it while offline. Use exteriors with no faces, readable plates or documents. Marker checks do not verify the scene.
+- The matching pin is separate from consented live GPS. Fresh positions are visible to the pair during stages 2–4, never in the admin report. The API hides fixes after 30 seconds. The latest fix can remain in an inactive open ride until replaced, stopped or closed. Closing strips coordinates. Historical backups can retain earlier state. Availability times out after 90 seconds without polling. Pending requests expire on interaction. Automatic matches can rotate after 45 seconds. Direct requests never reassign.
+- Test wallets open with ₱500. One approved placement costs ₱25 for 24 hours, with a Sponsored label. The current commission applies to new bookings. A returning passenger can explicitly approve an extra ₱1–₱100 on a direct pickup over 5 km. Admin cannot force that surcharge, mark payments as received or change an existing fare. The passenger offers payment and the driver confirms it. QR data is a test string only. Wallet amounts are integer centavos. Ride fares are whole pesos.
+- Unique active indexes and revision checks inside D1 transactional batches protect assignments, fee approvals and financial writes. Refresh after a network failure or conflict before retrying. Admin can cancel through arrival at pickup, with a reason. Rides already underway must finish through the paired clients. The portal displays the latest 30 closed rides and 60 audit and wallet entries. D1 retains older records. Overview, rides, activity and wallet refresh every 15 seconds while visible. Use Refresh during reviews.
+
+## Reproduce without a cloud account
+
+Use Node 24, npm, Python with Playwright Chromium and WebKit, and the Android toolchain in README.md. In a clean checkout run the following commands. The Wrangler configuration in Git uses a deliberately non-production database identifier. The generated local secrets must never be reused live.
+
+```bash
+npm ci
+npm test
+umask 077
+python3 - <<'PY'
+import secrets
+with open('.dev.vars','x') as f:
+    for name in ['MW_ADMIN_KEY','MW_MEDIA','MW_PEPPER']:
+        print(name+'='+secrets.token_hex(32),file=f)
+PY
+npx wrangler d1 migrations apply DB --local
+npx wrangler pages dev out/pages --port 8765 --ip 127.0.0.1
+```
+
+In a second terminal in the same clean checkout, export the locally generated environment and run the browser suite once against empty synthetic storage.
+
+```bash
+set -a
+source .dev.vars
+set +a
+python3 tests/central.py
+# Optional paired test with a booted, disposable Android emulator as the only adb device.
+# Set SDK and put adb on PATH first. Leave both role apps on the lab network.
+python3 tests/cross.py
+```
+
+The paired test injects actions into temporary Android builds, uses loopback via adb reverse and drives mobile WebKit. It never launches a production package. Stop Pages before running `bash tests/recovery.sh` for a synthetic export, isolated restore and comparison. Never run these tests against real records. Use a fresh checkout or separate scratch directory for another run.
+
+## Free-plan release gates
+
+1. Confirm a dedicated MatiWheels Cloudflare account with Workers Free, D1 Free and Pages Free. Use no existing shared project, custom domain, credentials or database. Stop on a paid prompt. Avoid R2, paid upgrades, temporary public accounts and automatic deploy-on-push. Use a separate empty D1 and a new Pages project for evaluation.
+2. Verify the GitHub tree and run local suites, dependency audit, credential scan, restore drill and paired bookings. Require physical Android and iPhone sign-off, including permission prompts, app resume, offline interruption, notification stop, WebKit home screen installs and test receipts. Hold promotion while any required checks or the original backup remain outstanding.
+3. For an authorized isolated deployment, generate a private configuration outside Git by copying the Wrangler configuration. Resolve its output and migration paths to the checkout, set the new Pages project name, and replace the D1 name and ID with that project's verified empty database. Check the account and binding with Wrangler. Apply only the reviewed migrations to that empty target. Create three distinct high-entropy secrets using the Pages dashboard, each 32 random bytes encoded as hex. Keep MW_PEPPER and MW_MEDIA in separate secure escrow. Losing either prevents login or media recovery. Store MW_ADMIN_KEY in the operator's password manager. Check admin access policy, project origin, preview restrictions and HTTPS.
+4. Build with `npm ci && npm run build`. Use Pages Direct Upload for only out/pages, including the bundled Worker and routing file. Never upload the repository, .dev.vars, the test service, APKs or local database. Check that no public route can serve the Worker source or private files. Verify secrets and DB binding without printing values. Test fresh accounts, role denials, GPS, vehicle photo, settlement, recovery and CPU headroom on the isolated origin before distributing the signed apps. Record the real HTTPS origin and deployment ID. Do not redirect existing users automatically.
+
+Free accounts share [100,000 Worker requests per day and a 10 ms CPU budget per invocation](https://developers.cloudflare.com/workers/platform/limits/). [Pages static requests](https://developers.cloudflare.com/pages/functions/pricing/) bypass this budget only when they do not invoke a Function. [Pages Free](https://developers.cloudflare.com/pages/platform/limits/) includes 500 builds per month. [D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) includes 5 million rows read and 100,000 rows written each day. [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) include 500 MB per database, 5 GB per account, 10 databases, 50 queries per Worker invocation and seven days of Time Travel.
+
+One foreground client polling every five seconds generates 720 requests per hour before previews and actions. A sharing driver can add 450 GPS calls per hour. A pair at that cadence for eight hours consumes about 15,120 requests before extras. This is a small pilot. Indexed writes also count, and discovery and admin list costs grow with fleet size. Watch CPU, requests, D1 rows and storage daily. Pause new sessions before limits. Do not upgrade automatically.
+
+## Recovery and migration
+
+1. Keep the original hosted pilot unchanged. Obtain authorized server source or provider exports including schema, data, media, configuration inventory and version history. Do not scrape user pages for private data. Timestamp, encrypt and checksum the artifacts outside Git. Restore into quarantine, verify checksums independently and compare per-role counts, active rides, totals, credits, sponsorship periods, review ownership and photo associations.
+2. Document a field map and stable ID map. Resolve duplicate phones by role and reconcile monetary units and time zones. Migrate password verifiers only with a verified compatible scheme. Otherwise require a verified account reset process. Never import active sessions, old admin keys or GPS fixes. Do not issue new opening credit to imported drivers. No legacy importer can safely run until the old schema is available.
+3. Rehearse in an isolated copy. Compare counts, ride and wallet totals, and audit samples before and after. Validate decryption and authentication with consented test accounts. Agree on a write freeze, final delta and rollback point before any cutover. Keep both systems separate until the original restore and migration have been approved.
+4. For the rebuilt D1, record the code revision and database ID. Use [Wrangler export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) with the verified target, `d1 export DB --remote --output` and a protected path outside Git. Encrypt the dump and checksum it. Restore into an empty isolated D1 with `d1 execute DB --remote --file` using the recovery binding only. Run cloud/reconcile.sql against both. Foreign-key results must be empty and all discrepancy counts zero. Compare totals, sequences and photo counts. Verify selected photos decrypt with the escrowed key and invalidate restored sessions before reopening access.
+5. If a deployment fails, stop writes, preserve new records, restore the previous Pages revision and compatible database binding, then reconcile the intervening changes. [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is a limited recovery option. Preserve a fresh export before any in-place recovery and confirm the restore point and target with the owner. Never run a restore against the legacy pilot.

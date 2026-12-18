@@ -1,0 +1,200 @@
+# Run only against a fresh local Pages simulator.
+import os, sys, secrets, time
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+
+def now():
+    return int(time.time() * 1000)
+
+
+def run(engine, name, index):
+    admin = os.environ["MW_ADMIN_KEY"]
+    secret = secrets.token_hex(12)
+    mobile = "0900000000" + str(index)
+    url = "http://127.0.0.1:8765"
+    opts = (
+        {"executable_path": os.environ["MW_CHROME"]}
+        if name == "chromium" and "MW_CHROME" in os.environ
+        else {}
+    )
+    browser = engine.launch(**opts)
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
+    )
+    ctx.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
+    errors = []
+
+    def page(role):
+        p = ctx.new_page()
+        p.set_default_timeout(15000)
+        p.on(
+            "response",
+            lambda r: (
+                errors.append(
+                    str(r.status) + " " + str(r.request.post_data_json.get("op"))
+                )
+                if r.status >= 400 and r.request.method == "POST"
+                else None
+            ),
+        )
+        p.on("pageerror", lambda e: errors.append(str(e)))
+        p.on("dialog", lambda d: d.accept("20") if d.type == "prompt" else d.accept())
+        p.goto(url + "/" + role + "/")
+        if role == "admin":
+            p.fill("#key", admin)
+            p.click("form button")
+            return p
+        p.click("#begin" if role == "passenger" else "#switchAuth")
+        p.fill("#mobile", mobile)
+        p.fill("#display", "Mika" if role == "driver" else "Pat")
+        if role == "driver":
+            p.select_option("#carChoice", index=0)
+        for field in ["#pass", "#repeat"]:
+            p.fill(field, secret)
+        p.click("#enter")
+        return p
+
+    def api(key, status=200, **payload):
+        r = ctx.request.post(
+            url + "/api/pilot", headers={"Authorization": "Bearer " + key}, data=payload
+        )
+        assert r.status == status, (payload["op"], r.status, r.json().get("error"))
+        return r.json()
+
+    def get(p):
+        p.wait_for_function("!busy")
+        p.evaluate("async()=>{await call('get')}")
+
+    def go(p):
+        p.wait_for_function("""() => {
+            const action = document.querySelector('#go')
+            if (busy || action.disabled || action.hidden) return false
+            action.click()
+            return true
+        }""")
+
+    def step(p, s):
+        go(p)
+        p.wait_for_function("t.trip?.s===" + str(s))
+
+    try:
+        d = page("driver")
+        d.get_by_text("Fill with sample data").click()
+        for _ in range(4):
+            d.click("#pending .next")
+        d.check("input[type=checkbox]")
+        d.click("#pending .next")
+        d.wait_for_function("t.check.state==='pending'")
+        a = page("admin")
+        a.get_by_text("Drivers", exact=True).click()
+        a.locator("section").filter(has_text="pending").first.locator("summary").click()
+        a.get_by_text("Approve driver").click()
+        a.get_by_text("approved", exact=True).last.wait_for()
+        get(d)
+        d.wait_for_selector("#app")
+        d.get_by_text("Add vehicle photo", exact=True).click()
+        d.locator("input[type=file]").set_input_files(
+            str(Path(__file__).resolve().parents[1] / "web/passenger/cityride.webp")
+        )
+        d.get_by_text("Share vehicle photo", exact=True).click()
+        d.wait_for_function("!!t.photoTag")
+        go(d)
+        d.wait_for_function("t.online")
+        d.get_by_text("Wallet", exact=True).click()
+        d.get_by_text("Request sponsored placement", exact=False).click()
+        d.wait_for_function("t.ad?.state==='pending'")
+        a.get_by_text("Refresh", exact=True).click()
+        a.wait_for_timeout(200)
+        a.get_by_text("Sponsored", exact=True).click()
+        a.get_by_text("approve", exact=True).click()
+        a.locator("aside").filter(has_text="Until").last.wait_for()
+        p = page("passenger")
+        p.locator("#suggestion").filter(has_text="Sponsored").wait_for()
+        p.click("#methods button:nth-child(2)")
+        go(p)
+        p.wait_for_function('confirmedCar?.driver==="Mika"')
+        p.click("#rdBook")
+        p.wait_for_function("t.trip?.s===1")
+        get(d)
+        step(d, 2)
+        dk = d.evaluate("token")
+        pk = p.evaluate("token")
+        ride = d.evaluate("t.trip.id")
+        sid = secrets.token_hex(16)
+        # Native Android LiveService omits role.
+        args = dict(id=ride, sid=sid)
+        api(pk, 409, op="liveStart", **args)
+        api(dk, op="liveStart", **args)
+        api(dk, op="liveFix", pos=[6.95, 126.21], accuracy=15, time=now(), **args)
+        assert api(pk, op="get", role="passenger")["trip"]["live"]["accuracy"] == 15
+        api(dk, op="liveStop", **args)
+        assert "live" not in api(pk, op="get", role="passenger")["trip"]
+        a.get_by_text("Rides", exact=True).click()
+        a.get_by_text("Refresh", exact=True).click()
+        a.locator("section").filter(has_text="Accepted").first.wait_for()
+        for s in [3, 4, 5]:
+            step(d, s)
+        get(p)
+        p.wait_for_selector("#pay canvas")
+        assert p.evaluate("t.trip.qr.length") == 33
+        go(p)
+        p.wait_for_function("!!t.trip.offered")
+        get(d)
+        go(d)
+        d.wait_for_function("!t.trip")
+        api(dk, 409, role="driver", op="confirmPayment", id=ride)
+        get(p)
+        p.wait_for_function("!t.trip")
+        p.get_by_text("Rate completed ride", exact=False).click()
+        p.get_by_text("5/5", exact=False).click()
+        p.wait_for_function("t.history[0].stars===5")
+        go(d)
+        d.wait_for_function("!t.online")
+        d.select_option("#zone", "4")
+        go(d)
+        d.wait_for_function("t.online")
+        p.click("#pastDrivers")
+        p.get_by_text("Set as preferred").click()
+        p.get_by_text("Remove preference").wait_for()
+        p.get_by_text("Preview this driver").click()
+        p.wait_for_function("confirmedCar?.far")
+        p.click("#rdBook")
+        p.wait_for_function("t.trip?.s===1")
+        get(d)
+        d.get_by_text("Propose extra pickup fee").click()
+        d.wait_for_function("t.trip?.extra===20")
+        get(p)
+        p.get_by_text("Approve total", exact=False).click()
+        p.wait_for_function("t.trip?.fare===120 && t.trip.s===2")
+        p.click("#cancel")
+        p.wait_for_function("!t.trip")
+        assert (
+            ctx.request.post(
+                url + "/admin/placements",
+                headers={"Authorization": "Bearer " + dk},
+                data={"op": "list"},
+            ).status
+            == 403
+        )
+        api(pk, op="logout", role="passenger")
+        api(pk, 401, op="get", role="passenger")
+        a.get_by_text("Wallet", exact=True).click()
+        a.get_by_text("Refresh", exact=True).click()
+        a.locator("section").filter(has_text="Ride commission").first.wait_for()
+        a.get_by_text("Lock", exact=True).click()
+        a.wait_for_selector("#key")
+        assert not errors, errors
+        print(name, "central PASS")
+    except Exception:
+        print(errors)
+        for pg in ctx.pages:
+            print(pg.url, pg.locator("body").inner_text()[-380:])
+        raise
+    finally:
+        browser.close()
+
+
+with sync_playwright() as pw:
+    for index, name in enumerate(sys.argv[1:] or ["chromium", "webkit"]):
+        run(getattr(pw, name), name, index)
