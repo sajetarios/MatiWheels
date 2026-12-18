@@ -1561,25 +1561,47 @@ class Pilot {
         this.add(
           "INSERT INTO owners VALUES(?,?)",
           await sign(key, session),
-          Date.now() + 600000,
+          Date.now() + 900000,
         );
         this.add("DELETE FROM owners WHERE expires<=?", Date.now());
         this.audit("unlock", "console");
         await this.commit();
+        if (request.headers.get("X-MW-Browser") === "1") {
+          const selector = session.slice(0,32);
+          this.cookies.push(browserCookie("admin-" + selector,session.slice(32),null));
+          return {token:"mwa." + selector};
+        }
         return { token: session };
       }
+      let selector;
+      if (/^mwa\.[a-f0-9]{32}$/.test(token)) {
+        selector = "admin-" + token.slice(4);
+        const prefix = "__Host-mw-" + selector + "=";
+        const secret = (request.headers.get("Cookie") || "").split(";")
+          .map(part => part.trim()).find(part => part.startsWith(prefix))?.slice(prefix.length);
+        check(/^[a-f0-9]{32}$/.test(secret || ""), "Unlock the console again.", 403);
+        token = token.slice(4) + secret;
+      }
       const digest = await sign(key, token);
+      // Only a deliberate interaction renews access. Dashboard reads never do.
+      if (selector && q.op === "activity") {
+        const now = Date.now();
+        const renewed = await this.first(
+          "UPDATE owners SET expires=MAX(expires,?) WHERE digest=? AND expires>? RETURNING expires",
+          now + 900000,digest,now);
+        check(renewed,"Unlock the console again.",403);
+        return {remaining:renewed.expires-now};
+      }
+      const owner = token.length === 64 && await this.first(
+        "SELECT expires FROM owners WHERE digest=? AND expires>?",digest,Date.now());
+      this.adminExpiry = owner?.expires;
       check(
-        token.length === 64 &&
-          (await this.first(
-            "SELECT 1 FROM owners WHERE digest=? AND expires>?",
-            digest,
-            Date.now(),
-          )),
+        owner,
         "Unlock the console again.",
         403,
       );
       if (q.op === "lock") {
+        if (selector) this.cookies.push(browserCookie(selector,"",0));
         this.add("DELETE FROM owners WHERE digest=?", digest);
         this.audit("lock", "console");
         await this.commit();
@@ -1616,7 +1638,9 @@ class Pilot {
     );
     this.rate = settings.rate;
     this.settingRev = settings.rev;
-    return path === "/admin/placements" ? this.admin(q) : this.act(token, q, ip);
+    if (path !== "/admin/placements") return this.act(token, q, ip);
+    const result = await this.admin(q);
+    return {...result, remaining:Math.max(0,this.adminExpiry-Date.now())};
   }
 }
 export default {

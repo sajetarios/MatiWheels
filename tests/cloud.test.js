@@ -933,6 +933,38 @@ test("Pages Worker and persistent D1", async (t) => {
     await api(linked.token,driver,"switchMode",{proof:linked.proof},401);
   });
 
+  await t.test("Admin browser access requires both halves and only activity extends idle time", async () => {
+    await db.prepare("DELETE FROM attempts").run();
+    async function request(op,token,cookie="",status=200) {
+      const res=await mf.dispatchFetch("https://example.test/admin/placements",{
+        method:"POST",headers:{"Content-Type":"application/json",Origin:"https://example.test",
+          "X-MW-Browser":"1",Authorization:"Bearer "+token,Cookie:cookie},body:JSON.stringify({op})
+      });
+      assert.equal(res.status,status,op);
+      return {data:await res.json(),cookie:res.headers.get("set-cookie")};
+    }
+    const unlock=()=>request("unlock",bindings.MW_ADMIN_KEY);
+    const first=await unlock(), second=await unlock();
+    const ref=first.data.token, cookie=first.cookie.split(";")[0];
+    assert.match(ref,/^mwa\.[a-f0-9]{32}$/);
+    assert.match(first.cookie,/; Path=\/; HttpOnly; Secure; SameSite=Strict$/);
+    assert.ok(!JSON.stringify(first.data).includes(cookie.split("=")[1]));
+    await request("list",ref,"",403);
+    await request("list",ref,second.cookie.split(";")[0],403);
+    await request("list","",cookie,403);
+    await api(ref,passenger,"get",{},401);
+    await db.prepare("UPDATE owners SET expires=?").bind(Date.now()+60000).run();
+    const read=await request("list",ref,cookie);
+    assert.ok(read.data.remaining>0 && read.data.remaining<=60000);
+    const active=await request("activity",ref,cookie);
+    assert.equal(active.data.remaining,900000);
+    const locked=await request("lock",ref,cookie);
+    assert.match(locked.cookie,/Max-Age=0/);
+    await request("list",ref,cookie,403);
+    await db.prepare("UPDATE owners SET expires=0").run();
+    await request("activity",second.data.token,second.cookie.split(";")[0],403);
+  });
+
   await t.test("Browser references require their cookie, rotate together and expire on logout", async () => {
     await db.prepare("DELETE FROM attempts").run();
     async function send(fields, token="", cookie="", expected=200) {
