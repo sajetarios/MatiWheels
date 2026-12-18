@@ -378,19 +378,101 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
   <div role="alert" id="notice"></div>
   <main></main>
   <style>
-    .tariffSimulator{align-items:stretch}
-    .tariffFields,.tariffResult,.tariffDraftResult{flex:1 1 240px;min-width:0;display:grid;align-content:start;gap:14px}
-    .tariffField{display:grid;gap:8px;min-width:0}
-    .tariffField select{width:100%;max-width:100%;min-width:0;border:1px solid #54574d;border-radius:12px;padding:12px;background:#343539;color:white;font:inherit}.tariffPolicy div,.tariffResult{overflow-wrap:anywhere}.tariffField input{min-width:0;width:100%;border:1px solid #54574d;border-radius:12px}
-    .tariffDraftTotal,.tariffTotal{font-size:clamp(26px,6vw,42px);color:#ebff68;overflow-wrap:anywhere}
-    .tariffEditor{min-width:0}.tariffEditorGrid{display:grid;gap:8px}.tariffTier{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px;border:1px solid #454b43;border-radius:10px;min-width:0}.tariffTier>b{grid-column:1/-1}.tariffTier label{font-size:13px}.tariffReview{grid-column:1/-1;min-width:0}
-    .tariffLine{display:flex;justify-content:space-between;gap:8px;align-items:baseline;border-top:1px solid #454743;padding-top:8px;font-size:14px}
-    .tariffLine b{white-space:nowrap;margin:0}
-    .tariffMatrix{width:100%;border-collapse:collapse;font-size:clamp(11px,2.8vw,15px);font-variant-numeric:tabular-nums}
-    .tariffMatrix td,.tariffMatrix th{text-align:left;padding:10px 3px;border-bottom:1px solid #40433d}
-    .tariffPolicy{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
-    .tariffPolicy div{min-width:0}
-    @media(max-width:420px){.tariffSimulator{padding:13px}.tariffFields,.tariffResult,.tariffDraftResult{flex-basis:100%}}
+    .tariffWorkspace {
+      --tariff-panel:#1b1e1c;
+      --tariff-border:#383f36;
+      display:grid; gap:14px; margin:18px 0 30px;
+    }
+    .tariffWorkspace h2,.tariffWorkspace h3,.tariffWorkspace h4,.tariffHelp { margin:0; }
+    .tariffWorkspace h4 { font-size:16px; }
+    .tariffWorkspace .tariffHelp { font-size:14px; color:#c2c5c7; }
+    .tariffCurrent { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+    .tariffVehicle,.tariffManagement,.tariffRecords,.tariffHistory,.tariffReference {
+      min-width:0; border:1px solid var(--tariff-border); border-radius:16px;
+      background:var(--tariff-panel); padding:clamp(12px,2vw,20px); margin:0;
+    }
+    .tariffVehicle h3 { font-size:14px; margin-bottom:5px; color:#bec8bb; }
+    .tariffVehicle b { margin:0; font-size:15px; }
+    .tariffVehicle small { display:block; margin-top:4px; overflow-wrap:anywhere; }
+    .tariffManagement {
+      display:grid; align-items:start; gap:20px;
+      grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);
+      grid-template-areas:"heading heading" "rules preview" "references preview" "editor editor" "actions actions";
+    }
+    .tariffManagement div,.tariffSimulator div { min-width:0; }
+    .tariffManagementHeading { grid-area:heading; padding-bottom:12px; border-bottom:1px solid var(--tariff-border); }
+    .tariffManagementHeading p { margin-top:4px; }
+    .tariffRules { grid-area:rules; }
+    .tariffReferences { grid-area:references; }
+    .tariffPreview {
+      grid-area:preview; min-width:0; padding:clamp(12px,2vw,18px);
+      border:1px solid #566843; border-radius:13px; background:#20281d; color:#fafaf8;
+    }
+    .tariffFieldGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:10px; }
+    .tariffReferences .tariffField:last-child { grid-column:1/-1; max-width:420px; }
+    .tariffField { display:grid; align-content:start; gap:5px; min-width:0; font-size:14px; }
+    .tariffField input,.tariffField select {
+      min-width:0; width:100%; max-width:100%; min-height:42px;
+      border:1px solid #505c4c; border-radius:9px; padding:8px 10px;
+      background:#272d27; color:#fafaf8; color-scheme:dark; font:16px system-ui;
+    }
+    .tariffField input[type="datetime-local"] { display:block; }
+    .tariffField small { font-size:13px; }
+    .tariffDraftResult { margin:8px 0 14px; }
+    .tariffDraftTotal,.tariffTotal {
+      display:block; font-size:clamp(30px,5vw,46px); color:#ebff68;
+      font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+    }
+    .tariffBreakdown { margin:10px 0 0; font-size:14px; }
+    .tariffBreakdown div { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding:6px 0; border-top:1px solid #435041; }
+    .tariffBreakdown dd { margin:0; text-align:right; font-weight:650; }
+    .tariffEditor { grid-area:editor; border:1px solid var(--tariff-border); border-radius:11px; padding:12px; }
+    .tariffEditor .tariffHelp { margin:8px 0; }
+    .tariffDraftActions { grid-area:actions; display:flex; justify-content:flex-end; }
+    .tariffDraftActions button,.tariffRecord button { border-radius:9px; min-height:42px; }
+    .tariffEditorGrid { display:grid; gap:6px; }
+    .tariffTier {
+      display:grid; grid-template-columns:65px repeat(4,minmax(0,1fr)); gap:8px;
+      align-items:center; padding:8px; border:1px solid #454b43; border-radius:9px;
+    }
+    .tariffTier b { margin:0; font-size:14px; }
+    .tariffTier label { font-size:13px; }
+    .tariffRecords { display:block; }
+    .tariffRecordHeading { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+    .tariffCount { border-radius:6px; background:#313b2b; padding:2px 7px; font-size:14px; }
+    .tariffRecord { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:8px; padding:12px 0; border-top:1px solid var(--tariff-border); overflow-wrap:anywhere; }
+    .tariffRecord > div { flex:1 1 260px; min-width:0; }
+    .tariffRecord p { margin:4px 0; font-size:14px; }
+    .tariffRecord small { font-size:13px; }
+    .tariffRecord details,.tariffHistory .tariffHelp { margin-top:8px; }
+    .tariffHistory .tariffRecord:first-of-type { margin-top:10px; }
+    .tariffReview { min-width:0; }
+    .tariffSimulator { align-items:stretch; }
+    .tariffFields,.tariffResult { flex:1 1 210px; min-width:0; display:grid; align-content:start; gap:10px; }
+    .tariffReference .tariffSimulator { border-radius:12px; }
+    .tariffLine { display:flex; justify-content:space-between; gap:8px; align-items:baseline; border-top:1px solid #454743; padding-top:8px; font-size:14px; }
+    .tariffLine b { white-space:nowrap; margin:0; }
+    .tariffMatrix { width:100%; border-collapse:collapse; font-size:clamp(12px,2.8vw,15px); font-variant-numeric:tabular-nums; }
+    .tariffMatrix td,.tariffMatrix th { text-align:left; padding:8px 3px; border-bottom:1px solid #40433d; }
+    .tariffPolicy { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); }
+    .tariffPolicy div { min-width:0; }
+    @media(max-width:760px) {
+      .tariffManagement { grid-template-columns:minmax(0,1fr); grid-template-areas:"heading" "rules" "preview" "references" "editor" "actions"; gap:16px; }
+      .tariffTier { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .tariffTier b { grid-column:1/-1; }
+    }
+    @media(max-width:460px) {
+      .tariffCurrent { grid-template-columns:minmax(0,1fr); gap:0; border:1px solid var(--tariff-border); border-radius:13px; }
+      .tariffVehicle { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; column-gap:8px; border:0; border-bottom:1px solid var(--tariff-border); border-radius:0; padding:8px 10px; }
+      .tariffVehicle:first-child { border-radius:12px 12px 0 0; }
+      .tariffVehicle:last-child { border:0; border-radius:0 0 12px 12px; }
+      .tariffVehicle h3 { margin:0; }
+      .tariffVehicle b,.tariffVehicle small { text-align:right; }
+      .tariffVehicle small { grid-column:1/-1; }
+      .tariffFieldGrid:not(.tariffSampleFields) { grid-template-columns:minmax(0,1fr); }
+      .tariffDraftActions button { width:100%; }
+      .tariffReference .tariffSimulator { padding:12px; }
+    }
   </style>
   <script src="/tariff-preview.js?v=26"></script>
   <script src="/sessions.js?v=1"></script><script src="/admin/admin.js?v=26"></script>

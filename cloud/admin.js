@@ -1031,10 +1031,14 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
 }
 
 function drawTariff(data) {
-  el(main, "h2", "Fares & tariffs");
-  el(main, "p", "Approved rates set booking prices for the selected vehicle. Preview changes before approval.");
-  if(data.tariffPolicies) drawTariffManagement(data);
-  const panel = el(main, "section", "", "tariffSimulator");
+  const workspace = el(main, "div", "", "tariffWorkspace");
+  el(workspace, "h2", "Fares & tariffs");
+  el(workspace, "p", "Approved tariffs apply to new bookings for the selected vehicle.", "tariffHelp");
+  if (data.tariffPolicies) drawTariffManagement(workspace, data);
+  const reference = el(workspace, "details", "", "tariffReference");
+  el(reference, "summary", "Reference calculator & pilot policy");
+  reference.open = !data.tariffPolicies;
+  const panel = el(reference, "section", "", "tariffSimulator");
   const fields = el(panel, "div", "", "tariffFields");
   function field(id, label, value, step, min, max, change) {
     const wrap = el(fields, "div", "", "tariffField");
@@ -1072,9 +1076,9 @@ function drawTariff(data) {
     }
   }
   render();
-  el(main, "p", "Fractional kilometers are prorated for this simulation only. No pickup fee, surge, commission, or discounts are added.");
-  el(main, "h3", "Fuel price matrix");
-  const table = el(main, "table", "", "tariffMatrix");
+  el(reference, "p", "Fractional kilometers are prorated for this simulation only. No pickup fee, surge, commission, or discounts are added.");
+  el(reference, "h3", "Fuel price matrix");
+  const table = el(reference, "table", "", "tariffMatrix");
   const thead = el(table, "thead", "");
   const hr = el(thead, "tr", "");
   for (const label of ["Tier", "Fuel per liter", "First 3 km", "Extra / km"]) el(hr, "th", label).scope = "col";
@@ -1083,49 +1087,85 @@ function drawTariff(data) {
     const row = el(tbody, "tr", "");
     for (const value of [String(index+1), (lo/100).toFixed(2)+"–"+(hi/100).toFixed(2), money(base/100), money(extra/100)]) el(row, "td", value);
   });
-  el(main, "h3", "Favorite-driver pilot policy");
+  el(reference, "h3", "Favorite-driver pilot policy");
   const policy = data.favoritePolicy;
   if (policy) {
-    const summary = el(main, "section", "", "tariffPolicy");
+    const summary = el(reference, "section", "", "tariffPolicy");
     for (const [label, value] of [["Favorites per passenger", policy.maxFavorites], ["Nearby pickup radius (approx.)", policy.pickupRadiusKm+" km"], ["Time to accept", policy.responseSeconds+" seconds"], ["Favorite fee", "None"]]) {
       const cell = el(summary, "div", "");
       el(cell, "small", label); el(cell, "b", value);
     }
   }
-  el(main, "p", "This example preview uses per-trip, prorated distance. Approved rules apply to new pilot bookings only; existing rides keep their confirmed fares. No live payments or unauthorized surcharges are enabled.");
+  el(reference, "p", "This example preview uses per-trip, prorated distance. Approved rules apply to new pilot bookings only; existing rides keep their confirmed fares. No live payments or unauthorized surcharges are enabled.");
 }
 
-function drawTariffManagement(data) {
-  const names=["Car","Motorcycle","Pedicab"], policies=data.tariffPolicies;
-  const status=el(main,"section","","tariffPolicy");
+function drawTariffManagement(workspace, data) {
+  const names = vehicleNames, policies = data.tariffPolicies;
+  const status=el(workspace,"div","","tariffCurrent");
+  status.setAttribute("aria-label", "Current fares by vehicle");
   for(const [vehicle,name] of names.entries()){
-    const item=el(status,"div","");
-    el(item,"small",name);
+    const item=el(status,"article","","tariffVehicle");
+    el(item,"h3",name);
     const active=policies.active.find(x=>x.vehicle===vehicle);
     el(item,"b",active?"Approved tariff · ₱"+(active.fuelCents/100).toFixed(2)+"/L":"Existing test fare");
-    if(active)el(item,"small",active.authority+" · "+active.basis+" · "+active.rounding);
+    if (active) {
+      const distanceRule = { prorate: "Exact distance", "started-km": "Started km", "completed-km": "Completed km" };
+      el(item, "small", (active.basis === "passenger" ? "Per passenger" : "Per ride") + " · " + distanceRule[active.rounding]);
+      el(item, "small", active.authority);
+    }
   }
-  const panel=el(main,"section","","tariffSimulator");
-  const fields=el(panel,"div","","tariffFields");
-  el(fields,"h3","Prepare a tariff update");
-  function field(label,id,tag,options){
-    const wrap=el(fields,"div","","tariffField"), lab=el(wrap,"label",label);
-    lab.htmlFor=id;const input=el(wrap,tag,"");input.id=id;
-    if(options)for(const [value,text] of options){const o=el(input,"option",text);o.value=value}
+  const panel = el(workspace, "section", "", "tariffManagement");
+  const heading = el(panel, "div", "", "tariffManagementHeading");
+  el(heading, "h3", "Prepare a tariff update");
+  el(heading, "p", "Save a draft for review before changing booking prices.", "tariffHelp");
+
+  function field(host, label, id, tag, options) {
+    const wrap = el(host, "div", "", "tariffField");
+    el(wrap, "label", label).htmlFor = id;
+    const input = el(wrap, tag, "");
+    input.id = id;
+    if (options) for (const [value, text] of options) el(input, "option", text).value = value;
     return input;
   }
-  const vehicle=field("Authorized vehicle","policyVehicle","select",[["","Choose vehicle"],...names.map((n,i)=>[String(i),n])]);
-  const fuel=field("Verified fuel price (₱/L)","policyFuel","input");Object.assign(fuel,{type:"number",min:"0.01",max:"1000",step:"0.01",inputMode:"decimal"});
-  const basis=field("Charge per","policyBasis","select",[["","Choose charging basis"],["trip","Entire ride"],["passenger","Each passenger"]]);
-  const rounding=field("Additional distance","policyRounding","select",[["","Choose official rule"],["prorate","Exact distance (proportional)"],["started-km","Each started kilometer"],["completed-km","Each completed kilometer"]]);
-  const authority=field("Official ordinance / tariff reference","policyAuthority","input");authority.maxLength=240;
-  const fuelSource=field("Verified fuel-price reference and date","policySource","input");fuelSource.maxLength=240;
-  const effective=field("Effective date & time (Philippines) — leave blank for immediate","policyEffective","input");effective.type="datetime-local";
-  const sample=field("Preview distance (km)","policyDistance","input");Object.assign(sample,{type:"number",value:"5",min:"0.001",step:"0.001"});
-  const riders=field("Preview passengers","policyRiders","input");Object.assign(riders,{type:"number",value:"1",min:"1",max:"4",step:"1"});
-  const editor=el(fields,"details","","tariffEditor");
-  el(editor,"summary","Edit official rate table");
-  el(editor,"p","Eight continuous fuel-price tiers, first 3 km. Edit only against an official updated tariff.");
+  const rules = el(panel, "div", "", "tariffRules");
+  el(rules, "h4", "Fare rules");
+  const ruleFields = el(rules, "div", "", "tariffFieldGrid");
+  const vehicle = field(ruleFields, "Authorized vehicle", "policyVehicle", "select",
+    [["", "Choose vehicle"], ...names.map((name, i) => [String(i), name])]);
+  const fuel = field(ruleFields, "Verified fuel price (₱/L)", "policyFuel", "input");
+  Object.assign(fuel, { type: "number", min: "0.01", max: "1000", step: "0.01", inputMode: "decimal" });
+  const basis = field(ruleFields, "Charge per", "policyBasis", "select",
+    [["", "Choose charging basis"], ["trip", "Entire ride"], ["passenger", "Each passenger"]]);
+  const rounding = field(ruleFields, "Additional distance", "policyRounding", "select",
+    [["", "Choose official rule"], ["prorate", "Exact distance (prorated)"], ["started-km", "Each started kilometer"], ["completed-km", "Each completed kilometer"]]);
+
+  const preview = el(panel, "div", "", "tariffPreview");
+  el(preview, "h4", "Draft fare preview");
+  const result = el(preview, "div", "", "tariffDraftResult");
+  result.setAttribute("aria-live", "polite");
+  result.setAttribute("aria-atomic", "true");
+  const sampleFields = el(preview, "div", "", "tariffFieldGrid tariffSampleFields");
+  const sample = field(sampleFields, "Preview distance (km)", "policyDistance", "input");
+  Object.assign(sample, { type: "number", value: "5", min: "0.001", step: "0.001", inputMode: "decimal" });
+  const riders = field(sampleFields, "Preview passengers", "policyRiders", "input");
+  Object.assign(riders, { type: "number", value: "1", min: "1", max: "4", step: "1", inputMode: "numeric" });
+
+  const references = el(panel, "div", "", "tariffReferences");
+  el(references, "h4", "Approval details");
+  const referenceFields = el(references, "div", "", "tariffFieldGrid");
+  const authority = field(referenceFields, "Official ordinance / tariff reference", "policyAuthority", "input");
+  authority.maxLength = 240;
+  const fuelSource = field(referenceFields, "Verified fuel-price reference and date", "policySource", "input");
+  fuelSource.maxLength = 240;
+  const effective = field(referenceFields, "Effective date & time (Philippines)", "policyEffective", "input");
+  effective.type = "datetime-local";
+  const effectiveHelp = el(effective.parentElement, "small", "Leave blank to apply immediately after approval.");
+  effectiveHelp.id = "policyEffectiveHelp";
+  effective.setAttribute("aria-describedby", effectiveHelp.id);
+
+  const editor = el(panel, "details", "", "tariffEditor");
+  el(editor, "summary", "Edit official rate table");
+  el(editor, "p", "Use eight consecutive fuel-price tiers from the official tariff. The base fare covers the first 3 km.", "tariffHelp");
   const rateTable=el(editor,"div","","tariffEditorGrid"), inputs=[];
   for(const [index,row] of globalThis.MWTariffPreview.tiers.entries()){
     const card=el(rateTable,"div","","tariffTier");
@@ -1145,26 +1185,43 @@ function drawTariffManagement(data) {
     if(active){fuel.value=(active.fuelCents/100).toFixed(2);basis.value=active.basis;rounding.value=active.rounding;authority.value=active.authority;fuelSource.value=active.fuelSource}
     update();
   });
-  const result=el(panel,"div","","tariffDraftResult");result.setAttribute("aria-live","polite");
   function cents(value){return /^\d+(?:\.\d{1,2})?$/.test(value)?Math.round(Number(value)*100):null}
   function config(){return {vehicle:vehicle.value===""?null:Number(vehicle.value),fuelCents:cents(fuel.value),basis:basis.value,rounding:rounding.value,authority:authority.value.trim(),fuelSource:fuelSource.value.trim(),effectiveAt:effective.value?Date.parse(effective.value+":00+08:00"):0,matrix:inputs.map(row=>row.map(input=>cents(input.value))),rev:data.rev}}
   function update(){
     const c=config(),q=globalThis.MWTariffPreview.quote(c.fuelCents,Math.round(Number(sample.value)*1000),{basis:c.basis||"trip",rounding:c.rounding||"prorate",riders:Number(riders.value),matrix:c.matrix});
-    result.replaceChildren();el(result,"small","Draft preview · not a booking");
-    el(result,"strong",q?"₱"+(q.fareCents/100).toFixed(2):"Enter a valid fuel price and distance","tariffDraftTotal");
-    el(result,"p",q?"Tier "+q.tier+" · First 3 km ₱"+(q.baseCents/100).toFixed(2)+" · Extra distance ₱"+(q.extraCents/100).toFixed(2):"Rates outside the matrix cannot be approved.");
+    result.replaceChildren();
+    if (!q) {
+      const guidance = globalThis.MWTariffPreview.validMatrix(c.matrix)
+        ? "Enter a fuel price within the rate table and a valid trip distance and passenger count."
+        : "Check the rate table for invalid prices, gaps, or overlapping tiers.";
+      el(result, "p", guidance, "tariffHelp");
+      return;
+    }
+    el(result, "strong", "₱" + (q.fareCents / 100).toFixed(2), "tariffDraftTotal");
+    el(result, "small", "Fuel tier " + q.tier + " · " + (c.basis === "passenger" ? riders.value + " passenger(s)" : "Entire ride"));
+    const amounts = el(result, "dl", "", "tariffBreakdown");
+    const multiplier = c.basis === "passenger" ? Number(riders.value) : 1;
+    for (const [label, amount] of [["First 3 km", q.baseCents * multiplier], ["Additional distance", q.extraCents * multiplier]]) {
+      const line = el(amounts, "div", "");
+      el(line, "dt", label);
+      el(line, "dd", "₱" + (amount / 100).toFixed(2));
+    }
   }
   for(const input of [vehicle,fuel,basis,rounding,sample,riders])input.addEventListener("input",update);
   update();
-  button(fields,"Save draft for review",()=>{
+  const actions = el(panel, "div", "", "tariffDraftActions");
+  button(actions,"Save draft for review",()=>{
     const c=config();
     if(c.vehicle===null||!c.basis||!c.rounding||!c.authority||!c.fuelSource||!globalThis.MWTariffPreview.quote(c.fuelCents,3000,{matrix:c.matrix}))return alert("Complete the official details and check the eight fuel tiers for gaps or overlaps.");
     run("tariffDraft",c);
   },true);
-  el(main,"h3","Awaiting approval");
-  if(!policies.drafts.length)el(main,"p","No tariff drafts.");
+  const queue = el(workspace, "section", "", "tariffRecords");
+  const queueHeading = el(queue, "div", "", "tariffRecordHeading");
+  el(queueHeading, "h3", "Awaiting approval");
+  el(queueHeading, "span", policies.drafts.length, "tariffCount");
+  if(!policies.drafts.length)el(queue,"p","No tariff drafts.", "tariffHelp");
   for(const draft of policies.drafts){
-    const row=el(main,"section","","tariffPolicy");
+    const row=el(queue,"article","","tariffRecord");
     const desc=el(row,"div","");
     el(desc,"b",names[draft.vehicle]+" · ₱"+(draft.fuelCents/100).toFixed(2)+"/L");
     el(desc,"p",draft.authority+" · "+draft.fuelSource+" · "+draft.basis+" · "+draft.rounding);
@@ -1176,10 +1233,11 @@ function drawTariffManagement(data) {
       if(confirm("I confirm that this tariff, fuel reference, vehicle category, charging basis, rounding and effective date are authorized. Apply it to new pilot bookings?"))run("tariffApprove",{id:draft.version,rev:data.rev,attest:true});
     },true);
   }
-  el(main,"h3","Approved & scheduled versions");
-  if(!policies.history.length)el(main,"p","No approved tariffs yet. Existing pilot fares remain unchanged.");
+  const history = el(workspace, "details", "", "tariffHistory");
+  el(history, "summary", "Approved & scheduled versions (" + policies.history.length + ")");
+  if(!policies.history.length)el(history,"p","No approved tariffs yet. Existing pilot fares remain unchanged.", "tariffHelp");
   for(const item of policies.history){
-    const row=el(main,"section","","tariffPolicy");
+    const row=el(history,"article","","tariffRecord");
     el(row,"b",names[item.vehicle]+" · "+(item.status==="scheduled"?"Scheduled":"Approved"));
     el(row,"small","₱"+(item.fuelCents/100).toFixed(2)+"/L · "+new Date(item.effectiveAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT");
     el(row,"small",item.authority);
