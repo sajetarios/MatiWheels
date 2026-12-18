@@ -294,7 +294,9 @@ def run(engine, name, index):
         d.click("#startGps")
         d.wait_for_function("!!sharing?.sent")
         get(d)
-        d.locator(".mw-instruction").filter(has_text="Load your road route").wait_for()
+        d.locator(".mw-navstatus").filter(has_text="Route preview").wait_for()
+        assert "Mati Baywalk" in d.locator(".mw-instruction").inner_text()
+        assert "No road ETA" in d.locator(".mw-distance").inner_text()
         d.locator(".mw-options > summary").click()
         d.get_by_text("Road route", exact=True).click()
         assert not routes
