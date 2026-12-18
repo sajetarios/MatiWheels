@@ -660,7 +660,7 @@ function streets(node,onPin,onNote,options={}){
    const arrival=new Date((road.progressAt??Date.now())+display.duration*1000).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})
    const timing=liveEta?'ETA '+arrival:r.s===3?'Road estimate':'Last route estimate'
    stats.textContent=(liveEta&&display.remaining<20?'Nearby':minutes+' min')+' · '+mwNavigation.metric(display.remaining)+' · '+timing
-  }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' straight-line'
+  }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' straight-line · No road ETA'
   const traffic=mwNavigation.trafficIndicator(road,Date.now(),offlineNow,passenger,!!request)
   const indicator=panel.querySelector('.mw-traffic-status')
   indicator.dataset.traffic=traffic.state
