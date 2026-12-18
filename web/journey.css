@@ -206,3 +206,18 @@ body.mw-passenger-trip #quote{font-size:23px}
  body.mw-driver-navigation main>header{display:none}
  body.mw-driver-navigation #mapStage{margin-top:6px;height:calc(100dvh - 154px - env(safe-area-inset-bottom));min-height:300px}
 }
+
+/* Reserve the dock's space even while the rider scrolls to secondary actions. */
+@media (orientation:portrait), (min-height:541px){
+ body:is(.mw-driver-navigation,.mw-passenger-trip) main{
+  box-sizing:border-box;height:calc(100dvh - 78px - env(safe-area-inset-bottom));
+  overflow:auto;scroll-padding-block:10px;padding-bottom:16px
+ }
+ body.mw-driver-navigation main{padding:5px 6px 16px}
+ body.mw-driver-navigation main>header{margin-bottom:2px}
+ body.mw-driver-navigation #mapStage{margin:4px 0;height:calc(100dvh - 194px - env(safe-area-inset-bottom));border-radius:19px}
+ body.mw-passenger-trip #mapStage{height:clamp(300px,59dvh,680px)}
+}
+@media(orientation:portrait) and (max-height:650px){
+ body.mw-driver-navigation #mapStage{height:calc(100dvh - 160px - env(safe-area-inset-bottom))}
+}

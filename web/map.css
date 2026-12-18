@@ -96,7 +96,7 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 .mw-navigation .mw-navfooter:has(>.mw-consent:not([hidden]))>:is(.mw-distance,.mw-primary-actions,.mw-navactions,.mw-voice-status,.mw-options){display:none}
 .mw-navigation .mw-navfooter:has(>.mw-consent:not([hidden])){padding:0;background:#243126;border-color:#697a4f}
 .mw-guide.mw-navigation .mw-navfooter>.mw-consent:not([hidden]){margin:0;border:0;background:none}
-@media(orientation:portrait) and (max-height:650px){
+@media(orientation:portrait){
  .mw-mapstage>.mw-guide.mw-navigation{inset:8px 8px 22px}
  .mw-navigation .mw-navhead{padding:8px 9px;border-radius:17px}
  .mw-navigation .mw-navtop{margin-bottom:3px;gap:4px}

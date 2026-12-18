@@ -128,6 +128,8 @@ def run(engine, name, base):
         assert page.locator(".mw-steps li").count() == 3
         assert page.evaluate("document.querySelector('.mw-guide').scrollWidth <= document.querySelector('.mw-guide').clientWidth")
         assert page.locator("#map").bounding_box()["height"] >= 400
+        assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "true"
+        assert page.locator(".leaflet-control-zoom-in").is_visible()
         # Speech is opt-in; identical GPS polls cannot repeat a direction.
         page.locator(".mw-voice").click()
         assert page.locator(".mw-voice").get_attribute("aria-pressed") == "true"
@@ -310,7 +312,7 @@ def exercise_layout(browser, name, base):
         page.locator("#app").wait_for(state="visible")
         page.locator("#dock [aria-label=Messages]").wait_for()
         assert not page.locator("a[href*='waze.com'],.mw-waze").count()
-        for width, height in [(390, 844), (320, 568), (844, 390)]:
+        for width, height in [(390, 844), (393, 684), (360, 740), (320, 568), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             page.evaluate("scrollTo(0,0);view.resize()")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, role, width, "overflow")
@@ -320,6 +322,10 @@ def exercise_layout(browser, name, base):
             assert page.locator("#dock [aria-label=Messages]").is_visible()
             assert page.locator("#map .credit").is_visible()
             assert "invert" not in page.locator(".leaflet-tile-pane").evaluate("e=>getComputedStyle(e).filter")
+            if width < height:
+                main = page.locator("main").bounding_box()
+                dock = page.locator("#dock").bounding_box()
+                assert main["y"] + main["height"] <= dock["y"], (role, main, dock)
             if role == "driver":
                 assert page.locator(".mw-voice").is_visible()
                 assert page.locator(".mw-start").is_visible()
@@ -339,6 +345,23 @@ def exercise_layout(browser, name, base):
                 page.screenshot(path=str(output / f"{name}-{role}-{width}x{height}.png"))
         if role == "driver":
             exercise_local_gps(page, account, requests)
+        else:
+            page.set_viewport_size({"width":390,"height":740})
+            page.evaluate("view.resize()")
+            for i, lng in enumerate([126.21,126.216]):
+                account["trip"]["live"] = {"at": 10000+i, "pos": [6.95,lng], "remaining": 27000, "accuracy": 10}
+                page.wait_for_function("!busy")
+                page.evaluate("call('get')")
+                page.wait_for_function("""() => {
+                    const car=document.querySelector('.vehicle-dot')?.getBoundingClientRect()
+                    const box=document.querySelector('#map').getBoundingClientRect()
+                    return car && Math.abs(car.x+car.width/2-box.x-box.width/2)<4 &&
+                        Math.abs(car.y+car.height/2-box.y-box.height/2)<4
+                }""", timeout=3500)
+            account["trip"].pop("live")
+            page.wait_for_function("!busy")
+            page.evaluate("call('get')")
+            assert not page.locator(".vehicle-dot").count()
         assert not errors, errors
         ctx.close()
     print(name, "driver/passenger map layouts PASS")

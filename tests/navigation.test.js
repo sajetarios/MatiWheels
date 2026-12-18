@@ -147,3 +147,18 @@ test('a final road segment is spoken as continuing now, not after its remaining 
  assert.match(cue.text,/^Continue on Second Road for 400 met(?:re|er)s\./i);
  assert.doesNotMatch(cue.text,/^In /);
 });
+
+test('connected step geometry preserves bends missing from a straight overview',()=>{
+ const data=routeData(), row=data.routes[0];
+ const [start,bend,end]=row.geometry.coordinates;
+ row.geometry.coordinates=[start,end];
+ const steps=row.legs[0].steps;
+ steps[0].geometry={coordinates:[start,bend]};
+ steps[1].geometry={coordinates:[bend,end]};
+ steps[2].geometry={coordinates:[end,end]};
+ const route=nav.parse(data);
+ assert.equal(route.points.length,3);
+ assert.equal(nav.project(route,[bend[1],bend[0]]).away,0);
+ steps[1].geometry.coordinates=[start,end];
+ assert.throws(()=>nav.parse(data),/Disconnected/);
+});
