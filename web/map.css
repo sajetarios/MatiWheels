@@ -115,3 +115,31 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
  .mw-mapstage[data-navigation]{height:calc(100dvh - 74px);min-height:255px}
 }
 @media(prefers-reduced-motion:reduce){.mw-mapstage *{scroll-behavior:auto!important}}
+
+/* Driver-only heading-up camera. The surrounding stage still owns the
+   turn card, attribution, trip actions and standard-map controls. */
+.mw-drive-window{position:relative;grid-area:1/1;align-self:stretch;min-width:0;min-height:0;width:100%;overflow:hidden;isolation:isolate;background:#e8ece6}
+.mw-mapstage[data-navigation] .mw-drive-window #map{position:absolute;left:50%;top:50%;width:var(--mw-drive-size);height:var(--mw-drive-size);max-width:none;max-height:none;transform:translate(-50%,-50%) rotate(var(--mw-drive-angle));transform-origin:center;pointer-events:none}
+.mw-drive-window #map *{pointer-events:none!important}
+.mw-drive-window .leaflet-control-container{display:none}
+.mw-drive-window .mw-dot div,.mw-drive-window .mw-label{rotate:var(--mw-counter-angle)}
+.mw-drive-window .mw-position-arrow .mw-heading-arrow{transition:none}
+.mw-guide .mw-camera-control{grid-area:1/1;align-self:end;justify-self:start;display:grid;justify-items:start;gap:4px;margin:0 8px 27px;z-index:1001;max-width:calc(100% - 72px)}
+.mw-guide.mw-navigation .mw-drive{background:#fffffff5;color:#18251c;border:0;border-radius:12px;padding:7px 10px;box-shadow:0 3px 16px #1d312b30}
+.mw-guide .mw-drive svg{width:19px;height:19px;flex:none}
+.mw-guide.mw-navigation .mw-drive[aria-pressed=true]{background:#ebff68;color:#192519}
+.mw-guide .mw-drive-status{font:700 10px/1.3 system-ui;color:#18251c;background:#fffffff5;border-radius:7px;padding:4px 7px}
+.mw-navigation .mw-traffic-status{display:flex;align-items:flex-start;gap:5px;margin:5px 0 0;font:650 11px/1.3 system-ui;color:#e1e9dc}
+.mw-navigation .mw-traffic-status::before{content:'';flex:none;width:8px;height:8px;margin-top:3px;border-radius:50%;background:#a3adb2}
+.mw-navigation .mw-traffic-status[data-traffic=clear]::before{background:#86efac}
+.mw-navigation .mw-traffic-status[data-traffic=minor]::before{background:#facc15}
+.mw-navigation .mw-traffic-status[data-traffic=moderate]::before{background:#fb923c}
+.mw-navigation .mw-traffic-status[data-traffic=major]::before{background:#f87171}
+.mw-traffic-legend{display:flex;flex-wrap:wrap;gap:6px 9px;margin:8px 0;color:#e1e9dc;font:11px/1.3 system-ui}
+.mw-guide .mw-traffic-legend strong{flex-basis:100%;padding:0;font:700 12px/1.3 system-ui;letter-spacing:0}
+.mw-traffic-legend span{display:inline-flex;align-items:center;gap:4px}
+.mw-traffic-legend span::before{content:'';display:inline-block;width:12px;height:4px;border-radius:2px;background:#64748b}
+.mw-traffic-legend [data-level="1"]::before{background:#facc15}
+.mw-traffic-legend [data-level="2"]::before{background:#f97316}
+.mw-traffic-legend [data-level="3"]::before{background:#dc2626}
+.mw-traffic-legend [data-level="4"]::before{background:#991b1b}

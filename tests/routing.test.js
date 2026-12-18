@@ -124,6 +124,8 @@ test("driver route is authenticated, deduplicated and shared with the same snaps
   assert.equal(ready.route.routes[0].duration, 180);
   assert.equal(outbound.url.hostname, "api.tomtom.com");
   assert.equal(outbound.url.searchParams.get("traffic"), "true");
+  assert.equal(outbound.url.searchParams.get("sectionType"), "traffic");
+  assert.equal(outbound.url.searchParams.get("routeRepresentation"), "polyline");
   assert.equal(outbound.url.searchParams.get("departAt"), "now");
   assert.equal(outbound.url.searchParams.get("key"), secret);
   assert.equal(outbound.options.redirect, "error");
@@ -289,4 +291,24 @@ test("usage storage failure, disabled routing and weak GPS fail closed before se
   sqlite.exec("DROP TABLE routing_usage");
   assert.equal((await requestRoute(db, env, context, now, fetcher)).routing.reason, "usage-storage-unavailable");
   assert.equal(calls, 0);
+});
+
+test("TomTom traffic sections preserve exact bounded indices without raw metadata", () => {
+  const data=tomtom(), route=data.routes[0];
+  assert.equal(normalizeTomTom(data).trafficSections,null);
+  route.sections=[];
+  assert.deepEqual(normalizeTomTom(data).trafficSections,[]);
+  route.sections=[{sectionType:"TRAFFIC",startPointIndex:0,endPointIndex:1,
+    magnitudeOfDelay:2,simpleCategory:"JAM",raw:secret},
+    {sectionType:"TRAFFIC",startPointIndex:2,endPointIndex:2,
+    magnitudeOfDelay:0,simpleCategory:"ROAD_CLOSURE"}];
+  const result=normalizeTomTom(data);
+  assert.deepEqual(result.trafficSections,[
+    {startPointIndex:0,endPointIndex:1,magnitudeOfDelay:2},
+    {startPointIndex:2,endPointIndex:2,magnitudeOfDelay:4}]);
+  assert.ok(!JSON.stringify(result).includes(secret));
+  route.sections[0].endPointIndex=999;
+  assert.equal(normalizeTomTom(data).trafficSections,null);
+  delete route.summary.trafficDelayInSeconds;
+  assert.equal(normalizeTomTom(data).trafficDelaySeconds,null);
 });

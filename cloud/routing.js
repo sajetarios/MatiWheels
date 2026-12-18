@@ -72,6 +72,28 @@ function turnType(code) {
   return { type: "turn", modifier: (value.startsWith("SHARP_") ? "sharp " : value.startsWith("BEAR_") ? "slight " : "") + side };
 }
 
+// Optional traffic sections describe reported incidents on this route, not
+// citywide free-flow coverage. Keep bounded indices into the original geometry.
+function normalizeTrafficSections(sections, count) {
+  if (!Array.isArray(sections) || sections.length > 200) return null;
+  let covered = 0;
+  const result = [];
+  for (const section of sections) {
+    if (section?.sectionType !== "TRAFFIC") continue;
+    const start = section.startPointIndex, end = section.endPointIndex;
+    if (!Number.isInteger(start) || !Number.isInteger(end) ||
+        start < 0 || end < start || end >= count ||
+        (covered += end - start + 1) > MAX_POINTS * 4) return null;
+    const magnitude = section.magnitudeOfDelay;
+    const category = ["JAM", "ROAD_WORK", "ROAD_CLOSURE", "OTHER"].includes(section.simpleCategory)
+      ? section.simpleCategory : "OTHER";
+    result.push({ startPointIndex: start, endPointIndex: end,
+      magnitudeOfDelay: category === "ROAD_CLOSURE" ? 4 :
+        Number.isInteger(magnitude) && magnitude >= 0 && magnitude <= 4 ? magnitude : 0 });
+  }
+  return result;
+}
+
 // TomTom Guidance offsets/times are cumulative, whereas our shared navigation
 // renderer consumes per-segment distance/time. Preserve the exact geometry
 // point indices so bends and maneuver progress work identically on both maps.
@@ -116,7 +138,8 @@ export function normalizeTomTom(data) {
   const trafficDelaySeconds = nonnegative(summary.trafficDelayInSeconds) ? summary.trafficDelayInSeconds : null;
   return { route: { code: "Ok", routes: [{ distance, duration,
     geometry: { type: "LineString", coordinates }, legs: [{ steps }] }] },
-    trafficDelaySeconds, noTrafficDuration: nonnegative(summary.noTrafficTravelTimeInSeconds)
+    trafficDelaySeconds, trafficSections: normalizeTrafficSections(source.sections, coordinates.length),
+    noTrafficDuration: nonnegative(summary.noTrafficTravelTimeInSeconds)
       ? summary.noTrafficTravelTimeInSeconds : null };
 }
 
@@ -247,7 +270,7 @@ async function providerRequest(provider, env, context, fetcher) {
   if (provider === "tomtom") {
     url = new URL("https://api.tomtom.com/routing/1/calculateRoute/" + start.join(",") + ":" + target.join(",") + "/json");
     url.search = new URLSearchParams({ key: env.TOMTOM_API_KEY, traffic: "true", departAt: "now",
-      computeTravelTimeFor: "all", instructionsType: "text", language: "en-GB",
+      computeTravelTimeFor: "all", sectionType: "traffic", routeRepresentation: "polyline", instructionsType: "text", language: "en-GB",
       routeType: "fastest", travelMode: trip.v === 1 ? "motorcycle" : "car", vehicleCommercial: "true" }).toString();
     // Small vehicles should not be guided onto motorways by default.
     if (trip.v !== 0) url.searchParams.set("avoid", "motorways");
