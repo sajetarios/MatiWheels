@@ -1,0 +1,6 @@
+#map{height:clamp(222px,33vh,340px);background:#1c292a;position:relative;isolation:isolate;overflow:hidden;border-radius:18px;margin-bottom:6px}
+.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(1.32) saturate(.65)}
+.mw-dot div{height:28px;width:28px;display:grid;place-items:center;border-radius:50%;box-shadow:0 0 0 3px #101112,0 2px 6px #000;color:#0c1215;font:bold 15px system-ui}
+.leaflet-control-zoom a{color:#eee!important;background:#191b1f!important;padding:0}
+.credit{position:absolute;right:0;bottom:0;background:#12141aed;color:#fff;font:11px system-ui;z-index:1000;padding:3px 7px}
+.credit a{color:white}

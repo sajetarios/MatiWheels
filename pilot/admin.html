@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MatiWheels · Sponsored placements</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:900px;background:#101112;color:#fafaf8;font:16px system-ui;padding:24px}
+header{display:flex;align-items:center;gap:10px;font-size:22px;letter-spacing:-.6px}
+header strong{font-style:italic}h1{font-size:clamp(28px,6vw,42px);letter-spacing:-1.7px;margin-bottom:0}
+p,small{color:#c2c5c7;line-height:1.55}form,section{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:12px 0}
+section{padding:20px;border-radius:22px;background:#232426}
+input,button{color:white;background:#343539;font:inherit;padding:13px 17px;border:none;border-radius:24px;max-width:100%}
+button{cursor:pointer;font-weight:650}button.primary{background:#ebff68;color:#101112}b{display:block;margin-bottom:6px}
+section div{flex:1;min-width:160px}aside{color:#ebff68}#notice{color:#ffb49b}
+</style>
+<header><svg width="49" viewBox="0 0 56 32" fill="none" stroke="#ebff68" stroke-width="2.5"><circle cx="39" cy="16" r="13"/><path d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"/></svg><strong>MatiWheels</strong><small>Super Admin · Local pilot</small></header>
+<h1>Sponsored placements</h1><p>Approval deducts ₱25 in test credits for 24 hours. Only eligible online drivers appear. Paid placements carry a Sponsored label. Ratings stay independent.</p>
+<form><input id="key" type="password" aria-label="Local admin key" placeholder="Local admin key" required><button class="primary">Review requests</button></form>
+<div id="notice" role="alert"></div><main></main>
+<script>
+const form=document.querySelector('form'),main=document.querySelector('main'),notice=document.querySelector('#notice')
+let key=''
+function element(host,tag,value){const e=document.createElement(tag);e.textContent=value;host.append(e);return e}
+async function refresh(op='list',id,placement){
+ notice.textContent=''
+ try{
+  const r=await fetch('/admin/placements',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({op,id,placement})})
+  const data=await r.json()
+  if(!r.ok)throw Error(data.error)
+  form.hidden=true;form.style.display='none';main.replaceChildren()
+  element(main,'button','Refresh').onclick=()=>refresh()
+  element(main,'button','Lock').onclick=()=>location.reload()
+  for(const d of data.drivers.sort((a,b)=>(b.ad?.state==='pending')-(a.ad?.state==='pending'))){
+   const row=element(main,'section',''),info=element(row,'div',''),ad=d.ad
+   element(info,'b',d.name+' · '+(d.online?'Online':'Offline'))
+   element(info,'small','₱'+(d.balance/100).toFixed(2)+' test credit')
+   element(row,'aside',!ad?'No placement':ad.state==='pending'?'Pending approval':'Sponsored until '+new Date(ad.ends).toLocaleString())
+   for(const action of !ad?[]:ad.state==='pending'?['Approve','Reject']:['Revoke']){
+    const b=element(row,'button',action);if(action==='Approve')b.className='primary'
+    b.onclick=()=>{if(confirm(action+' placement for '+d.name+'?'+(action==='Approve'?' Charge ₱25 in test credits.':action==='Revoke'?' This ends visibility without a refund.':'')))refresh(action.toLowerCase(),d.id,ad.id)}
+   }
+  }
+ }catch(e){notice.textContent=e.message}
+}
+form.onsubmit=e=>{e.preventDefault();key=form.key.value;form.reset();refresh()}
+</script></html>

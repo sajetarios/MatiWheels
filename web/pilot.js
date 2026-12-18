@@ -1,0 +1,691 @@
+const $=id=>document.getElementById(id),places=["Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"],xy=[[40,67],[20,36],[37,49],[13,22],[90,76],[68,40]],vehicles=["Car","Motorcycle","Pedicab"],actions=["Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"],steps=["Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"],turn=[false,true,true,true,true,false,false]
+function quote(a,b,v,n){
+ const [x,y]=xy[a],[u,w]=xy[b],km=Math.hypot(x-u,y-w)/12
+ return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v]+(n-1)*5)/5)*5, minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
+}
+
+const appRole=document.documentElement.dataset.role||''
+const homePath=appRole?'/'+appRole+'/':'/pilot'
+const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
+const forApp=payload=>appRole?{...payload,role:appRole}:payload
+if(navigator.standalone&&$('install'))$('install').hidden=true
+let token=sessionStorage.getItem(sessionName)||'',t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
+const note=s=>$('note').textContent=s
+for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
+$('b').value=1
+function capacity(){let old=+$('n').value||1;$('n').innerHTML='';for(let i=1;i<=[4,1,2][v];i++)$('n').add(new Option(i+' passenger'+(i>1?'s':''),i));$('n').value=Math.min(old,[4,1,2][v])}
+capacity();$('n').onchange=()=>paint()
+function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
+
+places.forEach((x,i)=>$('zone').add(new Option(x,i)))
+function show(id,visible){$(id).hidden=!visible}
+function logout(){$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
+let method='Cash'
+const commission=h=>h.fare*h.rate/100
+const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
+function paymentPanel(edit,tr){
+ const panel=$('pay');panel.replaceChildren();panel.hidden=!edit&&!tr
+ if(edit){
+  panel.innerHTML='<div class=split><strong>Payment</strong><b>Test only</b></div><div id=methods></div><small>No real cash or transfers. QR codes contain sample text only.</small>'
+  for(const option of ['Cash','GCash','Maya']){
+   const choice=add($('methods'),option+(option==='Cash'?'':' QR'),()=>{method=option;paymentPanel(true,null)})
+   choice.className=option===method?'on':'';choice.setAttribute('aria-pressed',String(option===method))
+  }
+ }else if(tr){
+  const due=tr.s===5
+  panel.innerHTML='<div class=split><strong>'+tr.method+(tr.method==='Cash'?'':' QR')+'</strong><b>Test only</b></div>'
+  if(!due)return
+  add(panel,money(tr.fare)+' · Ride '+tr.id.slice(0,8))
+  if(tr.qr){
+   const canvas=document.createElement('canvas'),size=tr.qr.length+8
+   canvas.width=canvas.height=size*8;canvas.setAttribute('aria-label',tr.method+' test receipt QR')
+   const c=canvas.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,canvas.width,canvas.height);c.fillStyle='#000'
+   tr.qr.forEach((row,y)=>[...row].forEach((cell,x)=>{if(cell==='1')c.fillRect((4+x)*8,(4+y)*8,8,8)}))
+   panel.append(canvas)
+   add(panel,'Sample text only. Compare the ride reference with your trip partner. No wallet app or transfer is needed.')
+  }else add(panel,'Simulate the cash handoff. Do not exchange money.')
+  add(panel,tr.offered?driver?'Passenger marked this payment sent. Confirm only after checking the sample amount.':'Waiting for the driver to confirm receipt.':driver?'Waiting for the passenger to mark payment sent.':'Mark the sample payment sent to continue.')
+  $('go').disabled=driver?!tr.offered:!!tr.offered
+  $('go').hidden=false; $('go').textContent=driver?(tr.offered?'Confirm test receipt':'Waiting for passenger'):(tr.offered?'Waiting for driver':'Mark test payment sent')
+ }
+}
+function cardName(c){return c.color+' '+c.model+' · '+c.year+' · '+c.seats+' seat'+(c.seats===1?'':'s')}
+function appSpec(data){
+ const kind=['Car','Motorcycle','Pedicab'],v=kind.indexOf(data.type),ped=v===2
+ const groups=[
+  ['Personal details',[
+   ['first','First name','Alex'],['middle','Middle name (optional)','D.'],['last','Last name','Reyes'],
+   ['birth','Sample birth date','1995-05-12','date'],['phone','Sample mobile · last 4 digits','0123','digits'],
+   ['email','Sample email','alex@example.test','email'],['address','Fictional address','12 Sample Street, Mati City'],
+   ['contact','Emergency contact','Morgan Reyes'],['emergency','Contact · last 4 digits','0456','digits']]],
+  ['Driver credentials',[
+   ['license','Sample license reference','DL-1045','ref'],['category','License classification','Professional',['Professional','Non-professional']],
+   ['expiry','License expiration','','date']]],
+  ['Vehicle details',[
+   ['type','Vehicle type','Car',kind],['make','Manufacturer','Toyota'],['model','Model','Vios'],['year','Year','2023','year'],['color','Color','Silver'],
+   ['number',ped?'Body number':'Plate number',ped?'MT-124':'ABC 1234','ref'],
+   ['seats','Passenger seats','',Array.from({length:[4,1,2][v]||4},(_,i)=>String(i+1))],
+   ['ownership','Ownership','Owned',['Owned','Rented','Borrowed']]]],
+  ['Supporting documents',[
+   ['receipt','Official receipt (OR)','OR-2409','ref'],['registration','Registration (CR)','CR-3982','ref'],
+   ['insurance','Insurance reference','INS-1205','ref'],['insuredUntil','Insurance expiration','','date'],
+   ...(ped?[['permit','Pedicab permit','MT-204','ref'],['permitUntil','Permit expiration','','date']]:[]),
+   ...(['Rented','Borrowed'].includes(data.ownership)?[['authority','Owner authorization','AUTH-129','ref']]:[])]]
+ ]
+ const docs=[['Profile photo'],['License front','license'],['License back','license'],['Selfie'],['Front view'],['Rear view'],['Side view'],['Official receipt','receipt'],['Registration','registration'],['Insurance','insurance']]
+ if(ped)docs.push(['Pedicab permit','permit'])
+ if(['Borrowed','Rented'].includes(data.ownership))docs.push(['Owner authorization','authority'])
+ return {groups,docs,v}
+}
+function demoApplication(type,now=Date.now()){
+ const v=['Car','Motorcycle','Pedicab'].indexOf(type)
+ const result={type,ownership:'Owned'}
+ for(const [,fields] of appSpec(result).groups)for(const [key,,hint] of fields)result[key]=hint
+ const until=new Date(now+180*86400000).toISOString().slice(0,10)
+ Object.assign(result,{type,make:['Toyota','Honda','Mati Works'][v],model:['Vios','Click','City'][v],color:['Silver','Orange','Green'][v],seats:['4','1','2'][v],expiry:until,insuredUntil:until})
+ if(v===2)result.permitUntil=until
+ return result
+}
+function appValue(key,value,format){
+ if(!value)return '—'
+ if(format==='ref')return 'TEST-'+value
+ if(format==='digits')return '09XX XXX '+value
+ return value
+}
+function checkApplication(input,now,stage=4,partial=false){
+ if(!input||typeof input!=='object'||Array.isArray(input))return {error:'Complete the driver application.'}
+ const {groups,v}=appSpec(input),clean={}
+ const today=new Date(now+28800000).toISOString().slice(0,10)
+ for(const [step,[,fields]] of groups.entries()){
+  if(!partial&&stage!==4&&stage!==step)continue
+  for(const [k,label,,fmt] of fields){
+   let x=typeof input[k]==='string'?input[k].trim():''
+   const bad=why=>({error:label+' '+why,key:k,step})
+   if(!x&&(partial||k==='middle'))continue
+   if(!x)return bad('is required.')
+   if(x.length>(k==='address'?90:48))return bad('is too long.')
+   if(Array.isArray(fmt)){if(!fmt.includes(x))return bad('must match an available choice.')}
+   else if(fmt==='ref'){
+    x=x.toUpperCase().replace(/^TEST-/,'')
+    if(!/^[A-Z0-9][A-Z0-9 -]{1,19}$/.test(x))return bad('needs 2–20 sample letters, numbers, spaces or hyphens.')
+   }else if(fmt==='digits'){
+    if(!/^\d{4}$/.test(x))return bad('needs four digits only.')
+   }else if(fmt==='email'){
+    if(!/^[a-z0-9._+-]+@[a-z0-9.-]+\.test$/i.test(x))return bad('must end in .test.')
+   }else if(fmt==='year'){
+    if(!/^\d{4}$/.test(x)||+x<1900||+x>Number(today.slice(0,4))+1)return bad('must be a valid model year.')
+   }else if(fmt==='date'){
+    if(!/^\d{4}-\d\d-\d\d$/.test(x)||!Number.isFinite(Date.parse(x))||new Date(x).toISOString().slice(0,10)!==x)return bad('must be a valid date.')
+    if(!partial&&(k==='birth'?x>=today||x<'1900-01-01':x<today))return bad(k==='birth'?'must be in the past.':'has expired.')
+   }else if(!/^[\p{L}\p{M}0-9 .,’'#()-]+$/u.test(x)||!/[\p{L}0-9]/u.test(x))return bad('contains unsupported characters.')
+   clean[k]=x
+  }
+ }
+ if(stage===4&&Object.keys(input).some(k=>!groups.some(([,fs])=>fs.some(f=>f[0]===k))))return {error:'Use only the application fields. Uploads are disabled.'}
+ return {clean,v}
+}
+
+function startEnrollment(box,check,vehicle,save,exit){
+ const kind=['Car','Motorcycle','Pedicab']
+ const initial=check.draft?.fields||check.fields||{type:kind[vehicle]}
+ let values={...initial},step=check.draft?.step??0,waiting=false,notice,overwrite=false,consent=false
+ const el=(parent,tag,text,cls)=>{
+  const node=document.createElement(tag)
+  if(cls)node.className=cls
+  if(text!=null)node.textContent=text
+  parent.append(node);return node
+ }
+ const btn=(parent,label,fn,cls)=>{const b=el(parent,'button',label,cls);b.type='button';b.onclick=()=>{if(!waiting)fn()};return b}
+ function report(text,ok=false){notice.textContent=text;notice.className='msg'+(ok?' ok':'');notice.scrollIntoView({block:'nearest'})}
+ function move(n){step=n;render();window.scrollTo(0,0)}
+ function validate(index,partial=false){
+  const result=checkApplication(values,Date.now(),index,partial)
+  if(result.error){
+   if(result.step!=null&&result.step!==step)move(result.step)
+   const input=box.querySelector('[name="'+result.key+'"]')
+   if(input){input.focus();input.setAttribute('aria-invalid','true')}
+   report(result.error);return null
+  }
+  return result.clean
+ }
+ async function send(submit){
+  if(submit&&!consent)return report('Confirm the test terms to submit.')
+  const form=validate(4,!submit)
+  if(!form)return
+  waiting=true
+  for(const x of box.querySelectorAll('button,input,select'))x.disabled=true
+  try{
+   await save({op:submit?'submitCheck':'saveApplication',application:form,step,revision:check.revision,attest:submit})
+   if(!submit){check.draft={fields:form,step};report('Draft saved. You can resume on this account.',true)}
+  }catch(e){report(e.message||'Please try again.')}
+  finally{waiting=false;for(const x of box.querySelectorAll('button,input,select'))x.disabled=false}
+ }
+ function render(){
+  box.replaceChildren()
+  const root=el(box,'div',null,'enroll'),spec=appSpec(values),groups=spec.groups
+  const top=el(root,'div',null,'topline')
+  el(top,'span','STEP '+(step+1)+' / 5')
+  btn(top,'Save draft',()=>send(false),'textbtn')
+  const bars=el(root,'div',null,'bars')
+  for(let i=0;i<5;i++)el(bars,'i',null,i<=step?'lit':'')
+  el(root,'h1',step===4?'Review application':groups[step][0])
+  el(root,'p','Pilot only · Enter fictional details. Real IDs, photos and uploads are disabled.')
+  if(check.note)el(root,'p','Reviewer feedback · '+check.note,'msg')
+  if(check.state==='approved')el(root,'p','Your current approval stays active until you submit changes.')
+  if(step!==4){
+   const sample=btn(root,'Fill with sample data',()=>{
+    if(!overwrite&&Object.keys(values).some(k=>k!=='type'&&values[k])){
+     overwrite=true;sample.textContent='Replace entered details with samples?';return
+    }
+    values=demoApplication(values.type||kind[vehicle]);overwrite=false;consent=false;render();report('Sample details added to all steps. You can edit them.',true)
+   },'textbtn')
+   const panel=el(root,'div',null,'panel')
+   for(const [key,title,hint,fmt] of groups[step][1]){
+    const label=el(panel,'label',title,'field')
+    const select=Array.isArray(fmt),field=el(label,select?'select':'input')
+    field.name=key;field.autocomplete='off'
+    if(select){
+     field.add(new Option('Select…',''))
+     for(const item of fmt)field.add(new Option(item,item))
+    }else{
+     field.type=fmt==='date'?'date':fmt==='email'?'email':'text'
+     if(fmt==='digits'||fmt==='year')field.inputMode='numeric'
+     field.maxLength=fmt==='digits'||fmt==='year'?4:key==='address'?90:fmt==='ref'?20:48
+     field.placeholder=hint
+    }
+    field.value=values[key]||''
+    if(fmt==='ref')el(label,'small','Fictional reference only. We add TEST- automatically.')
+    if(fmt==='email')el(label,'small','Use a fictional address ending in .test.')
+    field[select?'onchange':'oninput']=()=>{
+     values[key]=field.value;consent=false;overwrite=false;sample.textContent='Fill with sample data'
+     notice.textContent='';field.removeAttribute('aria-invalid')
+     if(key==='type'||key==='ownership'){
+      if(key==='type'){delete values.seats;delete values.number}
+      if(values.type!=='Pedicab'){delete values.permit;delete values.permitUntil}
+      if(!['Rented','Borrowed'].includes(values.ownership))delete values.authority
+      render()
+     }
+    }
+   }
+  }else{
+   groups.forEach(([title,rows],i)=>{
+    const panel=el(root,'div',null,'panel'),bar=el(panel,'div',null,'topline')
+    el(bar,'strong',title)
+    btn(bar,'Edit',()=>move(i),'textbtn').setAttribute('aria-label','Edit '+title)
+    for(const [key,label,,fmt] of rows){
+     const line=el(panel,'div',null,'pair')
+     el(line,'span',label);el(line,'strong',appValue(key,values[key],fmt))
+    }
+   })
+  }
+  const docs=spec.docs.filter((d,i)=>step===4||step===0&&i===0||step===1&&i>=1&&i<=3||step===2&&i>=4&&i<=6||step===3&&i>=7)
+  if(docs.length){
+   el(root,'small','Sample previews · Generated for testing')
+   const list=el(root,'div',null,'previews')
+   for(const [title,k] of docs){
+    const tile=el(list,'div',null,'preview')
+    el(tile,'small','MATIWHEELS  /  TEST');el(tile,'strong',title);el(tile,'span',k&&values[k]?'TEST-'+values[k]:'Simulated only')
+   }
+  }
+  if(step===4){
+   el(root,'p','Super Admin can review your submitted application. Matched passengers see your display name and approved vehicle details. Submitting pauses new rides until approval.')
+   const label=el(root,'label',null,'agree'),tick=el(label,'input')
+   tick.type='checkbox';tick.checked=consent;tick.onchange=()=>{consent=tick.checked}
+   el(label,'span','I agree to these pilot terms and confirm I used fictional data.')
+  }
+  notice=el(root,'div','','msg');notice.setAttribute('role','status')
+  const actions=el(root,'div',null,'actions')
+  if(step)btn(actions,'Back',()=>move(step-1))
+  btn(actions,step===4?'Submit for review':step===3?'Review application':'Continue',()=>step===4?send(true):validate(step)&&move(step+1),'next')
+  if(exit)btn(root,'Close application',exit,'textbtn')
+ }
+ render()
+}
+
+let editingApplication=false
+function verificationPanel(){
+ const box=$('pending'),c=t.check
+ box.replaceChildren()
+ if(!c){box.textContent='Refresh to load driver verification.';return}
+ if(c.state==='pending'){
+  editingApplication=false
+  const h=document.createElement('h1');h.textContent='Under review';box.append(h)
+  add(box,'Super Admin approval is required before you can go online.')
+  add(box,cardName(c.vehicle)+' · '+c.vehicle.number)
+  for(const d of c.documents)add(box,d.label+' · '+d.code)
+  add(box,'Check status',()=>call('get'));return
+ }
+ editingApplication=true
+ startEnrollment(box,c,t.vehicle,async payload=>{
+  if(busy)throw Error('Syncing. Please try again.')
+  busy=true
+  try{
+   const r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp(payload)),signal:AbortSignal.timeout(15000)})
+   const data=await r.json()
+   if(!r.ok)throw Error(data.error||'Could not save.')
+   if(payload.op==='submitCheck'){editingApplication=false;t=data;paint();window.scrollTo(0,0)}
+  }finally{busy=false}
+ },t.approved?()=>{editingApplication=false;paint();window.scrollTo(0,0)}:null)
+}
+async function fleetAPI(op,fields={}){
+ const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
+ const data=await res.json()
+ if(!res.ok)throw Error(data.error||'Please refresh.')
+ return data
+}
+let storedTag='',storedJPEG=''
+function vehiclePicture(parent,tag,job){
+ const holder=document.createElement('div')
+ holder.style.cssText='width:100%;text-align:center;margin:8px 0;color:#bcc1c4;font-size:14px'
+ parent.append(holder)
+ const draw=jpeg=>{
+  holder.replaceChildren()
+  if(!jpeg){holder.textContent='No vehicle photo yet';return}
+  const img=new Image();img.alt='Driver-shared vehicle exterior';img.style.cssText='display:block;width:100%;height:190px;object-fit:contain;border-radius:16px;background:#101112'
+  img.src='data:image/jpeg;base64,'+jpeg;holder.append(img)
+ }
+ if(!tag){draw();return}
+ if(storedTag===tag){draw(storedJPEG);return}
+ holder.textContent='Loading vehicle photo…'
+ fleetAPI(job?'tripPhoto':'ownPhoto',{id:job}).then(r=>{
+  if(!holder.isConnected)return
+  if(r.jpeg){storedTag=tag;storedJPEG=r.jpeg}
+  draw(r.jpeg)
+ }).catch(()=>holder.textContent='Photo unavailable')
+}
+function editExterior(){
+ const rev=t.check.revision,box=sheet('Vehicle photo')
+ add(box,cardName(t.check.vehicle))
+ add(box,'Share only your vehicle exterior with signed-in passengers. Cover plates and avoid people, addresses, IDs and documents. The image is resized and location metadata removed.')
+ const pick=document.createElement('input');pick.type='file';pick.accept='image/jpeg,image/png,image/webp';pick.setAttribute('aria-label','Choose exterior photo')
+ const img=new Image();img.style.cssText='width:100%;max-height:220px;object-fit:contain';img.hidden=true
+ box.append(pick,img)
+ const status=add(box,'')
+ async function save(extra){
+  pick.disabled=share.disabled=true
+  try{await fleetAPI('vehiclePhoto',{...extra,revision:rev});storedTag=storedJPEG='';$('sheet').close();await call('get')}
+  catch(e){status.textContent=e.message;pick.disabled=false;share.disabled=!img.src}
+ }
+ const share=add(box,'Share vehicle photo',()=>save({share:true,jpeg:img.src.split(',')[1]}))
+ share.disabled=true
+ if(t.photoTag)add(box,'Remove vehicle photo',()=>save({remove:true}))
+ pick.onchange=async()=>{
+  share.disabled=true;img.hidden=true;img.removeAttribute('src');status.textContent=''
+  const file=pick.files[0];if(!file)return
+  if(!/^image\/(jpeg|png|webp)$/.test(file.type)||file.size>12000000){status.textContent='Choose a JPEG, PNG or WebP under 12 MB.';return}
+  const raw=new Image(),url=URL.createObjectURL(file)
+  try{
+   raw.src=url;await raw.decode()
+   const c=document.createElement('canvas')
+   for(const size of [840,720,540,400]){
+    const scale=Math.min(1,size/Math.max(raw.width,raw.height))
+    c.width=Math.round(raw.width*scale);c.height=Math.round(raw.height*scale)
+    if(Math.min(c.width,c.height)<64)break
+    c.getContext('2d').drawImage(raw,0,0,c.width,c.height)
+    const uri=c.toDataURL('image/jpeg',.75)
+    if(uri.length>87500)continue
+    const b=atob(uri.split(',')[1])
+    let i=2
+    while(b.charCodeAt(i)===255&&b.charCodeAt(i+1)>=224&&b.charCodeAt(i+1)<=239)i+=2+b.charCodeAt(i+2)*256+b.charCodeAt(i+3)
+    img.src='data:image/jpeg;base64,'+btoa(b.slice(0,2)+b.slice(i))
+    img.hidden=false;share.disabled=false;return
+   }
+   throw Error()
+  }catch{status.textContent='Choose another exterior photo.'}finally{URL.revokeObjectURL(url)}
+ }
+}
+
+function paint(force){
+ if(!t)return
+ driver=t.role==='driver'
+ const tr=t.trip,s=tr?.s||0,edit=!s&&!driver,station=driver&&!s&&!t.online
+ show('login',false);show('bar',true)
+ $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
+
+ show('pending',!t.register&&!t.approved);show('app',!!t.approved)
+ if(!t.approved){$('sheet').close();verificationPanel();return}
+ $('pending').replaceChildren()
+ const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
+ banner.replaceChildren();banner.hidden=!vehicle
+ if(vehicle){
+  banner.append((driver?'Pilot vehicle · ':'Match this test vehicle · ')+vehicle.number)
+  add(banner,cardName(vehicle))
+  if(driver){
+   add(banner,t.check.state==='approved'?'Sample approval expires '+localDay(t.check.expires):'Verification required after your trip.')
+   if(station){
+    vehiclePicture(banner,t.photoTag)
+    add(banner,t.photoTag?'Manage vehicle photo':'Add vehicle photo',editExterior)
+   }
+   if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
+  }
+ }
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;paint(false)},note)
+ const pending=driver&&s===1
+ const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
+ const b=s?tr.b:+$('b').value
+ const pin=s?tr.pin:draft
+ $('title').textContent=(!s?driver?t.online?'Ready for rides':'Go online':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
+ show('base',station);show('form',edit);show('cars',edit)
+ const displayMap=!!view&&!pending&&!(driver&&!s&&t.online)
+ show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
+ if(displayMap)view.show(a,station?null:b,pin,station||edit,force)
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':driver&&!s?'Keep this page open for incoming requests.':edit?'Tap or drag A to set pickup. B is your destination.':'A · Pickup   B · Destination')
+ $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
+ Array.from($('a').options).forEach((o,i)=>{if(i!==+$('a').value)o.text=places[i]})
+ $('swap').disabled=!!draft
+ $('cars').innerHTML=vehicles.map((x,i)=>'<button aria-pressed="'+(v===i)+'" class="'+(v===i?'on':'')+'"><img alt="" src="'+artwork[i]+'">'+x+'</button>').join('')
+ Array.from($('cars').children).forEach((el,i)=>el.onclick=()=>{v=i;capacity();paint()})
+
+ const q=s?tr:pin?customFare(pin,b,v,+$('n').value):quote(a,b,v,+$('n').value)
+ $('quote').textContent=edit||s?'₱'+q.fare:''
+ $('estimate').textContent=edit||s?q.minutes+' min · Test estimate':''
+ $('detail').textContent=edit?'':station?'Share your selected position for matching within 5 km.':!s?'Matching nearby '+vehicles[t.vehicle].toLowerCase()+' requests.':(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?' · Request expires after 10 minutes.':'')
+ const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
+ $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
+ $('go').disabled=driver?s===5:s===0?!pin&&a===b:s!==5
+ show('cancel',s>0&&s<=3);$('cancel').textContent=pending?'Decline offer':'Cancel ride'
+ paymentPanel(edit,tr)
+ renderExtras(s,edit,tr)
+ tripActions(s,tr)
+ if(appRole==="passenger")passengerHome(edit,q,a,b,pin)
+ const completed=t.history.filter(x=>x.s===6)
+ $('total').textContent=completed.length+' settled · ₱'+completed.reduce((sum,h)=>sum+h.fare,0)
+ $('history').innerHTML=t.history.map(h=>'<p>'+(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
+}
+async function call(op,extra={}){
+ if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
+ busy=true
+ try{
+ let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
+ let data=await r.json()
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(op==='logout')return
+ if(op!=='get'||!t)$('alert').textContent=''
+ $('conn').textContent='Connected'
+ sessionStorage.setItem(sessionName,token)
+ if(JSON.stringify(t)!==JSON.stringify(data)){
+   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
+   $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':'No active ride.'):''
+   t=data;paint();refreshLive()
+ }
+ }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…'}finally{busy=false}
+}
+let mode='signin'
+const roleChoice=()=>appRole||$('accountRole').value
+function setMode(next){
+ const create=next!=='signin',link=next==='link',isDriver=roleChoice()==='driver'
+ if(mode!==next){$('pass').value=$('repeat').value=$('previous').value='';$('pass').type='password';$('reveal').textContent='Show'}
+ mode=next
+ show('roleBox',!appRole);show('displayBox',create);show('carBox',create&&isDriver)
+ show('newFields',create);show('approval',create&&isDriver);show('oldBox',link);show('linkAccount',!link)
+ $('display').required=create;$('previous').required=link;$('repeat').required=create
+ $('pass').autocomplete=create?'new-password':'current-password'
+ $('pass').placeholder=create?'At least 15 characters':'Enter your password'
+ $('enter').textContent=link?'Link profile':create?isDriver?'Apply as driver':'Create passenger account':'Sign in'
+ $('switchAuth').textContent=create?'Back to sign in':'Create account'
+ $('authError').textContent=''
+}
+$('accountRole').onchange=()=>setMode(mode)
+$('switchAuth').onclick=()=>setMode(mode==='signin'?'signup':'signin')
+$('linkAccount').onclick=()=>setMode('link')
+$('reveal').onclick=()=>{const open=$('pass').type==='password';$('pass').type=open?'text':'password';$('reveal').textContent=open?'Hide':'Show'}
+setMode('signin')
+$('auth').onsubmit=async event=>{
+ event.preventDefault()
+ if(busy)return
+ const password=$('pass').value
+ if(mode!=='signin'&&password!==$('repeat').value){$('authError').textContent='Passwords do not match.';return}
+ busy=true
+ $('authError').textContent='';$('alert').textContent=''
+ for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=true
+ const payload={op:mode,role:roleChoice(),phone:$('mobile').value,password}
+ if(mode!=='signin')Object.assign(payload,{name:$('display').value,v:$('carChoice').selectedIndex})
+ if(mode==='link')payload.previous=$('previous').value.trim().toLowerCase()
+ try{
+  const r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(18000)})
+  const data=await r.json().catch(()=>null)
+  if(!r.ok||!data?.token)throw Error(data?.error||'Sign-in unavailable. Try again.')
+  token=data.token
+  sessionStorage.setItem(sessionName,token)
+  $('pass').value=$('repeat').value=$('previous').value=$('mobile').value=$('display').value=''
+  setMode('signin');busy=false;await call('get')
+  if(t)window.scrollTo(0,0)
+ }catch(e){$('authError').textContent=e.message}
+ finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
+}
+$('out').onclick=async()=>{if(busy)return;stopSharing();busy=true
+ try{await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op:'logout'})),keepalive:true,signal:AbortSignal.timeout(5000)})}
+ finally{logout()}}
+$('go').onclick=()=>{
+ const r=t.trip
+ if(!r&&driver){if(t.online)call('offline');else if(confirm('Use this location for matching while online?'))call('online',{zone:+$('zone').value,pin:draft});return}
+ if(!r&&appRole==='passenger'){openChoice(v,homeList[0]?.ref);return}
+ if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
+ if(r.s===1&&r.direct&&r.extra)return
+ if(r.s===5){
+  if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+r.method+' in test mode? No money will move.'))call(driver?'confirmPayment':'offerPayment',{id:r.id})
+  return
+ }
+ call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
+}
+$('cancel').onclick=()=>{if(confirm($('cancel').textContent+'?'))call(driver&&t.trip.s===1?'skip':'cancel',{id:t.trip.id,s:t.trip.s})}
+$('zone').onchange=$('a').onchange=$('clear').onclick=()=>{draft=null;stamp++;paint(true)}
+$('fit').onclick=()=>paint(true)
+$('swap').onclick=()=>{let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
+$('gps').onclick=()=>{
+ const ticket=++stamp;note('Locating…')
+ if(!navigator.geolocation)return note('Tap a location or use a landmark.')
+ navigator.geolocation.getCurrentPosition(p=>{
+ if(stamp!==ticket)return
+ const pos=[p.coords.latitude,p.coords.longitude]
+ if(view.choose(pos)){view.focus(pos);note('GPS ±'+Math.round(p.coords.accuracy)+' m · Check your pin.')}
+ },()=>note('Location unavailable. Choose a landmark or tap the map.'),{maximumAge:10000,timeout:12000,enableHighAccuracy:true})
+}
+let sharing=null,liveTimer=0,lastPosition=null,liveMsg=''
+const trackingTrip=()=>t?.trip&&[2,3,4].includes(t.trip.s)?t.trip:null
+function renderLive(){
+ const r=trackingTrip()
+ show('tracking',!!r)
+ if(!r){view?.track(null);lastPosition=null;clearTimeout(liveTimer);return}
+ show('startGps',driver);show('centerCar',!!r.live&&r.live.at===lastPosition)
+ $('startGps').textContent=sharing?'Stop sharing':'Share live GPS'
+ $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:r.live&&lastPosition===r.live.at?'● Live GPS · ±'+r.live.accuracy+' m':driver?'Share your position with your passenger.':'Waiting for driver GPS')
+}
+function refreshLive(){
+ const r=trackingTrip()
+ if(sharing&&r?.id!==sharing.id)stopSharing()
+ if(r?.live){
+  const f=r.live
+  if(lastPosition!==f.at){
+   lastPosition=f.at;view?.track(f,r.v)
+   clearTimeout(liveTimer);liveTimer=setTimeout(()=>{lastPosition=null;view?.track(null);if(t?.trip?.live?.at===f.at)t.trip.live=null;renderLive()},f.remaining)
+  }
+ }else{clearTimeout(liveTimer);lastPosition=null;view?.track(null)}
+ renderLive()
+}
+async function sendLive(session,op,details={}){
+ const resp=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:JSON.stringify(forApp({op,id:session.id,sid:session.sid,...details})),keepalive:op==='liveStop',signal:AbortSignal.timeout(10000)})
+ if(!resp.ok)throw Object.assign(Error('GPS unavailable'),{status:resp.status})
+}
+function stopSharing(message=''){
+ const s=sharing;sharing=null;liveMsg=''
+ if(s){
+  if(s.watch!=null)navigator.geolocation.clearWatch(s.watch)
+  clearInterval(s.timer)
+  sendLive(s,'liveStop').catch(()=>{})
+  if(t?.trip)t.trip.live=null
+  view?.track(null);lastPosition=null
+ }
+ renderLive()
+ if(message)$('liveStatus').textContent=message
+}
+async function stream(s){
+ if(s!==sharing||s.sending||!s.started)return
+ const p=s.fix
+ if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(!p||Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
+ if(Date.now()-s.last<8000)return
+ s.sending=true;s.last=Date.now()
+ try{
+  await sendLive(s,'liveFix',p)
+  if(sharing!==s)return
+  s.sent=p.time;liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m';renderLive()
+ }catch(e){
+  if(s!==sharing)return
+  if([401,403,409].includes(e.status))stopSharing('Sharing ended.')
+  else{liveMsg='GPS update delayed. Retrying…';renderLive()}
+ }finally{s.sending=false}
+}
+$('startGps').onclick=async()=>{
+ if(sharing)return stopSharing()
+ const r=trackingTrip()
+ if(!driver||!r||!navigator.geolocation)return
+ if(!confirm('Share your live GPS position with your assigned passenger until the trip ends or you stop? Keep Safari open. Hiding this page stops sharing.'))return
+ const s=sharing={id:r.id,sid:keyForGps(),token,last:0,sent:0}
+ liveMsg='Waiting for GPS permission…';renderLive()
+ try{
+  await sendLive(s,'liveStart')
+  if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return}
+  s.started=true
+  s.watch=navigator.geolocation.watchPosition(p=>{
+   if(sharing!==s)return
+   const pos=[p.coords.latitude,p.coords.longitude]
+   if(!inside(pos)||p.coords.accuracy>100){s.fix=null;liveMsg=!inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…';renderLive();return}
+   s.fix={pos,time:p.timestamp,accuracy:p.coords.accuracy};stream(s)
+  },e=>{if(s!==sharing)return;if(e.code===1)stopSharing('Location permission denied.');else{liveMsg='Waiting for GPS…';renderLive()}},{enableHighAccuracy:true,maximumAge:0,timeout:14000})
+  s.timer=setInterval(()=>stream(s),1500)
+ }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.')}
+}
+function keyForGps(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')}
+$('centerCar').onclick=()=>view?.focusCar()
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&sharing)stopSharing('Sharing paused. Tap Share live GPS to restart.');else if(!document.hidden&&t&&!editingApplication)call('get')})
+window.addEventListener('pagehide',()=>{if(sharing)stopSharing()})
+const artwork=['data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQ4LDk0KSBzY2FsZSgwLjkpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTE5LDk2KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjA0LDg3KSBzY2FsZSgwLjg1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxwYXRoIGZpbGw9InVybCgjc2lsdmVyKSIgZD0iTTEwIDk3TDE0IDcyUTE5IDYyIDYyIDU0TDEwMyAzMFExMjcgMjEgMTY3IDI2UTE4MSAyNyAyMDkgNDdMMjI5IDUxTDIzMyA3NEwyMjYgOTFMMjIzIDkxUTIyMCA2MiAyMDUgNjVRMTg1IDY2IDE4NCA5NEwxNDUgMTAyUTE0NCA3MSAxMjEgNzBROTUgNzIgOTMgMTA3TDIzIDEwNVoiLz4KPHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik03MCA1NEwxMDYgMzJRMTI0IDI3IDE1NCAzMEwxMjQgNTRaTTEzMiA1NEwxNTkgMzBMMTY3IDMxTDE3NCA1MFpNMTc4IDUwTDE3MiAzMkwyMDEgNDdaIi8+CjxwYXRoIGZpbGw9IiMxNTE5MWQiIGQ9Ik0xNSA3OEw3MCA3OUw1NSA5NkwyNCA5NVpNNjkgODdMODggNzlMODIgOTlMNjMgMTAyWk0xMiA5OEw5NCAxMDFMODkgMTA2TDIwIDEwNFoiLz4KPHBhdGggZmlsbD0iI2U3ZmRmZiIgc3Ryb2tlPSIjNTY2MDY3IiBkPSJNNjUgNzVMOTggNjVMODkgNzZMNjUgODBaTTEzIDcwTDI1IDc2TDE0IDc2WiIvPgo8cGF0aCBzdHJva2U9IiM2ODZlNzEiIGZpbGw9Im5vbmUiIGQ9Ik0xNDUgOTVMMTg4IDg3TTEzNiA1N0wxNDcgOTJNMTc2IDUyTDE3NyA4OE0xNDIgNjFMMTU0IDYwTTE4MyA1N0wxOTEgNTYiLz48cGF0aCBmaWxsPSIjMTAxNTE5IiBkPSJNMTI4IDU3TDEzMCA0N0wxNDcgNDVMMTQ1IDU0WiIvPjxwYXRoIGZpbGw9IiNiZjNiMzUiIGQ9Ik0yMTUgNTdMMjMxIDU0TDIzMiA2MUwyMjIgNjNaIi8+PHBhdGggc3Ryb2tlPSJ3aGl0ZSIgZD0iTTI4IDgzSDU3TTMxIDg3SDU0TTM2IDkxSDQ5TTI0IDY2TDkyIDYxIi8+PC9zdmc+', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDYwLDk5KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTc1LDk1KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PHBhdGggc3Ryb2tlPSIjOTM5YmExIiBzdHJva2Utd2lkdGg9IjYiIGQ9Ik02MCA5OUw4NSAzN00xMzAgODhMMTc1IDk1Ii8+PHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik02MyA2MUw3NyAyN0wxMTEgMjRMOTUgNzBMMTIzIDgyTDEzOSA1M0wyMDkgNDNMMTczIDc4TDE1MSAxMDJMOTQgOTlaIi8+PHBhdGggZmlsbD0idXJsKCNvcmFuZ2UpIiBkPSJNMzIgOTBRNDggNjIgODMgODJMODEgOTBRNjIgNzcgMzIgOTBNNTQgMzdMNzQgMjRMOTcgMzFMNzkgNzZMNTUgNjdaTTEyOCA3M0wxNDAgNTRMMjEwIDQ0TDE4MyA2NkwxNDAgODZMOTYgODVMODMgNjRMMTA1IDc4WiIvPjxwYXRoIGZpbGw9IiNkN2ZhZmYiIGQ9Ik01OSA0M0w4MCA0OEw2OCA2MUw1OCA1NVoiLz48cGF0aCBzdHJva2U9IiM4NTg5OGMiIHN0cm9rZS13aWR0aD0iNCIgZD0iTTcxIDMxTDUyIDlNOTMgMzJMMTE1IDExTTcyIDMwTDExOCAzNiIvPjxwYXRoIGZpbGw9IiMxODE5MWIiIGQ9Ik00MSA0SDU3TDYwIDE1SDQ1Wk0xMDggNUgxMjlMMTI2IDE0SDEwOVpNMTI2IDQ3TDE2MSA0NkwxODkgMzhMMjExIDQwTDIwMyA0OEwxMzkgNThaIi8+PHBhdGggZmlsbD0idXJsKCNzaWx2ZXIpIiBkPSJNMTMxIDk0TDE4OCA4M0wxODMgOTVMMTMzIDEwM1oiLz48L3N2Zz4=', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDY0LDk5KSBzY2FsZSgwLjk1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE4OCw5MCkgc2NhbGUoMC45KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEzNiwxMDIpIHNjYWxlKDEuMCkiPjxjaXJjbGUgcj0iMjEiIGZpbGw9IiMwYjBkMGUiIHN0cm9rZT0iIzQ4NDk0YyIvPjxjaXJjbGUgcj0iMTQiIGZpbGw9IiMyMTIzMjQiIHN0cm9rZT0idXJsKCNzaWx2ZXIpIiBzdHJva2Utd2lkdGg9IjIiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg0NSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDkwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTM1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjI1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjcwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMzE1KSIvPjxjaXJjbGUgcj0iNSIgZmlsbD0iIzVjNjE2NCIvPjwvZz48cGF0aCBmaWxsPSJ1cmwoI2phZGUpIiBkPSJNMjIgODhMMzUgMjRMNTIgMTZMMTgyIDEyTDIxMyAyMkwyMTcgNzdMMjA3IDkyUTE5OSA1NyAxNzQgNzdMMTY0IDk3TDE2MSAxMDFMMTE0IDEwMkw4NyA5OVE3OCA3MCA0NCA4MkwzOSA5N1oiLz48cGF0aCBmaWxsPSJ1cmwoI2dsYXNzKSIgZD0iTTMyIDYyTDQyIDI4SDExMkwxMDggNjJaTTExOCA2MkwxMjIgMjhIMTU4TDE2MSA1OVpNMTY4IDI2TDIwMSAyNEwyMDUgNTdMMTY5IDU5WiIvPjxwYXRoIGZpbGw9IiMxMzE1MTYiIGQ9Ik0xNjYgNjVMMTkyIDYzTDE2MiA5MlpNMjUgMjlMMzkgMTZMMTg0IDEwTDIyMCAyMUwyMTQgMjZMMTU2IDIzTDEyMyAyOVoiLz48cGF0aCBmaWxsPSJ1cmwoI3NpbHZlcikiIGQ9Ik0yNSA2OEgxMDNMOTQgNzZMMjYgNzVaTTEyNyA1NkgxMzlMMTQzIDk5SDEzNVpNMjAgODlINDBWOTVIMjBaIi8+PHBhdGggZmlsbD0iI2VkZmZmOSIgZD0iTTMwIDY5SDQ0Vjc2SDMwWk03NyA2OUg5M1Y3Nkg3N1oiLz48cGF0aCBzdHJva2U9IiNiYmIiIHN0cm9rZS13aWR0aD0iMyIgZD0iTTEyNSA1MUwxMTEgNDRNMTM1IDU1TDE1NyA0NE03MCAzMEw2NSA2MSIvPjxwYXRoIGZpbGw9InVybCgjamFkZSkiIGQ9Ik0xMTAgOTRRMTIyIDY0IDE1MyA4MUwxNTggOTFRMTMwIDgwIDExMCA5NFoiLz48L3N2Zz4='],symbols={'home': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg>', 'clock': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 .01 0M12 6V12L16 15"/></svg>', 'heart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 21L3 12C-3 3 8 0 12 7C16 0 27 3 21 12Z"/></svg>', 'user': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3a4 4 0 1 0 .01 0M4 21Q4 14 12 14T20 21"/></svg>', 'car': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L6 4H18L21 10V19H3ZM3 10H21M6 14H8M16 14H18M6 19V21M18 19V21"/></svg>', 'chart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 20V12M12 20V4M19 20V9"/></svg>', 'wallet': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 6L17 2V6M3 6H21V20H3ZM21 11H15V15H21"/></svg>', 'grid': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z"/></svg>', 'key': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 13a6 6 0 1 0 -1 -1L2 18V22H6V19H9Z"/></svg>', 'list': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 3H20V21H4ZM8 8H16M8 12H16M8 16H13"/></svg>'}
+function progress(s){return '<div class="track">'+['Request','Accept','Pickup','Trip','Payment','Settled'].map((x,i)=>'<span class="'+(i<s?'done':'')+'"><i>'+(i+1<s||s===6?'✓':i+1)+'</i>'+x+'</span>').join('')+'</div>'}
+const money=n=>'₱'+n.toLocaleString('en-PH',{maximumFractionDigits:2})
+const localDay=ms=>new Date(ms+28800000).toISOString().slice(0,10)
+let saved=[],lastTripId
+$('expand').onclick=()=>{$('expand').textContent=$('map').classList.toggle('big')?'Reduce':'Expand';view.resize();paint(true)}
+$('close').onclick=()=>$('sheet').close()
+function sheet(label){$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
+function add(parent,label,fn){
+ const el=document.createElement(fn?'button':'p')
+ el.textContent=label;if(fn)el.onclick=fn;parent.append(el);return el
+}
+function fees(rows){return rows.filter(x=>x.s===6).reduce((sum,h)=>sum+h.fare,0)}
+async function accountAction(op,fields){
+ try{await fleetAPI(op,fields);$('sheet').close();await call('get')}
+ catch(e){alert(e.message)}
+}
+function tripActions(s,tr){
+ const box=$('selectionActions');box.replaceChildren()
+ const offer=s===1&&tr.direct&&tr.extra?tr.id+'-'+tr.extra:''
+ if(offer&&box.dataset.offer!==offer){
+  requestAnimationFrame(()=>{if(box.dataset.offer===offer){
+   const focus=$('cancel').getBoundingClientRect().bottom+110
+   if(focus>innerHeight)window.scrollBy(0,Math.min(focus-innerHeight,box.getBoundingClientRect().top-12))
+  }})
+ }
+ box.dataset.offer=offer
+ if(s===1&&tr.direct){
+  $('title').textContent=tr.extra?(driver?'Awaiting approval':'Review pickup charge'):(driver?'Direct request':'Waiting for '+(tr.partner||'your driver'))
+  if(tr.pendingCar)add(box,'Requested '+tr.partner+' · '+cardName(tr.pendingCar))
+  if(tr.extra){
+   const totals=document.createElement('section')
+   totals.style.cssText='display:grid;gap:8px;padding:16px 18px'
+   for(const [label,amount] of [['Base fare',tr.fare],['Extra pickup',tr.extra],['Revised total',tr.fare+tr.extra]]){
+    const line=document.createElement('div');line.className='split';line.textContent=label
+    const cost=document.createElement(label==='Revised total'?'b':'span')
+    cost.textContent=money(amount);line.append(cost);totals.append(line)
+   }
+   box.append(totals)
+   $('go').hidden=true
+   if(driver)add(box,'Waiting for passenger approval')
+   else{
+    add(box,'Approve total '+money(tr.fare+tr.extra),()=>{
+     if(t.trip?.id!==tr.id||t.trip?.s!==1||t.trip.extra!==tr.extra||t.trip.fare!==tr.fare)return
+     if(confirm('Approve '+money(tr.extra)+' for pickup and confirm your ride for '+money(tr.fare+tr.extra)+' total?'))call('approvePickup',{id:tr.id,amount:tr.extra})
+    }).className='primary'
+    $('cancel').textContent='Decline fee & cancel request'
+   }
+  }else if(driver&&tr.canQuote)add(box,'Propose extra pickup fee',()=>{
+   const amount=Number(prompt('Extra test pesos for pickup over 5 km (1–100)'))
+   if(!amount)return
+   if(!Number.isInteger(amount)||amount<1||amount>100)return alert('Enter whole pesos from 1 to 100.')
+   if(confirm('Base '+money(tr.fare)+' + pickup '+money(amount)+' = '+money(tr.fare+amount)+'. Passenger approval confirms the ride.'))call('proposePickup',{id:tr.id,amount})
+  })
+ }else if(tr?.extra)add(box,'Includes approved pickup fee of '+money(tr.extra))
+ if(!driver&&!s){
+  const last=t.history.find(h=>h.s===6&&!h.stars)
+  if(last)add(box,'Rate completed ride · '+last.ref,()=>rateRide(last))
+ }
+}
+function rateRide(h){
+ const body=sheet('Rate your ride')
+ add(body,places[h.b]+' · '+money(h.fare)+' · '+h.ref)
+ for(let i=5;i>=1;i--)add(body,'★'.repeat(i)+'  '+i+'/5',()=>accountAction('reviewRide',{id:h.id,stars:i}))
+}
+
+function renderExtras(s,edit,tr){
+ if(tr?.id!==lastTripId||s!==renderExtras.prev||!!tr?.offered!==renderExtras.offered){$('sheet').close();lastTripId=tr?.id;renderExtras.prev=s;renderExtras.offered=!!tr?.offered}
+ const today=t.history.filter(x=>x.s===6&&localDay(x.updated)===localDay(Date.now()))
+ $('card').innerHTML=driver?'<section><div class=split><div><small>Today’s test earnings</small><div class=amount>'+money(fees(today)-costs(today))+'</div><small>'+today.length+' settled · last 10 rides</small></div><img class=vehicle alt="" src="'+artwork[t.vehicle]+'"></div><hr><div class=split><strong></strong><b>'+vehicles[t.vehicle]+'</b></div></section>':tr?'<section class=split><img style="width:32%" alt="" src="'+artwork[tr.v]+'"><div><strong></strong><small>'+vehicles[tr.v]+' · '+steps[s]+'</small></div></section>':''
+ if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
+ if(!driver&&tr){
+  const box=$('card').querySelector('section')
+  box.classList.remove('split')
+  box.querySelector('img').remove()
+  if(tr.vehicleCard){
+   $('verified').hidden=true
+   const c=tr.vehicleCard
+   box.querySelector('strong').textContent='Driver · '+(tr.partner||'Assigned')
+   add(box,cardName(c))
+   add(box,c.number)
+   vehiclePicture(box,c.photoTag,tr.id)
+  }
+ }
+ $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+'% test fee</small><b>'+money(tr.fare-commission(tr))+'</b></div>':'')+progress(s):''
+ show('saveRoute',edit&&!draft&&$('a').value!==$('b').value)
+ const labels=driver?['Drive','Earnings','Wallet','Profile']:['Home','History','Saved','Profile']
+ const keys=driver?['car','chart','wallet','user']:['home','clock','heart','user']
+ $('dock').innerHTML=labels.map((x,i)=>'<button class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
+ Array.from($('dock').children).forEach((btn,i)=>btn.onclick=()=>{
+  if(!i){window.scrollTo({top:0,behavior:'smooth'});return}
+  const body=sheet(labels[i])
+  if(i===3){add(body,$('chip').textContent);add(body,'Mati City · Test pilot');add(body,'Sign out',()=>{$('sheet').close();$('out').click()});return}
+  if(i===2&&!driver){
+   if(appRole==='passenger'&&!t.trip)add(body,'Previous & preferred drivers',previousDrivers)
+   if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
+   saved.forEach((r,index)=>{
+    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;capacity();$('n').value=r.n;$('sheet').close();paint(true)}).disabled=!!t.trip
+    add(body,'Remove route',()=>{saved.splice(index,1);$('sheet').close();btn.click()})
+   });return
+  }
+  const gross=fees(t.history)
+  const cost=costs(t.history)
+  if(i===2){
+   if(t.ad?.state==='active')add(body,'Sponsored until '+new Date(t.ad.ends).toLocaleString())
+   else if(t.ad?.state==='pending')add(body,'Withdraw sponsorship request',()=>accountAction('withdrawAd',{}))
+   else add(body,'Request sponsored placement · ₱25 test',()=>{if(confirm('Spend ₱25 in test credits for 24 hours of labeled placement if Super Admin approves?'))accountAction('promote',{amount:25})})
+   add(body,'Commission credit · '+money(t.balance/100))
+   add(body,'Current rate for new requests · '+t.currentRate+'%')
+   add(body,'Last 10 rides · Test amounts')
+   for(const [k,m] of [['Gross fares',gross],['Commission',cost],['Net earnings',gross-cost]])add(body,k+'   '+money(m))
+   add(body,'Ask Super Admin for test credits. No withdrawals.');return
+  }
+  add(body,'Last 10 rides · '+(driver?'Test earnings ':'Test fares ')+money(driver?gross-cost:gross))
+  if(!driver)for(const h of t.history.filter(h=>h.s===6))add(body,h.ref+' · '+(h.stars?'★ '+h.stars:'Rate ride'),h.stars?null:()=>rateRide(h))
+  if(!t.history.length)add(body,'No rides yet.')
+  for(const h of t.history){add(body,(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?h.method+' · '+money(h.fare)+(driver?' · Fee '+h.rate+'% ('+money(commission(h))+') · Net '+money(h.fare-commission(h)):'')+' · '+h.ref:'Cancelled or expired'));if(h.s===6)body.insertAdjacentHTML('beforeend',progress(6))}
+ })
+}
+$('saveRoute').onclick=()=>{
+ const r=selection()
+ if(!saved.some(x=>JSON.stringify(x)===JSON.stringify(r)))saved.push(r)
+ $('feedback').textContent='Saved for this session.'
+}
+
+if(token.length===32){
+ setMode('link');$('previous').value=token;token=''
+ $('authError').textContent='Set a mobile number and password to keep your previous profile.'
+}else if(token)call('get')
+setInterval(()=>{if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')},5000)

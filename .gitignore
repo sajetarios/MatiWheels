@@ -21,3 +21,14 @@ node_modules/
 *.aab
 *.class
 .DS_Store
+
+# Local pilot and test artifacts
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db
+*.idsig
+*.log
+*.zip
+*.apk.*
+.envrc

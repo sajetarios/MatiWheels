@@ -1,55 +1,109 @@
-# MatiWheels · Passenger and Driver 0.13
+# MatiWheels 0.14 · Passenger and Driver pilot
 
-Build both APKs with bash build.sh and the configured Android SDK and signing key. The Driver source is in driver/Main.java. The Passenger source is in Main.java.
+This update continues the two native apps in the supplied v0.13 archive. It keeps the original package IDs and pilot URL. It also includes editable copies of the corresponding public Passenger and Driver web clients and a local service for testing. No hosted site, live data, or private Super Admin installation was modified.
 
-After pilot approval, go offline in Driver and choose Add vehicle photo. Use an exterior photo you can share, with plates covered, no faces, addresses or documents. Review the image and confirm. Go online near the test pickup. In Passenger, sign in and select the matching vehicle type and View details. The eligible driver preview is informational. Matching continues until a driver accepts. After acceptance the actual assigned vehicle and driver replace the preview. Vehicle details come from pilot applications and photos are supplied by drivers. No independent photo validation is performed.
+**Test rides only.** Use fictional details and places. No real transfer, ad purchase, driver verification or fare authorization is provided. Share a vehicle exterior only with permission, without readable plates, faces, documents or addresses.
 
-## Get started
+## What changed from v0.13
 
-Use separate Passenger and Driver apps or the corresponding Safari links below. Register with a display name, your own Philippine mobile number and a unique test password of 15–128 characters. The number is a login identifier. Ownership is not verified by SMS. There is no automated password reset. Save your password securely. You can register both roles separately with the same number.
+| Area | Already in the Android ZIP | In this update |
+| --- | --- | --- |
+| Vehicle image | Driver upload, removal, detail photo and assigned-vehicle image | Home and details use the selected driver's exterior. Missing images have a text fallback. No generic picture represents an available driver. |
+| Before booking | An optional preview, separate from the immediate request button | Find a ride opens details. Review driver, vehicle, seats, route, payment and fare before sending a request. |
+| Discovery | One informational match | Eligible suggestions, rating counts, paid labels, completed-ride reviews and Wallet placement requests |
+| Return trips | Favorite ride type and saved routes | Previous drivers, name or vehicle search, preference, status and direct preview |
+| Distant pickup | Ordinary acceptance | Driver proposal, explicit approval of the total or cancellation, and a separate approved fee line |
 
-- Passenger https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/passenger/
-- Driver https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/driver/
-- Super Admin: obtain the private dashboard URL from the project owner.
+## Start on Android
 
-Returning testers with a pilot code should open Account help and choose Link existing profile before creating a new account. Enter the old pilot code once along with your new sign-in details. The existing name, vehicle, approval status, wallet, and ride history stay on that profile. The old code stops working. Existing profiles cannot be merged with a separate new account.
+The two APKs are test signed with a new certificate. If a previous install has a different signing key, Android will reject an in-place update. A separate device or Android user profile avoids disturbing an existing installation. To update in place, rebuild with the original signing identity. Keep your sign-in details and finish active trips before switching versions. The signing key is excluded from the source.
 
-## Sample verification
+1. Sign in on Passenger and Driver. Returning pilot-code users can use **Link existing profile**. Use a separate account per role. The original onboarding, vehicle application, private review and GPS steps are in BASELINE-v0.13.md. Its version and signing notes describe the previous release.
+2. In Driver, go offline after approval. Choose **Add vehicle photo** or **Replace vehicle photo**. Review your image, confirm sharing and go online near the pickup. Keep the driver app visible for availability.
+3. In Passenger, choose stops and party size. Select the matching vehicle type. Tap **View details**, an alternative driver or **Find a ride**. Sending a named request targets that driver. The explicit nearby option allows ordinary matching instead. An expired preview requires a refresh. No automatic substitution follows a failed named request.
+4. Complete the ride and test payment. Passenger marks payment sent, then Driver confirms receipt. In Passenger, use **History → Rate ride** to rate a completed ride. A paid badge is independent of ratings.
+5. Open **Previous & preferred drivers** on Home or under Saved. Search by name or vehicle. Save a driver or remove the preference. Only an online driver can be previewed for booking. The heart in ride details still saves a vehicle type.
+6. For a return trip, have that driver go online at Dahican Beach and set passenger pickup at Mati Baywalk. Check the server's eligibility. For a direct pickup over 5 km, the driver can accept the base fare or propose ₱1–₱100 in whole test pesos when allowed. Passenger sees the base fare, additional charge and new total. Backing out leaves the charge pending. Declining cancels the request. Approval confirms the ride and the service supplies the new fare.
+7. In **Driver → Wallet → Promote**, request 24 hours for ₱25 in test credit. Pending requests can be withdrawn. In the included local admin screen, approval deducts the test credit once. Rejecting a pending request does not debit the wallet. Revoking an active placement removes visibility without a refund. Sponsored results are labeled even if the driver has high ratings.
 
-Install v0.9 before testing, including for drivers with an existing account. Sign in and start the application. Enter fictional details manually or use Fill with sample data and edit the fields. Save a draft to resume later. Review the driver, vehicle and supporting references before submitting. Use fictional information only. The pilot has no document upload field. Never submit real IDs or photos. Sample references appear only to the driver and the private owner dashboard.
+## Build both Android apps
 
-Under Drivers, open Review and check the driver and vehicle samples, including the permit for a pedicab. Approve, request corrections or reject. The driver can resubmit after a correction or rejection. Applications expire after 90 days or earlier if a supporting credential expires. Existing drivers without a sample set must also complete this step. A driver may finish an assigned ride after expiration and must renew before receiving a new one. To change vehicles, go offline and choose Change vehicle. The change requires fresh approval.
+Use Linux, Java 21, Bash, zip, Android platform 35, Build Tools 35.0.1 and Eclipse ECJ 3.39.0. The script accepts the layout below, as in v0.13. Without KEY the build uses a disposable key. To keep a test key, supply a private KEY path and set MW_SIGN_PASSWORD in your local environment. Use the original password if reusing an existing pilot key. Retain your key securely if you plan to install future updates.
 
-Passengers see a sample vehicle description and plate or body number after acceptance. This simulation does not establish a driver's actual identity or legal eligibility to operate. Use test rides only.
+```sh
+export SDK=/absolute/path/to/sdk
+# $SDK/android-35/android.jar
+# $SDK/android-15/{aapt2,aapt,d8,zipalign,apksigner,core-lambda-stubs.jar}
+# $SDK/ecj.jar
+mkdir -p "$HOME/.matiwheels"
+chmod 700 "$HOME/.matiwheels"
+# For a reusable test identity, uncomment these three lines.
+# export KEY="$HOME/.matiwheels/pilot-test.jks"
+# read -rs -p "Test keystore password " MW_SIGN_PASSWORD
+# export MW_SIGN_PASSWORD
+bash build.sh
+```
 
-## Test with two devices
+Files are written under out/. The passenger entry point is Main.java, the driver entry point is driver/Main.java. Both compile RideActions.java and LiveService.java. The foreground location service and notification permission remain driver-only. Network access and a current Android System WebView are needed. The original art, map files, application form and Leaflet license are included. Map data © OpenStreetMap contributors, https://www.openstreetmap.org/copyright. Map tile requests disclose the viewed area.
 
-Register a passenger and apply as a pedicab driver on the second device. Complete the application with fictional pedicab details and submit it. Open the private dashboard as owner, select Drivers and refresh. Confirm identity separately before approving the application. The driver app checks for approval automatically. Choose Mati Baywalk and go online. Keep the driver screen visible. Use only sample locations and aliases. Passengers can self-register. Never share sensitive locations with strangers.
+The hashes in checksums.txt identify this delivery. Rebuilding with different timestamps or another certificate will produce different hashes.
 
-Request a pedicab from Mati Baywalk to Mati Public Market. On the other phone accept, arrive, start and finish. The passenger marks the sample payment sent. The assigned driver confirms receipt. Check both histories. No money is taken. Choose offline and sign out when finished.
+## iPhone and web
 
-With one iPhone use separate Safari regular and private tabs. Return to the driver tab within 90 seconds. Use two devices for live GPS. Switching away from the Safari driver screen stops sharing. The shared demonstration at the root URL still uses rooms and is independent.
+- [Existing Passenger](https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/passenger/)
+- [Existing Driver](https://matiwheels-test-drive.ariel-sajeta-2363.chatgpt.site/driver/)
+- The private Super Admin URL is available from the owner.
 
-## Limits
+On iPhone, open the appropriate HTTPS link in Safari, use Share, then Add to Home Screen. Keep the Driver page visible for GPS. Each role retains its own manifest, home-screen icon, session and standalone launch path. These clients require connectivity. The URLs above point to the existing deployment. Changes under web/ are source only.
 
-The pilot uses a 5 km straight-line radius and the vehicle class. A 45-second offer rotation and a ten-minute unaccepted request timeout keep the queue moving. Positions are selected at online time. Driver availability lapses after 90 seconds without a heartbeat. Pins for custom pickups become visible to the driver after acceptance. The server clears exact pickup coordinates at cancellation or completion. This pilot does not verify identities, licenses, fares, road access or insurance. Use only for controlled tests.
+The ZIP did not contain the web service or admin implementation. The public role pages already used the preview, review, sponsorship and fee operations. The web/ directory contains those client assets with shared logic factored into pilot.js and passenger discovery in rides.js. The private dashboard requires a separate sign-in. Its code, live placement decisions and the hosted server's authorization and charging logic could not be verified. See INTEGRATION.md before deploying changes.
 
-## Build Android
+## Run the isolated pilot on a computer
 
-Install Java 21, zip, Android platform 35 in $SDK/android-35, Android build tools 35.0.1 in $SDK/android-15, ECJ 3.39.0 at $SDK/ecj.jar. Run bash build.sh on Linux. It creates a temporary test signing key. Keep a separate protected signing identity for any release. Packages use ph.matiwheels.pilot and can update the signed 0.8 test apps. The Android session is kept in memory and expires after 24 hours. Sign in again after restarting the app.
+Use Python 3.10 or newer. No external runtime packages are needed for the local server.
 
-Map data © OpenStreetMap contributors https://www.openstreetmap.org/copyright . Tile requests disclose the viewed area. Leaflet 1.9.4 license included. Network access and a current Android System WebView are required.
+```sh
+python3 pilot/service.py
+```
 
-## Live GPS test
-After acceptance, choose Share live GPS on the driver screen. Only the driver starts sharing. Precise location and notifications are required by the Android pilot. On Android the location service can continue with the screen locked. Use Stop sharing in the app or its notification. Safari drivers must keep the tab visible and the display awake. Hiding the tab stops sharing. Tap Share live GPS again to restart.
+This serves **loopback only**. It starts with fictional users and in-memory state, including sample reviews and ride history. Restart to reset. Keep this test service private. The Android delivery uses the existing HTTPS pilot, so it does not communicate with this local service.
 
-The passenger uses Find vehicle to center on the last available GPS fix. The marker interpolates between received readings. It never predicts future movement. The original dashed direction line remains a guide between pickup and destination. New readings are attempted roughly every 8 seconds when available and clients poll every 5 seconds. The marker expires after about 30 seconds without good readings. Location must be within the Mati test bounds and reported accuracy must be 100 m or better.
+| Browser page | Local user | Local mobile |
+| --- | --- | --- |
+| http://127.0.0.1:8765/passenger/ | Alex | 09000000000 |
+| http://127.0.0.1:8765/driver/ | Mika, top rated | 09000000001 |
+| http://127.0.0.1:8765/driver/ | Noel, nearby | 09000000002 |
+| http://127.0.0.1:8765/driver/ | Rico, previous and distant | 09000000003 |
+| http://127.0.0.1:8765/driver/ | Ana, offline | 09000000004 |
+| http://127.0.0.1:8765/admin/ | Super Admin | Use the random key printed at start |
 
-Use only a consenting tester at a non-sensitive location. The active ride stores the latest driver fix. It is cleared on a successful stop, cancellation or transition to payment. Stale readings are hidden even if a device disconnects before it can send stop. Offline interruptions may delay server cleanup. Declining sharing does not block regular bookings. Changing location for matching before acceptance is independent of live tracking.
+Sign in with the temporary passenger and driver password printed when the local service starts. It is separate from the admin key. Use separate tabs. For a photo and paid placement, use Noel. For the fee workflow choose Rico from Alex's previous drivers. Drivers lapse after 90 seconds without a heartbeat. Reopen the driver page and go online again if needed. Local samples use cars. Choose Cash for the full payment test. The local service focuses on matching and settlement. It does not implement registration, document review, real GPS uploads, QR generation, or the full production dispatch queue.
 
-## 0.6 test payments
-Use v0.9 on both Android devices, or use /passenger/ and /driver/ in Safari. Reload older screens before testing. A driver on v0.5 or earlier needs the new app to confirm receipt.
+## Checks
 
-Choose Cash, GCash QR or Maya QR before requesting. At Payment, compare the amount and eight-character ride reference with your partner. These QR codes encode plain sample text only. Do not send funds or exchange cash. Mark the test payment sent as passenger. The assigned driver must tap Confirm test receipt before settlement. If the driver is unavailable, sign back into that driver account to finish the ride.
+```sh
+python3 tests/rules.py
+# Optional browser tests in a virtual environment
+python3 -m pip install playwright
+python3 -m playwright install chromium webkit
+python3 tests/mobile.py
+python3 tests/edge_mobile.py
+# Optional JVM helper test with org.json 20240303 from Maven Central
+JSON_JAR=/absolute/path/to/json-20240303.jar bash tests/native.sh
+```
 
-The rate starts at 10%. Super Admin can choose a whole percentage from 0 to 100 under Settings. The service captures the rate when the request is created. The driver starts with ₱500 in simulated credits. Super Admin can add test credits from Drivers. A driver can only receive offers covered by their test credit. The wallet deducts fare times the booked rate once when the job settles. Jobs created before the wallet release do not deduct credits. The Wallet balance includes all top-ups and eligible debits. The driver earnings summary covers the last 10 history entries. The dashboard shows the latest 200 jobs and 50 top-ups. There are no real transfers, payment provider integrations or withdrawals.
+See VERIFICATION.md for results and limits.
+
+## Optional Android testing with the local Super Admin
+
+To exercise a local admin decision from native Android, use the separate test build below. These local packages have distinct IDs and labels. They allow HTTP only to 127.0.0.1 through an Android Debug Bridge (ADB) reverse tunnel. The two primary pilot APKs always use the hosted HTTPS service. Never type real pilot credentials into a local build.
+
+With the local server running, an emulator or USB test device connected and ADB installed, run the following from another terminal. The downloadable source archive includes optional prebuilt local APKs under tests/local-apks. When working from GitHub, run `bash tests/build-local.sh` first and use the out/local paths described below.
+
+```sh
+adb reverse tcp:8765 tcp:8765
+adb install tests/local-apks/MatiWheels-Local-Passenger-v0.14.apk
+adb install tests/local-apks/MatiWheels-Local-Driver-v0.14.apk
+```
+
+Use the local accounts listed above. To rebuild the local packages, configure the SDK and run `bash tests/build-local.sh`. Install the results under out/local instead. The test script generates a temporary local signing key unless LOCAL_KEY points to a dedicated test key. Keep the simulated pilot separate from the hosted service. Remove the tunnel with `adb reverse --remove tcp:8765` after testing.

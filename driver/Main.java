@@ -20,6 +20,7 @@ public class Main extends Activity {
  static final String[] actions={"Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"};
  static final int[][] xy={{40,67},{20,36},{37,49},{13,22},{90,76},{68,40}};
  int lime=0xffebff68,dark=0xff101112,card=0xff242528,muted=0xffbcbfc3,white=Color.WHITE;
+ final RideActions rides=new RideActions(this);
  boolean driver,busy,active;
  String key="",alias="";
  JSONObject t;
@@ -173,6 +174,7 @@ public class Main extends Activity {
     int total=gross(false);
     String body=j==2?"Commission credit   "+money(t.optLong("balance")/100.0)+"\nNew requests   "+t.optInt("currentRate")+"%\n\nLast 10 rides · Test only\nGross fares   "+money(total)+"\nCommission   "+money(total-net(false))+"\nNet earnings   "+money(net(false))+"\n\nAsk Super Admin for test credits. No withdrawals.":t.optString("name")+"\n"+(driver?"Driver · "+cars[t.optInt("vehicle")]:"Passenger")+"\nMati City · Closed pilot";
     AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(labels[j]).setMessage(body).setPositiveButton("Done",null);
+    if(j==2)rides.sponsorship(dialog);
     if(j==3)dialog.setNeutralButton("Sign out",(d,k)->{if(!busy&&t!=null){send("logout",key);}});
     dialog.show();
    });
@@ -410,6 +412,10 @@ public class Main extends Activity {
 
    if(!driver||s>1||s==0&&!online)mount();
    if(driver)earningsCard();
+   if(s==0&&t.optJSONObject("ad")!=null){
+    String state=RideActions.value(t.optJSONObject("ad"),"state");
+    if(state.equals("pending")||state.equals("active"))text(root,state.equals("pending")?"Sponsorship pending · See Wallet":"Sponsored · See Wallet",14,lime,true);
+   }
    text(root,s==0?(driver?(online?"Ready for rides":"You’re offline"):"Where to?"):driver&&s==1?"New request":stages[s],28,white,true);
    JSONObject check=t.optJSONObject("check");
    JSONObject carInfo=driver&&check!=null?check.optJSONObject("vehicle"):t.optJSONObject("vehicleCard");
@@ -430,7 +436,7 @@ public class Main extends Activity {
    if(driver&&s==0&&!online)button(root,"Location · "+(draft==null?places[a]:"Selected pin"),false,x->choose(true));
    if(driver&&s==0&&online)text(root,"Keep this screen open to receive nearby requests.",16,white,false);
    if(liveTrip())liveControls();
-   if(!t.isNull("partner"))text(root,"Matched with "+t.optString("partner"),16,lime,true);
+   if(s>1&&!t.isNull("partner"))text(root,"Matched with "+t.optString("partner"),16,lime,true);
    if(edit){
     LinearLayout line=row();
     for(int i=0;i<3;i++){final int k=i;TextView choice=button(line,cars[i],false,x->{v=k;n=1;drawPage();});
@@ -455,18 +461,19 @@ public class Main extends Activity {
     progress(s);
    }
    showPayment(s);
-   if(s==5){ /* payment actions are above */ }
+   boolean pendingFee=rides.render(s);
+   if(s==5||pendingFee){ /* special actions above */ }
    else if(driver&&s==0)button(root,online?"Go offline":"Go online",true,x->{if(online)send("offline",key);else share("online");});
    else if(driver==(s>=1&&s<=4)){
-    if(!edit||a!=b||draft!=null)button(root,actions[s],true,x->{if(s==0)share("request");else send(s==1?"accept":"advance",key);});
+    if(!edit||a!=b||draft!=null)button(root,actions[s],true,x->{if(s>0)send(s==1?"accept":"advance",key);});
    }else text(root,driver?"Waiting for passenger":"Waiting for driver",17,white,true);
-   if(s>=1&&s<=3)button(root,driver&&s==1?"Decline":"Cancel ride",false,x->send(driver&&s==1?"skip":"cancel",key));
+   if(!pendingFee&&s>=1&&s<=3)button(root,driver&&s==1?"Decline":"Cancel ride",false,x->send(driver&&s==1?"skip":"cancel",key));
    if(edit&&a!=b&&draft==null)button(root,"♡  Save route",false,x->{String route=places[a]+" → "+places[b]+" · "+cars[v]+" · "+n+" pax";saved.put(route,new int[]{a,b,v,n});toast("Saved for this session");});
   }
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=2;drawPage();}
+ void logout(){cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=2;drawPage();}
  void history(){
   StringBuilder lines=new StringBuilder();int sum=0;JSONArray trips=t.optJSONArray("history");
   for(int i=0;i<trips.length();i++){JSONObject j=trips.optJSONObject(i);if(j.optInt("s")==7){lines.append("Cancelled or expired\n");continue;}sum+=j.optInt("fare");lines.append((j.optInt("custom")==1?"Custom pickup":places[j.optInt("a")])+" → "+places[j.optInt("b")]+"   ₱"+j.optInt("fare")+"   ·   "+j.optString("method","Cash")+"   ·   "+j.optString("ref")+(driver?"   ·   Fee "+j.optInt("rate",10)+"%  "+money(fee(j))+"   ·   Net "+money(j.optInt("fare")-fee(j)):"")+"\n\n");}
@@ -488,9 +495,11 @@ public class Main extends Activity {
     JSONObject src=result.optJSONObject("available");if(src==null)src=result;
     String photo=src.optString("jpeg","");
     Bitmap decoded=null;
-    if(photo.startsWith("/9j/")){
+    if(photo.length()<=100000&&photo.startsWith("/9j/")){
      byte[] bytes=android.util.Base64.decode(photo,0);
-     decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+     BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
+     BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+     if(opts.outWidth>0&&opts.outWidth<=2048&&opts.outHeight>0&&opts.outHeight<=2048)decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
     }
     Bitmap actual=decoded;
     runOnUiThread(()->{if(!isDestroyed()&&session.equals(key))callback.done(result,actual);});
@@ -512,13 +521,18 @@ public class Main extends Activity {
    else{cachedTag=tag;cachedPhoto=pic;shot.setImageBitmap(pic);}
   });
  }
- void send(String op,String id){
+ void send(String op,String id){send(op,id,null,0);}
+ void send(String op,String id,String target,int amount){
   if(busy){if(!op.equals("get"))toast("Syncing, retry shortly");return;}
   busy=true;JSONObject q=new JSONObject();
   try{if(draft!=null&&(op.equals("online")||op.equals("request")))q.put("pin",draft);
    q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a);
 
-   if(op.equals("request"))q.put("method",methods[methodIndex]);
+   if(op.equals("request")){
+    if(target==null||target.isEmpty()){busy=false;toast("Choose an available driver first.");return;}
+    q.put("method",methods[methodIndex]).put("target",target);
+   }
+   if(amount>0)q.put("amount",amount);
    
    if(t!=null)q.put("id",t.optString("id")).put("s",t.optInt("s"));
   }catch(Exception ex){busy=false;return;}
@@ -529,7 +543,11 @@ public class Main extends Activity {
     try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
     int code=c.getResponseCode();
     if(code==401||code==403){runOnUiThread(()->{busy=false;logout();toast("Please sign in again.");});return;}
-    if(code!=200)throw new IOException(op.equals("submitCheck")?"Refresh and go offline before submitting.":code==409?"Ride changed. Please refresh.":"Check account details, pickup and destination.");
+    if(code!=200){
+     String reason=code==409?"Availability changed. Review the ride again.":"Check your details and try again.";
+     try(Scanner in=new Scanner(c.getErrorStream(),"UTF-8")){reason=new JSONObject(in.useDelimiter("\\A").next()).optString("error",reason);}catch(Exception ignored){}
+     throw new IOException(reason);
+    }
     String data;try(Scanner in=new Scanner(c.getInputStream(),"UTF-8")){data=in.useDelimiter("\\A").next();}
     JSONObject next=new JSONObject(data);JSONObject trip=next.optJSONObject("trip");
     JSONObject live=trip==null?null:(JSONObject)trip.remove("live");
@@ -544,10 +562,10 @@ public class Main extends Activity {
      if(driver&&(!liveTrip()||!LiveService.ride.equals(t.optString("id")))&&!LiveService.ride.isEmpty())stopLive();
      validUntil=0;
      if(live!=null)try{t.put("live",live);validUntil=SystemClock.elapsedRealtime()+live.optLong("remaining");}catch(Exception ignored){}
-     if(changed)drawPage();
+     if(changed){drawPage();if(!op.equals("get"))scroll.post(()->scroll.scrollTo(0,0));}
      updateLive();
     });
-   }catch(Exception e){runOnUiThread(()->{busy=false;if(op.equals("logout")){if(!isDestroyed())logout();return;}if(!isDestroyed()&&t==null){drawPage();toast("Connection lost. Sign in again.");return;}if(!isDestroyed())sync.setText(e.getClass()==IOException.class?e.getMessage():"Connection lost. Retrying…");});}
+   }catch(Exception e){runOnUiThread(()->{busy=false;if(op.equals("logout")){if(!isDestroyed())logout();return;}if(!isDestroyed()&&t==null){drawPage();toast("Connection lost. Sign in again.");return;}if(!isDestroyed()&&!op.equals("get"))toast(e.getClass()==IOException.class?e.getMessage():"Please check your connection.");if(!isDestroyed())sync.setText(e.getClass()==IOException.class?e.getMessage():"Connection lost. Retrying…");});}
    finally{if(c!=null)c.disconnect();}
   }).start();
  }
@@ -705,5 +723,5 @@ public class Main extends Activity {
   if(code==21){beginLive();return;}
   if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");
  }
- protected void onDestroy(){if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
+ protected void onDestroy(){h.removeCallbacksAndMessages(null);if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
 }
