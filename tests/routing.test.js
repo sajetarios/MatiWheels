@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { routingConfig, permittedOSRM, normalizeTomTom, normalizeOSRM,
-  routingSnapshot, routingUsage, requestRoute, distanceFromRoute } from "../cloud/routing.js";
+  routingSnapshot, routingUsage, requestRoute, distanceFromRoute, requestFareDistance } from "../cloud/routing.js";
 
 const tomtom = () => ({ routes: [{ summary: { lengthInMeters: 1000,
   travelTimeInSeconds: 180, trafficDelayInSeconds: 20, noTrafficTravelTimeInSeconds: 160 },
@@ -311,4 +311,22 @@ test("TomTom traffic sections preserve exact bounded indices without raw metadat
   assert.equal(normalizeTomTom(data).trafficSections,null);
   delete route.summary.trafficDelayInSeconds;
   assert.equal(normalizeTomTom(data).trafficDelaySeconds,null);
+});
+
+test("Fare distance shares the TomTom budget, requires a passenger session, and stores no route geometry",async t=>{
+  const {db,sqlite}=database(t),now=Date.now();
+  sqlite.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,?,?,?,?,?)").run("rider","passenger","phone","s","v","{}");
+  sqlite.prepare("INSERT INTO sessions VALUES(?,?,?)").run("rider-session","rider",now+60000);
+  const config={...env,MW_PEPPER:"synthetic-fare-test",TOMTOM_DAILY_LIMIT:"2"};
+  const context={owner:"rider",session:"rider-session",from:[6.95,126.21],to:[6.9568,126.20755],vehicle:2};
+  let calls=0;
+  const provider=async(url)=>{calls++;assert.equal(new URL(url).hostname,"api.tomtom.com");return Response.json(tomtom())};
+  await assert.rejects(()=>requestFareDistance(db,config,{...context,session:"wrong"},now,provider));
+  assert.deepEqual(await requestFareDistance(db,config,context,now,provider),{meters:1000,minutes:3});
+  await assert.rejects(()=>requestFareDistance(db,config,context,now+100,provider));
+  assert.deepEqual(await requestFareDistance(db,config,context,now+300,provider),{meters:1000,minutes:3});
+  await assert.rejects(()=>requestFareDistance(db,config,context,now+600,provider));
+  assert.equal(calls,2);
+  assert.equal(sqlite.prepare("SELECT sum(used) AS n FROM routing_usage WHERE kind='day'").get().n,2);
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM routing_routes").get().n,0);
 });

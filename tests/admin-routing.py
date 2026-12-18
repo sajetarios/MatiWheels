@@ -111,7 +111,8 @@ def report(value, passengers=8, closed=2):
     return {"drivers": [], "accounts": [], "rides": [], "wallet": [], "events": [],
             "passengers": passengers, "active": 0, "rate": 10, "rev": 0,
             "totals": [3, 240, 2400], "recent": recent, "routingUsage": value,
-            "generatedAt": STAMP, "rideActivity": activity}
+            "generatedAt": STAMP, "rideActivity": activity,
+            "tariffPolicies":{"active":[],"drafts":[],"history":[]}}
 
 
 def no_overflow(page, width):
@@ -262,6 +263,17 @@ def monitor(browser, name, origin):
     requests_before_tariff = list(requests)
     page.get_by_role("button", name="Fares & tariffs", exact=True).click()
     assert page.locator(".tariffMatrix tbody tr").count() == 8
+    page.get_by_label("Authorized vehicle").select_option("2")
+    page.get_by_label("Verified fuel price (₱/L)").fill("65")
+    page.get_by_label("Charge per").select_option("passenger")
+    page.get_by_label("Additional distance",exact=True).select_option("prorate")
+    page.get_by_label("Preview passengers").fill("2")
+    expect(page.locator(".tariffDraftTotal")).to_have_text("₱52.00")
+    page.get_by_text("Edit official rate table",exact=True).click()
+    page.locator("#policyTier1-2").fill("25")
+    expect(page.locator(".tariffDraftTotal")).to_have_text("₱62.00")
+    page.locator("#policyTier1-2").fill("20")
+    page.get_by_text("Edit official rate table",exact=True).click()
     expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
     page.get_by_label("Fuel price (₱ per liter)").fill("80")
     expect(page.locator(".tariffTotal")).to_have_text("₱28.00")

@@ -2,7 +2,8 @@ import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
 import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoices, sponsoredSelection } from "./discovery.js";
-import { requestRoute, routingSnapshot, routingUsage } from "./routing.js";
+import { requestRoute, routingSnapshot, routingUsage, requestFareDistance } from "./routing.js";
+import { activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
 
 const DAY = 86400000;
 // Browser clients send a random selector as Bearer. The other half stays
@@ -478,6 +479,7 @@ class Pilot {
       key = driver ? "d" : "p",
       t = await this.active(u);
     const out = { name: u.name, role: u.role, approved: 1, discoveryPolicy };
+    if (!driver && !t) out.tariffVehicles=(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
       const { balance, vehicle, photoTag } = u;
       const valid = approved(u) || !!t;
@@ -538,7 +540,7 @@ class Pilot {
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
       const car = driver ? u : await this.user(d);
       if (t.s === 1) {
-        view.canQuote = driver && t.direct && !t.favorite && t.km > 5 && !t.extra;
+        view.canQuote = driver && t.direct && !t.favorite && !t.tariff && t.km > 5 && !t.extra;
         if (driver) {
           delete view.a;
           delete view.pin;
@@ -572,8 +574,8 @@ class Pilot {
     }
     return out;
   }
-  async choices(u, q) {
-    const { fare } = quote(q),
+  async choices(u, q, price = quote(q), rate = this.rate) {
+    const fee = feeFor({...price,rate}),
       rows = await this.all(
         `SELECT a.id,a.profile,a.rev,a.role,l.link,l.preferred FROM accounts a
    LEFT JOIN links l ON l.d=a.id AND l.p=?
@@ -588,13 +590,13 @@ class Pilot {
         !matchingReady(d) ||
         d.vehicle !== q.v ||
         d.check.vehicle.seats < q.n ||
-        d.balance < fare * this.rate
+        d.balance < fee
       )
         continue;
       const km = distance(q.pin || points[q.a], d.pin || points[d.zone]);
       // Favorite requests never silently become an ordinary or distant pickup.
       if (q.favorite === true && (!r.preferred || q.target !== d.ref || d.favoriteRequests === false || km > FAVORITE_POLICY.pickupRadiusKm)) continue;
-      if (km > 5 && !(r.link && q.target === d.ref)) continue;
+      if (km > 5 && (price.tariff || price.tariffPending || !(r.link && q.target === d.ref))) continue;
       const { ref, votes, vehicle: v, name: driver, photoTag: tag } = d,
         { make, model, year, color, seats } = d.check.vehicle;
       const rating = votes ? Math.round((d.sum * 100) / votes) / 100 : 0,
@@ -631,7 +633,19 @@ class Pilot {
   async book(u, q) {
     check(q.favorite == null || typeof q.favorite === "boolean");
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
-    const choices = await this.choices(u, q),
+    const legacy = quote(q), policy = await activeTariff(this.db,q.v);
+    if (q.op === "fareQuote") {
+      check(policy,"No approved tariff is active for this vehicle.");
+      check(q.consent===true,"Confirm road-distance calculation first.");
+      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:q.pin||points[q.a],to:points[q.b],vehicle:q.v});
+      const offer=await makeFareOffer(this.env.MW_PEPPER,this.session,q,policy,this.settingRev,road.meters,road.minutes);
+      return {...priceFor(policy,road.meters,q.n,this.rate,road.minutes),priceQuote:offer};
+    }
+    const reading=q.op==="preview"||q.op==="discover";
+    const price=policy ? reading ? {...legacy,feeCents:0,tariffPending:true} :
+      await verifyFareOffer(this.env.MW_PEPPER,this.session,q,policy,this.settingRev,this.rate) : legacy;
+    check(reading || policy || q.priceQuote==null,"Fare rules changed. Check the fare again.");
+    const choices = await this.choices(u, q, price),
       pick = choices.find((x) => q.target == null || x.card.ref === q.target);
     if (q.op === "preview" || q.op === "discover") {
       const card = pick?.card;
@@ -646,6 +660,7 @@ class Pilot {
         monthlyTopRated: cards.filter((c) => c.monthlyTopRated).sort((a, b) =>
           b.monthlyRating - a.monthlyRating || b.monthlyVotes - a.monthlyVotes),
         discoveryPolicy,
+        ...(policy ? { tariffVersion:policy.version,tariffRev:this.settingRev } : {}),
       };
     }
     check(
@@ -662,7 +677,7 @@ class Pilot {
       method,
       pin: q.pin || null,
       custom: !!q.pin,
-      ...quote(q),
+      ...price,
       rate: this.rate,
       direct: !!q.target,
       ...(q.favorite === true ? { favorite: true } : {}),
@@ -673,6 +688,9 @@ class Pilot {
     pick.d.lastOfferedAt = Date.now();
     this.save(pick.d);
     this.guard("SELECT 1 FROM settings WHERE rev=?", this.settingRev);
+    // The database clock also protects a scheduled activation between preview and insert.
+    this.guard("SELECT 1 WHERE coalesce(("+activeSQL.replace("<=?","<=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)") +"),'')=?",q.v,policy?.version||"");
+    if (policy) this.guard("SELECT 1 WHERE ? > CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)",q.priceQuote.expires);
     if (q.favorite === true) this.guard("SELECT 1 FROM links WHERE p=? AND d=? AND preferred=1", u.id, pick.d.id);
     this.add(
       "INSERT INTO rides(id,p,d,stage,stamp,data) VALUES(?,?,?,1,?,?)",
@@ -682,13 +700,13 @@ class Pilot {
       Date.now(),
       json(data),
     );
-    this.audit("request", tid, { fare: data.fare, rate: data.rate, favorite: data.favorite === true });
+    this.audit("request", tid, { fare: data.fare, rate: data.rate, favorite: data.favorite === true, tariffVersion:data.tariff?.version||null });
     await this.commit();
     return this.state(u);
   }
   close(t, d, paid, passenger) {
     if (paid) {
-      this.money(d, -t.rate * t.fare, "Ride commission", t.id);
+      this.money(d, -feeFor(t), "Ride commission", t.id);
       this.save(d);
       this.add(
         "INSERT INTO links(p,d,link) VALUES(?,?,?) ON CONFLICT(p,d) DO NOTHING",
@@ -712,6 +730,8 @@ class Pilot {
       custom,
       offered,
       favorite,
+      tariff,
+      feeCents,
     } = t;
     this.store({
       id: ride,
@@ -728,6 +748,7 @@ class Pilot {
       custom,
       offered,
       ...(favorite === true ? { favorite: true } : {}),
+      ...(tariff ? {tariff,feeCents} : {}),
       // Freeze display fields at settlement. Never retain pins, GPS or documents.
       receipt: paid ? {
         passenger, driver: d.name, vehicle: d.check.vehicle,
@@ -739,8 +760,8 @@ class Pilot {
   async rotate(t, d) {
     if (!t.direct && t.expires > Date.now() && !t.extra) {
       const skipped = [...(t.skipped || []), t.d];
-      const candidate = (await this.choices({ id: t.p }, t)).find(
-        (r) => !skipped.includes(r.d.id) && r.d.balance >= t.rate * t.fare,
+      const candidate = (await this.choices({ id: t.p }, t, t, t.rate)).find(
+        (r) => !skipped.includes(r.d.id) && r.d.balance >= feeFor(t),
       );
       if (candidate) {
         candidate.d.lastOfferedAt = Date.now();
@@ -1047,7 +1068,7 @@ class Pilot {
         ratedAt,
         r.id,
       );
-    } else if (!driver && !t && ["preview", "discover", "request"].includes(op))
+    } else if (!driver && !t && ["preview", "discover", "request", "fareQuote"].includes(op))
       return this.book(u, q);
     else {
       check(t && q.id === t.id);
@@ -1159,6 +1180,7 @@ class Pilot {
           s === 1 &&
           t.direct &&
           !t.favorite &&
+          !t.tariff &&
           t.km > 5 &&
           !t.extra
         ) {
@@ -1233,7 +1255,7 @@ class Pilot {
       },
     );
     const totals = await this.first(
-      "SELECT count(*) AS n, coalesce(sum(json_extract(data,'$.fare')),0) AS gross,coalesce(sum(json_extract(data,'$.fare')*json_extract(data,'$.rate')),0) AS fees FROM rides WHERE stage=6",
+      "SELECT count(*) AS n, coalesce(sum(json_extract(data,'$.fare')),0) AS gross,coalesce(sum(coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate')))),0) AS fees FROM rides WHERE stage=6",
     );
     const generatedAt = Date.now();
     const today = Math.floor((generatedAt + PHT_OFFSET) / DAY);
@@ -1262,7 +1284,7 @@ class Pilot {
         r.id.slice(0, 8),
         t.s,
         t.fare,
-        t.s === 6 ? t.fare * t.rate : 0,
+        t.s === 6 ? feeFor(t) : 0,
         t.method,
         t.extra,
         t.stars,
@@ -1283,6 +1305,7 @@ class Pilot {
       drivers,
       discoveryPolicy,
       favoritePolicy: FAVORITE_POLICY,
+      tariffPolicies: await tariffReport(this.db),
       sponsorshipCapacity: [0, 1, 2].map((vehicle) => {
         const { queuePosition, ...capacity } = this.sponsorshipSummary(vehicle, null, sponsorshipRows);
         return capacity;
@@ -1306,7 +1329,26 @@ class Pilot {
     const { op, id: k } = q;
     if (op === "routingUsage") return { routingUsage: await routingUsage(this.db, this.env) };
     let detail = {};
-    if (op === "rate") {
+    if (op === "tariffDraft" || op === "tariffApprove") {
+      check(q.rev===this.settingRev,"Settings changed. Refresh and review again.");
+      this.guard("SELECT 1 FROM settings WHERE rev=?",q.rev);
+      if (op==="tariffDraft") {
+        detail=validateDraft(q);
+        this.audit("tariffDraft",id(),detail);
+      } else {
+        check(q.attest===true && typeof k==="string","Confirm the official authority and charging rules before approval.");
+        const row=await this.first("SELECT detail FROM audit WHERE action='tariffDraft' AND target=?",k);
+        check(row,"Tariff draft not found.");
+        this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM audit WHERE action='tariffApprove' AND target=?)",k);
+        detail=validateDraft(JSON.parse(row.detail));
+        if (!detail.effectiveAt) detail.effectiveAt=Math.floor(Date.now()/1000)*1000;
+        this.audit("tariffApprove",k,detail);
+      }
+      this.add("UPDATE settings SET rev=rev+1 WHERE id=1");
+      this.settingRev++;
+      await this.commit();
+      return this.report();
+    } else if (op === "rate") {
       check(integer(q.rate, 0, 100) && q.rev === this.settingRev);
       this.guard("SELECT 1 FROM settings WHERE rev=?", q.rev);
       this.add("UPDATE settings SET rate=?,rev=rev+1 WHERE id=1", q.rate);

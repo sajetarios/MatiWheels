@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHmac } from "node:crypto";
 import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoices, sponsoredSelection } from "../cloud/discovery.js";
 
 const DAY = 86400000;
@@ -832,6 +832,58 @@ test("Pages Worker and persistent D1", async (t) => {
       await api("", passenger, "signin", { phone: "09000000002", password });
       await owner("lock");
       await owner("list", {}, 403);
+      admin=(await api(bindings.MW_ADMIN_KEY,"admin","unlock")).token;
+      const initial=await owner("list");
+      const draft={vehicle:0,fuelCents:6500,basis:"trip",rounding:"prorate",effectiveAt:0,authority:"Synthetic authority",fuelSource:"Synthetic fuel reference",rev:initial.rev};
+      await api(other,passenger,"tariffDraft",draft,409);
+      await owner("tariffDraft",{...draft,fuelCents:4999},409);
+      const savedPolicy=await owner("tariffDraft",draft);
+      assert.equal(savedPolicy.tariffPolicies.active.length,0);
+      const version=savedPolicy.tariffPolicies.drafts[0].version;
+      await owner("tariffApprove",{id:version,rev:savedPolicy.rev,attest:false},409);
+      const approvedPolicy=await owner("tariffApprove",{id:version,rev:savedPolicy.rev,attest:true});
+      assert.equal(approvedPolicy.tariffPolicies.active[0].version,version);
+      await owner("tariffApprove",{id:version,rev:approvedPolicy.rev,attest:true},409);
+      const scheduled=await owner("tariffDraft",{...draft,rev:approvedPolicy.rev,fuelCents:8000,effectiveAt:Date.now()+86400000});
+      const future=await owner("tariffApprove",{id:scheduled.tariffPolicies.drafts[0].version,rev:scheduled.rev,attest:true});
+      assert.equal(future.tariffPolicies.active[0].fuelCents,6500);
+      assert.equal(future.tariffPolicies.history[0].status,"scheduled");
+      assert.equal((await api(other,passenger,"preview",route)).tariffVersion,version);
+      await api(other,passenger,"request",route,409);
+      await api(other,passenger,"fareQuote",{...route,consent:true},503);
+      // Synthetic approved driver and server-signed route: real provider calls
+      // are exercised separately with the shared quota adapter, never live.
+      await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.check.state','approved','$.check.expires',?,'$.online',1,'$.zone',0,'$.seen',?,'$.pin',NULL,'$.matchingSource','manual') WHERE id=?").bind(Date.now()+DAY,Date.now(),driverId).run();
+      const hmac=value=>createHmac("sha256",bindings.MW_PEPPER).update(value).digest("hex");
+      const session=hmac("session:"+other);
+      const proof=(revision=future.rev,policyVersion=version)=>{
+        const offer={version:policyVersion,rev:revision,meters:3505,minutes:8,expires:Date.now()+120000};
+        offer.sig=hmac(JSON.stringify(["mw-fare-v1",session,route.a,route.b,route.v,route.n,null,offer.version,offer.rev,offer.meters,offer.minutes,offer.expires]));
+        return offer;
+      };
+      const priceQuote=proof();
+      await api(other,passenger,"request",{...route,priceQuote:{...priceQuote,meters:1000}},409);
+      // Ensure the favorite link exists for the exact passenger/driver pair.
+      const passengerId=(await db.prepare("SELECT owner FROM sessions WHERE digest=?").bind(session).first()).owner;
+      await db.prepare("INSERT INTO links(p,d,link,preferred) VALUES(?,?,?,1) ON CONFLICT(p,d) DO UPDATE SET preferred=1").bind(passengerId,driverId,random()).run();
+      const fav=await api(other,passenger,"request",{...route,target,favorite:true,priceQuote});
+      assert.equal(fav.trip.fare,21.52);assert.equal(fav.trip.tariff.version,version);
+      assert.equal(fav.trip.feeCents,258);assert.equal(fav.trip.favorite,true);
+      await d("skip",{id:fav.trip.id});
+      const auto=await api(other,passenger,"request",{...route,priceQuote});
+      assert.equal(auto.trip.fare,21.52);assert.equal(auto.trip.feeCents,258);
+      const newRev=(await owner("rate",{rate:15,rev:future.rev})).rev;
+      assert.equal((await api(other,passenger,"get")).trip.feeCents,258);
+      await d("accept",{id:auto.trip.id});
+      for(const s of [2,3,4])await d("advance",{id:auto.trip.id,s});
+      await api(other,passenger,"offerPayment",{id:auto.trip.id});
+      await d("confirmPayment",{id:auto.trip.id});
+      const receipt=(await api(other,passenger,"get")).history[0];
+      assert.equal(receipt.fare,21.52);assert.equal(receipt.feeCents,258);assert.equal(receipt.tariff.version,version);
+      await api(other,passenger,"request",{...route,priceQuote},409);
+      // Evaluate the scheduled policy at an exact future time in the pure ledger
+      // test; the live Worker uses the server/database clocks, not a client clock.
+      assert.ok(newRev>future.rev);
     },
   );
   await t.test("automatic login, linked modes, rotation and trip lock", async () => {

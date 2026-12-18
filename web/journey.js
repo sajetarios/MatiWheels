@@ -99,7 +99,7 @@ function receiptPage(h){
  const vehicle=[vehicles[h.v],car?.color,car?.make,car?.model,car?.year,car?.number].filter(Boolean).join(' · ')
  const extra=h.extra||0
  const [pickup,end]=rideStops(h)
- const rows=[['Ride ID',h.id||h.ref],['Date & time',rideTime(h)],['Passenger',details.passenger||t.name],['Driver',details.driver||'Not recorded'],['Vehicle',vehicle||'Not recorded'],['Pickup',pickup],['Drop-off',end],['Base fare',money(h.fare-extra)],...(extra?[['Extra pickup fee',money(extra)]]:[]),['Payment method',h.method||'Not recorded'],['Payment status','Confirmed · Test'],['Total paid',money(h.fare)]]
+ const rows=[['Ride ID',h.id||h.ref],['Date & time',rideTime(h)],['Passenger',details.passenger||t.name],['Driver',details.driver||'Not recorded'],['Vehicle',vehicle||'Not recorded'],['Pickup',pickup],['Drop-off',end],...(h.tariff?[['Tariff tier',String(h.tariff.tier)],['Road distance',(h.tariff.meters/1000).toFixed(2)+' km'],['Charging basis',h.tariff.basis==='passenger'?'Per passenger':'Entire ride'],['Approved fare',money(h.fare)]]:[['Base fare',money(h.fare-extra)],...(extra?[['Extra pickup fee',money(extra)]]:[])]),['Payment method',h.method||'Not recorded'],['Payment status','Confirmed · Test'],['Total paid',money(h.fare)]]
  for(const [label,value] of rows){
  if(label==='Pickup'){itinerary(paper,h);continue}
  if(label==='Drop-off')continue

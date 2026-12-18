@@ -1,6 +1,6 @@
 // Routing stays in the authenticated Worker. No provider key, provider URL,
 // raw response or passenger identity is returned to the browser or audit log.
-import { check, id } from "./security.js";
+import { check, id, sign } from "./security.js";
 
 const DAY = 86400000;
 export const ROUTE_FRESH_MS = 90000;
@@ -227,8 +227,12 @@ async function reserveProvider(db, provider, config, context, lease, now) {
   const monthly = Math.max(0, limits.monthlyLimit - limits.externalReserve);
   try {
     await db.batch([
-      activeGuard(db, context, now),
-      guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=? AND until_ms>?", context.trip.id, lease, now),
+      ...(context.quote ? [
+        guard(db,"SELECT 1 FROM sessions s JOIN accounts a ON a.id=s.owner WHERE s.digest=? AND s.owner=? AND s.expires>? AND a.role='passenger' AND coalesce(json_extract(a.profile,'$.disabled'),0)=0 AND NOT EXISTS(SELECT 1 FROM rides WHERE p=a.id AND stage<6)",context.session,context.owner,now),
+        sql(db,"INSERT INTO attempts VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET hits=CASE WHEN until_ms<=? THEN 1 ELSE hits+1 END,until_ms=CASE WHEN until_ms<=? THEN excluded.until_ms ELSE until_ms END",context.bucket,now+60000,now,now),
+        guard(db,"SELECT 1 FROM attempts WHERE bucket=? AND hits<=4",context.bucket),
+      ] : [activeGuard(db, context, now),
+        guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=? AND until_ms>?", context.trip.id, lease, now)]),
       guard(db, `SELECT 1 WHERE coalesce((SELECT used FROM routing_usage WHERE provider=? AND kind='day' AND period=?),0)<?
         AND coalesce((SELECT used FROM routing_usage WHERE provider=? AND kind='month' AND period=?),0)<?
         AND coalesce((SELECT sum(used) FROM routing_usage WHERE provider=? AND kind='day' AND period>=?),0)<?`,
@@ -439,4 +443,29 @@ export async function routingUsage(db, env, now = Date.now()) {
           !p.dailyRemaining || !p.monthlyRemaining ? { provider: p.provider, level: "protected", message: "Provider calls paused at the free-plan safety limit" } : null].filter(Boolean)) };
   } catch { return { storageReady: false, ...config, providers: [], generatedAt: now, day, month,
     timezone: "UTC", paidOveragesEnabled: false, reason: "Routing is paused because usage storage is unavailable.", alerts: [] }; }
+}
+
+ // Explicit passenger fare checks share the exact same daily, monthly, rolling and
+ // provider pacing budget as navigation. No road geometry or coordinates are stored.
+export async function requestFareDistance(db,env,{owner,session,from,to,vehicle},now=Date.now(),fetcher=fetch) {
+  const config=routingConfig(env);
+  check(config.enabled&&config.primaryConfigured&&within(from)&&within(to),"Road pricing is unavailable. Try again when TomTom is available.",503);
+  const bucket=await sign(env.MW_PEPPER,"fare-quote:"+owner);
+  const context={quote:true,owner,session,bucket,trip:{s:4,v:vehicle,live:{pos:from},b:stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1])}};
+  check(context.trip.b>=0,"Choose a valid destination.");
+  const blocked=await reserveProvider(db,"tomtom",config,context,null,now);
+  check(!blocked,"Road fare check is temporarily limited. Please try again shortly.",429);
+  let result;
+  try {
+    result=await providerRequest("tomtom",env,context,fetcher);
+    const road=result.route.routes[0];
+    if (!(road.distance>0 && road.distance<=200000 && road.duration>=0 && road.duration<=86400)) throw Error("Invalid road length");
+  } catch(error) {
+    const cooldown=error?.status===429?now+(error.retryMs||300000):[401,403].includes(error?.status)?now+DAY:now+30000;
+    await outcome(db,"tomtom",false,now,cooldown,"fare-provider-unavailable");
+    check(false,"Could not calculate the road fare. No booking was made.",503);
+  }
+  await outcome(db,"tomtom",true,now);
+  const road=result.route.routes[0];
+  return {meters:Math.max(1,Math.round(road.distance)),minutes:Math.max(1,Math.ceil(road.duration/60))};
 }

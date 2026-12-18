@@ -62,3 +62,5 @@
 #sheet .favoriteDriver .favoriteRequest{background:var(--l);color:#161a11}
 #sheet .favoriteDriver button:focus-visible{outline:2px solid var(--l);outline-offset:3px}
 #driverInfo .favoriteHint{display:block;font-size:12px;line-height:1.5;color:inherit;margin-top:8px}
+
+#rdFareBreakdown{font-size:13px;line-height:1.45;margin:8px 0;overflow-wrap:anywhere}#rdFareCheck{min-height:44px;border:1px solid var(--l);border-radius:12px;color:var(--l);width:100%;margin:8px 0}#rdFareCheck[hidden],#rdFareBreakdown[hidden]{display:none}
