@@ -195,6 +195,19 @@ public class Main extends Activity {
    }
    item.setTextSize(11);item.setCompoundDrawables(null,icon("mw_"+icons[i],i==0?dark:white,20,20),null,null);item.setCompoundDrawablePadding(dp(3));
   }
+  int unread=rides.unreadCount();
+  TextView messages=button(dock,unread>0?"Messages "+Math.min(99,unread):"Messages",unread>0,x->rides.messageCenter());
+  messages.setTextSize(11);
+  messages.setContentDescription(unread>0?"Messages, "+unread+" unread":"Messages");
+  messages.setPadding(dp(2),dp(6),dp(2),dp(6));
+  if(!driver){
+   for(int i=0;i<dock.getChildCount();i++){
+    View child=dock.getChildAt(i);
+    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),1);
+    lp.setMargins(dp(2),dp(5),dp(2),dp(5));child.setLayoutParams(lp);
+    if(i<4)child.setPadding(dp(6),0,0,0);
+   }
+  }
  }
 
  String mode="signin";
@@ -745,7 +758,7 @@ public class Main extends Activity {
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
+ void logout(){rides.resetMessages();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
  LinearLayout inset(LinearLayout host,int color){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setBackground(round(color,22));box.setPadding(dp(16),dp(13),dp(16),dp(13));
