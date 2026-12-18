@@ -402,64 +402,15 @@ public class Main extends Activity {
   Modes.change(this,driver,modeProof,payload->{if(!busy&&t!=null)authenticate(payload,sync);});
  }
  boolean started=false;
-  void slideToStart(){
-   FrameLayout track=new FrameLayout(this);
-   track.setBackground(round(lime,34));root.addView(track,-1,dp(68));
-   TextView label=new TextView(this);label.setText("Slide to get started");label.setTextColor(dark);label.setTextSize(17);label.setTypeface(Typeface.DEFAULT_BOLD);label.setGravity(Gravity.CENTER);label.setPadding(dp(62),0,dp(62),0);
-   track.addView(label,new FrameLayout.LayoutParams(-1,-1));
-   TextView thumb=new TextView(this);thumb.setText("→");thumb.setTextColor(lime);thumb.setTextSize(28);thumb.setGravity(Gravity.CENTER);thumb.setBackground(round(dark,28));
-   FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.START|Gravity.CENTER_VERTICAL);p.leftMargin=dp(6);track.addView(thumb,p);
-   label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-   track.setContentDescription("Slide to get started");track.setFocusable(true);
-   Runnable next=()->{if(!busy&&!started){started=true;switchAuth("signup");}};
-   track.setOnClickListener(x->next.run());
-   final float[] down={0};final boolean[] dragging={false};
-   track.setOnTouchListener((view,event)->{
-    float x=event.getX();
-    switch(event.getActionMasked()){
-     case MotionEvent.ACTION_DOWN:
-      dragging[0]=x<=dp(70);down[0]=x;
-      if(dragging[0])track.getParent().requestDisallowInterceptTouchEvent(true);
-      return true;
-     case MotionEvent.ACTION_MOVE:
-      if(dragging[0])thumb.setTranslationX(Math.max(0,Math.min(track.getWidth()-thumb.getWidth()-dp(12),x-down[0])));
-      return true;
-     case MotionEvent.ACTION_UP:
-      boolean complete=dragging[0]&&x-down[0]>=Math.max(1,track.getWidth()-thumb.getWidth()-dp(12))*.90f;
-      dragging[0]=false;track.getParent().requestDisallowInterceptTouchEvent(false);thumb.setTranslationX(0);
-      if(complete)next.run();return true;
-     case MotionEvent.ACTION_CANCEL:
-      dragging[0]=false;track.getParent().requestDisallowInterceptTouchEvent(false);thumb.setTranslationX(0);return true;
-     default:return true;
-    }
-   });
-  }
  ImageView sedan(){
   ImageView img=new ImageView(this);
   img.setImageResource(getResources().getIdentifier("cityride","drawable",getPackageName()));
   img.setScaleType(ImageView.ScaleType.FIT_CENTER);return img;
  }
  void welcome(){
-  int height=getResources().getConfiguration().screenHeightDp;
-  TextView brand=text(root," MatiWheels",26,dark,true);
-  Wordmark.apply(brand);
-  brand.setCompoundDrawables(icon("mw_brand",lime,44,30),null,null,null);
-  brand.setBackground(round(dark,18));
-  brand.setPadding(dp(10),dp(6),dp(14),dp(6));
-  LinearLayout.LayoutParams markParams=new LinearLayout.LayoutParams(-2,-2);
-  markParams.setMargins(dp(6),dp(10),0,dp(26));brand.setLayoutParams(markParams);
-  sync=text(root,"  Passenger & Driver  ·  Test pilot  ",13,dark,true);
-  sync.setBackground(round(lime,20));sync.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
-  TextView title=text(root,"Ride or drive\nin Mati City.",39,dark,true);
-  title.setLetterSpacing(-.045f);title.setPadding(dp(4),dp(12),0,dp(6));
-  FrameLayout crop=new FrameLayout(this);
-  root.addView(crop,-1,dp(Math.max(200,height-440)));
-  ImageView car=sedan();
-  crop.addView(car,new FrameLayout.LayoutParams(-1,-1));
-  car.setPivotX(0);car.setScaleX(1.54f);car.setScaleY(1.54f);
-  slideToStart();
-  TextView sign=button(root,"Already have an account?  Sign in",false,x->{started=true;switchAuth("signin");});
-  sign.setTextColor(dark);sign.setBackgroundColor(Color.TRANSPARENT);
+  new WelcomeScreen(this,root,icon("mw_brand",0xffebff68,42,25),sedan().getDrawable(),
+    ()->{if(!busy&&!started){started=true;switchAuth("signup");}},
+    ()->{if(!busy&&!started){started=true;switchAuth("signin");}});
  }
  int favoriteRide=-1;
  Dialog rideDialog;
@@ -793,7 +744,8 @@ public class Main extends Activity {
   dock.setVisibility(View.GONE);
   if(!driver){
    boolean intro=t==null&&!started;
-   scroll.setBackgroundColor(intro?0xfff4f5f1:dark);
+   scroll.setFillViewport(intro);
+  scroll.setBackgroundColor(intro?0xfff8f9f5:dark);
    if(intro){welcome();return;}
   }
   TextView brand=text(root," MatiWheels",22,white,true);

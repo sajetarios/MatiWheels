@@ -55,6 +55,16 @@ with tempfile.TemporaryDirectory() as tmp:
             + src[src.index(";", start) :]
         )
         hook = """
+  // Check the actual launcher layout in each emulator package before signing in.
+  if(root.getChildCount()!=5 ||
+     !"MatiWheels".contentEquals(((TextView)root.getChildAt(0)).getText()) ||
+     ((TextView)root.getChildAt(0)).getCompoundDrawables()[0]==null ||
+     !"Ride or drive\\nin Mati City.".contentEquals(((TextView)root.getChildAt(1)).getText()) ||
+     !"MatiWheels vehicle illustration".contentEquals(root.getChildAt(2).getContentDescription()) ||
+     !"Slide to get started".contentEquals(root.getChildAt(3).getContentDescription()) ||
+     !"Already have an account? Sign in".contentEquals(((TextView)root.getChildAt(4)).getText()))
+    throw new AssertionError("Unexpected native welcome screen");
+  if(!root.getChildAt(4).performClick()||!started)throw new AssertionError("Sign in unavailable");
   h.postDelayed(()->authenticate(RideActions.fields("role",driver?"driver":"passenger","op","signin","phone","MOBILE","password","PASSCODE"),new TextView(this)),500);
   h.postDelayed(new Runnable(){public void run(){
    h.postDelayed(this,1800);
@@ -91,8 +101,6 @@ with tempfile.TemporaryDirectory() as tmp:
    }
   }},3000);
 """.replace("MOBILE", mobile).replace("PASSCODE", secret).replace("DISPLAY", name)
-        if path == root / "Main.java":
-            hook = "started=true;" + hook
         point = "  drawPage();\n }\n protected void onResume()"
         assert point in src
         path.write_text(
