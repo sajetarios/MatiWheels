@@ -402,13 +402,14 @@ async function call(op,extra={}){
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
+ if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
  sessionStorage.setItem(sessionName,token)
  if(JSON.stringify(t)!==JSON.stringify(data)){
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':'No active ride.'):''
    t=data;paint();refreshLive()
  }
- }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…'}finally{busy=false}
+ }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{busy=false}
 }
 let mode='signin'
 const roleChoice=()=>appRole||$('accountRole').value
@@ -691,4 +692,11 @@ if(token.length===32){
  setMode('link');$('previous').value=token;token=''
  $('authError').textContent='Set a mobile number and password to keep your previous profile.'
 }else if(token)call('get')
-setInterval(()=>{if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')},5000)
+function refreshSession(){if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')}
+setInterval(refreshSession,5000)
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)return
+ refreshSession()
+ if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
+})
+window.addEventListener('online',refreshSession)

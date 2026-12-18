@@ -33,15 +33,26 @@ function lock() {
   key = "";
   location.reload();
 }
-setInterval(() => {
-  if (
-    key &&
-    !document.hidden &&
-    ["Overview", "Rides", "Activity", "Wallet"].includes(tab)
-  )
-    run();
-}, 15000);
-async function run(op = "list", fields = {}) {
+function refreshVisible() {
+  if (!key || document.hidden || form.style.display !== "none") return;
+  // Refresh presence even during driver review without replacing the open form.
+  if (["Drivers", "Sponsored", "Accounts"].includes(tab)) {
+    if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
+      run("list", {}, true);
+    else run();
+  } else run();
+}
+setInterval(refreshVisible, 15000);
+document.addEventListener("visibilitychange", refreshVisible);
+function updatePresence(data) {
+  const total = main.querySelector("[data-online-count]");
+  if (total) total.textContent = data.drivers.filter(d => d.online).length;
+  for (const label of main.querySelectorAll("[data-driver-presence]")) {
+    const driver = data.drivers.find(d => d.id === label.dataset.driverPresence);
+    label.textContent = driver ? driver.name + " · " + (driver.online ? "Online" : "Offline") : "Driver unavailable";
+  }
+}
+async function run(op = "list", fields = {}, presenceOnly = false) {
   if (busy) return;
   busy = true;
   $("#notice").textContent = "";
@@ -71,7 +82,8 @@ async function run(op = "list", fields = {}) {
       return await run();
     }
     form.style.display = "none";
-    draw(data);
+    if (presenceOnly) updatePresence(data);
+    else draw(data);
   } catch (e) {
     $("#notice").textContent = e.message;
   } finally {
@@ -98,7 +110,8 @@ function draw(data) {
   ]) {
     const item = el(stats, "div", "");
     el(item, "small", label);
-    el(item, "b", value);
+    const number = el(item, "b", value);
+    if (label === "Online drivers") number.dataset.onlineCount = "";
   }
   const nav = el(main, "nav", "");
   for (const title of [
@@ -324,7 +337,7 @@ function draw(data) {
         info = el(row, "div", ""),
         c = d.check,
         id = d.id;
-      el(info, "b", d.name + " · " + (d.online ? "Online" : "Offline"));
+      el(info, "b", d.name + " · " + (d.online ? "Online" : "Offline")).dataset.driverPresence = d.id;
       el(
         info,
         "small",
