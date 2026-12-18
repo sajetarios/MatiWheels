@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     for f in ["build.sh", "LiveService.java", "PilotAccess.java", "RideActions.java", "Main.java"]:
         shutil.copy(f, root)
+    shutil.copy("android/testers/PilotAccess.java", root)
     for f in ["assets", "driver", "res"]:
         shutil.copytree(f, root / f)
     build = root / "build.sh"
