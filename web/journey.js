@@ -49,6 +49,7 @@ function profilePage(body){
  action.innerHTML=symbols[key]+'<span>'+title+'</span>›'
  }
  add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
+ add(body,'Sign out of all portals',()=>portalSessions.endAll(appRole,token,logout)).className='exit'
 }
 function historyPage(body,filter=0){
  $('sheet').dataset.page='history'

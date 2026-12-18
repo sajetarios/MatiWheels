@@ -69,10 +69,72 @@ def trusted_device(browser):
     ctx.close()
 
 
+def session_tabs(browser):
+    from urllib.parse import urlsplit
+    root = Path(__file__).resolve().parents[1] / "out/pages"
+    ctx = browser.new_context()
+    selectors = {"driver": "mwt." + "d"*32, "passenger": "mwt." + "a"*32, "admin": "mwa." + "b"*32}
+    calls = []
+    expired = False
+    def serve(route):
+        url = urlsplit(route.request.url)
+        if url.hostname != "app.test":
+            return route.abort()
+        if url.path in ("/api/pilot", "/admin/placements"):
+            body = route.request.post_data_json
+            role = body.get("role", "admin")
+            auth = route.request.headers.get("authorization")
+            calls.append((role, body["op"], auth))
+            if body["op"] == "signin":
+                return route.fulfill(json={"token":selectors["passenger"], "role":"passenger"})
+            if role == "admin":
+                if not expired:
+                    return route.fulfill(json={"drivers":[],"accounts":[],"rides":[],"wallet":[],"events":[],
+                        "passengers":0,"active":0,"rate":10,"rev":0,"totals":[0,0,0],"recent":[],
+                        "rideActivity":[],"remaining":899000,"tariffPolicies":{"active":[],"drafts":[],"history":[]}})
+                return route.fulfill(status=403,json={"error":"Expired"})
+            return route.fulfill(json={**PASSENGER,"role":role,"online":False,"vehicle":0,"balance":0})
+        file = root / url.path.lstrip("/")
+        if file.is_dir():
+            file = file / "index.html"
+        if file.is_file() and file.resolve().is_relative_to(root):
+            return route.fulfill(path=str(file))
+        return route.fulfill(status=404,body="")
+    ctx.route("**/*",serve)
+    first = ctx.new_page()
+    first.goto("https://app.test/?login=1")
+    first.fill("#mobile","09000000000")
+    first.fill("#pass","synthetic test passphrase")
+    first.click("#enter")
+    first.wait_for_function("()=>t?.role==='passenger'")
+    first.evaluate("s=>{portalSessions.put('driver',s.driver);portalSessions.put('admin',s.admin)}",selectors)
+    for role, path in [("driver","/driver/"),("passenger","/")]:
+        other = ctx.new_page()
+        other.goto("https://app.test"+path)
+        other.wait_for_function("r=>t?.role===r",arg=role)
+        other.reload()
+        other.wait_for_function("r=>t?.role===r",arg=role)
+        assert calls.count((role,"get","Bearer "+selectors[role])) >= 2
+    admin = ctx.new_page()
+    admin.goto("https://app.test/admin/")
+    admin.locator("#lock").wait_for()
+    admin.reload()
+    admin.locator("#lock").wait_for()
+    expired = True
+    admin.reload()
+    admin.wait_for_function("()=>!portalSessions.read('admin')")
+    assert ("admin","list","Bearer "+selectors["admin"]) in calls
+    first.evaluate("()=>portalSessions.end('passenger',token)")
+    other.wait_for_url("https://app.test/?login=1")
+    assert other.evaluate("portalSessions.read('driver')")==selectors["driver"]
+    ctx.close()
+
+
 def run(engine, name):
     binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
     browser = engine.launch(**({"executable_path": binary} if binary else {}))
     trusted_device(browser)
+    session_tabs(browser)
     ctx = browser.new_context(viewport={"width": 390, "height": 844},
                               is_mobile=True, has_touch=True)
     ctx.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-old-session')")

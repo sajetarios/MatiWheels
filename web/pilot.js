@@ -9,26 +9,39 @@ const homePath=appRole?'/'+appRole+'/':'/pilot'
 const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
 const forApp=payload=>appRole?{...payload,role:appRole}:payload
 if(navigator.standalone&&$('install'))$('install').hidden=true
-const rememberedKey='mw.remember.'+appRole
 const explicitLogin=new URLSearchParams(location.search).has('login')
-function remembered(role){
- try{
-  const value=localStorage.getItem('mw.remember.'+role)
-  return /^mwp\.[a-f0-9]{32}$/.test(value||'')?value:''
- }catch{return ''}
-}
 function forgetSession(){
- try{if(remembered(appRole)===token)localStorage.removeItem(rememberedKey)}catch{}
+ portalSessions.remove(appRole,token)
  sessionStorage.removeItem(sessionName)
  sessionStorage.removeItem(proofKey)
 }
 function restoreSession(){
  if(explicitLogin)return ''
- const current=sessionStorage.getItem(sessionName)||remembered(appRole)
- if(!current&&appRole==='passenger'&&location.pathname==='/'&&remembered('driver'))location.replace('/driver/')
- return current
+ const shared=portalSessions.read(appRole)
+ const tab=sessionStorage.getItem(sessionName)||''
+ if(shared&&tab!==shared)sessionStorage.removeItem('mwModeProof')
+ return shared||tab
 }
 let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
+portalSessions.watch(appRole,()=>token,next=>{
+ if(!token&&explicitLogin)return
+ stopMatchingWatch();stopSharing()
+ sessionStorage.removeItem(sessionName)
+ sessionStorage.removeItem('mwModeProof')
+ token='';t=null
+ location.replace(next?location.pathname:location.pathname+'?login=1')
+})
+// Only the owner can start or publish GPS for a visible portal.
+function claimGPS(kind){
+ if(!navigator.locks)return Promise.resolve(()=>{})
+ return new Promise((resolve,reject)=>{
+  navigator.locks.request('mw.gps.'+kind,{ifAvailable:true},lock=>{
+   if(!lock){resolve(null);return}
+   return new Promise(release=>resolve(release))
+  }).catch(reject)
+ })
+}
+let matchingRelease=null,claiming=false
 let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGeneration=0,matchingReading=false,matchingStarting=false
 function matchingSampleFrom(p){
  const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
@@ -37,6 +50,7 @@ function matchingSampleFrom(p){
  return {pos:rounded(pos),accuracy:Math.ceil(accuracy),time}
 }
 function stopMatchingWatch(){
+ matchingRelease?.();matchingRelease=null
  matchingGeneration++;matchingSample=null;matchingReading=false;matchingStarting=false
  if(matchingWatch!==null)navigator.geolocation?.clearWatch(matchingWatch)
  matchingWatch=null
@@ -56,7 +70,19 @@ function refreshMatchingSample(){
  },{enableHighAccuracy:true,maximumAge:0,timeout:10000})
 }
 function syncMatchingWatch(){
- if(!shouldMatchGPS()){if(matchingWatch!==null)stopMatchingWatch();return}
+ if(!shouldMatchGPS()){if(matchingWatch!==null||matchingRelease)stopMatchingWatch();return}
+ if(!matchingRelease){
+  if(claiming)return
+  claiming=true
+  claimGPS('matching').then(release=>{
+   claiming=false
+   if(!release)return
+   if(!shouldMatchGPS()){release();return}
+   matchingRelease=release
+   syncMatchingWatch()
+  }).catch(()=>{claiming=false})
+  return
+ }
  if(matchingWatch===null&&navigator.geolocation?.watchPosition){
   const g=matchingGeneration
   matchingWatch=navigator.geolocation.watchPosition(p=>rememberMatching(p,g),()=>{}, {enableHighAccuracy:true,maximumAge:0,timeout:12000})
@@ -65,7 +91,7 @@ function syncMatchingWatch(){
 }
 function matchingFields(){
  syncMatchingWatch()
- return shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=30000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
+ return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=30000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
 }
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
@@ -557,17 +583,20 @@ async function call(op,extra={}){
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
  let finishCall
+ const requestToken=token
  const currentCall={op,done:new Promise(resolve=>{finishCall=resolve})}
  callInFlight=currentCall
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
+ if(requestToken!==token)return
  if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
  if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
  sessionStorage.setItem(sessionName,token)
+ if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(JSON.stringify(t)!==JSON.stringify(data)){
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
@@ -591,12 +620,8 @@ function openMode(data){
  for(const r of ['driver','passenger'])sessionStorage.removeItem('mwPilot:'+r)
  sessionStorage.removeItem(proofKey)
  if(data.proof)sessionStorage.setItem(proofKey,data.proof)
- try{if(token&&remembered(appRole)===token)localStorage.removeItem(rememberedKey)}catch{}
- try{
-  const key='mw.remember.'+role
-  if(/^mwp\.[a-f0-9]{32}$/.test(data.token))localStorage.setItem(key,data.token)
-  else localStorage.removeItem(key)
- }catch{}
+ if(token)portalSessions.remove(appRole,token)
+ portalSessions.put(role,data.token)
  sessionStorage.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
@@ -715,8 +740,9 @@ $('auth').onsubmit=async event=>{
  finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
 }
 $('out').onclick=async()=>{if(busy)return;stopMatchingWatch();stopSharing();busy=true
- try{await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op:'logout'})),keepalive:true,signal:AbortSignal.timeout(5000)})}
- finally{logout()}}
+ try{await portalSessions.end(appRole,token);logout()}
+ catch{busy=false;alert('Could not confirm sign out. Check your connection and retry.')}}
+
 $('go').onclick=()=>{
  const r=t.trip
  if(!r&&driver){if(t.online){stopMatchingWatch();call('offline')}else goOnlineGPS();return}
@@ -815,6 +841,7 @@ function stopSharing(message=''){
  const s=sharing;sharing=null;liveMsg=message
  if(navigationWake){navigationWake.release().catch(()=>{});navigationWake=null}
  if(s){
+  s.release?.()
   if(s.watch!=null)navigator.geolocation.clearWatch(s.watch)
   clearInterval(s.timer)
   sendLive(s,'liveStop').catch(()=>{})
@@ -855,7 +882,10 @@ async function startLiveNavigation(){
  const r=trackingTrip()
  if(!driver||!r||!navigator.geolocation){note('Live location is unavailable on this device.');return false}
  if(!confirm('Start navigation and share your live GPS position with your assigned passenger? With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
- const s=sharing={id:r.id,sid:keyForGps(),token,last:0,sent:0}
+ const release=await claimGPS('trip').catch(()=>null)
+ if(!release){note('Navigation is active in another tab. Stop it there first.');return false}
+ if(document.hidden||trackingTrip()?.id!==r.id||sharing){release();return false}
+ const s=sharing={release,id:r.id,sid:keyForGps(),token,last:0,sent:0}
  liveMsg='Waiting for GPS permission…';renderLive()
  try{
   await sendLive(s,'liveStart')
@@ -941,6 +971,14 @@ async function accountAction(op,fields){
  catch(e){alert(e.message)}
 }
 let conversation,seenMessage,chatRideId
+const chatSync=typeof BroadcastChannel==='function'?new BroadcastChannel('mw.chat.'+appRole):null
+chatSync?.addEventListener('message',({data})=>{
+ if(!t?.trip||data?.id!==t.trip.id||!Number.isFinite(data.at))return
+ seenMessage=Math.max(seenMessage||0,data.at)
+ updateMessageBadge(t.trip)
+ const open=$('rideChat')
+ if(open&&incomingMessages(t.trip).at(-1)?.at===seenMessage)open.textContent='Chat with '+(driver?'passenger':'driver')
+})
 function incomingMessages(tr){return (tr?.messages||[]).filter(m=>m.from!==t?.role)}
 function updateMessageBadge(tr){
  const id=tr&&tr.s>=2&&tr.s<=5?tr.id:null
@@ -1010,7 +1048,10 @@ function rideContact(box,tr){
      }
      if(bottom||items.at(-1)?.from===t.role)log.scrollTop=log.scrollHeight
    }
-   if(!document.hidden)seenMessage=incoming?.at
+   if(!document.hidden&&incoming&&incoming.at!==seenMessage){
+    seenMessage=incoming.at
+    chatSync?.postMessage({id:tr.id,at:seenMessage})
+   }
    updateMessageBadge(tr)
  }
  open.textContent=incoming&&incoming.at!==seenMessage?'New message · Open chat':'Chat with '+(driver?'passenger':'driver')

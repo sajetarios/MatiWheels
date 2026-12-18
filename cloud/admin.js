@@ -98,22 +98,67 @@ function updateRoutingFreshness() {
   }
 }
 setInterval(updateRoutingFreshness, 1000);
-function lock() {
-  if (key)
-    fetch("/admin/placements", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + key,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ op: "lock" }),
-      keepalive: true,
-    }).catch(() => {});
+function closeConsole() {
+  clearTimeout(timer);
+  portalSessions.remove("admin",key);
   key = "";
+  latestData = null;
+  main.replaceChildren();
+  document.documentElement.classList.add("locked");
   clearRoutingReading();
   location.reload();
 }
+async function lock() {
+  const session = key;
+  // Remove access locally immediately, even when offline.
+  portalSessions.remove("admin",session);
+  key = "";
+  main.replaceChildren();
+  document.documentElement.classList.add("locked");
+  try { await portalSessions.end("admin",session); }
+  catch { alert("Locked locally. Server sign-out could not be confirmed."); }
+  closeConsole();
+}
+let deadline = 0, lastActivity = 0, trailing;
+const activityChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("mw.admin.idle") : null;
+function scheduleLock(until) {
+  if (!key || !Number.isFinite(until) || until <= deadline) return;
+  deadline = until;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    if (Date.now() >= deadline) closeConsole();
+  }, Math.max(0,deadline-Date.now()));
+}
+activityChannel?.addEventListener("message",({data})=>{
+  if (data?.selector === key) scheduleLock(data.until);
+});
+async function renew() {
+  if (!key.startsWith("mwa.") || document.hidden || Date.now() >= deadline) return;
+  const session = key, sent = lastActivity = Date.now();
+  try {
+    const res = await fetch("/admin/placements",{
+      method:"POST",headers:{Authorization:"Bearer "+session,"Content-Type":"application/json"},
+      body:JSON.stringify({op:"activity"}),signal:AbortSignal.timeout(8000)
+    });
+    const data = await res.json();
+    if (session !== key) return;
+    if (res.status === 403) return closeConsole();
+    if (!res.ok) return;
+    scheduleLock(sent+data.remaining);
+    activityChannel?.postMessage({selector:session,until:deadline});
+  } catch { /* Keep the previous server deadline. */ }
+}
+for (const type of ["pointerdown","keydown","wheel","touchstart"]) {
+  addEventListener(type,event=>{
+    if (!event.isTrusted || !key.startsWith("mwa.") || form.style.display !== "none") return;
+    if (Date.now() >= deadline) return closeConsole();
+    clearTimeout(trailing);
+    if (Date.now()-lastActivity >= 30000) renew();
+    else trailing=setTimeout(renew,1500);
+  },{passive:true});
+}
 function refreshVisible() {
+  if (key && deadline && Date.now() >= deadline) return closeConsole();
   updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
@@ -165,6 +210,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       method: "POST",
       headers: {
         Authorization: "Bearer " + key,
+        "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ op, ...fields }),
@@ -173,6 +219,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     if (key !== requestSession) return;
     if (!res.ok) {
       if (res.status === 403) {
+        portalSessions.remove("admin",key);
+        deadline = 0;
         key = "";
         latestData = null;
         clearRoutingReading();
@@ -186,11 +234,13 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     if (op === "unlock") {
       clearRoutingReading();
       key = data.token;
-      clearTimeout(timer);
-      timer = setTimeout(lock, 595000);
+      portalSessions.put("admin",key);
+      deadline = 0;
+      scheduleLock(requestWallTime + 900000);
       busy = false;
       return await run();
     }
+    if (isRead && Number.isFinite(data.remaining)) scheduleLock(requestWallTime + data.remaining);
     if (isRead) {
       const measured = data.routingUsage;
       if (measured && Number.isFinite(measured.generatedAt)) {
@@ -404,6 +454,7 @@ function draw(data) {
   refresh.id = "refresh";
   refresh.dataset.routingFocus = "refresh";
   button(actions, "Lock", lock).id = "lock";
+  button(actions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   const nav = el(main, "nav", "");
   nav.setAttribute("aria-label", "Admin sections");
   for (const title of [
@@ -1195,3 +1246,12 @@ function drawTariffManagement(workspace, data) {
       el(review,"p","Tier "+(i+1)+" · ₱"+(lo/100).toFixed(2)+"–₱"+(hi/100).toFixed(2)+"/L · First 3 km "+money(base/100)+" · Extra "+money(extra/100)+"/km");
   }
 }
+
+portalSessions.watch("admin",()=>key,()=>{
+  key="";
+  main.replaceChildren();
+  location.reload();
+});
+key=portalSessions.read("admin");
+if (key) run();
+addEventListener("pageshow",event=>{if(event.persisted)refreshVisible()});
