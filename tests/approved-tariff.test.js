@@ -2,7 +2,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {priceFor,validateDraft,makeFareOffer,verifyFareOffer,feeFor} from "../cloud/tariff.js";
-import {createHmac} from "node:crypto";
+
 // Node's WebCrypto lacks Cloudflare's timingSafeEqual; verify success using
 // the real HMAC and a constant-time comparison implementation for tests.
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>Buffer.from(a).equals(Buffer.from(b))});

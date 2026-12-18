@@ -55,6 +55,8 @@ def routing_payload(start, end, trip_id, stage, now, revision=1, provider="tomto
     return {"status": "ready", "tripId": trip_id, "stage": stage,
             "route": payload(url), "provider": provider, "trafficAware": provider == "tomtom",
             "trafficDelaySeconds": 30 if provider == "tomtom" else 0,
+            "trafficSections": [{"startPointIndex": 1, "endPointIndex": 2, "magnitudeOfDelay": 2}]
+                if provider == "tomtom" else None,
             "generatedAt": now, "freshUntil": now + 90000, "expiresAt": now + 600000,
             "revision": str(revision), "attribution": "© TomTom" if provider == "tomtom" else "OSRM"}
 
@@ -148,6 +150,26 @@ def run(engine, name, base):
         assert page.evaluate("document.querySelector('.mw-guide').scrollWidth <= document.querySelector('.mw-guide').clientWidth")
         assert page.locator("#map").bounding_box()["height"] >= 400
         assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "true"
+        assert page.locator(".leaflet-control-zoom-in").is_visible()
+        assert page.locator(".mw-traffic-segment").count() == 1
+        assert page.locator(".mw-traffic-status").get_attribute("data-traffic") == "moderate"
+        page.get_by_role("button", name="Drive view").click()
+        assert page.locator(".mw-drive").get_attribute("aria-pressed") == "true"
+        assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "waiting"
+        page.evaluate("""() => {
+            testNow+=500;
+            view.track({pos:[6.95,126.21],accuracy:15,heading:90,at:testNow,remaining:30000},0);
+        }""")
+        assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "heading"
+        assert page.locator(".mw-drive-status").inner_text() == "Heading up"
+        assert page.evaluate("document.querySelector('.mw-drive-window').style.getPropertyValue('--mw-drive-angle')") == "-90deg"
+        assert page.locator(".mw-drive-window > .credit").is_visible()
+        assert page.locator(".leaflet-control-zoom-in").is_hidden()
+        assert page.locator(".mw-traffic-segment").count() == 1
+        assert len(routes) == 1, "Changing perspective cannot request a new route"
+        page.get_by_role("button", name="Map view").click()
+        assert page.locator(".mw-drive-window").count() == 0
+        assert page.locator("#map .credit").is_visible()
         assert page.locator(".leaflet-control-zoom-in").is_visible()
         # Speech is opt-in; identical GPS polls cannot repeat a direction.
         page.locator(".mw-voice").click()
@@ -298,6 +320,7 @@ def run(engine, name, base):
         initial = len(routes)
         fix([6.95,126.21], advance=91000)
         assert "Traffic update pending" in page.locator(".mw-traffic-status").inner_text()
+        assert page.locator(".mw-traffic-segment").count() == 0, "Stale incident colors must be removed"
         page.wait_for_timeout(50)
         assert len(routes) == initial, "Stationary refresh must wait for the five-minute interval"
         fix([6.95,126.21], advance=211000)
@@ -398,6 +421,14 @@ def exercise_native_bridge(browser, name, base):
             assert page.evaluate("typeof Mati.route==='undefined'&&nativeRequests.length===0")
         assert page.locator(".mw-steps li").count() == 3
         assert "TomTom traffic ETA" in page.locator(".mw-traffic-status").inner_text()
+        assert page.locator(".mw-traffic-segment").count() == 1
+        if role == "driver":
+            page.get_by_role("button", name="Drive view").click()
+            assert page.locator(".mw-drive").get_attribute("aria-pressed") == "true"
+            page.get_by_role("button", name="Overview").click()
+            assert page.locator(".mw-drive-window").count() == 0
+        else:
+            assert page.locator(".mw-drive").count() == 0
         assert page.locator(".mw-distance").inner_text().startswith("4 min")
         if role == "driver":
             page.evaluate("""() => {

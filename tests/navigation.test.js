@@ -207,3 +207,28 @@ test('shared routing rejects expired, malformed and cross-trip snapshots',()=>{
  assert.equal(nav.snapshot({...base,freshUntil:now-1},now,trip).trafficAware,true,
   'Staleness remains distinct from provider capability and is rendered using freshUntil');
 });
+
+test('route traffic clips passed sections, rejects malformed data and distinguishes unknown or stale readings',()=>{
+ const now=2000000,base={status:'ready',provider:'tomtom',trafficAware:true,trafficDelaySeconds:30,
+  route:routeData(),revision:'traffic-test',generatedAt:now-1000,freshUntil:now+89000,expiresAt:now+599000,
+  trafficSections:[{startPointIndex:0,endPointIndex:1,magnitudeOfDelay:2},{startPointIndex:1,endPointIndex:2,magnitudeOfDelay:3}]};
+ const road=nav.snapshot(base,now);
+ assert.equal(nav.trafficIndicator(road,now,false,false).state,'major');
+ assert.equal(nav.remainingTraffic(road).length,2);
+ road.progress=road.cumulative[1]+(road.length-road.cumulative[1])/2;
+ const visible=nav.remainingTraffic(road);
+ assert.equal(visible.length,1);
+ assert.equal(visible[0].magnitude,3);
+ assert.ok(visible[0].points[0][0]>6.95&&visible[0].points[0][0]<6.954);
+ assert.equal(nav.trafficIndicator(road,now+90000,false,false).fresh,false);
+ assert.equal(nav.trafficIndicator(road,now,true,false).fresh,false);
+ const unknown=nav.snapshot({...base,trafficDelaySeconds:null,trafficSections:null},now);
+ assert.equal(nav.trafficIndicator(unknown,now,false,false).state,'unknown');
+ assert.match(nav.trafficIndicator(unknown,now,false,false).text,/unavailable/);
+ const clear=nav.snapshot({...base,trafficDelaySeconds:0,trafficSections:[]},now);
+ assert.match(nav.trafficIndicator(clear,now,false,false).text,/No reported delay/);
+ const invalid=nav.snapshot({...base,trafficSections:[{startPointIndex:0,endPointIndex:99,magnitudeOfDelay:2}]},now);
+ assert.equal(invalid.traffic,null);
+ assert.equal(nav.remainingTraffic(invalid).length,0);
+ assert.equal(nav.trafficIndicator(nav.snapshot({...base,provider:'osrm'},now),now,false,false).fresh,false);
+});

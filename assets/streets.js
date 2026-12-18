@@ -92,12 +92,54 @@ const mwNavigation=(()=>{
   const result=maneuverInstruction(step)
   return step?.instruction?{...result,text:step.instruction}:result
  }
+ // Traffic indices use the exact provider geometry rather than the
+ // deduplicated step geometry. Never infer unreported free-flow conditions.
+ function trafficData(value){
+  if(value.provider!=='tomtom'||!Array.isArray(value.trafficSections)||value.trafficSections.length>200)return null
+  const raw=value.route.routes[0].geometry.coordinates,points=raw.map(p=>[p[1],p[0]]),offsets=[0]
+  for(let i=1;i<points.length;i++)offsets.push(offsets[i-1]+distance(points[i-1],points[i]))
+  let covered=0
+  const sections=[]
+  for(const item of value.trafficSections){
+   const start=item?.startPointIndex,end=item?.endPointIndex,magnitude=item?.magnitudeOfDelay
+   if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>=points.length||!Number.isInteger(magnitude)||magnitude<0||magnitude>4||(covered+=end-start+1)>48000)return null
+   sections.push({start,end,magnitude})
+  }
+  return {points,offsets,sections}
+ }
+ function remainingTraffic(route){
+  if(!route?.traffic?.sections?.length)return []
+  const {points,offsets,sections}=route.traffic
+  const progress=route.length>0?Math.max(0,Math.min(1,route.progress/route.length))*offsets.at(-1):0
+  const result=[]
+  for(const section of sections){
+   if(offsets[section.end]<progress||section.start!==section.end&&offsets[section.end]===progress)continue
+   let start=section.start
+   while(start<section.end&&offsets[start+1]<=progress)start++
+   const geometry=points.slice(start,section.end+1)
+   if(start<section.end&&progress>offsets[start]){
+    const fraction=(progress-offsets[start])/(offsets[start+1]-offsets[start])
+    geometry[0]=[points[start][0]+(points[start+1][0]-points[start][0])*fraction,points[start][1]+(points[start+1][1]-points[start][1])*fraction]
+   }
+   result.push({magnitude:section.magnitude,points:geometry})
+  }
+  return result.sort((a,b)=>a.magnitude-b.magnitude)
+ }
+ function trafficIndicator(road,now,offline,passenger,loading=false){
+  if(!road)return {state:'pending',fresh:false,text:offline?'Traffic unavailable offline':loading?'Checking route traffic':passenger?'Waiting for driver route · Traffic pending':'Start navigation for route traffic'}
+  if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:'OSRM road estimate · No live traffic'}
+  if(offline||!road.trafficAware||now>=road.freshUntil||road.offRoute>=2)return {state:'stale',fresh:false,text:offline?'Traffic unavailable offline':'TomTom estimate · Traffic update pending'}
+  const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
+  const state=severity>=3?'major':severity===2?'moderate':severity===1||delay>0?'minor':sections.length||delay===null?'unknown':'clear'
+  const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0?'No reported delay':'Delay data unavailable'
+  return {state,fresh:true,text:'TomTom traffic ETA · '+note}
+ }
  function snapshot(value,now,trip){
   if(value?.status!=='ready'||!['tomtom','osrm'].includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
   if(!Number.isFinite(now)||![value.generatedAt,value.freshUntil,value.expiresAt].every(Number.isFinite)||value.generatedAt>now+5000||value.generatedAt<=0||value.freshUntil<value.generatedAt||value.expiresAt<=now||value.expiresAt<value.freshUntil||value.expiresAt-value.generatedAt>600000)return null
   if(trip&&(value.tripId&&value.tripId!==trip.id||value.stage!=null&&value.stage!==trip.s))return null
   const route=parse(value.route)
-  return {...route,provider:value.provider,trafficAware:value.provider==='tomtom'&&value.trafficAware===true,trafficDelaySeconds:Number.isFinite(value.trafficDelaySeconds)&&value.trafficDelaySeconds>=0?value.trafficDelaySeconds:0,generatedAt:value.generatedAt,freshUntil:value.freshUntil,expiresAt:value.expiresAt,revision:String(value.revision),attribution:typeof value.attribution==='string'?value.attribution.slice(0,240):''}
+  return {...route,provider:value.provider,trafficAware:value.provider==='tomtom'&&value.trafficAware===true,trafficDelaySeconds:Number.isFinite(value.trafficDelaySeconds)&&value.trafficDelaySeconds>=0?value.trafficDelaySeconds:null,traffic:trafficData(value),generatedAt:value.generatedAt,freshUntil:value.freshUntil,expiresAt:value.expiresAt,revision:String(value.revision),attribution:typeof value.attribution==='string'?value.attribution.slice(0,240):''}
  }
  function guidance(route){
   let passed=route.distance*(route.length?Math.min(1,route.progress/route.length):1)
@@ -141,10 +183,11 @@ const mwNavigation=(()=>{
   if(!valid(point))return ''
   return 'https://waze.com/ul?ll='+encodeURIComponent(point.join(','))+'&navigate=yes&utm_source=matiwheels'
  }
- return {distance,metric,parse,snapshot,project,instruction,guidance,bearing,voiceEligible,voiceCue,waze}
+ return {distance,metric,parse,snapshot,project,instruction,guidance,bearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator}
 })()
 
 function streets(node,onPin,onNote,options={}){
+ const stage=node.parentElement,creditNode=node.querySelector('.credit')
  // SVG keeps these few route paths crisp and avoids a queued canvas redraw
  // touching a destroyed context when a mobile WebView changes trip screens.
  const m=L.map(node,{boxZoom:false,preferCanvas:false,maxBounds:[[6.84,126.09],[7.05,126.39]],minZoom:11,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
@@ -156,6 +199,7 @@ function streets(node,onPin,onNote,options={}){
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
  let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
+ let cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
  const spokenCues=new Set()
  tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
@@ -191,13 +235,62 @@ function streets(node,onPin,onNote,options={}){
   if(!gps)return
   panTimer=setTimeout(()=>{if(gps&&fixExpiresAt>Date.now())focusCar()},10000)
  })
+ // The driving camera rotates a clipped square large enough to fill the
+ // original viewport. Leave screen-space controls and attribution upright.
+ function syncDriveCamera(){
+  if(!cameraViewport)return
+  const ready=following&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()&&Number.isFinite(carHeading)&&Date.now()-headingAt<=30000
+  const angle=ready?Math.round(carHeading*10)/10:0
+  const size=Math.ceil(Math.hypot(cameraViewport.clientWidth,cameraViewport.clientHeight))+8
+  cameraViewport.dataset.driveView=ready?'heading':'waiting'
+  cameraViewport.style.setProperty('--mw-drive-size',size+'px')
+  cameraViewport.style.setProperty('--mw-drive-angle',(-angle)+'deg')
+  cameraViewport.style.setProperty('--mw-counter-angle',angle+'deg')
+  const label=panel?.querySelector('.mw-drive-status')
+  if(label)label.textContent=ready?'Heading up':'Waiting for GPS direction · North up'
+  if(size!==cameraSize){cameraSize=size;m.invalidateSize({pan:false,animate:false})}
+ }
+ function setDriveView(value){
+  const next=!!value&&!passenger&&[2,4].includes(tripInfo?.s)
+  if(next&&!cameraViewport){
+   cameraViewport=document.createElement('div')
+   cameraViewport.className='mw-drive-window'
+   node.before(cameraViewport);cameraViewport.append(node)
+   if(creditNode)cameraViewport.append(creditNode)
+   cameraHandlers=['dragging','touchZoom','doubleClickZoom','boxZoom','keyboard','scrollWheelZoom']
+     .map(name=>m[name]).filter(handler=>handler?.enabled())
+   for(const handler of cameraHandlers)handler.disable()
+   node.inert=true
+   setFollowing(true)
+   resizeObserver.observe(cameraViewport)
+  }else if(!next&&cameraViewport){
+   const previous=cameraViewport
+   resizeObserver.unobserve(previous)
+   cameraViewport=null;cameraSize=0;node.inert=false
+   if(creditNode)node.append(creditNode)
+   previous.replaceWith(node)
+   for(const handler of cameraHandlers)handler.enable()
+   cameraHandlers=[]
+   m.invalidateSize({pan:false,animate:false})
+  }
+  const button=panel?.querySelector('.mw-drive')
+  if(button){
+   button.setAttribute('aria-pressed',String(!!cameraViewport))
+   button.querySelector('span').textContent=cameraViewport?'Map view':'Drive view'
+   button.setAttribute('aria-label',cameraViewport?'Map view':'Drive view')
+   panel.querySelector('.mw-drive-status').hidden=!cameraViewport
+  }
+  syncDriveCamera()
+ }
  function followPosition(){
+  syncDriveCamera()
   if(!following||!gps||gpsAccuracy>60||fixExpiresAt<=Date.now())return
   const zoom=tripInfo&&gpsAccuracy<=35?18:17
   const center=m.project(gps,zoom)
   // Look ahead for the driver; keep the shared vehicle centered for passengers.
   if(panel&&!passenger&&carHeading!==null){
-   const angle=carHeading*Math.PI/180,offset=Math.min(44,node.clientHeight*.12)
+   const cameraReady=cameraViewport?.dataset.driveView==='heading'
+   const angle=carHeading*Math.PI/180,offset=cameraViewport?(cameraReady?Math.min(92,cameraViewport.clientHeight*.22):0):Math.min(44,node.clientHeight*.12)
    center.x+=offset*Math.sin(angle);center.y-=offset*Math.cos(angle)
   }
   m.setView(m.unproject(center,zoom),zoom,{animate:false})
@@ -205,6 +298,7 @@ function streets(node,onPin,onNote,options={}){
  function setFollowing(value){
   clearTimeout(panTimer);manualView=!value
   following=!!value
+  if(!following){drivePreference=false;if(cameraViewport)setDriveView(false)}
   if(panel){
    const button=panel.querySelector('.mw-recenter')
    const label=following?'Following':'Recenter'
@@ -215,7 +309,7 @@ function streets(node,onPin,onNote,options={}){
  }
  function clearCar(){
   clearTimeout(expiry);cancelAnimationFrame(frame);accuracyRing?.remove();accuracyRing=null
-  clearTimeout(panTimer);headingAnchor=null;carHeading=null
+  clearTimeout(panTimer);headingAnchor=null;carHeading=null;headingAt=0
   if(!tripInfo){following=false;manualView=false}
   const hadFix=!!gps
   gps=null;gpsAccuracy=Infinity;fixAt=0;fixExpiresAt=0
@@ -248,8 +342,8 @@ function streets(node,onPin,onNote,options={}){
    const moved=headingAnchor&&mwNavigation.distance(headingAnchor,gps)>=Math.max(6,gpsAccuracy*.75)
    const heading=Number.isFinite(f.heading)&&f.heading>=0&&f.heading<360?f.heading:moved?mwNavigation.bearing(headingAnchor,gps):null
    if(!headingAnchor||moved)headingAnchor=gps
-   if(heading!==null)carHeading=carHeading===null?heading:carHeading+((heading-carHeading+540)%360+360)%360-180
-  }else carHeading=headingAnchor=null
+   if(heading!==null){carHeading=carHeading===null?heading:carHeading+((heading-carHeading+540)%360+360)%360-180;headingAt=Date.now()}
+  }else{carHeading=headingAnchor=null;headingAt=0}
   const goal=L.latLng(gps),first=!car
   if(first){
    const name=['Car','Motorcycle','Pedicab'][v]||'Driver'
@@ -423,10 +517,11 @@ function streets(node,onPin,onNote,options={}){
   startVersion++;starting=false
   request?.abort();request=null
   clearTimeout(retryTimer);clearTimeout(cooldownTimer);retryTimer=0;cooldownTimer=0
+  clearTimeout(trafficTimer);trafficTimer=0;setDriveView(false);drivePreference=false
   panel?.remove();routeLayer?.remove();departure?.remove()
-  delete node.parentElement.dataset.navigation
+  delete stage.dataset.navigation
   panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
-  node.querySelector('.mw-route-credit')?.remove()
+  stage.querySelector('.mw-route-credit')?.remove()
  }
  function guide(r){
   if(!r||typeof r.id!=='string'||!r.id||![2,3,4].includes(r.s)||!inside(r.pin||stops[r.a])||!inside(stops[r.b])){
@@ -442,8 +537,8 @@ function streets(node,onPin,onNote,options={}){
    if(stageChanged&&r.s===4&&gps)setFollowing(true)
    updateGuide();if(stageChanged)followPosition();return
   }
-  const changedRide=r.id!==tripInfo?.id
-  clearGuidance()
+  const changedRide=r.id!==tripInfo?.id,keepDrive=!changedRide&&drivePreference
+  clearGuidance();drivePreference=keepDrive
   if(changedRide){tripInfo=null;lastGps=null;voiceEnabled=false;voiceFault='';carHeading=null;consentRide='';clearCar()}
   tripInfo=r;leg=key;last=''
   if(consentRide===r.id)consentLeg=leg
@@ -461,12 +556,14 @@ function streets(node,onPin,onNote,options={}){
    <button class="mw-recenter" type="button" aria-label="Recenter" aria-pressed="false" title="Recenter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>Recenter</span></button>
    <button class="mw-overview" type="button" aria-label="Overview" title="Overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg><span>Overview</span></button>
   </div>
+  ${passenger?'':'<div class="mw-camera-control"><span class="mw-drive-status" hidden></span><button class="mw-drive" type="button" aria-pressed="false" aria-label="Drive view"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 22 21 12 16 2 21z"/></svg><span>Drive view</span></button></div>'}
   <div class="mw-navfooter">
    <div class="mw-trip-summary"><strong class="mw-distance"></strong><span class="mw-navstatus"></span></div>
    <div class="mw-primary-actions"><button class="mw-start" type="button"></button></div>
    ${passenger?'':'<button class="mw-voice" type="button" aria-pressed="false">Voice off</button>'}
    <details class="mw-options"><summary>Route details</summary><div class="mw-options-content">
     <button class="mw-road" type="button">Road route</button><p class="mw-navnotice" role="status"></p>
+    <div class="mw-traffic-legend" hidden><strong>Reported incidents on this route</strong><span data-level="1">Minor</span><span data-level="2">Moderate</span><span data-level="3">Major</span><span data-level="4">Closure / indefinite</span><span data-level="0">Unknown</span></div>
     <details class="mw-steps" hidden><summary>Route steps</summary><ol></ol></details>
    </div></details>
    <p class="mw-voice-status" role="status" hidden></p>
@@ -476,7 +573,7 @@ function streets(node,onPin,onNote,options={}){
   </div>`
   panel.querySelector('.mw-consent p').textContent='MatiWheels sends your current location and this ride’s stop to TomTom, or a configured routing service, to calculate directions. Your current position is sent again for traffic updates and rerouting. Your passenger sees the same route and ETA. Voice uses your device.'
   panel.querySelector('.mw-repeat').hidden=passenger
-  node.parentElement.dataset.navigation=passenger?'passenger':'driver'
+  stage.dataset.navigation=passenger?'passenger':'driver'
   node.after(panel)
   panel.querySelector('.mw-road').hidden=!canRoute||passenger
   panel.querySelector('.mw-road').onclick=()=>{
@@ -493,6 +590,15 @@ function streets(node,onPin,onNote,options={}){
   panel.querySelector('.mw-load').onclick=()=>{consentLeg=leg;consentRide=tripInfo.id;panel.querySelector('.mw-consent').hidden=true;loadRoad(false);updateGuide()}
   panel.querySelector('.mw-recenter').onclick=focusCar
   panel.querySelector('.mw-overview').onclick=()=>{setFollowing(false);updateGuide(true)}
+  if(!passenger){
+   const camera=panel.querySelector('.mw-camera-control')
+   camera.hidden=r.s===3
+   camera.querySelector('.mw-drive').onclick=()=>{
+    drivePreference=!cameraViewport;setDriveView(drivePreference)
+    if(!cameraViewport)setFollowing(true)
+    followPosition();updateGuide()
+   }
+  }
   panel.querySelector('.mw-start').onclick=startNavigation
   if(!passenger)panel.querySelector('.mw-voice').onclick=()=>{if(voiceEnabled){voiceEnabled=false;voiceFault='';stopSpeech()}else enableVoice();updateGuide()}
   panel.querySelector('.mw-repeat').onclick=()=>{speakDirection(true);updateGuide()}
@@ -506,12 +612,15 @@ function streets(node,onPin,onNote,options={}){
   routeLayer=L.layerGroup().addTo(m)
   acceptRouting(r.routing)
   if(r.s!==3&&gps)setFollowing(true)
+  if(drivePreference&&r.s!==3)setDriveView(true)
   updateGuide(true);followPosition()
  }
  function updateGuide(fit=false){
   if(!tripInfo||!panel)return
+  syncDriveCamera()
+  clearTimeout(trafficTimer);trafficTimer=0
   if(road&&road.expiresAt<=Date.now()){
-   stopSpeech();road=null;spokenCues.clear();node.querySelector('.mw-route-credit')?.remove()
+   stopSpeech();road=null;spokenCues.clear();stage.querySelector('.mw-route-credit')?.remove()
    message=passenger?'Waiting for your driver to update the route.':'The previous route expired. Share precise GPS to load a new route.'
   }
   const r=tripInfo,[from,to,start,end]=endpoints(),hasGps=!!gps&&fixExpiresAt>Date.now(),goodGps=hasGps&&gpsAccuracy<=35
@@ -546,12 +655,17 @@ function streets(node,onPin,onNote,options={}){
    const timing=liveEta?'ETA '+arrival:r.s===3?'Road estimate':'Last route estimate'
    stats.textContent=(liveEta&&display.remaining<20?'Nearby':minutes+' min')+' · '+mwNavigation.metric(display.remaining)+' · '+timing
   }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' direct · No road ETA'
-  const trafficFresh=!!road&&road.trafficAware&&Date.now()<road.freshUntil&&!offlineNow
-  panel.querySelector('.mw-traffic-status').textContent=road
-   ?road.provider==='osrm'?'OSRM road estimate · No live traffic'
-    :trafficFresh?'TomTom traffic ETA'+(road.trafficDelaySeconds>0?' · '+Math.max(1,Math.ceil(road.trafficDelaySeconds/60))+' min delay at last update':'')
-     :'TomTom estimate · Traffic update pending'
-   :passenger?'Route and ETA will sync from your driver.':'Traffic-aware routes from TomTom'
+  const traffic=mwNavigation.trafficIndicator(road,Date.now(),offlineNow,passenger,!!request)
+  const indicator=panel.querySelector('.mw-traffic-status')
+  indicator.dataset.traffic=traffic.state
+  if(indicator.textContent!==traffic.text)indicator.textContent=traffic.text
+  const trafficSections=traffic.fresh?mwNavigation.remainingTraffic(road):[]
+  panel.querySelector('.mw-traffic-legend').hidden=!trafficSections.length
+  // Invalidate the visual report even without a new poll or GPS sample.
+  if(road){
+   const now=Date.now(),deadline=road.freshUntil>now?road.freshUntil:road.expiresAt
+   trafficTimer=setTimeout(()=>{trafficTimer=0;updateGuide()},Math.max(20,deadline-now+5))
+  }
   let notice=message||(road?(passenger?'The route is shared with your driver.':'Route updates every 90 seconds while moving, or 5 minutes when stopped. Rerouting starts after confirmed deviation.'):(passenger?'Waiting for your driver to start navigation.':'Start navigation for an arrival estimate.'))
   if(!canRoute)notice='Road guidance is unavailable in this build.'
   if(offlineNow)notice=road?'Offline · Loaded route kept. Road tiles and rerouting need a connection.':'Offline · Road guidance needs a connection.'
@@ -600,6 +714,12 @@ function streets(node,onPin,onNote,options={}){
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
   if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
   if(road)for(const [color,weight] of [['#0c1516',10],['#ebff68',6]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
+  for(const section of trafficSections){
+   const color=['#64748b','#facc15','#f97316','#dc2626','#991b1b'][section.magnitude]
+   const opts={color,weight:6,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
+   if(section.points.length===1)L.circleMarker(section.points[0],{...opts,radius:5,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(routeLayer)
+   else L.polyline(section.points,opts).addTo(routeLayer)
+  }
   if(fit&&!following)m.fitBounds([...points,start,end],{padding:[48,50],maxZoom:17,animate:false})
  }
  function routingMessage(state){
@@ -636,8 +756,8 @@ function streets(node,onPin,onNote,options={}){
    road=parsed;routingState=state;failures=0;message=''
    lastRequest=Math.max(lastRequest,parsed.generatedAt)
    nextRequestAt=Math.max(nextRequestAt,parsed.generatedAt+30000)
-   let credit=node.querySelector('.mw-route-credit')
-   if(!credit){credit=document.createElement('span');credit.className='mw-route-credit';node.querySelector('.credit')?.append(credit)}
+   let credit=stage.querySelector('.mw-route-credit')
+   if(!credit){credit=document.createElement('span');credit.className='mw-route-credit';stage.querySelector('.credit')?.append(credit)}
    credit.textContent=parsed.provider==='tomtom'?' · © TomTom':' · OSRM'
    if(gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35&&tripInfo.s!==3)progressRoad(parsed.start)
    if(alreadySpoken&&road.offRoute===0){
@@ -737,8 +857,8 @@ function streets(node,onPin,onNote,options={}){
   updateGuide()
  }
  m.on('resize',followPosition)
- const resizeObserver=new ResizeObserver(()=>{m.invalidateSize({pan:false});followPosition()})
- resizeObserver.observe(node)
+ const resizeObserver=new ResizeObserver(()=>{if(!cameraViewport)m.invalidateSize({pan:false});followPosition()})
+ resizeObserver.observe(node);resizeObserver.observe(stage)
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
  return {guide,show,choose,track,focusCar,startNavigation,focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{

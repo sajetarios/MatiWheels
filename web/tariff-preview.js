@@ -1,4 +1,4 @@
-// Simulation only. Source: owner's supplied eight-tier matrix; applicability unverified.
+// Shared eight-tier fare arithmetic. A matrix is not an approved tariff until reviewed and activated.
 (() => {
   "use strict";
   const tiers = Object.freeze([
