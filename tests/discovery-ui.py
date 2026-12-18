@@ -25,7 +25,8 @@ EARNED = {**CAR, "ref": "earned-test", "driver": "Alex Test", "sponsored": False
 
 
 def run(engine, name):
-    browser = engine.launch()
+    binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+    browser = engine.launch(**({"executable_path": binary} if binary else {}))
     ctx = browser.new_context(viewport={"width": 390, "height": 844},
                               is_mobile=True, has_touch=True)
     ctx.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-old-session')")

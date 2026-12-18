@@ -93,8 +93,12 @@ demo hosts. TomTom failure or exhaustion can use this fallback only while its
 own request budget has capacity. OSRM does not provide live traffic in this
 integration, and the maps label its ETA accordingly.
 
-`router.project-osrm.org` and `routing.openstreetmap.de` are noncommercial demos
-and are not permitted as commercial fallbacks. A verified free commercial
+The OSRM project describes the shared FOSSGIS demo service at
+`router.project-osrm.org` and `routing.openstreetmap.de` as noncommercial.
+FOSSGIS's full terms allow limited commercial use only when its service is
+incidental to the online offering, such as a website's directions sketch.
+That exception does not establish permission for MatiWheels' navigation and
+ETA features, so these hosts remain blocked. A verified free commercial
 endpoint covering Mati has not been provisioned by this source change.
 Cloudflare Containers require a paid Workers plan, so deploying native OSRM
 there would violate the free-infrastructure requirement.
@@ -194,5 +198,6 @@ worker and does not claim offline cold-start navigation or background iOS GPS.
 - [Philippines market coverage](https://docs.tomtom.com/routing-api/documentation/tomtom-maps/v1/product-information/market-coverage)
 - [TomTom Analytics freshness](https://docs.tomtom.com/platform/documentation/my-tomtom/dashboard-analytics-faqs)
 - [OSRM demo policy](https://github.com/Project-OSRM/osrm-backend/wiki/Demo-server)
+- [FOSSGIS full usage terms, official website source](https://github.com/fossgis/fossgis-webseite/blob/master/content/arbeitsgruppen/osm-server/nutzungsbedingungen.md)
 - [Cloudflare Containers pricing](https://developers.cloudflare.com/containers/platform/pricing/)
 - [D1 query API](https://developers.cloudflare.com/api/d1/methods/query/)

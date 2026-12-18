@@ -71,7 +71,7 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
  background:#19251e;border-top:1px solid #394a3e;padding:6px 8px;
 }
 .mw-navigation .mw-trip-summary{flex:1;min-width:0;padding:2px 4px}
-.mw-guide .mw-distance{display:block;padding:0;color:#fbfdf6;font:750 13px/1.25 system-ui;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mw-guide .mw-distance{display:block;margin:0;padding:0;color:#fbfdf6;font:750 13px/1.25 system-ui;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .mw-guide .mw-navstatus{display:block;color:#c1d1c2;font-size:11px;margin-top:2px}
 .mw-navigation:is([data-state=offline],[data-state=weak-gps],[data-state=off-route],[data-state=gps-paused]) .mw-navstatus{color:#ffdbb1}
 .mw-guide.mw-navigation :is(.mw-start,.mw-load){background:#ebff68;color:#18211a;border-color:#ebff68}
