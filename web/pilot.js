@@ -19,7 +19,7 @@ function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
 
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
+function logout(){clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
 let method='Cash'
 const commission=h=>h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
@@ -404,7 +404,7 @@ async function call(op,extra={}){
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
@@ -415,6 +415,7 @@ async function call(op,extra={}){
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':'No active ride.'):''
    t=data;paint();refreshLive()
  }
+ return true
  }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{busy=false}
 }
 let mode='signin'
@@ -586,8 +587,110 @@ async function accountAction(op,fields){
  try{await fleetAPI(op,fields);$('sheet').close();await call('get')}
  catch(e){alert(e.message)}
 }
+let conversation,seenMessage
+function clearChat(){
+ if(conversation){
+   conversation=null
+   $('sheet').close()
+   $('body').replaceChildren()
+ }
+}
+$('sheet').addEventListener('close',()=>{
+ if(conversation&&!$('sheet').open){
+   clearChat()
+   if(t?.trip)tripActions(t.trip.s,t.trip)
+ }
+})
+function rideContact(box,tr){
+ if(conversation&&conversation.id!==tr?.id)clearChat()
+ if(!tr||tr.s<2||tr.s>5)return
+ const incoming=tr.messages?.findLast(m=>m.from!==t.role)
+ const open=add(box,'Chat',()=>openConversation(tr))
+ open.id='rideChat'
+ const links=document.createElement('div')
+ links.style.cssText='display:flex;gap:10px;align-items:center'
+ box.append(links)
+ links.append(open)
+ if(tr.contact){
+   for(const [label,scheme] of [['Call','tel:'],['SMS','sms:']]){
+     const link=document.createElement('a')
+     link.href=scheme+tr.contact
+     link.textContent=label
+     link.style.cssText='color:var(--l);padding:14px;font-weight:700'
+     links.append(link)
+   }
+ }
+ if(conversation){
+   const {log,share,hint}=conversation
+   share.textContent=tr.sharingNumber?'Stop sharing my number':'Share my number for calls & SMS'
+   hint.textContent=tr.contact?'Call or text from the ride screen. Carrier rates may apply.':'Call and SMS appear when '+tr.partner+' shares a number.'
+   const items=tr.messages||[]
+   if(log.dataset.version!==JSON.stringify(items)){
+     const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<48
+     log.dataset.version=JSON.stringify(items)
+     log.replaceChildren()
+     if(!items.length)add(log,'Send a message to coordinate pickup. Chat clears when this ride closes.')
+     for(const m of items){
+       const mine=m.from===t.role
+       const bubble=add(log,m.text)
+       bubble.style.cssText='width:fit-content;max-width:86%;padding:10px 14px;border-radius:18px;white-space:pre-wrap;margin:6px 0;'+(mine?'margin-left:auto;background:var(--l);color:#141416':'background:#38383e;color:white')
+       const time=document.createElement('small')
+       time.style.cssText='display:block;font-size:11px;opacity:.8;margin-top:4px;color:inherit'
+       time.textContent=new Date(m.at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+       bubble.append(time)
+     }
+     if(bottom||items.at(-1)?.from===t.role)log.scrollTop=log.scrollHeight
+   }
+   seenMessage=incoming?.at
+ }
+ open.textContent=incoming&&incoming.at!==seenMessage?'New message · Open chat':'Chat with '+(driver?'passenger':'driver')
+}
+function openConversation(tr){
+ const body=sheet(tr.partner)
+ const log=document.createElement('div')
+ log.setAttribute('role','log')
+ log.style.cssText='overflow:auto;max-height:30dvh;min-height:12dvh;margin:12px 0'
+ const form=document.createElement('form')
+ form.style.cssText='display:flex;align-items:center;gap:8px'
+ const input=document.createElement('input')
+ input.placeholder='Message…'
+ input.setAttribute('aria-label','Ride message')
+ input.maxLength=400
+ input.autocomplete='off'
+ input.style.cssText='min-width:0;flex:1;font-size:16px'
+ form.append(input)
+ const send=add(form,'Send',()=>{})
+ send.className='primary'
+ send.style.width='auto'
+ body.append(log,form)
+ const status=add(body,'')
+ status.setAttribute('role','status')
+ const share=add(body,'',()=>{
+   const text=t.trip.sharingNumber?'':prompt('Share your sign-in mobile number with '+tr.partner+' for this ride? They can save it. Calls and SMS may reveal your number and incur carrier charges.')
+   if(text===null||(!t.trip.sharingNumber&&!text.trim()))return
+   submit('shareNumber',text)
+ })
+ const hint=add(body,'')
+ hint.style.fontSize='13px'
+ conversation={id:tr.id,log,share,hint}
+ async function submit(op,text){
+   if(send.disabled||conversation?.log!==log)return
+   send.disabled=share.disabled=true
+   status.textContent='Sending…'
+   const ok=await call(op,{id:tr.id,text})
+   send.disabled=share.disabled=false
+   status.textContent=ok?'':$('alert').textContent||'Check your connection and try again.'
+   if(ok&&op==='message'&&input.value.trim()===text)input.value=''
+ }
+ form.onsubmit=e=>{
+   e.preventDefault()
+   if(input.value.trim())submit('message',input.value.trim())
+ }
+ tripActions(tr.s,tr)
+}
 function tripActions(s,tr){
  const box=$('selectionActions');box.replaceChildren()
+ rideContact(box,tr)
  const offer=s===1&&tr.direct&&tr.extra?tr.id+'-'+tr.extra:''
  if(offer&&box.dataset.offer!==offer){
   requestAnimationFrame(()=>{if(box.dataset.offer===offer){

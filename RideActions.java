@@ -90,8 +90,117 @@ final class RideActions {
   return "Base fare    "+m.money(base)+"\nExtra pickup    +"+m.money(extra)+"\nRevised total    "+m.money(base+extra);
  }
  // Return true to replace ordinary accept/advance controls while consent is outstanding.
+ AlertDialog chat, consent;
+ String chatId="", version="";
+ long seen;
+ LinearLayout thread;
+ ScrollView scroll;
+ TextView sharing, hint;
+ void closeChat(){
+  if(consent!=null)consent.dismiss();
+  if(chat!=null)chat.dismiss();
+  consent=chat=null;
+  chatId=version="";
+  thread=null;scroll=null;sharing=hint=null;
+ }
+ void syncChat(){
+  if(chat==null)return;
+  JSONObject trip=m.t;
+  if(trip==null||!chatId.equals(value(trip,"id"))||trip.optInt("s")<2||trip.optInt("s")>5){closeChat();return;}
+  sharing.setText(flag(trip,"sharingNumber")?"Stop sharing my number":"Share my number for calls & SMS");
+  hint.setText(value(trip,"contact").isEmpty()?"Call and SMS appear when your match shares a number.":"Call or text from the ride screen. Carrier rates may apply.");
+  JSONArray messages=trip.optJSONArray("messages");
+  if(messages==null)messages=new JSONArray();
+  if(messages.toString().equals(version))return;
+  version=messages.toString();
+  thread.removeAllViews();
+  if(messages.length()==0)m.text(thread,"Coordinate pickup here. Chat clears when the ride closes.",15,m.muted,false);
+  for(int i=0;i<messages.length();i++){
+   JSONObject msg=messages.optJSONObject(i);
+   boolean mine=m.driver=="driver".equals(value(msg,"from"));
+   long at=msg.optLong("at");
+   if(!mine)seen=at;
+   String time=android.text.format.DateFormat.getTimeFormat(m).format(new java.util.Date(at));
+   TextView bubble=m.text(thread,msg.optString("text")+"\n"+time,15,mine?m.dark:m.white,false);
+   bubble.setBackground(m.round(mine?m.lime:m.card,16));
+   bubble.setPadding(m.dp(12),m.dp(8),m.dp(12),m.dp(8));
+   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
+   lp.gravity=mine?android.view.Gravity.END:android.view.Gravity.START;
+   lp.setMargins(mine?m.dp(32):0,m.dp(4),mine?0:m.dp(32),0);
+   bubble.setLayoutParams(lp);
+  }
+  ScrollView log=scroll;
+  log.post(()->log.fullScroll(View.FOCUS_DOWN));
+ }
+ void openChat(String id){
+  closeChat();
+  chatId=id;
+  LinearLayout body=new LinearLayout(m);
+  body.setOrientation(LinearLayout.VERTICAL);
+  body.setBackgroundColor(m.dark);
+  int pad=m.dp(12);
+  body.setPadding(pad,pad,pad,pad);
+  scroll=new ScrollView(m);
+  thread=new LinearLayout(m);
+  thread.setOrientation(LinearLayout.VERTICAL);
+  scroll.addView(thread);
+  body.addView(scroll,-1,m.dp(194));
+  LinearLayout compose=new LinearLayout(m);
+  body.addView(compose);
+  EditText input=new EditText(m);
+  input.setHint("Message…");input.setTextColor(m.white);input.setHintTextColor(m.muted);
+  input.setSingleLine(true);
+  input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(400)});
+  compose.addView(input,new LinearLayout.LayoutParams(0,-2,2));
+  m.button(compose,"Send",true,v->{
+   String text=input.getText().toString().trim();
+   if(!text.isEmpty())change("message",fields("id",id,"text",text),()->{
+    if(input.getText().toString().trim().equals(text))input.setText("");
+   });
+  });
+  LinearLayout controls=new LinearLayout(m);
+  body.addView(controls);
+  sharing=m.button(controls,"Share number",false,v->{
+   if(flag(m.t,"sharingNumber")){change("shareNumber",fields("id",id,"text",""),()->{});return;}
+   EditText phone=new EditText(m);
+   phone.setInputType(InputType.TYPE_CLASS_PHONE);phone.setHint("Sign-in mobile number");
+   consent=new AlertDialog.Builder(m).setTitle("Share your number?")
+    .setMessage("Your match can save it. Calls and SMS may reveal your number and incur carrier charges.")
+    .setView(phone).setNegativeButton("Cancel",null).setPositiveButton("Share",(d,i)->{
+     String number=phone.getText().toString().trim();
+     if(!number.isEmpty())change("shareNumber",fields("id",id,"text",number),()->{});
+    }).show();
+  });
+  hint=m.text(body,"",13,m.muted,false);
+  chat=new AlertDialog.Builder(m).setTitle(value(m.t,"partner")).setView(body).setPositiveButton("Done",null).create();
+  chat.setOnDismissListener(dialog->{if(chat==dialog){closeChat();if(!m.isDestroyed())m.drawPage();}});
+  chat.show();
+  syncChat();
+ }
+ void launchContact(String number,boolean call){
+  try{
+   m.startActivity(new android.content.Intent(call?android.content.Intent.ACTION_DIAL:android.content.Intent.ACTION_SENDTO,
+    android.net.Uri.parse((call?"tel:":"smsto:")+number)));
+  }catch(android.content.ActivityNotFoundException e){m.toast("No compatible phone app installed.");}
+ }
+ void contactControls(JSONObject trip){
+  LinearLayout row=m.row();
+  JSONArray messages=trip.optJSONArray("messages");
+  boolean unread=false;
+  if(messages!=null)for(int i=0;i<messages.length();i++){
+   JSONObject msg=messages.optJSONObject(i);
+   if(m.driver!="driver".equals(value(msg,"from"))&&msg.optLong("at")>seen)unread=true;
+  }
+  m.button(row,unread?"New message":"Chat",unread,v->openChat(value(trip,"id")));
+  String number=value(trip,"contact");
+  if(number.matches("[+]639[0-9]{9}")){
+   m.button(row,"Call",false,v->launchContact(number,true));
+   m.button(row,"SMS",false,v->launchContact(number,false));
+  }
+ }
  boolean render(int stage){
   JSONObject tr=m.t;
+  if(stage>=2&&stage<=5)contactControls(tr);
   int base=tr.optInt("fare"),extra=tr.optInt("extra");
   if(stage>=2&&extra>0)m.text(m.root,"Includes approved pickup charge of "+m.money(extra),14,m.muted,false);
   if(stage!=1||!flag(tr,"direct"))return false;

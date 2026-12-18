@@ -333,6 +333,7 @@ class Pilot {
         rotate,
         skipped,
         live,
+        contacts,
         ...view
       } = t;
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
@@ -354,6 +355,10 @@ class Pilot {
       if (live && live.at + 30000 > Date.now())
         view.live = { ...live, remaining: live.at + 30000 - Date.now() };
       if (t.s === 5 && t.method !== "Cash") view.qr = matrix(t);
+      if (t.s >= 2 && t.s <= 5) {
+        view.sharingNumber = !!contacts?.[u.role];
+        view.contact = contacts?.[driver ? "passenger" : "driver"] || "";
+      }
       out.trip = view;
     }
     return out;
@@ -776,6 +781,46 @@ class Pilot {
       check(t && q.id === t.id);
       const d = driver ? u : await this.user(t.d),
         { s } = t;
+      if (op === "message" || op === "shareNumber") {
+        check(integer(s, 2, 5), "Chat requires an accepted ride.");
+        check(typeof q.text === "string");
+        if (op === "message") {
+          const text = q.text.trim(),
+            at = Date.now();
+          check(
+            text.length &&
+              text.length <= 400 &&
+              !/[\x00-\x08\x0b-\x1f\x7f]/.test(text),
+            "Enter a message up to 400 characters.",
+          );
+          const messages = t.messages || [];
+          const last = messages.findLast((m) => m.from === u.role);
+          check(
+            !last || at - last.at >= 1000,
+            "Please wait a moment before sending again.",
+          );
+          t.messages = [...messages.slice(-39), { from: u.role, text, at }];
+        } else {
+          t.contacts ||= {};
+          if (q.text === "") delete t.contacts[u.role];
+          else {
+            const number = q.text.replace(/[ ()-]/g, "").replace(/^\+?63/, "0");
+            check(
+              /^09\d{9}$/.test(number) &&
+                (await this.first(
+                  "SELECT 1 FROM accounts WHERE id=? AND phone=?",
+                  u.id,
+                  await sign(this.env.MW_PEPPER, "phone:" + number),
+                )),
+              "Enter your sign-in mobile number.",
+            );
+            t.contacts[u.role] = "+63" + number.slice(1);
+          }
+        }
+        this.store(t);
+        await this.commit();
+        return this.state(await this.user(u.id));
+      }
       if (op === "tripPhoto" && !driver && s >= 2)
         return { jpeg: await this.readPhoto(d) };
       if (op.startsWith("live")) {

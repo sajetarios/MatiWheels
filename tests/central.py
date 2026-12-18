@@ -43,7 +43,7 @@ def run(engine, name, index):
             ),
         )
         p.on("pageerror", lambda e: errors.append(str(e)))
-        p.on("dialog", lambda d: d.accept("20") if d.type == "prompt" else d.accept())
+        p.on("dialog", lambda d: d.accept(mobile if "sign-in mobile" in d.message else "20") if d.type == "prompt" else d.accept())
         p.goto(url + "/" + role + "/")
         if role == "admin":
             p.fill("#key", admin)
@@ -146,6 +146,25 @@ def run(engine, name, index):
                 "legs": [{"steps": [{"name": "Sample Road"}]}]
             }]})
         d.route("https://router.project-osrm.org/**", road)
+        get(p)
+        p.click("#rideChat")
+        p.fill("#sheet input", "Waiting by the gate")
+        p.click("#sheet .primary")
+        p.get_by_text("Waiting by the gate", exact=False).wait_for()
+        get(d)
+        d.click("#rideChat")
+        d.get_by_text("Waiting by the gate", exact=False).wait_for()
+        d.fill("#sheet input", "I see you")
+        d.click("#sheet .primary")
+        d.get_by_text("I see you", exact=False).wait_for()
+        d.get_by_text("Share my number for calls & SMS").click()
+        d.get_by_text("Stop sharing my number").wait_for()
+        get(p)
+        p.get_by_text("I see you", exact=False).wait_for()
+        for client in [p, d]:
+            client.click("#close")
+        for scheme in ["tel", "sms"]:
+            assert p.locator(f'#selectionActions a[href^="{scheme}:"]').get_attribute("href") == scheme + ":+63" + mobile[1:]
         dk = d.evaluate("token")
         pk = p.evaluate("token")
         ride = d.evaluate("t.trip.id")

@@ -656,6 +656,7 @@ public class Main extends Activity {
   text(root,"Pickup & destination",21,white,true);
  }
  void drawPage(){
+  rides.syncChat();
   root.setPadding(dp(14),dp(10),dp(14),dp(22));
   homeTicket++;
   if(directory!=null&&!editable())directory.dismiss();
@@ -1080,5 +1081,5 @@ public class Main extends Activity {
   if(code==21){beginLive();return;}
   if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");
  }
- protected void onDestroy(){h.removeCallbacksAndMessages(null);if(rideDialog!=null)rideDialog.dismiss();if(directory!=null)directory.dismiss();if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
+ protected void onDestroy(){rides.closeChat();h.removeCallbacksAndMessages(null);if(rideDialog!=null)rideDialog.dismiss();if(directory!=null)directory.dismiss();if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
 }

@@ -173,7 +173,39 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.equal((await owner("list")).active, 1);
     assert.equal((await d("get")).trip.a, undefined);
     await owner("rate", { rate: 12, rev: 0 });
+    await d("message", { id: ride, text: "Too early" }, 409);
     await d("accept", { id: ride });
+  });
+  await t.test("private ride chat and opt-in contact", async () => {
+    const id = ride;
+    await api(
+      who === pk ? other : pk,
+      passenger,
+      "message",
+      { id, text: "intruder" },
+      409,
+    );
+    await p("message", { id, text: " " }, 409);
+    await p("message", { id, text: "x".repeat(401) }, 409);
+    await p("message", { id, text: " At the gate ", from: driver });
+    const result = (await d("message", { id, text: "On my way" })).trip;
+    assert.deepEqual(
+      result.messages.map((m) => m.from),
+      [passenger, driver],
+    );
+    assert.equal((await p("get")).trip.messages[0].text, "At the gate");
+    assert.equal(result.contact, "");
+    await d("shareNumber", { id, text: "09000000002" }, 409);
+    await d("shareNumber", { id, text: "09000000001" });
+    assert.equal((await p("get")).trip.contact, "+639000000001");
+    assert.equal((await p("get")).trip.contacts, undefined);
+    assert.doesNotMatch(
+      JSON.stringify(await owner("list")),
+      /At the gate|639000000001/,
+    );
+    await d("shareNumber", { id, text: "" });
+    assert.equal((await p("get")).trip.contact, "");
+    await d("shareNumber", { id, text: "09000000001" });
   });
   await t.test(
     "Worker restart, fresh GPS only, no location in admin or closed records",
@@ -244,6 +276,11 @@ test("Pages Worker and persistent D1", async (t) => {
       await d("offline");
       assert.equal((await p("previous")).drivers[0].status, "Offline");
       await d("online", { zone: 4 });
+      await p("message", { id: ride, text: "Too late" }, 409);
+      assert.doesNotMatch(
+        JSON.stringify(await p("get")),
+        /At the gate|639000000001/,
+      );
       const id = (await p("request", { ...route, target })).trip.id;
       await d("proposePickup", { id, amount: 20 });
       await p("approvePickup", { id, amount: 21 }, 409);
