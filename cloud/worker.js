@@ -470,7 +470,7 @@ class Pilot {
       key = driver ? "d" : "p",
       t = await this.active(u);
     const out = { name: u.name, role: u.role, approved: 1, discoveryPolicy };
-    if (!driver && !t) out.tariffVehicles=(await Promise.all([0,1,2].map(v=>activeTariff(this.db,v)))).filter(Boolean).map(x=>x.vehicle);
+    if (!driver && !t) out.tariffVehicles=(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
       const { balance, vehicle, photoTag } = u;
       const valid = approved(u) || !!t;

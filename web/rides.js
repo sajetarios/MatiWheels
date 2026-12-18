@@ -147,7 +147,7 @@ function bookChoice(car){
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
  const favorite=!!car&&favoriteMode, approvedFare=currentFare()
  if((fareVersion||t.tariffVehicles?.includes(choice))&&!approvedFare){alert('Check the current road fare first.');return}
- if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver')+' for ₱'+approvedFare.fare.toFixed(2)+'? This test fare is locked for the ride.'))return
+ if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (driver may differ from preview)')+' for ₱'+approvedFare.fare.toFixed(2)+'? This test fare is locked for the ride.'))return
  if(!approvedFare&&car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
  if(!approvedFare&&!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
@@ -297,9 +297,9 @@ function paintFare(){
  $('rdFareLabel').textContent=active?'Approved test fare':'Estimated test fare'
  check.hidden=!active||!!offer;check.disabled=fareBusy
  check.textContent=fareBusy?'Checking road fare…':'Check road fare'
- breakdown.hidden=!active;breakdown.textContent=offer?((offer.tariff.meters/1000).toFixed(2)+' km by road · Tier '+offer.tariff.tier+' · '+(offer.tariff.basis==='passenger'?'Per passenger':'Per trip')+' · No extra pickup fee'):'Check the road distance to see your fare before booking.'
+ breakdown.hidden=!active;breakdown.textContent=offer?((offer.tariff.meters/1000).toFixed(2)+' km by road · Tier '+offer.tariff.tier+' · '+(offer.tariff.basis==='passenger'?'Per passenger':'Per trip')+' · No extra pickup fee'+(Number.isSafeInteger(offer.tariff.baseCents)?' · First 3 km ₱'+(offer.tariff.baseCents/100).toFixed(2)+' + extra ₱'+(offer.tariff.extraCents/100).toFixed(2):'')):'Check the road distance using TomTom to see your fare before booking.'
  if(active){$('rdCost').textContent=offer?'₱'+offer.fare.toFixed(2):'Check fare';$('rdTime').textContent=offer?offer.minutes+' min':'—'}
- if(active&&!offer)$('rdBook').disabled=true
+ if(active){$('rdBook').disabled=!offer||!confirmedCar;$('anyDriver').disabled=!offer}else $('anyDriver').disabled=false
 }
 $('rdFareCheck').onclick=async()=>{
  if(fareBusy||!fareVersion||!t?.approved)return
@@ -436,7 +436,7 @@ function displayRide(i){
  $('rdPay').textContent=method
  $('rdRoute').textContent=(draft?'Custom pickup':places[from])+' → '+places[to]+' · '+count+(count===1?' rider':' riders')
  $('rdCost').textContent=invalid?'Set route':t?.tariffVehicles?.includes(j)?'Checking fare rules…':'₱'+q.fare
- $('rdFareCheck').hidden=true;$('rdFareBreakdown').hidden=true;$('rdFareLabel').textContent=t?.tariffVehicles?.includes(j)?'Approved test fare':'Estimated test fare'
+ $('rdFareCheck').hidden=true;$('rdFareBreakdown').hidden=true;$('anyDriver').disabled=true;$('rdFareLabel').textContent=t?.tariffVehicles?.includes(j)?'Approved test fare':'Estimated test fare'
  $('rdHeart').textContent=fav()===j?'♥':'♡'
  $('rdHeart').setAttribute('aria-pressed',fav()===j)
  $('rdBook').firstElementChild.textContent=t?.approved?'Continue to booking':'Sign in to book'

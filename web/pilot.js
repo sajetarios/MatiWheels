@@ -1045,7 +1045,8 @@ function tripActions(s,tr){
  if(s===1&&tr.direct){
   $('title').textContent=tr.extra?(driver?'Awaiting approval':'Review pickup charge'):(driver?'Direct request':'Waiting for '+(tr.partner||'your driver'))
   if(tr.pendingCar)add(box,'Requested '+tr.partner+' · '+cardName(tr.pendingCar))
-  if(tr.favorite)add(box,driver?'Favorite driver request · Standard test fare':'Waiting for your favorite driver. No extra booking fee.')
+  if(tr.favorite)add(box,driver?'Favorite driver request · No extra booking fee':'Waiting for your favorite driver. No extra booking fee.')
+  if(tr.tariff)add(box,'Approved test fare · '+(tr.tariff.meters/1000).toFixed(2)+' km by road · Tier '+tr.tariff.tier+' · Fare locked')
   if(tr.extra){
    const totals=document.createElement('section')
    totals.style.cssText='display:grid;gap:8px;padding:16px 18px'
