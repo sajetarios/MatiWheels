@@ -20,7 +20,11 @@ def run(engine, name, index):
     )
     browser = engine.launch(**opts)
     ctx = browser.new_context(
-        viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
+        viewport={"width": 390, "height": 844},
+        is_mobile=True,
+        has_touch=True,
+        geolocation={"latitude": 6.95, "longitude": 126.21, "accuracy": 15},
+        permissions=["geolocation"],
     )
     ctx.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
     errors = []
@@ -122,6 +126,18 @@ def run(engine, name, index):
         pk = p.evaluate("token")
         ride = d.evaluate("t.trip.id")
         sid = secrets.token_hex(16)
+        # Exercise the browser location provider, including WebKit timestamp units.
+        d.bring_to_front()
+        d.click("#startGps")
+        d.wait_for_function("!!sharing?.sent")
+        live = api(pk, op="get", role="passenger")["trip"]["live"]
+        assert abs(live["time"] - now()) < 30000 and live["pos"] == [6.95, 126.21]
+        with d.expect_response(
+            lambda r: r.request.method == "POST"
+            and r.request.post_data_json.get("op") == "liveStop"
+        ) as stopped:
+            d.click("#startGps")
+        assert stopped.value.ok
         # Native Android LiveService omits role.
         args = dict(id=ride, sid=sid)
         api(pk, 409, op="liveStart", **args)

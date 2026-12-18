@@ -550,7 +550,10 @@ $('startGps').onclick=async()=>{
    if(sharing!==s)return
    const pos=[p.coords.latitude,p.coords.longitude]
    if(!inside(pos)||p.coords.accuracy>100){s.fix=null;liveMsg=!inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…';renderLive();return}
-   s.fix={pos,time:p.timestamp,accuracy:p.coords.accuracy};stream(s)
+   // Some WebKit location providers return epoch microseconds. Keep the
+   // original fix time and let the API enforce its freshness window.
+   const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+   s.fix={pos,time,accuracy:p.coords.accuracy};stream(s)
   },e=>{if(s!==sharing)return;if(e.code===1)stopSharing('Location permission denied.');else{liveMsg='Waiting for GPS…';renderLive()}},{enableHighAccuracy:true,maximumAge:0,timeout:14000})
   s.timer=setInterval(()=>stream(s),1500)
  }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.')}
