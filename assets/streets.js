@@ -254,8 +254,13 @@ function streets(node,onPin,onNote,options={}){
   if(label)label.textContent=ready?'Heading up':'Waiting for GPS direction · North up'
   if(size!==cameraSize){cameraSize=size;m.invalidateSize({pan:false,animate:false})}
  }
+ // Expanding Leaflet into the rotation square changes the visible bounds.
+ // Keep the fitted overview until there is a reliable point to center it on.
+ function canCenterDrive(){
+  return !!gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()
+ }
  function setDriveView(value){
-  const next=!!value&&!passenger&&[2,4].includes(tripInfo?.s)
+  const next=!!value&&canCenterDrive()&&!passenger&&[2,4].includes(tripInfo?.s)
   if(next&&!cameraViewport){
    cameraViewport=document.createElement('div')
    cameraViewport.className='mw-drive-window'
@@ -322,6 +327,11 @@ function streets(node,onPin,onNote,options={}){
   if(car&&tripInfo&&!passenger){car.setOpacity(.4);car.getElement()?.setAttribute('title','Last known driver position · GPS paused')}
   else{car?.remove();car=null}
   if(hadFix&&tripInfo){
+   if(cameraViewport){
+    setDriveView(false)
+    following=false
+    updateGuide(true)
+   }
    request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0
    message=passenger?'Waiting for a fresh driver location.':'GPS paused. Share live GPS to resume guidance.'
    updateGuide()
@@ -341,7 +351,15 @@ function streets(node,onPin,onNote,options={}){
   clearTimeout(expiry);expiry=setTimeout(clearCar,Math.min(30000,f.remaining))
   const previous=gps||lastGps
   gps=f.pos;lastGps=f.pos;gpsAccuracy=Number.isFinite(f.accuracy)&&f.accuracy>=0?f.accuracy:100
-  if(!manualView&&tripInfo?.s!==3&&!following&&gpsAccuracy<=60)setFollowing(true)
+  if(drivePreference&&tripInfo&&tripInfo.s!==3){
+   if(canCenterDrive()){
+    if(!cameraViewport)setDriveView(true)
+   }else if(cameraViewport){
+    setDriveView(false)
+    following=false
+    updateGuide(true)
+   }
+  }else if(!manualView&&tripInfo?.s!==3&&!following&&gpsAccuracy<=60)setFollowing(true)
   if(gpsAccuracy<=35){
    const moved=headingAnchor&&mwNavigation.distance(headingAnchor,gps)>=Math.max(6,gpsAccuracy*.75)
    const heading=Number.isFinite(f.heading)&&f.heading>=0&&f.heading<360?f.heading:moved?mwNavigation.bearing(headingAnchor,gps):null
@@ -507,10 +525,15 @@ function streets(node,onPin,onNote,options={}){
     if(leg!==startLeg||operation!==startVersion||!tripInfo||tripInfo.s===3)return false
     if(accepted!==true){message='Enable live GPS to begin turn-by-turn guidance.';return false}
    }
-   setFollowing(true)
    drivePreference=true
-   setDriveView(true)
-   if(gps)focusCar()
+   manualView=false
+   if(canCenterDrive()){
+    setDriveView(true)
+    focusCar()
+   }else{
+    following=false
+    updateGuide(true)
+   }
    if(canRoute&&consentLeg!==leg)showConsent()
    else if(canRoute&&!road)loadRoad(false)
    return true
@@ -600,6 +623,10 @@ function streets(node,onPin,onNote,options={}){
    const camera=panel.querySelector('.mw-camera-control')
    camera.hidden=r.s===3
    camera.querySelector('.mw-drive').onclick=()=>{
+    if(!cameraViewport&&!canCenterDrive()){
+     if(!offline&&navigator.onLine!==false)startNavigation()
+     return
+    }
     drivePreference=!cameraViewport;setDriveView(drivePreference)
     if(!cameraViewport)setFollowing(true)
     followPosition();updateGuide()
@@ -669,6 +696,7 @@ function streets(node,onPin,onNote,options={}){
    const reason=routingState?.reason||''
    if(/disabled|configuration|not-configured/.test(reason))detail='Road routing is unavailable · Setup required'
    else if(/budget|quota|limit/.test(reason))detail='Route updates paused · Free limit reached'
+   else if(!hasGps&&drivePreference)detail='Waiting for precise GPS · Check location access'
    else if(!hasGps)detail=passenger?'Waiting for a fresh driver location':'Start navigation to share GPS and get directions'
    else if(!goodGps)detail='Precise GPS needed · Accuracy within 35 m'
    else if(reason==='route-pending'||reason==='request-throttled')detail='Waiting for a road route update'
@@ -694,6 +722,8 @@ function streets(node,onPin,onNote,options={}){
   open.disabled=!!request||!canLoad||offlineNow||cooldown>0
   if(cooldown>0&&!cooldownTimer)cooldownTimer=setTimeout(()=>{cooldownTimer=0;updateGuide()},Math.min(3600000,cooldown+50))
   panel.querySelector('.mw-recenter').disabled=!hasGps
+  const driveButton=panel.querySelector('.mw-drive')
+  if(driveButton)driveButton.disabled=!cameraViewport&&!goodGps&&(starting||offlineNow||!canRoute)
   const startButton=panel.querySelector('.mw-start')
   startButton.textContent=request?'Routing…':starting?'Starting…':road&&!hasGps?'Resume GPS':!road?'Start navigation':'Resume navigation'
   startButton.disabled=!!request||starting||offlineNow
