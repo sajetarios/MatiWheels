@@ -880,4 +880,58 @@ test("Pages Worker and persistent D1", async (t) => {
     await login({phone:"09000000009",password:otherPassword},403);
     await api(linked.token,driver,"switchMode",{proof:linked.proof},401);
   });
+
+  await t.test("Browser references require their cookie, rotate together and expire on logout", async () => {
+    await db.prepare("DELETE FROM attempts").run();
+    async function send(fields, token="", cookie="", expected=200) {
+      const res = await mf.dispatchFetch("https://example.test/api/pilot", {
+        method:"POST", headers:{"Content-Type":"application/json", Cookie:cookie,
+          Authorization:"Bearer "+token, Origin:"https://example.test"},
+        body:JSON.stringify({role:passenger,...fields})
+      });
+      assert.equal(res.status, expected);
+      assert.match(res.headers.get("Cache-Control"), /no-store/);
+      const cookies = res.headers.getSetCookie();
+      return {data:await res.json(), cookies, cookie:cookies.at(-1)?.split(";")[0]};
+    }
+    const login = {op:"signin",role:"auto",choice:passenger,phone:"09000000008",password,browserSession:true};
+    const tab = await send(login);
+    assert.match(tab.data.token,/^mwt\.[a-f0-9]{32}$/);
+    assert.doesNotMatch(tab.cookies[0],/Max-Age/);
+    const saved = await send({...login,remember:true});
+    assert.match(saved.data.token,/^mwp\.[a-f0-9]{32}$/);
+    assert.match(saved.cookies[0],/^__Host-mw-.*; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400$/);
+    assert.ok(!JSON.stringify(saved.data).includes(saved.cookie.split("=")[1]));
+    await send({op:"get"},saved.data.token,"",401);
+    await send({op:"get"},saved.data.token,tab.cookie,401);
+    await send({op:"get"},"",saved.cookie,401);
+    await send({op:"get"},saved.data.token,saved.cookie);
+    const next = await send({op:"switchMode",proof:saved.data.proof},saved.data.token,saved.cookie);
+    assert.match(next.cookies[0],/Max-Age=0$/);
+    assert.equal(next.data.role,driver);
+    assert.notEqual(next.data.token,saved.data.token);
+    await send({op:"get"},saved.data.token,saved.cookie,401);
+    const out = await send({op:"logout",role:driver},next.data.token,next.cookie);
+    assert.match(out.cookies[0],/Max-Age=0$/);
+    await send({op:"get",role:driver},next.data.token,next.cookie,401);
+    await db.prepare("UPDATE sessions SET expires=0").run();
+    await send({op:"get"},tab.data.token,tab.cookie,401);
+  });
+});
+
+test("Immutable cache paths match public asset bytes and exclude private content", async () => {
+  const {createHash} = await import("node:crypto");
+  const headers = await readFile("out/pages/_headers","utf8");
+  assert.match(headers,/\/static\/\*\n  Cache-Control: public, max-age=31536000, immutable/);
+  assert.match(headers,/\/admin\/\*\n  Cache-Control: no-store/);
+  assert.match(headers,/\/release.json\n  Cache-Control: no-store/);
+  for(const path of ["index.html","driver/index.html"]){
+    const html = await readFile("out/pages/"+path,"utf8");
+    const refs = [...html.matchAll(/"\/static\/([a-f0-9]{24})\/([a-z-]+\.(?:css|js))"/g)];
+    assert.ok(refs.some(ref=>ref[2]==="pilot.js"));
+    for(const [,hash,name] of refs){
+      const bytes = await readFile("out/pages/static/"+hash+"/"+name);
+      assert.equal(createHash("sha256").update(bytes).digest("hex").slice(0,24),hash);
+    }
+  }
 });

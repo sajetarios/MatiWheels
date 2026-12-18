@@ -24,9 +24,55 @@ CAR = {"ref": "paid-test", "driver": "Mika Test", "make": "Toyota", "model": "Vi
 EARNED = {**CAR, "ref": "earned-test", "driver": "Alex Test", "sponsored": False}
 
 
+def trusted_device(browser):
+    """Run built assets over an intercepted HTTPS origin, with no external requests."""
+    from urllib.parse import urlsplit
+    base = Path(__file__).resolve().parents[1] / "out/pages"
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    selector = "mwp." + "a" * 32
+    requests = []
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        if url.hostname != "app.test":
+            return route.abort()
+        if url.path == "/api/pilot":
+            body = route.request.post_data_json
+            requests.append((body, route.request.headers.get("authorization")))
+            if body["op"] == "signin":
+                return route.fulfill(json={"token": selector, "role": "passenger"})
+            return route.fulfill(status=401, json={"error": "Expired"})
+        file = base / (url.path.lstrip("/") or "index.html")
+        if file.is_file() and file.resolve().is_relative_to(base):
+            return route.fulfill(path=str(file))
+        return route.fulfill(status=404, body="")
+
+    ctx.route("**/*", serve)
+    page = ctx.new_page()
+    page.goto("https://app.test/?login=1")
+    assert not page.is_checked("#rememberDevice")
+    page.check("#rememberDevice")
+    page.fill("#mobile", "09000000000")
+    page.fill("#pass", "synthetic test passphrase")
+    page.click("#enter")
+    page.wait_for_function("document.getElementById('authError').textContent.includes('again')")
+    assert requests[0][0]["remember"] and requests[0][0]["browserSession"]
+    assert requests[1][1] == "Bearer " + selector
+    assert page.evaluate("localStorage.getItem('mw.remember.passenger')") is None
+    page.evaluate("value=>localStorage.setItem('mw.remember.passenger',value)", selector)
+    page.close()
+    reopened = ctx.new_page()
+    reopened.goto("https://app.test/")
+    reopened.wait_for_function("document.getElementById('authError').textContent.includes('again')")
+    assert len(requests) == 3 and requests[-1][1] == "Bearer " + selector
+    assert reopened.evaluate("localStorage.getItem('mw.remember.passenger')") is None
+    ctx.close()
+
+
 def run(engine, name):
     binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
     browser = engine.launch(**({"executable_path": binary} if binary else {}))
+    trusted_device(browser)
     ctx = browser.new_context(viewport={"width": 390, "height": 844},
                               is_mobile=True, has_touch=True)
     ctx.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-old-session')")

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { build } from "esbuild";
 import { cp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -14,10 +15,19 @@ await cp("cloud/admin.html", output + "/admin/index.html");
 await writeFile(output + "/release.json", JSON.stringify({ ...release, revision }) + "\n");
 for (const path of ["passenger/index.html", "driver/index.html", "join/index.html", "admin/index.html"]) {
   const file = output + "/" + path;
-  const html = (await readFile(file, "utf8"))
+  let html = (await readFile(file, "utf8"))
     .replace(/\?v=\d+/g, "?v=" + release.androidVersionCode)
     .replace("</title>", '</title><meta name="matiwheels-release" content="' + release.version + '">')
     .replace("<footer>", '<footer><p class="releaseVersion">MatiWheels v' + release.version + '</p>');
+  // Only immutable, content-addressed public assets get a long lifetime.
+  for (const [url, name] of html.matchAll(/"\/([a-z-]+\.(?:js|css))\?v=\d+"/g)) {
+    const bytes = await readFile(output + "/" + name);
+    const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 24);
+    const dir = "/static/" + hash;
+    await mkdir(output + dir, { recursive: true });
+    await writeFile(output + dir + "/" + name, bytes);
+    html = html.replaceAll(url, '"' + dir + '/' + name + '"');
+  }
   await writeFile(file, html);
 }
 await writeFile(
@@ -48,6 +58,14 @@ await writeFile(
 /admin/*
   Cache-Control: no-store
   Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+/static/*
+  Cache-Control: public, max-age=31536000, immutable
+/driver/manifest.webmanifest
+  Cache-Control: no-cache
+/passenger/manifest.webmanifest
+  Cache-Control: no-cache
+/join/
+  Cache-Control: no-cache
 /release.json
   Cache-Control: no-store
 /

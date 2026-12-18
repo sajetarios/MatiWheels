@@ -52,6 +52,10 @@ for(const [value,title] of [['auto','Auto'],['passenger','Passenger'],['driver',
  label.append(input,title);profiles.append(label)
 }
 $('roleBox').before(profiles)
+const remember=document.createElement('label')
+remember.id='rememberLabel'
+remember.innerHTML='<input type="checkbox" id="rememberDevice">Stay signed in for 24 hours on this trusted device'
+$('authError').before(remember)
 $('repeat').placeholder='Repeat your password'
 const glyphs={
  mobile:'<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/>',
@@ -75,6 +79,8 @@ $('auth').after(extra)
 $('linkAccount').style.display='none';extra.append($('install'),document.querySelector('#login>small'))
 function syncAccount(){
  const create=mode!=='signin'
+ remember.hidden=create||location.protocol!=='https:'
+ if(create)$('rememberDevice').checked=false
  profiles.hidden=create;profiles.disabled=create
  accountForm.querySelector('.loginRole').textContent=create?(roleChoice()==='driver'?'Driver':'Passenger'):'Passenger & Driver'
  $('accountTitle').textContent=mode==='link'?'Link your profile':create?'Create an account':'Welcome back'

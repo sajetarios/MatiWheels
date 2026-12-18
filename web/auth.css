@@ -109,3 +109,6 @@ dialog.modePicker button:last-child{background:transparent;color:#343934}
 #auth #signinProfile label:has(:checked){background:#e5fc54;color:#111}
 #auth #signinProfile label:has(:focus-visible){outline:2px solid #48570e}
 .modePicker a{display:block;padding:13px 10px;border-radius:16px;text-align:center;background:#ebff68;color:#151714;font-weight:700;text-decoration:none}
+
+#auth #rememberLabel:not([hidden]){display:flex;align-items:center;gap:10px;margin:12px 0;font-size:13px;line-height:1.4;font-weight:500;cursor:pointer;color:#373e32}
+#auth #rememberDevice{flex:0 0 19px;width:19px;height:19px;margin:0;accent-color:#52670d}

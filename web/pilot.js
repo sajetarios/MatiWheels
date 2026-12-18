@@ -9,7 +9,26 @@ const homePath=appRole?'/'+appRole+'/':'/pilot'
 const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
 const forApp=payload=>appRole?{...payload,role:appRole}:payload
 if(navigator.standalone&&$('install'))$('install').hidden=true
-let token=sessionStorage.getItem(sessionName)||'',t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
+const rememberedKey='mw.remember.'+appRole
+const explicitLogin=new URLSearchParams(location.search).has('login')
+function remembered(role){
+ try{
+  const value=localStorage.getItem('mw.remember.'+role)
+  return /^mwp\.[a-f0-9]{32}$/.test(value||'')?value:''
+ }catch{return ''}
+}
+function forgetSession(){
+ try{if(remembered(appRole)===token)localStorage.removeItem(rememberedKey)}catch{}
+ sessionStorage.removeItem(sessionName)
+ sessionStorage.removeItem(proofKey)
+}
+function restoreSession(){
+ if(explicitLogin)return ''
+ const current=sessionStorage.getItem(sessionName)||remembered(appRole)
+ if(!current&&appRole==='passenger'&&location.pathname==='/'&&remembered('driver'))location.replace('/driver/')
+ return current
+}
+let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
 let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGeneration=0,matchingReading=false,matchingStarting=false
 function matchingSampleFrom(p){
  const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
@@ -82,7 +101,7 @@ function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
 
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);sessionStorage.removeItem(proofKey);location.replace(homePath)}
+function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
 let method='Cash'
 const commission=h=>h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
@@ -542,7 +561,7 @@ async function call(op,extra={}){
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);sessionStorage.removeItem(proofKey);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
@@ -571,12 +590,19 @@ function openMode(data){
  for(const r of ['driver','passenger'])sessionStorage.removeItem('mwPilot:'+r)
  sessionStorage.removeItem(proofKey)
  if(data.proof)sessionStorage.setItem(proofKey,data.proof)
+ try{if(token&&remembered(appRole)===token)localStorage.removeItem(rememberedKey)}catch{}
+ try{
+  const key='mw.remember.'+role
+  if(/^mwp\.[a-f0-9]{32}$/.test(data.token))localStorage.setItem(key,data.token)
+  else localStorage.removeItem(key)
+ }catch{}
  sessionStorage.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
    location.replace(role==='passenger'?'/':'/driver/')
    return true
  }
+ if(explicitLogin)history.replaceState(null,"",location.pathname)
  token=data.token
  return false
 }
@@ -662,6 +688,10 @@ $('auth').onsubmit=async event=>{
  $('authError').textContent='';$('alert').textContent=''
  for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=true
  const payload={op:mode,role:mode==='signin'?'auto':roleChoice(),phone:$('mobile').value,password}
+ if(location.protocol==='https:'){
+  payload.browserSession=true
+  payload.remember=mode==='signin'&&$('rememberDevice')?.checked===true
+ }
  const preferred=$('signinProfile')?.querySelector('input:checked')?.value
  if(mode==='signin'&&['passenger','driver'].includes(preferred))payload.choice=preferred
  if(mode!=='signin')Object.assign(payload,{name:$('display').value,v:$('carChoice').selectedIndex})

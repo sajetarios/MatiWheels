@@ -5,6 +5,13 @@ import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoi
 import { requestRoute, routingSnapshot, routingUsage } from "./routing.js";
 
 const DAY = 86400000;
+// Browser clients send a random selector as Bearer. The other half stays
+// in an HttpOnly, host-only cookie. Neither half authenticates on its own.
+function browserCookie(selector, secret, lifetime) {
+  return "__Host-mw-" + selector + "=" + secret +
+    "; Path=/; HttpOnly; Secure; SameSite=Strict" +
+    (lifetime == null ? "" : "; Max-Age=" + lifetime);
+}
 const PHT_OFFSET = 8 * 60 * 60 * 1000;
 const OVERVIEW_DAYS = 14;
 const FAVORITE_POLICY = Object.freeze({ maxFavorites: 10, pickupRadiusKm: 5, responseSeconds: 30 });
@@ -825,7 +832,12 @@ class Pilot {
     check(
       q.role === u.role || (op.startsWith("live") && q.role == null && driver),
     );
-    if (op === "switchMode") return this.switchMode(u,q,ip,row.sessionExpiry);
+    if (op === "switchMode") {
+      const result = await this.switchMode(u,q,ip,row.sessionExpiry);
+      if (!this.browser) return result;
+      this.cookies.push(browserCookie(this.browser.selector, "", 0));
+      return this.bindBrowser(result, this.browser.persistent, row.sessionExpiry - Date.now());
+    }
     let t = await this.active(u);
     if (op === "route") {
       check(driver && t && q.id === t.id && q.s === t.s && [2, 4].includes(t.s),
@@ -884,6 +896,7 @@ class Pilot {
       return this.state(u);
     }
     if (op === "logout") {
+      if (this.browser) this.cookies.push(browserCookie(this.browser.selector, "", 0));
       if (driver) {
         u.online = false;
         clearMatching(u);
@@ -1446,7 +1459,14 @@ class Pilot {
     }
     return this.report();
   }
+  bindBrowser(result, persistent, remaining) {
+    const selector = result.token.slice(0, 32);
+    this.cookies.push(browserCookie(selector, result.token.slice(32),
+      persistent ? Math.max(0, Math.floor(remaining / 1000)) : null));
+    return {...result, token: (persistent ? "mwp." : "mwt.") + selector};
+  }
   async route(request, path) {
+    this.cookies = [];
     check(
       request.method === "POST" &&
         request.headers.get("Content-Type")?.split(";")[0] ===
@@ -1478,7 +1498,7 @@ class Pilot {
     check(q?.s == null || Number.isSafeInteger(q.s));
     check(q?.stars == null || Number.isSafeInteger(q.stars));
     check(q && typeof q.op === "string" && q.op.length < 32);
-    const token =
+    let token =
       request.headers
         .get("Authorization")
         ?.match(/^Bearer ([a-zA-Z0-9._-]+)$/)?.[1] || "";
@@ -1532,7 +1552,21 @@ class Pilot {
     } else {
       if (q.op === "link")
         check(false, "Legacy accounts remain on the original pilot.");
-      if (["signup", "signin"].includes(q.op)) return this.auth(q, ip);
+      if (["signup", "signin"].includes(q.op)) {
+        const result = await this.auth(q, ip);
+        if (q.browserSession === true && result.token)
+          return this.bindBrowser(result, q.remember === true, DAY);
+        return result;
+      }
+      if (/^mw[pt]\.[a-f0-9]{32}$/.test(token)) {
+        const selector = token.slice(4);
+        const prefix = "__Host-mw-" + selector + "=";
+        const secret = (request.headers.get("Cookie") || "").split(";")
+          .map(part => part.trim()).find(part => part.startsWith(prefix))?.slice(prefix.length);
+        check(/^[a-f0-9]{32}$/.test(secret || ""), "Sign in again.", 401);
+        this.browser = {selector, persistent: token.startsWith("mwp.")};
+        token = selector + secret;
+      }
       check(token.length === 64, "Sign in again.", 401);
     }
     const settings = await this.first(
@@ -1560,9 +1594,11 @@ export default {
         check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
       const origin = request.headers.get("Origin");
       check(!origin || origin === url.origin, "Origin denied.", 403);
-      return Response.json(await new Pilot(env).route(request, path), {
-        headers,
-      });
+      const pilot = new Pilot(env);
+      const result = await pilot.route(request, path);
+      const response = Response.json(result, { headers });
+      for (const cookie of pilot.cookies) response.headers.append("Set-Cookie", cookie);
+      return response;
     } catch (e) {
       if (e instanceof Response)
         return new Response(e.body, { status: e.status, headers });
