@@ -1,0 +1,270 @@
+<!doctype html><html lang="en" data-role="passenger"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><meta name=theme-color content="#101112"><title>MatiWheels Passenger</title>
+ <link rel="manifest" href="/passenger/manifest.webmanifest">
+ <link rel="apple-touch-icon" sizes="180x180" href="/passenger/passenger-180.png">
+ <link rel="icon" type="image/png" href="/passenger/passenger-192.png">
+ <meta name="apple-mobile-web-app-title" content="Passenger">
+ <meta name="apple-mobile-web-app-capable" content="yes">
+ <meta name="mobile-web-app-capable" content="yes">
+ <meta name="apple-mobile-web-app-status-bar-style" content="default">
+ <style>
+ #identity{display:flex;align-items:center;gap:12px;margin:22px 0 12px}
+ #identity img{border-radius:15px;border:1px solid #37383b}
+ #identity h1{margin:0;font-size:29px;letter-spacing:-1px}
+ #login #art{height:clamp(118px,21vh,190px);margin:0}
+ #install{padding:12px 14px;font-size:14px}#install p{margin:6px 0}
+ #login input{font-size:16px}
+ @media(display-mode:standalone){#install{display:none}}
+ </style>
+<link rel=stylesheet href="/leaf.css"><link rel=stylesheet href="/map.css"><style>
+*{box-sizing:border-box}body{margin:0;background:#101112;color:#f7f7f4;font:15px system-ui,sans-serif;--l:#ebff68;--p:#222326}
+main{max-width:540px;margin:auto;padding:20px 16px 48px}header,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header strong{font:bold italic 23px Arial;letter-spacing:-1px}em,b{color:var(--l)}small,label{font-size:12px;color:#bcbfc3}h1{font-size:31px;letter-spacing:-1.2px;margin:15px 0 10px}button,select,input{appearance:none;min-height:44px;color:white;background:var(--p);border:none;border-radius:15px;font:bold 15px system-ui;padding:10px;width:100%;cursor:pointer}
+nav{margin:16px 0;display:flex;border-radius:25px;padding:4px;background:var(--p)}nav button{border-radius:24px}button.on,#go{background:var(--l);color:#141619}
+#go{margin-top:4px;border-radius:28px;min-height:52px;font-size:17px}button:disabled{opacity:.55}#map{background:#182728;border-radius:22px;overflow:hidden;margin-bottom:12px}#cars svg{display:block;width:100%}
+#cars button{padding:10px 2px;font-size:13px}#cars svg{height:36px;margin:0 auto 4px}#cars .on{background:#2c3020;box-shadow:inset 0 0 0 1.5px var(--l);color:var(--l)}
+section,details{padding:14px;background:var(--p);margin:12px 0;border-radius:18px}
+select{padding:3px 0;min-height:32px;font-size:16px}hr{border:0;border-top:1px solid #393a3e}#swap{width:46px;border:1px solid #444;border-radius:50%;font-size:20px}#info{line-height:1.6}#info strong{font-size:24px}#msg{color:#ffbfa9}#msg:empty{display:none}summary{cursor:pointer;min-height:30px}input{background:#121315;font-size:16px;margin:10px 0}details button{background:#38393c}footer{color:#a6a9aa;font-size:12px;line-height:1.6}p{line-height:1.5}button+button{margin-left:4px}
+#map{margin-bottom:4px}#tools button{font-size:13px;min-height:40px}#note{font-size:13px;color:#cbdbdf;margin:6px 0 10px}#tools[hidden],#map[hidden]{display:none}#pinbar{margin:10px 0}#pinbar button{color:var(--l)}.leaflet-container{font-family:system-ui}[hidden]{display:none!important}
+input{width:100%;background:#323337;border-radius:12px;padding:15px}
+#login section{margin:0;background:#1e2021;padding:18px}
+#art{height:202px;background:#182729;border-radius:23px;overflow:hidden;margin-top:22px}
+#art svg{width:100%;height:100%;object-fit:cover}
+#login h1{line-height:1.06;font-size:35px;letter-spacing:-1.65px;margin:22px 0 10px}
+p{color:#c4c8ca;line-height:1.5}
+button.primary{color:#111;background:var(--l);border-radius:30px;padding:15px}
+#out{width:auto;background:none;font-size:13px;color:#bec6c8}
+#chip{display:inline-block;background:#2d341b;padding:7px 11px;border-radius:20px;color:var(--l);font-size:13px}
+#quote{font-size:26px}
+#alert{color:#ffb493;margin:8px 0;line-height:1.45}
+#conn{color:#c0cdcd;font-size:13px}
+#detail{line-height:1.6;margin:12px 0}
+#cancel{margin:6px 0}
+#zone{background:#282a2c;padding:12px;margin:6px 0}
+#history p{border-bottom:1px solid #3d4040;padding-bottom:10px}
+#go:disabled{background:#28292a;color:white}
+#map{height:clamp(212px,31vh,315px)}
+#login a,footer a{color:var(--l)}
+#feedback{font-weight:600;color:var(--l)}
+body{background:#0f0f11;color:#fafafa;font:16px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;--l:#ebff68;--p:#212124}header strong{display:flex;align-items:center;gap:4px;font:bold italic 21px Arial;letter-spacing:-1px;color:white}header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}header small{font-size:12px}header small:before{content:"○ ";color:var(--l)}button{cursor:pointer;-webkit-tap-highlight-color:transparent}button:active{transform:scale(.98)}section,article,details{background:var(--p);border:1px solid #303033;border-radius:20px}small{color:#b7b7be}.dock{display:flex;position:fixed;bottom:max(10px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:5px;border:1px solid #38383c;border-radius:29px;background:#242426fa;z-index:1500;width:min(calc(100% - 24px),510px);box-shadow:0 0 0 10px #101012aa,0 20px 20px 20px #101012;box-sizing:border-box}.dock button{flex:1;min-width:0;display:grid;justify-items:center;gap:3px;background:none;color:#cccdd2;border-radius:24px;padding:8px 0;font-size:11px;margin:0;border:none;min-height:48px}.dock button.sel{background:var(--l);color:#111}.split{display:flex;justify-content:space-between;align-items:center;gap:8px}.amount{font-size:29px;letter-spacing:-1px;font-weight:750}.vehicle{width:43%;max-height:106px;object-fit:contain;background:linear-gradient(145deg,#eaff68,#cbdc53);border-radius:16px}.track{display:flex;margin:17px 0 6px}.track span{flex:1;text-align:center;color:#c1c1c4;font-size:clamp(9px,2.8vw,12px);position:relative}.track span:before{content:"";background:#444449;height:1px;position:absolute;top:12px;width:100%;left:-50%}.track span:first-child:before{display:none}.track i{font:600 12px/23px system-ui;display:block;border-radius:50%;width:23px;background:#303035;position:relative;z-index:1;margin:0 auto 6px}.track .done i{color:#141414;background:var(--l)}.track .done:before{background:var(--l)}[hidden]{display:none!important}
+main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-radius:32px;padding:4px 7px 4px 4px;background:#222225;margin-bottom:14px}#chip{background:var(--l);color:#141414;font-weight:650;padding:11px 17px;overflow-wrap:anywhere}#conn{font-size:12px}#map{margin-top:12px;border:1px solid #333}#tools button{padding:8px 2px;font-size:12px;border-radius:22px;background:#262629}#tools button+button,#cars button+button{margin-left:0}#cars img{display:block;width:100%;height:clamp(52px,16vw,82px);object-fit:contain;margin-bottom:3px}#cars button{background:linear-gradient(#2a2a2d,#212124);border-radius:17px}#cars .on{background:#2c3021}#form select{background:transparent;padding-right:12px}#form label{display:block;padding-left:18px;position:relative}#form label:before{content:"";position:absolute;top:3px;left:0;border:3px solid var(--l);border-radius:50%;width:6px;height:6px}#form label:last-child:before{border:2px solid white}#form label:first-child:after{content:"";position:absolute;top:19px;height:42px;left:5px;border-left:1px dashed #aaa}#form hr{margin-left:18px}#form>hr{margin-left:0}#n{background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='12'%3E%3Cpath d='M2 2L9 9L16 2' stroke='white' fill='none'/%3E%3C/svg%3E") right center no-repeat}#detail:empty,#historyBlock:not([open]){display:none}#detail{font-weight:550}#go,#cancel,#saveRoute{border-radius:30px}#saveRoute{margin:8px 0 0;font-size:14px;color:var(--l)}#card{margin:10px 0}#card strong{display:block;margin-top:10px}#sheet{color:white;background:#1e1e21;border:1px solid #393939;border-radius:24px;width:min(92%,460px);padding:20px;max-height:76dvh}#sheet::backdrop{background:#000a}#sheet button{margin:6px 0;background:#353539}#sheet #close{width:auto;border-radius:30px;padding:10px 18px}#sheet h2{margin:0;font-size:22px}#sheet p{overflow-wrap:anywhere}#sheet .primary{background:var(--l)}#stage:empty,#card:empty{display:none}footer{margin-top:16px}#ridebox{margin:10px 0;padding:15px;background:var(--p);border-radius:20px}#ridebox #detail{margin:0 0 7px}#ridebox #detail:empty{display:none}#ridebox:has(#quote:empty):has(#detail:empty){display:none}#note{font-size:13px}#title{font-size:29px}#form .row>div{min-width:0}#map.big{height:65dvh}
+#methods{display:flex;gap:6px;margin:10px 0}#methods button{margin:0;padding:11px 2px;border-radius:14px;background:#303035;font-size:14px}#methods button.on{color:#151515;background:var(--l)}#pay canvas{display:block;width:min(100%,246px);height:auto;margin:14px auto;image-rendering:pixelated;border-radius:12px}#pay p{margin:8px 0;font-size:14px}#pay strong{font-size:20px}#pay small{display:block;margin:5px 0;line-height:1.45}#pay b{font-variant-numeric:tabular-nums}#login #art{height:clamp(100px,17vh,158px);margin-top:16px}#login #identity{margin:14px 0}
+#auth input,#auth select{font-size:16px;margin:6px 0 14px;padding:12px;background:#111114;border:1px solid #393940;border-radius:13px;min-height:48px}
+#auth label{display:block;font-size:14px;font-weight:600;color:#eee}
+#auth select{appearance:auto}#auth input:focus{outline:2px solid var(--l)}
+#auth .passrow{position:relative}#pass{padding-right:68px}
+#auth #reveal{position:absolute;top:8px;right:3px;width:auto;background:transparent;color:var(--l);font-size:13px;padding:8px 12px}
+#switchAuth,#linkAccount{background:none;color:var(--l);margin:4px 0 0}#linkAccount{font-size:14px;color:#d1d1da}
+#authError{color:#ffb398;font-size:14px;margin-bottom:10px}
+#newFields small{display:block;margin:0 0 14px;font-weight:400}
+#login small{line-height:1.55}#login>small{display:block;margin:8px 4px}
+#pending select{background:#121215;appearance:auto;padding:10px;font-size:16px;margin:10px 0;white-space:normal}#pending button{margin:6px 0}#pending section p{margin:8px 0;font-size:14px;color:white}#pending small{line-height:1.6}#verified{font-size:14px;line-height:1.5;margin:9px 0;padding:12px 14px;background:#202122;border-radius:18px;color:var(--l)}#verified button{font-size:13px;margin-top:8px;background:#353638}#verified p{margin:3px 0}#selectionActions button{margin:6px 0}#selectionActions p{color:var(--l);font-weight:600}.enroll{font:16px system-ui,sans-serif;color:#f9f9f9;--lime:#ebff68;padding-bottom:16px}
+.enroll *{box-sizing:border-box;overflow-wrap:anywhere}
+.enroll .topline,.enroll .actions,.enroll .pair{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.enroll .topline{font-size:12px;font-weight:700;color:var(--lime);letter-spacing:.4px}
+.enroll button{appearance:none;background:#303034;border:none;color:white;font:650 14px system-ui;border-radius:28px;min-height:46px;padding:11px 16px;cursor:pointer;margin:0;width:auto}
+.enroll .bars{display:flex;gap:5px;margin:9px 0 20px}
+.enroll .bars i{flex:1;height:5px;background:#36363a;border-radius:10px}
+.enroll .bars .lit,.enroll .next{background:var(--lime);color:#101115}
+.enroll h1{font:bold 29px/1.12 system-ui;letter-spacing:-1.2px;margin:10px 0}
+.enroll p,.enroll small{color:#c6c6cc;font-size:14px;line-height:1.48;margin:8px 0}
+.enroll .panel{padding:16px;border:1px solid #333337;border-radius:20px;background:#212124;margin:14px 0}
+.enroll .field{display:block;color:#dfdfe5;font-weight:550;font-size:14px;margin:0 0 15px}
+.enroll .field:last-child{margin:0}
+.enroll .field input,.enroll .field select,#pending .enroll .field select{appearance:auto;width:100%;display:block;min-width:0;background:#111114;color:white;font:16px system-ui;border-radius:12px;border:1px solid #39393e;padding:12px;min-height:48px;margin:6px 0 0;color-scheme:dark}
+.enroll .field input:focus,.enroll .field select:focus{outline:2px solid var(--lime)}
+.enroll .field small{display:block;font-size:12px;font-weight:400;margin:5px 0 0}
+.enroll .textbtn,#pending .enroll .textbtn{font-size:14px;color:var(--lime);background:transparent;padding:6px 2px;min-height:38px;margin:0;width:auto}
+.enroll .actions button,#pending .enroll .actions button{margin:0;flex:1;width:auto}
+.enroll .actions .next,#pending .enroll .actions .next{flex:2;background:var(--lime);color:#0e0f11}
+.enroll .topline .textbtn{font-size:13px}
+.enroll .pair{padding:9px 0;border-top:1px solid #39393e;font-size:14px;align-items:start}
+.enroll .pair span{color:#babac0;flex:1}.enroll .pair strong{text-align:right;flex:1.3}
+.enroll .previews{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.enroll .preview{display:grid;gap:7px;font-size:13px;background:linear-gradient(140deg,#343733,#1f2024);border:1px solid #454842;border-radius:15px;padding:13px}
+.enroll .preview small{margin:0;color:var(--lime);font-size:10px;letter-spacing:1px}
+.enroll .preview span{color:#ccccd0;font-size:12px}
+.enroll .agree{display:flex;gap:10px;align-items:flex-start;color:#ededed;font:14px/1.45 system-ui;margin:15px 0}
+.enroll .agree input{width:22px;min-height:22px;height:22px;accent-color:var(--lime);appearance:auto;flex-shrink:0;margin:0;padding:0}
+.enroll .msg{color:#ffb897;margin:8px 0;font-size:14px}.enroll .msg.ok{color:var(--lime)}.enroll button:disabled{opacity:.5}
+#pending .enroll button{width:auto;margin:0}
+body.intro{background:#f4f5f1;color:#121412}
+.intro main{padding:0 6%;max-width:560px;padding-inline:clamp(20px,6vw,34px);overflow:hidden}
+.intro header{padding-top:max(26px,env(safe-area-inset-top));margin:0}
+.intro header strong{font-size:26px;color:#101112;letter-spacing:-1.4px}
+.intro header svg{background:#111;padding:5px 7px 5px 4px;width:56px;height:36px;border-radius:22px}
+.intro header small{color:#535650}.intro header small:before{color:#65770c}
+.intro #login>:not(#welcome),.intro footer{display:none}
+#welcome{min-height:calc(100svh - 63px);display:flex;flex-direction:column;justify-content:space-evenly;padding:5vh 0 max(10px,env(safe-area-inset-bottom));gap:14px}
+#welcome h1{font-size:clamp(37px,11.2vw,59px);letter-spacing:-.063em;line-height:1.06;margin:14px 0 0;font-weight:780}
+#welcome h1 span{color:#879906}
+.badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
+.showcar{position:relative;flex:1;display:flex;align-items:center;min-height:210px}
+.showcar img{position:relative;width:159%;max-width:none;flex:none;filter:drop-shadow(0 16px 10px #10111226)}
+.start{padding-top:12px}
+#begin,#rideJump,#routeJump{display:flex;align-items:center;border-radius:50px;gap:10px}
+#begin{position:relative;background:var(--l);color:#111;min-height:68px;justify-content:center;font-size:18px;border:1px solid #d2e751}
+#begin i{position:absolute;right:6px;display:grid;place-items:center;background:#101112;color:var(--l);width:54px;height:54px;border-radius:50%}
+#existing{margin-top:6px;background:none;color:#555953;font-size:14px;font-weight:450}
+#existing strong{color:#111;font-weight:750}
+#login #art{background:linear-gradient(120deg,#f8f9f4,#c7ccc2);border-radius:26px;overflow:hidden;text-align:center}
+#art img{height:100%;width:100%;object-fit:contain}
+#login section,#form,#pay,#map{border-radius:25px}
+main:has(#app:not([hidden])) #bar{display:none}
+#hello{font-size:31px;overflow-wrap:anywhere;letter-spacing:-1.4px;margin:16px 0}
+#routeJump{background:white;color:#141515;text-align:left;padding:13px 17px;gap:14px;font-size:16px}
+#routeJump span{flex:1;min-width:0}
+#locations{color:#53565a;display:block;font-weight:450;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:2px}
+#explore #cars{margin:16px 0 12px}
+#explore #cars button{border-radius:26px;background:#26272a;font-size:14px}
+#explore #cars button.on{background:var(--l);color:#111}
+#cars img{display:none}
+#feature{border-radius:28px;background:linear-gradient(140deg,#f4ffa4,#e4fb5a 85%);color:#121412;padding:18px 19px}
+#feature strong{font-size:24px;letter-spacing:-1px}
+#seats,#feature small{color:#343820;font-size:13px}
+#rideImage{width:100%;height:clamp(138px,41vw,210px);object-fit:contain;display:block;margin:4px 0;filter:drop-shadow(0 7px 5px #1a22082b)}
+#fareTime{font-weight:750;font-size:17px}
+#rideJump{background:#101112;color:white;width:auto;font-size:14px;padding:12px 16px}
+#rideJump svg{width:18px;color:var(--l)}
+#explore h2{font-size:21px;letter-spacing:-.8px;margin:22px 0 10px}
+#map,#form{scroll-margin-top:12px}
+#dock{width:min(335px,92%);padding:7px 10px;gap:8px;background:#080909;justify-content:space-around;border-radius:46px;box-shadow:0 6px 25px #0007}
+#dock button{flex:0 0 54px;height:54px;border-radius:50%;background:white;color:#111;font-size:0;align-content:center;gap:0}
+#dock button.sel{background:var(--l)}
+#dock svg{width:24px;height:24px}
+@media(min-width:600px){.intro main{background:#f4f5f1;border-radius:36px}.intro{background:#e6e8e3}}
+@media(max-width:360px){#feature{padding:14px}#rideJump{padding:10px}#fareTime{font-size:15px}}
+#openImage{display:block;background:none;margin:0;padding:0}
+body:has(#rideDetails[open]){overflow:hidden}
+#rideDetails{border:none;border-radius:0;background:#f2f3ef;color:#111314;margin:auto;padding:0;width:min(100%,510px);max-width:none;max-height:none;height:100dvh;overscroll-behavior:contain}
+#rideDetails::backdrop{background:#111d}
+.rdLayout{min-height:100%;display:flex;flex-direction:column}
+.rdTop{display:flex;align-items:center;justify-content:space-between;padding:max(15px,env(safe-area-inset-top)) 19px 0;font-size:18px;letter-spacing:-.6px}
+.rdTop button,.rdStage button{width:45px;height:45px;border-radius:50%;padding:0;background:white;color:#171819;font:30px/1 Arial}
+#rdHeart[aria-pressed=true]{background:var(--l)}
+.rdStage{position:relative;display:grid;place-items:center;flex:1;min-height:220px;padding:4px 12px 42px}
+.rdStage:before{content:"";position:absolute;bottom:39px;width:87%;height:34%;background:linear-gradient(transparent,#e5f994);border:1px solid #cbde66;border-radius:50%}
+#rdPhoto{position:relative;width:100%;height:clamp(170px,30dvh,335px);object-fit:contain;filter:drop-shadow(0 7px 5px #13171329)}
+.rdStage>div{position:absolute;bottom:16px;background:var(--l);border-radius:29px;display:flex;align-items:center}
+.rdStage button{background:none}
+.rdStage span{height:15px;border-left:1px solid #0004}
+#rideDetails .rdInfo{margin:0;padding:21px 20px 10px;background:#fff;border:0;border-radius:30px 30px 0 0;box-shadow:0 45px white}
+.rdInfo small{color:#565b52;font-weight:600}
+.rdInfo h2{font-size:27px;letter-spacing:-1px;margin:4px 0}
+.rdInfo p{font-size:14px;color:#5a605c;line-height:1.4;margin:7px 0}
+.rdInfo h3{font-size:17px;margin:17px 0 10px}
+.rdStats{display:flex;gap:7px}
+.rdStats>div{flex:1;padding:12px 9px;background:#f1f2ef;border-radius:17px;font-size:12px;color:#545852}
+.rdStats svg{display:block;width:21px;height:21px;stroke:#232521;fill:none;stroke-width:1.7;margin-bottom:6px}
+.rdStats strong{display:block;color:#131513;font-size:16px;margin-top:6px}
+#rdRoute{font-size:13px;margin-top:13px}
+.rdBottom{background:#101112;color:white;position:relative;border-radius:29px 29px 0 0;padding:18px 20px max(18px,env(safe-area-inset-bottom))}
+#rdCost{font-size:25px}
+#rdBook{position:relative;background:var(--l);color:#111;border-radius:40px;min-height:60px;margin-top:13px;padding:10px 50px 10px 22px;font-size:16px}
+#rdBook i{position:absolute;top:7px;right:7px;background:white;border-radius:50%;display:grid;place-items:center;width:46px;height:46px}
+@media(max-height:760px){#rdPhoto{height:175px}.rdInfo h3{margin:9px 0}.rdStats>div{padding:8px}.rdBottom{padding-top:10px}}
+#rideDetails .rdBottom .split{display:flex;align-items:center;justify-content:space-between}#rideDetails button{margin:0}#rideDetails #rdBook{margin-top:12px}
+body:not(.intro):has(#login:not([hidden])){background:#f2f3f1;color:#141615}
+body:not(.intro) main:has(#login:not([hidden])){padding:0;min-height:100svh;display:flex;flex-direction:column;max-width:480px}
+body:not(.intro) main:has(#login:not([hidden])) header{justify-content:center;margin:0;min-height:clamp(134px,26svh,250px);padding:20px 0}
+body:not(.intro) main:has(#newFields:not([hidden])):has(#login:not([hidden])) header{min-height:105px}
+main:has(#login:not([hidden])) header strong{font-size:28px;letter-spacing:-1.5px;color:#101112}
+main:has(#login:not([hidden])) header svg{background:#101112;width:56px;height:36px;border-radius:23px;padding:5px 7px 5px 4px}
+main:has(#login:not([hidden])) footer,main:has(#login:not([hidden])) header small,#login #identity,#login #art{display:none}
+body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padding:clamp(22px,4svh,40px) clamp(19px,6vw,30px) max(20px,env(safe-area-inset-bottom));text-align:center}
+#login #auth section{padding:0;margin:0;background:none;border:none;box-shadow:none}
+#login #accountTitle{margin:0 0 34px;font-size:27px;letter-spacing:-1px;line-height:1.25}
+#auth .mwField{position:relative;margin:0 0 21px;text-align:left}
+#auth .mwField:has(label[hidden]){display:none}
+#auth .mwField label{position:absolute;top:-9px;left:14px;z-index:1;background:white;padding:0 6px;color:#282c29;font-size:13px}
+#auth .mwField input{margin:0;color:#121412;background:white;border:1px solid #d3d6d3;border-radius:16px;padding:15px 13px 15px 46px;height:58px}
+#auth .mwField input:focus{outline:2px solid #839919;outline-offset:1px}
+.mwField>svg{position:absolute;top:18px;left:16px;width:21px;height:21px;stroke:#656b67;fill:none;stroke-width:1.65;pointer-events:none;z-index:1}
+#auth .mwField #pass{padding-right:60px}
+#auth .mwField #reveal{color:#414740;top:7px;right:4px;margin:0;font-size:13px}
+#auth input::placeholder{color:#757a76;opacity:1}
+#auth #enter{background:#e5fc54;color:#111;min-height:55px;border-radius:16px;margin:3px 0 12px;font-size:17px}
+#auth #switchAuth{width:auto;color:#151716;font-size:14px;padding:7px;margin:0}
+#accountPrompt,#helpLogin,#helpLogin #linkAccount,#login #helpLogin small,#login #newFields small{color:#575e59;font-size:14px}
+#helpLogin{border:none;background:none;padding:0;margin:8px 0}
+#helpLogin summary{cursor:pointer;justify-content:center;font-size:13px;min-height:42px}
+#helpLogin summary:after{content:'⌄'}
+#helpLogin[open] summary:after{content:'⌃'}
+#helpLogin #install,#helpLogin #install p{color:#454b46;background:#f4f5f3;border:none;border-radius:16px}
+#login #helpLogin small,#login #newFields small{display:block;text-align:left;font-size:13px;margin:0 0 20px}
+#login #newFields>small:first-child{margin-top:-14px}
+#authError{color:#a32b17;text-align:left}
+#authError:empty{display:none}
+@media(max-height:640px){body:not(.intro) main:has(#login:not([hidden])) header{min-height:90px}}
+#login #newFields .mwField:has(#oldBox[hidden])+small,main:has(#login:not([hidden])) header small:before{display:none}
+#login #newFields .mwField:has(#oldBox:not([hidden]))+small{margin-top:-12px}
+#photoNotice{position:relative;text-align:center;color:#485044;background:white;border-radius:26px;padding:12px 18px}
+#driverInfo{font-size:14px;background:#f1f6d7;padding:12px 14px;border-radius:15px;line-height:1.4}
+#card section>div>small{display:block;margin:4px 0}
+#card section p{color:#f4f4f4;margin:7px 0}
+#feature #suggestion{font-weight:600;display:block;margin-bottom:5px}
+#feature #carName{font-size:21px;overflow-wrap:anywhere}
+#feature #seats{min-width:72px;text-align:right}
+#noPic{display:block;padding:24px 10px;color:#363b2f;background:#ffffff70;border-radius:18px;margin:9px 0}
+#choices{display:flex;gap:10px;overflow:auto}
+#choices button{flex:0 0 78%;text-align:left;white-space:pre-line;font-size:14px;line-height:1.5;padding:15px;margin-top:10px}
+#pastDrivers{border-radius:22px;margin:10px 0;color:var(--l)}
+#rideDetails #anyDriver{background:none;color:white;font-size:14px}
+#rdBook span{overflow-wrap:anywhere}
+#rideImage,#rdPhoto{border-radius:17px}
+#selectionActions button,#cancel{scroll-margin-bottom:120px}
+#selectionActions .split{display:flex;justify-content:space-between;gap:6px}
+#selectionActions .split:last-child{border-top:1px solid #434446;padding-top:9px;font-size:18px;font-weight:700}
+#selectionActions .primary{margin:2px 0 8px}
+#rideDetails .rdStage{padding-top:18px}
+#choices button{border:1px solid #363735}
+#pastDrivers{min-height:48px}
+</style><main><header><strong><svg viewBox="0 0 56 32" width="43" height="28" fill="none" stroke="#ebff68" stroke-width="2.4" aria-hidden="true"><circle cx="39" cy="16" r="13"/><path d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"/></svg>MatiWheels</strong><small>Test pilot</small></header>
+<div id=login>
+<div id=art><svg viewBox="0 0 400 182" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs><pattern id=roads width="86" height="56" patternUnits="userSpaceOnUse" patternTransform="rotate(-25)"><path d="M0 0H86V56H0ZM0 19H86M31 19V56M64 0V19" fill="none" stroke="#435751" stroke-width="1.5"/></pattern></defs>
+<rect width="400" height="182" fill="url(#roads)"/><path d="M0 122Q46 97 108 145T225 162L249 175L335 114L400 107V182H0Z" fill="#123445"/>
+<path d="M0 44L115 77L211 32L400 91M158 0L239 166" stroke="#72847c" stroke-width="5" fill="none"/>
+<path d="M81 108L126 87L115 77L211 32L250 44L278 101L319 82" stroke="#111" stroke-width="13" stroke-linejoin="round" fill="none"/>
+<path d="M81 108L126 87L115 77L211 32L250 44L278 101L319 82" stroke="#ebff68" stroke-width="5" stroke-linejoin="round" fill="none"/>
+<circle cx="81" cy="108" r="18" fill="#ebff68" opacity=".2"/><circle cx="81" cy="108" r="8" fill="#111" stroke="#ebff68" stroke-width="4"/>
+<g transform="translate(179 47) rotate(-25)"><rect x="-21" y="-12" width="42" height="24" rx="8" fill="#ebff68" stroke="#101112" stroke-width="3"/><path fill="#111" d="M-12 -7H9L13 0L9 7H-12Z"/><path stroke="#ebff68" stroke-width="2" d="M-7 -8V8M5 -8V8"/></g>
+<path d="M319 82Q287 46 319 43Q351 46 319 82" fill="#ff957c"/><circle cx="319" cy="56" r="6" fill="#131415"/>
+<text x="21" y="159" fill="#94c8d7" font-size="12" letter-spacing="2">PUJADA BAY</text></svg></div>
+<div id="identity"><img src="/passenger/passenger-180.png" width="56" height="56" alt=""><div><small>Mati City · Davao Oriental</small><h1>Passenger</h1></div></div>
+<form id=auth method=post>
+<section>
+<label id=roleBox>Account type<select id=accountRole><option value=passenger>Passenger</option><option value=driver>Driver</option></select></label>
+<label id=displayBox>Display name<input id=display autocomplete=nickname maxlength=28 placeholder="Name for your rides"></label>
+<label id=carBox>Driver vehicle<select id=carChoice><option>Car</option><option>Motorcycle</option><option selected>Pedicab</option></select></label>
+<label for=mobile>Mobile number</label>
+<input type=tel id=mobile name=username inputmode=tel placeholder="09XX XXX XXXX" autocomplete=username required maxlength=30>
+<label for=pass>Password</label>
+<div class=passrow><input type=password id=pass autocomplete=current-password placeholder="Enter your password" required maxlength=128><button id=reveal type=button>Show</button></div>
+<div id=newFields hidden><small>Use 15–128 characters. Try several unrelated words.</small>
+<label>Confirm password<input type=password id=repeat autocomplete=new-password maxlength=128></label>
+<label id=oldBox hidden>Previous pilot code<input type=password id=previous autocapitalize=none spellcheck=false autocomplete=off maxlength=40><small>Use once to keep your rides, approval and wallet. Existing profile details stay unchanged.</small></label>
+<p id=approval hidden>Next, complete your five-step application using fictional details only.</p></div>
+<div id=authError role=alert></div>
+<button class=primary id=enter>Sign in</button>
+<button type=button id=switchAuth>Create account</button>
+</section>
+<button type=button id=linkAccount>Link existing profile</button>
+</form>
+<details id="install"><summary>Add Passenger to your iPhone</summary><p>Open this page in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App and tap Add.</p></details>
+<small>Test rides only · Mobile numbers are not verified by SMS. Use your own number and a unique test password.</small></div>
+<div class=row id=bar hidden><span id=chip></span><button id=out>Sign out</button></div>
+<div id=pending hidden></div>
+<div id=alert role=alert></div><div id=feedback role=status></div>
+<div id=app hidden><div class=row><small>◉ Mati City · Davao Oriental</small><span id=conn>Connected</span></div>
+<div id=verified hidden></div><div id=base hidden><label>Driver location<select id=zone></select></label></div>
+<div id=map><div class=credit><a href="https://www.openstreetmap.org/copyright" target=_blank rel=noopener>© OpenStreetMap contributors</a></div></div>
+<div id=tools class=row><button id=gps>Use GPS</button><button id=fit>Fit pins</button><button id=expand>Expand</button><button id=clear>Reset pin</button></div>
+<div id=note aria-live=polite></div><div id=card></div><h1 id=title></h1><div id=cars class=row></div>
+<section id=form><div class=row><div style="flex:1"><label>Pickup<select id=a></select></label><hr><label>Destination<select id=b></select></label></div><button id=swap aria-label="Swap locations">⇅</button></div><hr><select id=n aria-label="Passengers"></select></section>
+
+<section id=tracking hidden style="margin:8px 0;padding:12px"><b id=liveStatus aria-live=polite></b><div class=row style="margin-top:6px"><button id=startGps class=primary>Share live GPS</button><button id=centerCar style="background:#38393b">Find vehicle</button></div><small>Only during your matched ride · Keep this screen open.</small></section>
+<section id=pay hidden></section><div id=ridebox><div id=detail></div><div class=row><span id=estimate></span><b id=quote></b></div>
+<div id=stage></div></div><div id=selectionActions></div><button id=go></button><button id=cancel hidden>Cancel request</button>
+<button id=saveRoute>♡ Save route</button><div class=dock id=dock></div><dialog id=sheet><div class=split><h2 id=heading></h2><button id=close>Done</button></div><div id=body></div></dialog><details id=historyBlock><summary>Trip history <b id=total></b></summary><div id=history></div></details></div>
+<footer>Controlled booking test only · No paid rides. Fares and times are estimates. The dotted line shows direction. <a href="/">Open original demo</a></footer></main>
+<script src="/leaf.js"></script><script src="/streets.js?v=4"></script><script src="/pilot.js"></script><script src="/rides.js"></script></html>

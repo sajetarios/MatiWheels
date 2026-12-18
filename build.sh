@@ -1,12 +1,21 @@
 #!/bin/bash
-set -eu
+set -euo pipefail
+umask 077
+TEMP_KEY_DIR=""
+D=""
+trap 'if [ -n "${D:-}" ]; then rm -rf -- "$D"; fi; if [ -n "$TEMP_KEY_DIR" ]; then rm -rf -- "$TEMP_KEY_DIR"; fi' EXIT
 cd "$(dirname "$0")"
 SDK=${SDK:-/tmp/sdk}
 B="$SDK/android-15"
 A="$SDK/android-35/android.jar"
-KEY=${KEY:-/tmp/mati-debug.jks}
+if [ -z "${KEY:-}" ]; then
+ TEMP_KEY_DIR=$(mktemp -d)
+ KEY="$TEMP_KEY_DIR/test.jks"
+ export MW_SIGN_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+fi
+: "${MW_SIGN_PASSWORD:?Set MW_SIGN_PASSWORD privately for the supplied test keystore}"
 if [ ! -f "$KEY" ]; then
-keytool -genkeypair -alias test -keyalg RSA -keysize 2048 -validity 3650 -keystore "$KEY" -storepass android -keypass android -dname 'CN=MatiWheels Test'
+keytool -genkeypair -alias test -keyalg RSA -keysize 2048 -validity 3650 -keystore "$KEY" -storepass:env MW_SIGN_PASSWORD -keypass:env MW_SIGN_PASSWORD -dname 'CN=MatiWheels Test'
 fi
 mkdir -p out
 for role in Passenger Driver;do
@@ -21,7 +30,7 @@ perms='<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><u
 service='<service android:name="ph.matiwheels.LiveService" android:exported="false" android:foregroundServiceType="location" android:stopWithTask="true"/>'
 fi
 cat > "$D/AndroidManifest.xml" <<MAN
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$pkg" android:versionCode="13" android:versionName="0.13-pilot">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$pkg" android:versionCode="14" android:versionName="0.14-pilot">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-feature android:name="android.hardware.location" android:required="false"/>
@@ -33,12 +42,13 @@ $service
 MAN
 "$B/aapt2" compile --dir res -o "$D/res.zip"
 "$B/aapt2" link -A assets -I "$A" --manifest "$D/AndroidManifest.xml" -o "$D/base.apk" "$D/res.zip"
-java -jar "$SDK/ecj.jar" -1.8 -proc:none -nowarn -bootclasspath "$A:$B/core-lambda-stubs.jar" -d "$D/classes" "$sourcefile" LiveService.java
+java -jar "$SDK/ecj.jar" -1.8 -proc:none -nowarn -bootclasspath "$A:$B/core-lambda-stubs.jar" -d "$D/classes" "$sourcefile" LiveService.java RideActions.java
 "$B/d8" --min-api 26 --lib "$A" --output "$D" "$D"/classes/ph/matiwheels/*.class
 (cd "$D";zip -q base.apk classes.dex)
 "$B/zipalign" -f 4 "$D/base.apk" "$D/aligned.apk"
-F="out/MatiWheels-$role-v0.13.apk"
-"$B/apksigner" sign --ks "$KEY" --ks-pass pass:android --out "$F" "$D/aligned.apk"
-"$B/apksigner" verify --verbose "$F" |head -5
+F="out/MatiWheels-$role-v0.14.apk"
+"$B/apksigner" sign --ks "$KEY" --ks-pass env:MW_SIGN_PASSWORD --out "$F" "$D/aligned.apk"
+"$B/apksigner" verify --verbose "$F"
 "$B/aapt" dump badging "$F"|grep -E 'package:|launchable-activity'
+rm -rf -- "$D"; D=""
 done
