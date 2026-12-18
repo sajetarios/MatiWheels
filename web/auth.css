@@ -110,5 +110,81 @@ dialog.modePicker button:last-child{background:transparent;color:#343934}
 #auth #signinProfile label:has(:focus-visible){outline:2px solid #48570e}
 .modePicker a{display:block;padding:13px 10px;border-radius:16px;text-align:center;background:#ebff68;color:#151714;font-weight:700;text-decoration:none}
 
-#auth #rememberLabel:not([hidden]){display:flex;align-items:center;gap:10px;margin:12px 0;font-size:13px;line-height:1.4;font-weight:500;cursor:pointer;color:#373e32}
-#auth #rememberDevice{flex:0 0 19px;width:19px;height:19px;margin:0;accent-color:#52670d}
+/* The approved illustration occupies rows 224–612 of the 852 × 1846 artwork.
+   Keep the brand, all controls and all text live and accessible. */
+body:not(.intro):has(#login.signInView:not([hidden])){background:white;color:#111}
+body:not(.intro) main:has(#login.signInView:not([hidden])) header{
+  min-height:0;justify-content:flex-start;padding:max(12px,env(safe-area-inset-top)) 5% 3px
+}
+body:not(.intro) main:has(#login.signInView:not([hidden])) header strong{
+  font-size:clamp(17px,4.9vw,23px);padding:.34em .72em .34em .56em
+}
+body:not(.intro) #login.signInView{
+  --gutter:5%;padding:0 var(--gutter) max(8px,env(safe-area-inset-bottom));
+  border-radius:0;line-height:1.25
+}
+body:not(.intro) #login.signInView::before{
+  content:"";display:block;width:111.111%;margin:0 -5.555% clamp(8px,1.5svh,16px);
+  aspect-ratio:852/388;background:url('/mati-login.webp') center 15.3649% / 100% auto no-repeat
+}
+#login.signInView .loginRole{display:none}
+#login.signInView #accountTitle{
+  text-align:left;font-size:clamp(29px,7.8vw,37px);line-height:1.12;
+  font-weight:780;letter-spacing:-.045em;margin:0 0 15px 1%
+}
+#auth #signinProfile{padding:0;background:none;text-align:left;margin:0 0 19px}
+#auth #signinProfile:not([hidden]){grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#auth #signinProfile legend{color:#171717;font-size:16px;margin:0 0 11px;font-weight:450}
+#auth #signinProfile label{
+  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;
+  border:1px solid #d5d6d9;border-radius:13px;min-height:clamp(58px,8svh,76px);
+  font-size:clamp(13px,3.55vw,16px);color:#111;touch-action:manipulation
+}
+#auth #signinProfile label:has(:checked){background:#e1fa19;border-color:transparent}
+#auth #signinProfile svg{width:26px;height:26px;pointer-events:none}
+#auth #signinProfile input{min-height:0;padding:0}
+#login.signInView #auth .mwField{margin-bottom:15px}
+#login.signInView #auth .mwField label{
+  position:static;display:block;padding:0 4px;margin:0 0 6px;
+  font-size:15px;font-weight:680;color:#111
+}
+#login.signInView #auth .mwField input{
+  display:block;height:49px;border:0;border-radius:12px;background:#f2f2f4;
+  padding:0 44px;font-size:16px;font-weight:400;cursor:text
+}
+#login.signInView #auth .mwField #mobile{padding-right:12px}
+#login.signInView .mwField>svg{top:auto;bottom:14px;stroke:#171717;left:14px}
+#login.signInView #auth input::placeholder{color:#626367}
+#auth .mwField #reveal{top:50%;transform:translateY(-50%);right:0;display:grid;place-items:center;width:48px;height:46px;padding:0;color:#171717}
+#reveal svg{width:22px;height:22px;pointer-events:none}
+/* The real checkbox covers the entire label and retains native keyboard/touch behavior. */
+#auth #rememberLabel:not([hidden]){
+  position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:4px;min-height:54px;margin:0 0 16px;font-size:16px;line-height:1.22;
+  font-weight:680;text-align:left;color:#111;cursor:pointer
+}
+#auth #rememberDevice{
+  position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;
+  margin:0;opacity:0;z-index:2;cursor:pointer;touch-action:manipulation
+}
+#trustDuration{display:block;margin-top:4px;font-size:13px;font-weight:400;color:#45464a}
+.trustTrack{flex:none;width:56px;height:32px;background:#dedee1;border-radius:32px;padding:2px;pointer-events:none}
+.trustTrack::before{content:"";display:block;border-radius:50%;width:28px;height:28px;background:white;box-shadow:0 2px 5px #0003}
+#rememberDevice:checked+.trustTrack{background:#dafa14}
+#rememberDevice:checked+.trustTrack::before{background:#141414;transform:translateX(24px)}
+#rememberDevice:focus-visible+.trustTrack{outline:3px solid #486300;outline-offset:3px}
+@media(prefers-reduced-motion:no-preference){.trustTrack,.trustTrack::before{transition:background .16s,transform .16s}}
+#login.signInView #enter{
+  display:flex;align-items:center;justify-content:center;gap:9px;
+  background:#111;color:white;border-radius:16px;font-size:18px;
+  min-height:52px;margin:0 0 6px;font-weight:700
+}
+#login.signInView #enter::after{content:"➜";color:#e1fa19;font:22px/1 system-ui}
+#login.signInView #accountPrompt{color:#191919}
+#login.signInView #helpLogin{margin:0}
+#login.signInView #helpLogin summary{font-size:14px;min-height:44px}
+@media(max-height:760px){
+  body:not(.intro) #login.signInView::before{max-width:36svh;margin:0 auto 6px}
+  #login.signInView #accountTitle,#auth #signinProfile,#login.signInView #auth .mwField,#auth #rememberLabel:not([hidden]){margin-bottom:9px}
+  #auth #signinProfile legend{margin-bottom:6px}
+}

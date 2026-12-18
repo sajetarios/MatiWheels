@@ -10,7 +10,7 @@
  function openLogin(next){
   sessionStorage.setItem(welcomeKey,'seen');
   $('welcome').hidden=true;document.body.classList.remove('intro');
-  document.querySelector('meta[name="theme-color"]').content='#f2f3f1';
+  document.querySelector('meta[name="theme-color"]').content='#ffffff';
   setMode(next);syncAccount();window.scrollTo(0,0);
  }
  if(!token&&mode==='signin'&&!sessionStorage.getItem(welcomeKey)&&!new URLSearchParams(location.search).has('login')){
@@ -44,17 +44,26 @@ accountForm.insertAdjacentHTML('afterbegin','<small class="loginRole">'+role+'</
 const profiles=document.createElement('fieldset')
 profiles.id='signinProfile'
 profiles.innerHTML='<legend>Sign in as</legend>'
+const roleIcons={
+ auto:'<circle cx="9" cy="6.5" r="3.5"/><path d="M2 20v-1.5a7 6 0 0 1 10-5.4M15 7h7l-2.5-2.5M22 7l-2.5 2.5M22 17h-7l2.5-2.5M15 17l2.5 2.5"/>',
+ passenger:'<circle cx="12" cy="7" r="4.5"/><path d="M3.5 21v-1.5a8.5 6 0 0 1 17 0V21z"/>',
+ driver:'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M2 11h7m6 0h7M12 15v7"/>'
+}
+const icon=paths=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+paths+'</svg>'
 const requested=new URLSearchParams(location.search).get('profile')
 for(const [value,title] of [['auto','Auto'],['passenger','Passenger'],['driver','Driver']]){
  const label=document.createElement('label'),input=document.createElement('input')
  input.type='radio';input.name='signinProfileChoice';input.value=value
  input.checked=value===(['passenger','driver'].includes(requested)?requested:'auto')
- label.append(input,title);profiles.append(label)
+ label.append(input)
+ label.insertAdjacentHTML('beforeend',icon(roleIcons[value]))
+ label.append(title);profiles.append(label)
 }
 $('roleBox').before(profiles)
 const remember=document.createElement('label')
 remember.id='rememberLabel'
-remember.innerHTML='<input type="checkbox" id="rememberDevice">Stay signed in for 24 hours on this trusted device'
+remember.htmlFor='rememberDevice'
+remember.innerHTML='<span>Keep me signed in<span id="trustDuration">For 24 hours on this trusted device</span></span><input type="checkbox" role="switch" id="rememberDevice" aria-label="Keep me signed in" aria-describedby="trustDuration"><span class="trustTrack" aria-hidden="true"></span>'
 $('authError').before(remember)
 $('repeat').placeholder='Repeat your password'
 const glyphs={
@@ -79,6 +88,7 @@ $('auth').after(extra)
 $('linkAccount').style.display='none';extra.append($('install'),document.querySelector('#login>small'))
 function syncAccount(){
  const create=mode!=='signin'
+ $('login').classList.toggle('signInView',!create)
  remember.hidden=create||location.protocol!=='https:'
  if(create)$('rememberDevice').checked=false
  profiles.hidden=create;profiles.disabled=create
@@ -87,7 +97,9 @@ function syncAccount(){
  $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'
  $('switchAuth').textContent=create?'Sign in':'Create account'
  $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Apply as driver':'Sign up'):'Sign in'
- $('reveal').setAttribute('aria-label',$('pass').type==='password'?'Show password':'Hide password')
+ const masked=$('pass').type==='password'
+ $('reveal').setAttribute('aria-label',masked?'Show password':'Hide password')
+ $('reveal').innerHTML=icon('<path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>'+(masked?'':'<path d="M3 3l18 18"/>'))
  extra.open=false
 }
 $('accountRole').addEventListener('change',syncAccount)

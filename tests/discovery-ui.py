@@ -28,7 +28,7 @@ def trusted_device(browser):
     """Run built assets over an intercepted HTTPS origin, with no external requests."""
     from urllib.parse import urlsplit
     base = Path(__file__).resolve().parents[1] / "out/pages"
-    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True)
     selector = "mwp." + "a" * 32
     requests = []
 
@@ -49,7 +49,35 @@ def trusted_device(browser):
 
     ctx.route("**/*", serve)
     page = ctx.new_page()
-    page.goto("https://app.test/?login=1")
+    for path in ["/driver/index.html", "/"]:
+        page.goto("https://app.test"+path+"?login=1")
+        page.wait_for_selector("#rememberLabel")
+        assert page.locator("#signinProfile svg").count() == 3
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.evaluate("getComputedStyle(document.querySelector('#login'),'::before').backgroundImage.includes('mati-login.webp')")
+        page.evaluate("async()=>{const i=new Image();i.src='/mati-login.webp';await i.decode()}")
+        toggle = page.get_by_role("switch", name="Keep me signed in")
+        assert not toggle.is_checked()
+        row = page.locator("#rememberLabel").bounding_box()
+        assert row["height"] >= 44
+        page.touchscreen.tap(row["x"]+25,row["y"]+16)
+        assert toggle.is_checked()
+        assert page.evaluate("getComputedStyle(document.querySelector('.trustTrack'),'::before').transform !== 'none'")
+        page.touchscreen.tap(row["x"]+row["width"]-22,row["y"]+24)
+        assert not toggle.is_checked()
+        toggle.focus()
+        page.keyboard.press("Space")
+        assert toggle.is_checked()
+        page.click("#switchAuth")
+        assert not toggle.is_visible()
+        page.click("#switchAuth")
+        assert toggle.is_visible() and not toggle.is_checked()
+        page.click("#reveal")
+        assert page.locator("#pass").get_attribute("type") == "text"
+        page.click("#reveal")
+        assert page.locator("#pass").get_attribute("type") == "password"
+    print("Both login pages passed trusted-device touch, keyboard and reset checks")
+
     assert not page.is_checked("#rememberDevice")
     page.check("#rememberDevice")
     page.fill("#mobile", "09000000000")
