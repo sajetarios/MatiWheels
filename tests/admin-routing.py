@@ -270,10 +270,10 @@ def monitor(browser, name, origin):
     page.get_by_label("Charge per").select_option("passenger")
     page.get_by_label("Additional distance",exact=True).select_option("prorate")
     page.get_by_label("Preview passengers").fill("2")
-    expect(page.locator(".tariffDraftTotal")).to_have_text("₱52.00")
+    expect(page.locator(".tariffDraftResult .tariffDraftTotal")).to_have_text("₱52.00")
     page.get_by_text("Edit official rate table",exact=True).click()
     page.locator("#policyTier1-2").fill("25")
-    expect(page.locator(".tariffDraftTotal")).to_have_text("₱62.00")
+    expect(page.locator(".tariffDraftResult .tariffDraftTotal")).to_have_text("₱62.00")
     expect(page.locator(".tariffBreakdown dd").first).to_have_text("₱50.00")
     for width in [320, 390, 1280]:
         page.set_viewport_size({"width": width, "height": 900})
