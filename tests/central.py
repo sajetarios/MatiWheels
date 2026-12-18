@@ -67,6 +67,10 @@ def run(engine, name, index):
         assert icon.startswith(path) and ctx.request.get(url + icon).ok
         slider = p.locator("#begin")
         slider.wait_for(state="visible")
+        assert p.locator("header strong svg:visible").count() == 1
+        assert p.locator(".mwMark:visible").count() == 1
+        p.locator(".showcar img").evaluate("img => img.decode()")
+        assert p.locator("#existing").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
         box = slider.bounding_box()
         x, y = box["x"] + 30, box["y"] + box["height"] / 2
         p.mouse.click(x, y)

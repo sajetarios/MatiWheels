@@ -3,8 +3,8 @@
  const role=document.documentElement.dataset.role==='driver'?'Driver':'Passenger';
  const welcomeKey='mw'+role+'Welcome';
  $('login').insertAdjacentHTML('afterbegin',`<div id="welcome" hidden>
- <div><div class="badge"><span class="mwMark">Mati<span>Wheels</span></span></div><h1>Ride or drive<br>in Mati City<span>.</span></h1></div>
- <div class="showcar"><img src="/passenger/cityride.webp" alt="MatiWheels vehicle illustration"></div>
+ <div><h1>Ride or drive<br>in Mati City<span>.</span></h1></div>
+ <div class="showcar"><img width="1180" height="590" fetchpriority="high" src="/passenger/cityride.webp" alt="MatiWheels vehicle illustration"></div>
  <div class="start"><div id="begin" role="slider" tabindex="0" aria-label="Slide to get started" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="mwSlideLabel">Slide to get started</span><span class="mwThumb" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span></div>
  <button id="existing" type="button">Already have an account? <strong>Sign in</strong></button></div></div>`);
  function openLogin(next){
