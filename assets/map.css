@@ -240,7 +240,7 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 }
 
 /* Pitch the street plane and its SVG guidance together. Keep UI upright. */
-.mw-drive-window[data-pitch=on] #map{
+.mw-mapstage[data-navigation] .mw-drive-window[data-pitch=on] #map{
  transform:translate(-50%,-50%) perspective(var(--mw-depth)) rotateX(28deg) rotateZ(var(--mw-drive-angle));
  transition:transform var(--mw-turn-ms) ease-out
 }
