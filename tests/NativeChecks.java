@@ -26,14 +26,17 @@ public final class NativeChecks {
    check(RideActions.available(RideActions.fields("s",stage,"id","ride"))==(stage>=2&&stage<=5));
    check(!RideActions.available(RideActions.fields("s",stage)));
   }
-  JSONObject paid=RideActions.fields("sponsored",1,"driver","Alex","badge","Top rated","rating",5,"votes",40);
-  check(RideActions.badge(paid).equals("Sponsored · Paid placement"));
-  check(RideActions.badge(RideActions.fields("badge","Sponsored")).startsWith("Sponsored"));
+  JSONObject paid=RideActions.fields("sponsored",1,"ref","ad-first","driver","Alex","badge","Top rated","rating",5,"votes",40);
+  check(RideActions.badge(paid).isEmpty());
+  check(RideActions.badge(paid,true).equals("Sponsored · Ad"));
+  check(RideActions.badge(RideActions.fields("badge","Sponsored")).isEmpty());
   check(RideActions.badge(null).isEmpty());
   check(RideActions.badge(RideActions.fields("rating",4.8,"votes",3)).isEmpty());
   check(RideActions.badge(RideActions.fields("badge","Top rated","rating",5,"votes",40)).isEmpty());
   check(RideActions.badge(RideActions.fields("monthlyTopRated",true,"monthlyRating",4.9,"monthlyVotes",12)).equals("Top rated · 30 days"));
-  check(RideActions.badge(RideActions.fields("sponsored",true,"monthlyTopRated",true)).equals("Sponsored · Paid placement"));
+  JSONObject earned=RideActions.fields("ref","earned","sponsored",true,"monthlyTopRated",true);
+  check(RideActions.badge(earned).equals("Top rated · 30 days"));
+  check(RideActions.badge(earned,true).equals("Sponsored · Ad\nTop rated · 30 days"));
   check(RideActions.badge(RideActions.fields("rating",5,"votes",1)).isEmpty());
   check(RideActions.badge(RideActions.fields("rating",4.79,"votes",10)).isEmpty());
   check(RideActions.flag(RideActions.fields("direct",1),"direct"));
@@ -44,7 +47,19 @@ public final class NativeChecks {
   check(RideActions.driverLine(RideActions.fields("preferred",true)).contains("Preferred"));
   check(RideActions.value(RideActions.fields("ref",JSONObject.NULL),"ref").isEmpty());
   check(RideActions.value(null,"ref").isEmpty());
+  org.json.JSONArray manyAds=new org.json.JSONArray().put(paid);
+  for(int i=1;i<12;i++)manyAds.put(RideActions.fields("ref","ad-"+i,"sponsored",true));
+  JSONObject discovery=RideActions.fields("sponsored",manyAds,"monthlyTopRated",new org.json.JSONArray().put(earned).put(earned)
+    .put(RideActions.fields("ref","unpaid-earned","monthlyTopRated",true)),"choices",manyAds);
+  check(RideActions.discoveryRows(discovery,false).length()==1);
+  check(RideActions.discoveryRows(discovery,false).getJSONObject(0).getString("ref").equals("ad-first"));
+  check(RideActions.discoveryRows(discovery,true).length()==2);
+  discovery.put("sponsored",new org.json.JSONArray());
+  check(RideActions.discoveryRows(discovery,false).length()==0);
+  check(RideActions.discoveryRows(RideActions.fields("choices",manyAds),false).length()==0);
+  check(RideActions.discoveryRows(null,false).length()==0);
   System.out.println("Native label and selection helpers passed.");
+  System.out.println("Native earned recognition is independent of ads; explicit paid selection is limited to one.");
   double[][] stops={{6.95012,126.21707},{6.9568,126.20755}};
   String pickup="https://waze.com/ul?ll=6.95012%2C126.21707&navigate=yes&utm_source=matiwheels";
   String destination="https://waze.com/ul?ll=6.9568%2C126.20755&navigate=yes&utm_source=matiwheels";

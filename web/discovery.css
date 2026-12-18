@@ -8,12 +8,16 @@
 .shelfHeading{gap:8px;margin-bottom:11px;align-items:flex-start}
 .shelfHeading h3{font-size:17px;line-height:1.4;letter-spacing:-.4px;margin:0;color:#fafafa}
 .shelfHeading h3 span{color:var(--l);margin-right:5px}
+.shelfExplanation{font-size:12px;line-height:1.5;color:#bac1b7;margin:-3px 0 12px}
 [data-placement=sponsored] .shelfHeading h3 span{color:#ffd68a}
 .shelfLabel{color:#c0c3c8;font-size:10px;white-space:nowrap;line-height:1.5;padding:5px 8px;background:#28292d;border:1px solid #3b3c42;border-radius:20px}
 .driverRail{display:flex;gap:11px;overflow-x:auto;scroll-snap-type:x proximity;overscroll-behavior-x:contain;scrollbar-width:thin;scrollbar-color:#4a4c40 transparent;padding:1px 1px 7px}
 .featuredDriver{flex:0 0 min(82%,310px);min-width:0;scroll-snap-align:start;padding:15px;background:linear-gradient(150deg,#282b25,#1e2022);border:1px solid #42483a;border-radius:21px;display:flex;flex-direction:column;gap:10px}
 .featuredDriver:only-child{flex-basis:100%}
 [data-placement=sponsored] .featuredDriver{background:linear-gradient(150deg,#2c2922,#1e2022);border-color:#4b4435}
+#sponsoredDrivers{display:block;overflow:visible;scroll-snap-type:none}
+#sponsoredDrivers .featuredDriver{width:100%;box-sizing:border-box}
+#driverDiscovery [data-placement=sponsored]{border-top:1px solid #3b3d36;padding-top:18px;margin-top:21px}
 .featuredIdentity{justify-content:flex-start;gap:10px}
 .driverInitials{display:grid;place-items:center;flex:0 0 39px;width:39px;height:39px;border-radius:50%;background:#dceba5;color:#20251a;font-weight:800;font-size:14px}
 .featuredIdentity>div{min-width:0}
@@ -22,6 +26,8 @@
 .onlineStatus:before{content:'●';font-size:8px;margin-right:5px}
 .placementBadge{align-self:flex-start;font-size:10px;font-weight:750;color:#efffa2;background:#364020;border:1px solid #5a6831;padding:5px 9px;border-radius:15px}
 [data-placement=sponsored] .placementBadge{color:#ffdc9c;background:#44371f;border-color:#67512c}
+#driverInfo .detailAdLabel{display:inline-block;width:fit-content;font-size:12px;font-weight:750;line-height:1.5;color:#ffdc9c;background:#44371f;border:1px solid #67512c;padding:5px 9px;border-radius:12px;margin-bottom:8px}
+#driverInfo .detailAdExplanation{display:block;font-size:12px;line-height:1.5;color:#c6c9c1;margin-top:10px}
 .featuredPhoto{height:108px;display:grid;place-items:center;border-radius:12px;background:#151719;border:1px solid #34363a;overflow:hidden}
 .featuredPhoto img{width:100%;height:100%;object-fit:contain}
 .featuredPhoto span{text-align:center;padding:12px;color:#b6babf;font-size:12px;line-height:1.4}

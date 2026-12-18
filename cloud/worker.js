@@ -1,7 +1,7 @@
 import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
-import { discoveryPolicy, monthlyPerformance, recordCompletedRating } from "./discovery.js";
+import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoices, sponsoredSelection } from "./discovery.js";
 
 const DAY = 86400000;
 const points = [
@@ -287,11 +287,47 @@ class Pilot {
       ? photo(this.env.MW_MEDIA, d.photoTag, data.ciphertext, true)
       : null;
   }
+  async sponsorshipRows(vehicle = null) {
+    const rows = await this.all(
+      `SELECT a.id,json_extract(a.profile,'$.vehicle') AS vehicle,
+       json_extract(a.profile,'$.ad') AS placement,
+       json_extract(a.profile,'$.check.state') AS checked,
+       json_extract(a.profile,'$.check.expires') AS expires,
+       coalesce(json_extract(a.profile,'$.disabled'),0) AS disabled,
+       json_extract(a.profile,'$.balance') AS balance,
+       EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy
+       FROM accounts a WHERE a.role='driver'
+       AND json_extract(a.profile,'$.ad.state') IN ('active','pending')
+       AND (? IS NULL OR json_extract(a.profile,'$.vehicle')=?)`,
+      vehicle, vehicle,
+    );
+    return rows.map((row) => ({ ...row, placement: JSON.parse(row.placement) }));
+  }
+  sponsorshipSummary(vehicle, driverId, rows, now = Date.now()) {
+    const sameVehicle = rows.filter((row) => row.vehicle === vehicle);
+    // Active campaigns keep their reserved place even while a driver is busy
+    // or offline. Existing campaigns above the new limit are not revoked.
+    const active = sameVehicle.filter((row) => row.placement.state === "active" && row.placement.ends > now);
+    const pending = sameVehicle.filter((row) => row.placement.state === "pending");
+    const eligible = pending.filter((row) => !row.disabled && row.checked === "approved" &&
+      row.expires > now && row.balance >= discoveryPolicy.sponsorshipTestCreditCost * 100 && !row.busy)
+      .sort((a, b) => (a.placement.requestedAt || 0) - (b.placement.requestedAt || 0) || a.id.localeCompare(b.id));
+    const position = eligible.findIndex((row) => row.id === driverId);
+    return {
+      vehicle,
+      activeCount: active.length,
+      pendingCount: pending.length,
+      maxActive: discoveryPolicy.maxActivePerVehicle,
+      queuePosition: position < 0 ? null : position + 1,
+      capacityAvailable: active.length < discoveryPolicy.maxActivePerVehicle,
+      nextSlotAt: active.length ? Math.min(...active.map((row) => row.placement.ends)) : null,
+    };
+  }
   async state(u) {
     const driver = u.role === "driver",
       key = driver ? "d" : "p",
       t = await this.active(u);
-    const out = { name: u.name, role: u.role, approved: 1 };
+    const out = { name: u.name, role: u.role, approved: 1, discoveryPolicy };
     if (driver) {
       const { balance, vehicle, photoTag } = u;
       const valid = approved(u) || !!t;
@@ -303,6 +339,7 @@ class Pilot {
         // Only this driver's own stationary matching location, never a passenger pin.
         ...(!t && online(u) ? { matchingPoint: u.pin || points[u.zone] } : {}),
         ad: ad(u),
+        sponsorship: this.sponsorshipSummary(vehicle, u.id, await this.sponsorshipRows(vehicle)),
         currentRate: this.rate,
         approved: +valid,
         check:
@@ -392,15 +429,10 @@ class Pilot {
       const rating = votes ? Math.round((d.sum * 100) / votes) / 100 : 0,
         sponsored = ad(d)?.state === "active",
         performance = monthlyPerformance(d);
-      const badge = sponsored
-        ? "Sponsored"
-        : performance.monthlyTopRated
-          ? "Top rated · 30 days"
-          : "";
+      const badge = performance.monthlyTopRated ? "Top rated · 30 days" : "";
       choices.push({
         d,
         km,
-        rank: sponsored ? 2 : badge ? 1 : 0,
         card: {
           ref,
           votes,
@@ -423,14 +455,7 @@ class Pilot {
         },
       });
     }
-    return choices.sort(
-      (a, b) =>
-        b.rank - a.rank ||
-        Number(b.card.monthlyTopRated) - Number(a.card.monthlyTopRated) ||
-        (b.card.monthlyTopRated ? b.card.monthlyRating - a.card.monthlyRating : 0) ||
-        b.card.rating - a.card.rating ||
-        a.km - b.km,
-    );
+    return organicChoices(choices);
   }
   async book(u, q) {
     const choices = await this.choices(u, q),
@@ -444,8 +469,9 @@ class Pilot {
       return {
         available: card || null,
         choices: cards,
-        sponsored: cards.filter((c) => c.sponsored),
-        monthlyTopRated: cards.filter((c) => c.monthlyTopRated),
+        sponsored: sponsoredSelection(cards, u.id),
+        monthlyTopRated: cards.filter((c) => c.monthlyTopRated).sort((a, b) =>
+          b.monthlyRating - a.monthlyRating || b.monthlyVotes - a.monthlyVotes),
         discoveryPolicy,
       };
     }
@@ -470,11 +496,8 @@ class Pilot {
       expires: Date.now() + 600000,
       rotate: Date.now() + 45000,
     };
-    this.guard(
-      "SELECT 1 FROM accounts WHERE id=? AND rev=?",
-      pick.d.id,
-      pick.d.rev,
-    );
+    pick.d.lastOfferedAt = Date.now();
+    this.save(pick.d);
     this.guard("SELECT 1 FROM settings WHERE rev=?", this.settingRev);
     this.add(
       "INSERT INTO rides(id,p,d,stage,stamp,data) VALUES(?,?,?,1,?,?)",
@@ -543,11 +566,8 @@ class Pilot {
         (r) => !skipped.includes(r.d.id) && r.d.balance >= t.rate * t.fare,
       );
       if (candidate) {
-        this.guard(
-          "SELECT 1 FROM accounts WHERE id=? AND rev=?",
-          candidate.d.id,
-          candidate.d.rev,
-        );
+        candidate.d.lastOfferedAt = Date.now();
+        this.save(candidate.d);
         this.store({
           ...t,
           d: candidate.d.id,
@@ -580,6 +600,13 @@ class Pilot {
     if (draft) c.draft = { fields: f, step: q.step };
     else {
       check(q.attest === true);
+      const categoryChanged = v !== u.vehicle, placement = ad(u);
+      check(!categoryChanged || placement?.state !== "active",
+        "Your active sponsorship reserves a place in the current vehicle category. Wait until it expires or ask Super Admin to end it before changing categories. You can still update details within the same category.");
+      // Moving an uncharged request to another category joins that category's
+      // queue now; it cannot keep an earlier place earned in a different pool.
+      if (categoryChanged && placement?.state === "pending")
+        placement.requestedAt = Date.now();
       const { color, make, model, type, number, year, seats } = f;
       u.check = {
         state: "pending",
@@ -701,7 +728,7 @@ class Pilot {
       if (op === "ownPhoto") return { jpeg: await this.readPhoto(u) };
       if (op === "promote") {
         check(!ad(u) && q.amount === 25 && u.balance >= 2500);
-        u.ad = { id: id(), state: "pending" };
+        u.ad = { id: id(), state: "pending", requestedAt: Date.now() };
       } else if (op === "withdrawAd") {
         check(u.ad?.state === "pending");
         delete u.ad;
@@ -943,6 +970,7 @@ class Pilot {
     const rows = await this.all(
       "SELECT id,rev,role,profile FROM accounts WHERE role='driver'",
     );
+    const sponsorshipRows = await this.sponsorshipRows();
     const drivers = rows.map((r) => {
       const u = unpack(r),
         { id, name, balance, check, votes, sum, rev } = u;
@@ -958,6 +986,8 @@ class Pilot {
         rating: votes ? +(sum / votes).toFixed(2) : 0,
         rev,
         ad: ad(u),
+        vehicle: u.vehicle,
+        sponsorship: this.sponsorshipSummary(u.vehicle, u.id, sponsorshipRows),
         online: online(u),
       };
     });
@@ -998,6 +1028,11 @@ class Pilot {
     const passengers = accounts.length - drivers.length;
     return {
       drivers,
+      discoveryPolicy,
+      sponsorshipCapacity: [0, 1, 2].map((vehicle) => {
+        const { queuePosition, ...capacity } = this.sponsorshipSummary(vehicle, null, sponsorshipRows);
+        return capacity;
+      }),
       accounts,
       rides,
       wallet,
@@ -1105,13 +1140,44 @@ class Pilot {
         check(placement && placement.id === q.placement);
         if (op === "approve" && placement.state === "pending") {
           check(approved(d) && d.balance >= 2500);
+          const activatedAt = Date.now();
+          const capacity = this.sponsorshipSummary(d.vehicle, d.id,
+            await this.sponsorshipRows(d.vehicle), activatedAt);
+          check(capacity.capacityAvailable,
+            "All five sponsorship places for this vehicle type are reserved. The request stays pending and no test credits were charged.");
+          check(capacity.queuePosition === 1,
+            "Approve the earliest eligible sponsorship request first. This request stays pending and no test credits were charged.");
           this.guard(
             "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
             k,
           );
+          // These checks run inside the same atomic D1 batch as the charge
+          // and activation. Parallel admin approvals cannot overbook a slot.
+          this.guard(
+            `SELECT 1 WHERE (SELECT count(*) FROM accounts WHERE role='driver'
+             AND json_extract(profile,'$.vehicle')=?
+             AND json_extract(profile,'$.ad.state')='active'
+             AND json_extract(profile,'$.ad.ends')>?) < ?`,
+            d.vehicle, activatedAt, discoveryPolicy.maxActivePerVehicle,
+          );
+          this.guard(
+            `SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM accounts a WHERE a.role='driver'
+             AND json_extract(a.profile,'$.vehicle')=?
+             AND json_extract(a.profile,'$.ad.state')='pending'
+             AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
+             AND json_extract(a.profile,'$.check.state')='approved'
+             AND json_extract(a.profile,'$.check.expires')>?
+             AND json_extract(a.profile,'$.balance')>=?
+             AND NOT EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6)
+             AND (coalesce(json_extract(a.profile,'$.ad.requestedAt'),0)<?
+               OR (coalesce(json_extract(a.profile,'$.ad.requestedAt'),0)=? AND a.id<?)))`,
+            d.vehicle, activatedAt, discoveryPolicy.sponsorshipTestCreditCost * 100,
+            placement.requestedAt || 0, placement.requestedAt || 0, d.id,
+          );
           this.money(d, -2500, "Sponsored placement", placement.id);
           placement.state = "active";
-          placement.ends = Date.now() + DAY;
+          placement.startedAt = activatedAt;
+          placement.ends = activatedAt + DAY;
         } else if (
           (op === "reject" && placement.state === "pending") ||
           (op === "revoke" && placement.state === "active")

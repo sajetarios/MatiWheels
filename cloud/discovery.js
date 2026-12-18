@@ -7,9 +7,41 @@ const LIMIT = 2048;
 export const discoveryPolicy = Object.freeze({
   periodDays: 30,
   minimumRating: 4.8,
-  minimumRatings: 3,
+  minimumRatings: 10,
   consistency: "rolling-average-maintained",
+  maxVisibleSponsored: 1,
+  maxActivePerVehicle: 5,
+  rotationPeriodSeconds: 300,
+  matchingDistanceBandMeters: 250,
+  sponsorshipDurationHours: 24,
+  sponsorshipTestCreditCost: 25,
+  testCreditsOnly: true,
 });
+
+// Advertising and rating scores deliberately do not participate in matching.
+// A driver who has waited longer for an offer takes the next turn within the
+// same 250-metre pickup-distance band. New drivers start without an offer.
+export function organicChoices(choices) {
+  const band = ({ km }) => Math.floor(km * 1000 / discoveryPolicy.matchingDistanceBandMeters);
+  const offered = ({ d }) => Number.isSafeInteger(d.lastOfferedAt) && d.lastOfferedAt > 0 ? d.lastOfferedAt : 0;
+  return choices.slice().sort((a, b) =>
+    band(a) - band(b) || offered(a) - offered(b) || a.km - b.km || a.card.ref.localeCompare(b.card.ref));
+}
+
+// A shared slot rotates independently of the ordinary list. A passenger's
+// slot remains stable during each five-minute window, including refreshes.
+// For an unchanged eligible pool, each sponsor receives one turn per cycle;
+// this is an opportunity to display, not a promise of views or bookings.
+export function sponsoredSelection(cards, passengerId, now = Date.now()) {
+  const eligible = cards.filter((card) => card.sponsored === true && card.ref)
+    .slice().sort((a, b) => a.ref.localeCompare(b.ref));
+  if (!eligible.length) return [];
+  let offset = 2166136261;
+  for (const character of String(passengerId))
+    offset = Math.imul(offset ^ character.charCodeAt(0), 16777619) >>> 0;
+  const window = Math.floor(now / (discoveryPolicy.rotationPeriodSeconds * 1000));
+  return [eligible[(window + offset) % eligible.length]];
+}
 
 const validEvent = (event) =>
   Array.isArray(event) &&

@@ -657,21 +657,26 @@ public class Main extends Activity {
   LinearLayout promo=inset(box,card);
   text(promo,"Sponsored placement",18,white,true);
   JSONObject ad=t.optJSONObject("ad");String state=RideActions.value(ad,"state");
+  JSONObject capacity=t.optJSONObject("sponsorship"),policy=t.optJSONObject("discoveryPolicy");
+  int limit=policy==null?5:policy.optInt("maxActivePerVehicle",5);
+  if(capacity!=null)text(promo,capacity.optInt("activeCount")+" / "+limit+" active sponsors · "+cars[t.optInt("vehicle")] +" · Mati City",12,muted,false);
   if(state.equals("active")){
    text(promo,"ACTIVE",12,lime,true);
    java.text.SimpleDateFormat fmt=new java.text.SimpleDateFormat("MMM d, h:mm a",Locale.US);
    fmt.setTimeZone(TimeZone.getTimeZone("Asia/Manila"));
    text(promo,"Active until "+fmt.format(new Date(ad.optLong("ends")))+" PHT.",14,muted,false);
   }else if(state.equals("pending")){
-   text(promo,"PENDING ADMIN APPROVAL",12,0xffffe1a2,true);
-   text(promo,"Your placement has not started.",13,muted,false);
+   int position=capacity==null?0:capacity.optInt("queuePosition");
+   text(promo,capacity!=null&&!capacity.optBoolean("capacityAvailable")?"WAITING FOR A SLOT":"PENDING ADMIN APPROVAL",12,0xffffe1a2,true);
+   text(promo,(position>0?"Queue position "+position+". ":"")+"Your placement has not started and no test credits have been deducted. Activation requires an available slot and Super Admin approval.",13,muted,false);
    sheetAction(promo,"Withdraw sponsorship request",false,x->{dlg.dismiss();rides.sponsorship();});
   }else{
    text(promo,"₱25 · Test credits / 24 hours",22,white,true);
-   text(promo,"Optional labeled visibility for eligible passengers. Super Admin approval is required.",13,muted,false);
+   text(promo,"Optional shared advertising. Requests join a queue; credits are deducted only when a slot is available and Super Admin activates the placement.",13,muted,false);
    sheetAction(promo,"Request sponsored placement",true,x->{dlg.dismiss();rides.sponsorship();});
   }
-  text(promo,"Sponsored placement is labeled and does not change your driver rating.",12,muted,false);
+  text(promo,"One Sponsored · Ad card is shown at a time. Up to "+limit+" active sponsors share your vehicle type across Mati City. Eligible drivers rotate through that space.",12,muted,false);
+  text(promo,"Advertising does not change ratings, earned badges or automatic ride assignment. Exposure and bookings are not guaranteed.",12,muted,false);
   LinearLayout notice=inset(box,0xff202522);
   text(notice,"Pilot credits only",14,lime,true);
   text(notice,"Ask Super Admin for test credits. No real payments, transfers or withdrawals.",13,muted,false);

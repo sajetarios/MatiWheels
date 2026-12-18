@@ -485,19 +485,20 @@ public class Main extends Activity {
     cost.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
     button(bar,"View details  →",false,open).setBackground(round(dark,26));
    }
-   discoverySections(list,data,kind,ticket,target,pic,data==null?"Could not check availability. Refresh or reconnect.":null);
+   list.removeAllViews();
    JSONArray choices=data==null?null:data.optJSONArray("choices");
-   if(choices==null)return;
    LinearLayout others=new LinearLayout(this);others.setOrientation(LinearLayout.VERTICAL);list.addView(others,-1,-2);
-   for(int k=0;k<choices.length();k++){
+   if(choices!=null)for(int k=0;k<choices.length();k++){
     JSONObject other=choices.optJSONObject(k);
     String ref=RideActions.value(other,"ref");
-    if(ref.isEmpty()||ref.equals(target)||RideActions.flag(other,"sponsored")||RideActions.flag(other,"monthlyTopRated"))continue;
+    if(ref.isEmpty()||ref.equals(target))continue;
     if(others.getChildCount()==0)text(others,"More online drivers",16,white,true);
     String badge=RideActions.badge(other);
     TextView item=full(others,(badge.isEmpty()?"":badge+"\n")+RideActions.driverLine(other)+"\n"+other.optString("color")+" "+other.optString("model")+"    ›",false,x->{if(ticket==homeTicket&&editable())rideDetails(kind,ref);});
     item.setGravity(Gravity.START);item.setPadding(dp(15),dp(12),dp(15),dp(12));
    }
+   LinearLayout discoveries=new LinearLayout(this);discoveries.setOrientation(LinearLayout.VERTICAL);list.addView(discoveries,-1,-2);
+   discoverySections(discoveries,data,kind,ticket,target,pic,data==null?"Could not check availability. Refresh or reconnect.":null);
   });
   h.postDelayed(()->{
    if(ticket==homeTicket&&active&&editable()&&feature.isAttachedToWindow()&&rideDialog==null&&directory==null)suggestions(feature,list);
@@ -505,17 +506,19 @@ public class Main extends Activity {
  }
  void discoverySections(LinearLayout host,JSONObject data,int kind,int ticket,String selected,Bitmap photo,String message){
   host.removeAllViews();
-  discoveryShelf(host,data,kind,ticket,selected,photo,false,message);
   discoveryShelf(host,data,kind,ticket,selected,photo,true,message);
+  discoveryShelf(host,data,kind,ticket,selected,photo,false,message);
+  text(host,"Automatic matching considers nearby availability and shares opportunities among similarly close drivers. Advertising and ratings do not buy priority; your chosen driver stays your choice.",12,muted,false);
  }
  void discoveryShelf(LinearLayout host,JSONObject data,int kind,int ticket,String selected,Bitmap photo,boolean monthly,String message){
   String field=monthly?"monthlyTopRated":"sponsored";
-  JSONArray rows=data==null?null:data.optJSONArray(field);
+  JSONArray rows=data==null||data.optJSONArray(field)==null?null:RideActions.discoveryRows(data,monthly);
   TextView title=text(host,monthly?"Top rated for 30 days":"Sponsored drivers",20,white,true);
   title.setPadding(0,dp(18),0,dp(4));
   JSONObject policy=data==null?null:data.optJSONObject("discoveryPolicy");
   String threshold=policy==null?"4.8":policy.optString("minimumRating","4.8");
-  text(host,monthly?threshold+"+ maintained for a full month · Verified ride ratings":"Paid placement · Approved drivers for your selected ride",13,muted,false);
+  int minimum=policy==null?10:policy.optInt("minimumRatings",10),days=policy==null?30:policy.optInt("periodDays",30);
+  text(host,monthly?threshold+"+ rolling rating with at least "+minimum+" verified ride ratings, maintained for "+days+" consecutive days. Earned through service.":"One shared advertising space · Eligible sponsors rotate · No booking priority",13,muted,false);
   HorizontalScrollView rail=new HorizontalScrollView(this);rail.setHorizontalScrollBarEnabled(false);
   LinearLayout items=new LinearLayout(this);rail.addView(items,-2,-2);host.addView(rail,-1,-2);
   int count=0;
@@ -529,8 +532,8 @@ public class Main extends Activity {
    GradientDrawable background=round(card,22);background.setStroke(dp(1),monthly?0xff677537:0xff44484b);box.setBackground(background);
    LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(Math.max(220,Math.min(286,getResources().getConfiguration().screenWidthDp-56))),-2);
    size.setMargins(0,dp(7),dp(10),dp(4));items.addView(box,size);
-   text(box,monthly?"★  TOP RATED · 30 DAYS":"SPONSORED · PAID PLACEMENT",11,monthly?lime:0xffe6d3a5,true);
-   if(monthly&&RideActions.flag(car,"sponsored"))text(box,"Also sponsored · Paid placement",11,muted,false);
+   text(box,monthly?"★  TOP RATED · 30 DAYS":"SPONSORED · AD",11,monthly?lime:0xffe6d3a5,true);
+   if(!monthly&&RideActions.flag(car,"monthlyTopRated"))text(box,"Also earned the 30-day top-rated badge",11,lime,false);
    text(box,car.optString("driver","Driver"),19,white,true);
    text(box,"● Online  ·  "+car.optInt("seats")+" seats",12,lime,true);
    String rating=monthly?String.format(Locale.US,"★ %.2f · %d verified ratings",car.optDouble("monthlyRating"),car.optInt("monthlyVotes")):
@@ -542,7 +545,7 @@ public class Main extends Activity {
     image.setContentDescription("Driver-shared vehicle exterior");box.addView(image,-1,dp(110));
    }
    if(RideActions.flag(car,"preferred")||RideActions.flag(car,"previous"))text(box,RideActions.flag(car,"preferred")?"♥ Your preferred driver":"Your previous driver",12,lime,false);
-   full(box,"View vehicle & driver  →",true,x->{if(ticket==homeTicket&&editable())rideDetails(kind,ref);});
+   full(box,"View vehicle & driver  →",true,x->{if(ticket==homeTicket&&editable())rideDetails(kind,ref,!monthly);});
   }
   if(count==0){
    rail.setVisibility(View.GONE);
@@ -623,7 +626,8 @@ public class Main extends Activity {
  }
 
  void rideDetails(int index){rideDetails(index,null);}
- void rideDetails(int index,String requested){
+ void rideDetails(int index,String requested){rideDetails(index,requested,false);}
+ void rideDetails(int index,String requested,boolean paidPlacement){
   stopGps();
   if(!editable())return;
   if(draft==null&&a==b){toast("Choose different stops first.");return;}
@@ -642,7 +646,7 @@ public class Main extends Activity {
   TextView back=button(top,"‹",false,x->dialog.dismiss());
   TextView label=text(top,cars[i]+" details",18,dark,true);label.setGravity(Gravity.CENTER);
   label.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-  TextView heart=button(top,favoriteRide==i?"♥":"♡",false,x->{favoriteRide=favoriteRide==i?-1:i;rideDetails(i,selected[0]);});
+  TextView heart=button(top,favoriteRide==i?"♥":"♡",false,x->{favoriteRide=favoriteRide==i?-1:i;rideDetails(i,selected[0],paidPlacement);});
   for(TextView btn:new TextView[]{back,heart}){
    btn.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
    btn.setTextSize(24);btn.setPadding(0,0,0,0);btn.setTextColor(dark);
@@ -660,7 +664,8 @@ public class Main extends Activity {
   info.setPadding(dp(18),dp(13),dp(18),dp(10));info.setBackground(round(white,28));
   text(info,"MatiWheels · Mati City",13,Color.DKGRAY,true);
   TextView model=text(info,cars[i],26,dark,true);
-  TextView about=text(info,"Checking available drivers…",14,Color.DKGRAY,false);
+  String attribution=paidPlacement?"Sponsored · Ad\n":"";
+  TextView about=text(info,attribution+"Checking available drivers…",14,Color.DKGRAY,false);
   text(info,"Overview",17,dark,true);
   double km=draft!=null?distance(draft,b):Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
   boolean invalid=draft==null&&a==b;
@@ -682,7 +687,7 @@ public class Main extends Activity {
   TextView any=full(foot,"Request any nearby driver",false,x->pickupConfirm(dialog,i,count,null,"any nearby driver",ticket));
   any.setVisibility(View.GONE);
   if(count>cap){
-   about.setText("Not enough seats. Change the passenger count or select another ride type.");
+   about.setText(attribution+"Not enough seats. Change the passenger count or select another ride type.");
    book.setText("Not enough seats");image.setVisibility(View.GONE);
   }else fleet("preview",route(i,count,requested),(res,pic)->{
    if(ticket!=previewTicket||rideDialog!=dialog||!dialog.isShowing())return;
@@ -690,15 +695,15 @@ public class Main extends Activity {
    String ref=RideActions.value(car,"ref");
    if(res!=null&&requested==null)any.setVisibility(View.VISIBLE);
    if(car==null||ref.isEmpty()||(requested!=null&&!requested.equals(ref))||car.optInt("seats")<count){
-    about.setText(res==null?"Could not check availability. Try again.":requested==null?"No matching vehicle nearby. Check other ride types.":"This driver is no longer available for this trip.");
+    about.setText(attribution+(res==null?"Could not check availability. Try again.":requested==null?"No matching vehicle nearby. Check other ride types.":"This driver is no longer available for this trip."));
     image.setVisibility(View.GONE);book.setText("Refresh availability");book.setAlpha(1);book.setEnabled(true);
-    book.setOnClickListener(x->rideDetails(i,requested));return;
+    book.setOnClickListener(x->rideDetails(i,requested,paidPlacement));return;
    }
    selected[0]=ref;
    model.setText(RideActions.value(car,"model"));
    int seats=car.optInt("seats");
    ((TextView)stats.getChildAt(0)).setText("Capacity\n"+seats+(seats==1?" seat":" seats"));
-   String badge=RideActions.badge(car);
+   String badge=RideActions.badge(car,paidPlacement);
    about.setText((badge.isEmpty()?"":badge+"\n")+car.optString("color")+" · "+car.optInt("year")+" · "+cars[i]
     +"\n"+RideActions.driverLine(car)+"\nPilot approved"+(RideActions.flag(car,"far")?" · Over 5 km away. Extra pickup requires your approval.":"")
     +(pic==null?"\nNo vehicle photo available":""));
@@ -711,9 +716,9 @@ public class Main extends Activity {
   h.postDelayed(()->{
    if(!isDestroyed()&&ticket==previewTicket&&dialog.isShowing()){
     book.setText("Refresh availability");book.setAlpha(1);book.setEnabled(true);
-    book.setOnClickListener(x->rideDetails(i,selected[0]));previewTicket++;
+    book.setOnClickListener(x->rideDetails(i,selected[0],paidPlacement));previewTicket++;
     any.setVisibility(View.GONE);
-    about.setText("Refresh to confirm availability before booking.");image.setVisibility(View.GONE);
+    about.setText(attribution+"Refresh to confirm availability before booking.");image.setVisibility(View.GONE);
    }
   },30000);
   dialog.setContentView(page);if(!dialog.isShowing())dialog.show();
@@ -738,9 +743,9 @@ public class Main extends Activity {
    choice.setTextSize(13);choice.setSelected(v==i);
   }
   LinearLayout feature=panel();feature.setBackground(round(lime,28));
+  button(root,"♡  Previous & preferred drivers",false,x->previous()).setTextColor(lime);
   LinearLayout list=row();list.setOrientation(LinearLayout.VERTICAL);
   suggestions(feature,list);
-  button(root,"♡  Previous & preferred drivers",false,x->previous()).setTextColor(lime);
   text(root,"Pickup & destination",21,white,true);
  }
  void drawPage(){

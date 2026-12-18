@@ -151,6 +151,12 @@
     #lock {
       float: right;
     }
+    .sponsorshipPolicy { display: block; }
+    .sponsorshipPolicy h2 { margin-top: 0; font-size: 20px; }
+    .sponsorshipCapacity { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+    .sponsorshipCapacity article { padding: 14px; border: 1px solid #454a3c; border-radius: 16px; background: #1b1f1a; }
+    .sponsorshipCapacity strong { display: block; color: #ebff68; margin: 8px 0; }
+    button:disabled { cursor: not-allowed; opacity: .45; }
 
     html.locked{background:#f2f3f1}
     html.locked body{background:#f2f3f1;color:#141615;max-width:480px;min-height:100svh;padding:0}

@@ -27,12 +27,26 @@ final class RideActions {
   return data==null||data.isNull(name)?"":data.optString(name).trim();
  }
  static String badge(JSONObject car){
+  return badge(car,false);
+ }
+ static String badge(JSONObject car,boolean paidPlacement){
   if(car==null)return "";
-  String label=value(car,"badge");
-  if(flag(car,"sponsored")||label.toLowerCase(Locale.ROOT).contains("sponsor"))
-   return "Sponsored · Paid placement";
   // A lifetime average cannot prove a month of consistently high reviews.
-  return flag(car,"monthlyTopRated")?"Top rated · 30 days":"";
+  String earned=flag(car,"monthlyTopRated")?"Top rated · 30 days":"";
+  return paidPlacement?"Sponsored · Ad"+(earned.isEmpty()?"":"\n"+earned):earned;
+ }
+ static JSONArray discoveryRows(JSONObject data,boolean monthly){
+  JSONArray out=new JSONArray(),rows=data==null?null:data.optJSONArray(monthly?"monthlyTopRated":"sponsored");
+  if(rows==null)return out;
+  java.util.HashSet<String> seen=new java.util.HashSet<>();
+  for(int i=0;i<rows.length();i++){
+   JSONObject car=rows.optJSONObject(i);String ref=value(car,"ref");
+   if(ref.isEmpty()||!flag(car,monthly?"monthlyTopRated":"sponsored")||!seen.add(ref))continue;
+   out.put(car);
+   // The server selects the ad. Never reconstruct paid placement from choices.
+   if(!monthly)break;
+  }
+  return out;
  }
  static String driverLine(JSONObject car){
   if(car==null)return "Driver unavailable";
@@ -72,14 +86,17 @@ final class RideActions {
   String state=value(ad,"state");
   if("active".equals(state)){
    new AlertDialog.Builder(m).setTitle("Sponsored placement")
-    .setMessage("Your labeled placement is already active. It does not change your driver rating.")
+    .setMessage("Your placement shares one labeled advertising space with other eligible sponsors. It does not change ratings, earned recognition or automatic ride assignment. Exposure and bookings are not guaranteed.")
     .setPositiveButton("Done",null).show();
   }else if("pending".equals(state)){
    new AlertDialog.Builder(m).setTitle("Withdraw pending request?")
+    .setMessage("No test credits have been deducted. Your placement begins only after an available slot and Super Admin approval.")
     .setNegativeButton("Keep",null).setPositiveButton("Withdraw",(e,j)->change("withdrawAd",fields(),()->m.toast("Request withdrawn"))).show();
   }else{
+   JSONObject policy=m.t.optJSONObject("discoveryPolicy");
+   int limit=policy==null?5:policy.optInt("maxActivePerVehicle",5);
    new AlertDialog.Builder(m).setTitle("Sponsored placement")
-    .setMessage("Request 24 hours of placement for ₱25 in test credits. Super Admin must approve it. Eligible passengers will see a Sponsored label. This does not change your rating.")
+    .setMessage("Request 24 hours of shared advertising for ₱25 in test credits. One Sponsored · Ad card is shown at a time. Up to "+limit+" active sponsors share your vehicle type across Mati City. Requests wait for a slot and Super Admin approval; credit is deducted only when activated. Ratings, earned badges and automatic ride assignment are unaffected. Exposure and bookings are not guaranteed.")
     .setNegativeButton("Cancel",null).setPositiveButton("Request · ₱25",(e,j)->change("promote",fields("amount",25),()->m.toast("Sent for admin approval"))).show();
   }
  }

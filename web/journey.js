@@ -155,22 +155,26 @@ function walletPage(body){
  const promoTop=part(promo,'div','mwWalletSectionTop');
  part(promoTop,'h3','','Sponsored placement');
  const state=t.ad?.state==='active'?'active':t.ad?.state==='pending'?'pending':'available';
- const status=part(promoTop,'span','mwWalletStatus',state==='active'?'Active':state==='pending'?'Pending':'Optional');
+ const capacity=t.sponsorship,policy=t.discoveryPolicy||{},limit=policy.maxActivePerVehicle||5;
+ const waiting=state==='pending'&&capacity?.capacityAvailable===false;
+ const status=part(promoTop,'span','mwWalletStatus',state==='active'?'Active':waiting?'Waiting for slot':state==='pending'?'Pending':'Optional');
  status.dataset.state=state;
  promo.dataset.sponsorship=state;
+ if(capacity)part(promo,'small','',capacity.activeCount+' / '+limit+' active sponsors · '+vehicles[t.vehicle]+' · Mati City');
  if(state==='active'){
   part(promo,'p','','Your placement is active until '+new Date(t.ad.ends).toLocaleString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' PHT.');
  }else if(state==='pending'){
-  part(promo,'p','','Your request is awaiting Super Admin approval. Sponsored visibility has not started.');
+  part(promo,'p','',(capacity?.queuePosition?'Queue position '+capacity.queuePosition+'. ':'')+'Your placement has not started and no test credits have been deducted. Activation requires an available slot and Super Admin approval.');
   add(promo,'Withdraw sponsorship request',()=>accountAction('withdrawAd',{})).className='mwWalletSecondary';
  }else{
   const price=part(promo,'div','mwWalletPrice');
   part(price,'strong','','₱25');
   part(price,'span','','Test credits · 24 hours');
-  part(promo,'p','','Request optional labeled visibility for eligible passengers. Super Admin approval is required.');
-  add(promo,'Request sponsored placement',()=>{if(confirm('Spend ₱25 in test credits for 24 hours of labeled placement if Super Admin approves?'))accountAction('promote',{amount:25})}).className='primary';
+  part(promo,'p','','Request optional shared advertising. Your request joins a queue; credits are deducted only when a slot is available and Super Admin activates your placement.');
+  add(promo,'Request sponsored placement',()=>{if(confirm('Request 24 hours of shared advertising for ₱25 in test credits? Credit is deducted only at activation after a slot is available and Super Admin approves. One Sponsored · Ad card is shared by eligible sponsors; ratings, earned badges and automatic ride assignment are unaffected. Exposure and bookings are not guaranteed.'))accountAction('promote',{amount:25})}).className='primary';
  }
- part(promo,'small','','Sponsored placement is labeled and does not change your driver rating.');
+ part(promo,'small','','One Sponsored · Ad card is shown at a time. Up to '+limit+' active sponsors share your vehicle type across Mati City, rotating when eligible.');
+ part(promo,'small','','Advertising does not change ratings, earned badges or automatic ride assignment. Exposure and bookings are not guaranteed.');
  const notice=part(body,'div','mwWalletNotice');
  const info=part(notice,'span','mwWalletNoticeIcon','i');info.setAttribute('aria-hidden','true');
  const copy=part(notice,'div','');

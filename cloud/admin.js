@@ -7,6 +7,10 @@ let key = "",
   timer;
 const money = (x) =>
   "₱" + Number(x).toLocaleString("en-PH", { maximumFractionDigits: 2 });
+const vehicleNames = ["Car", "Motorcycle", "Pedicab"];
+const placementTime = (at) => new Date(at).toLocaleString("en-PH", {
+  timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+}) + " PHT";
 function el(host, tag, text, cls = "") {
   const n = document.createElement(tag);
   n.textContent = text;
@@ -327,14 +331,30 @@ function draw(data) {
     }
     if (!data.events.length) el(main, "p", "No admin changes yet.");
   } else {
-    if (tab === "Sponsored")
-      el(
-        main,
-        "p",
-        "Approval spends ₱25 of test credit for 24 hours. Sponsored results stay labeled. Revoking ends visibility without a refund.",
-      );
+    if (tab === "Sponsored") {
+      const policy = data.discoveryPolicy || {}, limit = policy.maxActivePerVehicle || 5;
+      const rules = el(main, "section", "", "sponsorshipPolicy");
+      el(rules, "h2", "Fair advertising · Test credits only");
+      el(rules, "p", "One Sponsored · Ad card appears below earned recommendations. Eligible sponsors share that space; ratings, earned badges and automatic ride assignment are independent of payment. Exposure and bookings are not guaranteed.");
+      el(rules, "p", "At most " + limit + " active placements per vehicle type across Mati City. Review the oldest eligible pending request first. Approval activates 24 hours of shared advertising and deducts ₱25 in test credit; a full queue is never charged. Revoking ends visibility without a refund.");
+      const capacities = el(rules, "div", "", "sponsorshipCapacity");
+      for (const capacity of data.sponsorshipCapacity || []) {
+        const card = el(capacities, "article", "");
+        card.dataset.vehicleCapacity = capacity.vehicle;
+        el(card, "b", vehicleNames[capacity.vehicle] || "Vehicle");
+        el(card, "strong", capacity.activeCount + " / " + capacity.maxActive + " active");
+        el(card, "small", capacity.pendingCount + " pending requests");
+        el(card, "small", capacity.capacityAvailable ? "Slot available for review" : "New activation paused · Capacity full");
+        if (capacity.nextSlotAt) el(card, "small", "Next active expiry · " + placementTime(capacity.nextSlotAt));
+      }
+      if (!data.sponsorshipCapacity) el(rules, "p", "Refresh to check current advertising capacity before activating a request.");
+    }
     if (!data.drivers.length) el(main, "p", "No driver accounts yet.");
-    for (const d of data.drivers) {
+    const drivers = tab === "Sponsored" ? data.drivers.slice().sort((a, b) =>
+      (a.vehicle || 0) - (b.vehicle || 0) ||
+      (a.sponsorship?.queuePosition || Infinity) - (b.sponsorship?.queuePosition || Infinity) ||
+      a.name.localeCompare(b.name)) : data.drivers;
+    for (const d of drivers) {
       const row = el(main, "section", ""),
         info = el(row, "div", ""),
         c = d.check,
@@ -346,14 +366,21 @@ function draw(data) {
         id.slice(0, 8) + " · " + money(d.balance / 100) + " credit",
       );
       if (tab === "Sponsored") {
-        const ad = d.ad;
+        const ad = d.ad, capacity = d.sponsorship;
+        el(info, "small", vehicleNames[d.vehicle] || "Vehicle type unavailable");
+        if (ad?.state === "pending") {
+          const position = capacity?.queuePosition;
+          el(info, "small", position ? "Queue position " + position + " · No test credit deducted" : "Pending eligibility review · No test credit deducted");
+          if (capacity?.capacityAvailable === false) el(info, "small", "Waiting for an advertising slot. Keep this request pending.");
+          else if (position > 1) el(info, "small", "An earlier eligible request must be reviewed first.");
+        }
         el(
           row,
           "aside",
           !ad
             ? "No placement"
             : ad.state === "active"
-              ? "Until " + new Date(ad.ends).toLocaleString()
+              ? "Until " + placementTime(ad.ends)
               : "Pending",
         );
         for (const op of !ad
@@ -361,15 +388,24 @@ function draw(data) {
           : ad.state === "active"
             ? ["revoke"]
             : ["approve", "reject"]) {
-          button(
+          const control = button(
             row,
             op,
             () => {
-              if (confirm(op + " placement for " + d.name + "?"))
+              const question = op === "approve"
+                ? "Activate 24 hours of shared advertising for " + d.name + " and deduct ₱25 in test credits? This provides no rating or booking priority."
+                : op === "revoke" ? "End the placement for " + d.name + "? Already spent test credits are not refunded."
+                : "Reject the pending sponsorship request for " + d.name + "? No test credits will be deducted.";
+              if (confirm(question))
                 run(op, { id, placement: ad.id });
             },
             op === "approve",
           );
+          if (op === "approve") {
+            control.dataset.approvePlacement = id;
+            control.disabled = !capacity?.capacityAvailable || capacity.queuePosition !== 1;
+            control.title = control.disabled ? "A slot and the oldest eligible queue position are required. Refresh if availability changed." : "Approve and activate · ₱25 test credits";
+          }
         }
         continue;
       }

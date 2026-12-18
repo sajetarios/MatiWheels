@@ -5,17 +5,17 @@ import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { discoveryPolicy, monthlyPerformance, recordCompletedRating } from "../cloud/discovery.js";
+import { discoveryPolicy, monthlyPerformance, recordCompletedRating, organicChoices, sponsoredSelection } from "../cloud/discovery.js";
 
 const DAY = 86400000;
 const now = 1800000000000;
 const timeline = (reviews) => reviews.map(([days, stars]) => [now - days * DAY, stars]);
 
 test("Monthly recognition requires a full maintained month of verified ratings", () => {
-  const qualified = timeline([[40, 5], [38, 5], [35, 5], [20, 5], [10, 5], [5, 5]]);
+  const qualified = timeline(Array.from({ length: 20 }, (_, i) => [57 - i * 3, 5]));
   const result = monthlyPerformance({ ratingTimeline: qualified }, now);
   assert.equal(result.monthlyTopRated, true);
-  assert.equal(result.monthlyVotes, 3);
+  assert.equal(result.monthlyVotes, 10);
   assert.equal(result.monthlyRating, 5);
   assert.equal(result.monthlySince, now - 30 * DAY);
   // Lifetime totals, unknown legacy dates and a newly earned average prove no streak.
@@ -23,19 +23,52 @@ test("Monthly recognition requires a full maintained month of verified ratings",
     { votes: 300, sum: 1500 },
     { ratingTimeline: timeline([[2, 5], [1, 5], [0, 5]]) },
     { ratingTimeline: timeline([[40, 5], [38, 5], [35, 5]]) },
+    { ratingTimeline: timeline([[40, 5], [38, 5], [35, 5], [20, 5], [10, 5], [5, 5]]) },
     { ratingTimeline: [...qualified, [now - 7 * DAY, 1]] },
     { ratingTimeline: [...qualified, [now + DAY, 5]] },
     { ratingTimeline: [...qualified, [now + DAY, 5]], ratingHistoryIncompleteUntil: now + DAY },
     { ratingTimeline: [...qualified, [now, 6]] },
   ]) assert.equal(monthlyPerformance(driver, now).monthlyTopRated, false);
   // A dip earlier in the month cannot be hidden by a recovered current average.
-  const recovery = timeline([[40, 5], [38, 5], [35, 5], [25, 1],
-    ...Array.from({ length: 20 }, (_, i) => [20 - i / 2, 5])]);
+  const recovery = [...qualified, ...timeline([[25, 1],
+    ...Array.from({ length: 20 }, (_, i) => [20 - i / 2, 5])])];
   assert.ok(monthlyPerformance({ ratingTimeline: recovery }, now).monthlyRating >= 4.8);
   assert.equal(monthlyPerformance({ ratingTimeline: recovery }, now).monthlyTopRated, false);
   // Expiry can cause a gap even if every submitted score is five stars.
-  const gap = timeline([[40, 5], [38, 5], [35, 5], [1, 5], [1, 5], [0, 5]]);
+  const gap = [...qualified.slice(0, 10), ...timeline(Array.from({ length: 10 }, (_, i) => [i / 10, 5]))];
   assert.equal(monthlyPerformance({ ratingTimeline: gap }, now).monthlyTopRated, false);
+});
+
+test("Organic matching ignores advertising and ratings while rotating nearby offers", () => {
+  const choices = [
+    { km: 0.02, d: { lastOfferedAt: 300 }, card: { ref: "close", sponsored: true, rating: 5 } },
+    { km: 0.18, d: { lastOfferedAt: 100 }, card: { ref: "waiting", sponsored: false, rating: 4.2 } },
+    { km: 0.2, d: {}, card: { ref: "new", sponsored: false, rating: 0 } },
+    { km: 0.7, d: {}, card: { ref: "far", sponsored: true, rating: 5, monthlyTopRated: true } },
+  ];
+  const before = organicChoices(choices).map((x) => x.card.ref);
+  assert.deepEqual(before, ["new", "waiting", "close", "far"]);
+  for (const candidate of choices) {
+    candidate.card.sponsored = !candidate.card.sponsored;
+    candidate.card.rating = 5 - candidate.card.rating;
+    candidate.card.monthlyTopRated = !candidate.card.monthlyTopRated;
+  }
+  assert.deepEqual(organicChoices(choices).map((x) => x.card.ref), before);
+  choices[2].d.lastOfferedAt = 400;
+  assert.equal(organicChoices(choices)[0].card.ref, "waiting");
+});
+
+test("One advertising slot is stable within a window and includes every eligible sponsor", () => {
+  const cards = Array.from({ length: 12 }, (_, i) => ({ ref: "driver-" + i, sponsored: i !== 11 }));
+  const start = Math.floor(now / 300000) * 300000;
+  const chosen = sponsoredSelection(cards, "passenger-a", start);
+  assert.equal(chosen.length, 1);
+  assert.deepEqual(sponsoredSelection(cards.slice().reverse(), "passenger-a", start + 299999), chosen);
+  const cycle = Array.from({ length: 11 }, (_, i) => sponsoredSelection(cards, "passenger-a", start + i * 300000)[0].ref);
+  assert.equal(new Set(cycle).size, 11);
+  assert(!cycle.includes("driver-11"));
+  assert.deepEqual(sponsoredSelection([], "passenger-a", start), []);
+  assert.deepEqual(sponsoredSelection(cards.map((c) => ({ ...c, sponsored: false })), "passenger-a", start), []);
 });
 
 test("Rating evidence is bounded and truncation cannot award a monthly badge", () => {
@@ -215,7 +248,7 @@ test("Pages Worker and persistent D1", async (t) => {
     await d("online", { zone: 0 });
     const featured = await api(pk, passenger, "preview", route);
     assert.equal(featured.sponsored.length, 1);
-    assert.equal(featured.sponsored[0].badge, "Sponsored");
+    assert.equal(featured.sponsored[0].badge, "");
     assert.equal(featured.sponsored[0].monthlyTopRated, false);
     assert.equal(featured.sponsored[0].status, "Online");
     assert.deepEqual(featured.discoveryPolicy, discoveryPolicy);
@@ -228,7 +261,7 @@ test("Pages Worker and persistent D1", async (t) => {
     const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
     const profile = JSON.parse(original);
     const at = Date.now();
-    const reviews = [40, 38, 35, 20, 10, 5].map((days) => [at - days * DAY, 5]);
+    const reviews = Array.from({ length: 20 }, (_, i) => [at - (57 - i * 3) * DAY, 5]);
     const put = async (changes) => db.prepare("UPDATE accounts SET profile=? WHERE id=?")
       .bind(JSON.stringify({ ...profile, votes: 100, sum: 500, seen: Date.now(), ...changes }), driverId).run();
     try {
@@ -249,7 +282,7 @@ test("Pages Worker and persistent D1", async (t) => {
       data = await api(pk, passenger, "preview", route);
       assert.equal(data.sponsored.length, 1);
       assert.equal(data.monthlyTopRated.length, 1);
-      assert.equal(data.available.badge, "Sponsored");
+      assert.equal(data.available.badge, "Top rated · 30 days");
       assert.equal(data.available.monthlyTopRated, true);
       await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "active", ends: at - 1 } });
       assert.equal((await api(pk, passenger, "preview", route)).sponsored.length, 0);
@@ -271,6 +304,200 @@ test("Pages Worker and persistent D1", async (t) => {
       assert.equal((await api(pk, passenger, "preview", { ...route, n: 2 })).available, null);
     } finally {
       await db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(original, driverId).run();
+    }
+  });
+  await t.test("Many sponsors cannot buy organic visibility, an automatic match, or a retry", async () => {
+    const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
+    const base = JSON.parse(original), at = Date.now();
+    const reviews = Array.from({ length: 20 }, (_, i) => [at - (57 - i * 3) * DAY, 5]);
+    const fixtures = Array.from({ length: 7 }, (_, i) => ({
+      id: random().slice(0, 32),
+      profile: { ...base, name: "Fair driver " + i, ref: random().slice(0, 32),
+        seen: at, online: true, zone: 0, pin: null, lastOfferedAt: 200 + i,
+        votes: i === 0 ? 0 : 100, sum: i === 0 ? 0 : 500,
+        ratingTimeline: i === 1 ? [...reviews, [at - DAY, 5]] : [],
+        ad: i === 0 ? undefined : { id: random(), state: "active", ends: at + DAY },
+      },
+    }));
+    const rides = [];
+    const put = (id, profile) => db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(profile), id).run();
+    const cancel = async (ride) => { rides.push(ride.id); await api(pk, passenger, "cancel", { id: ride.id, s: 1 }); };
+    try {
+      for (const fixture of fixtures) await db.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,'driver',?,?,?,?)")
+        .bind(fixture.id, "synthetic-" + fixture.id, random(), random(), JSON.stringify(fixture.profile)).run();
+      await put(driverId, { ...base, lastOfferedAt: 100, seen: at, ratingTimeline: reviews });
+      const first = await api(pk, passenger, "preview", route);
+      assert.equal(first.available.ref, base.ref);
+      assert.equal(first.choices.length, 8);
+      assert.equal(first.sponsored.length, 1);
+      assert.deepEqual(new Set(first.monthlyTopRated.map((c) => c.ref)), new Set([base.ref, fixtures[1].profile.ref]));
+      assert.equal(first.monthlyTopRated[0].ref, fixtures[1].profile.ref);
+      const ordered = first.choices.map((c) => c.ref);
+      // Flip every paid flag without changing suitability or offer history.
+      for (const fixture of fixtures) await put(fixture.id, { ...fixture.profile, ad: undefined });
+      await put(driverId, { ...base, lastOfferedAt: 100, seen: at, ratingTimeline: reviews,
+        ad: { id: random(), state: "active", ends: at + DAY } });
+      const flipped = await api(pk, passenger, "preview", route);
+      assert.deepEqual(flipped.choices.map((c) => c.ref), ordered);
+      assert.equal(flipped.available.ref, first.available.ref);
+      assert.equal(flipped.available.badge, "Top rated · 30 days");
+      assert.deepEqual(flipped.monthlyTopRated.map((c) => c.ref), first.monthlyTopRated.map((c) => c.ref));
+      for (const fixture of fixtures) await put(fixture.id, fixture.profile);
+      await put(driverId, { ...base, lastOfferedAt: 100, seen: at, ratingTimeline: reviews });
+
+      let requested = (await api(pk, passenger, "request", route)).trip;
+      assert.equal(requested.partner, base.name);
+      const offered = JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile);
+      assert.ok(offered.lastOfferedAt >= at);
+      // The next longest-waiting nearby driver is new and unsponsored.
+      await d("skip", { id: requested.id });
+      requested = (await api(pk, passenger, "get")).trip;
+      assert.equal(requested.partner, fixtures[0].profile.name);
+      await cancel(requested);
+      requested = (await api(pk, passenger, "request", route)).trip;
+      assert.equal(requested.partner, fixtures[1].profile.name);
+      await cancel(requested);
+      // An explicit passenger choice continues to override ordinary matching.
+      requested = (await api(pk, passenger, "request", { ...route, target: fixtures[6].profile.ref })).trip;
+      assert.equal(requested.partner, fixtures[6].profile.name);
+      assert.equal(requested.direct, true);
+      await cancel(requested);
+    } finally {
+      for (const id of rides) await db.prepare("DELETE FROM rides WHERE id=?").bind(id).run();
+      for (const fixture of fixtures) {
+        await db.prepare("DELETE FROM rides WHERE d=?").bind(fixture.id).run();
+        await db.prepare("DELETE FROM accounts WHERE id=?").bind(fixture.id).run();
+      }
+      await put(driverId, JSON.parse(original));
+    }
+  });
+  await t.test("Sponsorship capacity and the eligible queue are atomic and never charge waiting requests", async () => {
+    const base = JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile);
+    const at = Date.now(), fixtures = [];
+    const seed = async (state, requestedAt, vehicle = 0) => {
+      const row = { id: random().slice(0, 32), profile: { ...base, balance: 50000, vehicle,
+        check: { ...base.check, vehicle: { ...base.check.vehicle, type: vehicle ? "Motorcycle" : "Car", seats: vehicle ? 1 : 4 } },
+        name: "Capacity driver", ref: random().slice(0, 32), seen: at,
+        ad: { id: random(), state, requestedAt, ...(state === "active" ? { ends: at + DAY } : {}) },
+      } };
+      fixtures.push(row);
+      await db.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,'driver',?,?,?,?)")
+        .bind(row.id, "synthetic-" + row.id, random(), random(), JSON.stringify(row.profile)).run();
+      return row;
+    };
+    const decide = (row, status = 200) => owner("approve", { id: row.id, placement: row.profile.ad.id }, status);
+    const read = async (row) => JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(row.id).first()).profile);
+    try {
+      const active = [];
+      for (let i = 0; i < 4; i++) active.push(await seed("active", at - 10000 - i));
+      const first = await seed("pending", at - 2000), second = await seed("pending", at - 1000);
+      let report = await owner("list");
+      assert.equal(report.drivers.find((row) => row.id === first.id).sponsorship.queuePosition, 1);
+      assert.equal(report.drivers.find((row) => row.id === second.id).sponsorship.queuePosition, 2);
+      assert.equal(report.sponsorshipCapacity[0].activeCount, 4);
+      await decide(second, 409);
+      assert.equal((await read(second)).balance, 50000);
+      const codes = await Promise.all([decide(first, 0), decide(first, 0), decide(second, 0)]);
+      assert.deepEqual(codes.sort(), [200, 409, 409]);
+      assert.equal((await read(first)).balance, 47500);
+      assert.equal((await read(second)).balance, 50000);
+      assert.equal((await read(second)).ad.state, "pending");
+      report = await owner("list");
+      assert.equal(report.sponsorshipCapacity[0].activeCount, 5);
+      assert.equal(report.sponsorshipCapacity[0].capacityAvailable, false);
+      assert.equal(report.drivers.find((row) => row.id === second.id).sponsorship.queuePosition, 1);
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM wallet WHERE event=?").bind(first.profile.ad.id).first()).n, 1);
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM wallet WHERE event=?").bind(second.profile.ad.id).first()).n, 0);
+      // The cap is per vehicle type, rather than one shared cap for all drivers.
+      const motorcycle = await seed("pending", at - 1000, 1);
+      await decide(motorcycle);
+      assert.equal((await read(motorcycle)).balance, 47500);
+      // Existing active placements above a new cap are preserved, never erased.
+      const legacy = await seed("active", at - 20000);
+      await decide(second, 409);
+      assert.equal((await read(legacy)).ad.state, "active");
+      assert.equal((await owner("list")).sponsorshipCapacity[0].activeCount, 6);
+      for (const row of active.slice(0, 2)) {
+        row.profile.ad.ends = at - 1;
+        await db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(row.profile), row.id).run();
+      }
+      await decide(second);
+      assert.equal((await read(second)).balance, 47500);
+      assert.equal((await owner("list")).sponsorshipCapacity[0].activeCount, 5);
+    } finally {
+      for (const row of fixtures) {
+        await db.prepare("DELETE FROM wallet WHERE driver=?").bind(row.id).run();
+        await db.prepare("DELETE FROM accounts WHERE id=?").bind(row.id).run();
+      }
+    }
+  });
+  await t.test("Vehicle category changes cannot transfer a reserved ad slot or jump its queue", async () => {
+    const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
+    const base = JSON.parse(original), at = Date.now(), fixtures = [];
+    const motorcycle = { ...application, type: "Motorcycle", make: "Honda", model: "Click", seats: "1" };
+    const put = (profile) => db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(profile), driverId).run();
+    const read = async () => db.prepare("SELECT profile,rev FROM accounts WHERE id=?").bind(driverId).first();
+    const submit = (fields, status = 200) => d("submitCheck", {
+      step: 4, revision: base.check.revision, application: fields, attest: true,
+    }, status);
+    try {
+      // Reserve all motorcycle places and retain an earlier eligible request.
+      for (let i = 0; i < 6; i++) {
+        const row = { id: random().slice(0, 32), profile: { ...base, vehicle: 1, online: false,
+          check: { ...base.check, vehicle: { ...base.check.vehicle, type: "Motorcycle", make: "Honda", model: "Click", seats: 1 } },
+          ad: { id: random(), state: i < 5 ? "active" : "pending", requestedAt: at - 2 * DAY,
+            ...(i < 5 ? { ends: at + DAY } : {}) },
+        } };
+        fixtures.push(row);
+        await db.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,'driver',?,?,?,?)")
+          .bind(row.id, "synthetic-" + row.id, random(), random(), JSON.stringify(row.profile)).run();
+      }
+      const active = { ...base, online: false, ad: { id: random(), state: "active", ends: at + DAY } };
+      await put(active);
+      const before = await read();
+      const rejected = await submit(motorcycle, 409);
+      assert.match(rejected.error, /active sponsorship.*current vehicle category/);
+      assert.match(rejected.error, /expires.*Super Admin/);
+      const unchanged = await read();
+      assert.equal(unchanged.profile, before.profile);
+      assert.equal(unchanged.rev, before.rev);
+      assert.equal((await owner("list")).sponsorshipCapacity[1].activeCount, 5);
+
+      // Document or vehicle updates inside the reserved category remain usable.
+      let state = await submit({ ...application, model: "Yaris" });
+      assert.equal(state.vehicle, 0);
+      assert.equal(state.check.state, "pending");
+      assert.equal(state.check.vehicle.model, "Yaris");
+      assert.equal(state.ad.id, active.ad.id);
+      assert.equal(state.ad.state, "active");
+      assert.equal(state.balance, base.balance);
+
+      await put({ ...base, online: false, ad: { id: random(), state: "active", ends: at - 1 } });
+      state = await submit(motorcycle);
+      assert.equal(state.vehicle, 1);
+      assert.equal(state.balance, base.balance);
+      assert.equal(state.ad, null);
+      await owner("verify", { id: driverId, revision: state.check.revision });
+      assert.equal((await owner("list")).sponsorshipCapacity[1].activeCount, 5);
+
+      const pending = { id: random(), state: "pending", requestedAt: at - 5 * DAY };
+      await put({ ...base, online: false, ad: pending });
+      const submittedAt = Date.now();
+      state = await submit(motorcycle);
+      assert.equal(state.vehicle, 1);
+      assert.equal(state.balance, base.balance);
+      assert.equal(state.ad.id, pending.id);
+      assert.equal(state.ad.state, "pending");
+      assert.ok(state.ad.requestedAt >= submittedAt);
+      assert.ok(state.ad.requestedAt > pending.requestedAt);
+      await owner("verify", { id: driverId, revision: state.check.revision });
+      state = await d("get");
+      assert.equal(state.sponsorship.queuePosition, 2);
+      assert.equal(state.sponsorship.capacityAvailable, false);
+      assert.equal((await db.prepare("SELECT count(*) AS n FROM wallet WHERE event=?").bind(pending.id).first()).n, 0);
+    } finally {
+      for (const row of fixtures) await db.prepare("DELETE FROM accounts WHERE id=?").bind(row.id).run();
+      await put(JSON.parse(original));
     }
   });
   await t.test("one driver, eight racing requests, one ride", async () => {

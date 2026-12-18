@@ -11,7 +11,10 @@ from threading import Thread
 from playwright.sync_api import sync_playwright
 
 ORIGIN = ""
-POLICY = {"periodDays": 30, "minimumRating": 4.8, "minimumRatings": 3}
+POLICY = {"periodDays": 30, "minimumRating": 4.8, "minimumRatings": 10,
+          "maxVisibleSponsored": 1, "maxActivePerVehicle": 5,
+          "rotationPeriodSeconds": 300, "matchingDistanceBandMeters": 250,
+          "testCreditsOnly": True}
 PASSENGER = {"role": "passenger", "name": "Pat Test", "approved": True,
              "register": False, "history": []}
 CAR = {"ref": "paid-test", "driver": "Mika Test", "make": "Toyota", "model": "Vios",
@@ -28,7 +31,8 @@ def run(engine, name):
     ctx.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-old-session')")
     ctx.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
     errors, requests, held, held_previous = [], [], [], []
-    mode = {"error": False, "hold": False, "hold_previous": False, "legacy": False}
+    mode = {"error": False, "hold": False, "hold_previous": False, "legacy": False,
+            "many_ads": False, "empty_ads": False, "missing_ads": False, "expired_ad": False}
 
     def payload(body, auth):
         if auth.endswith("synthetic-new-session"):
@@ -36,13 +40,22 @@ def run(engine, name):
         elif mode["legacy"]:
             rows = [{**CAR, "sponsored": False, "monthlyTopRated": False, "badge": "Top rated"}]
         else:
-            rows = [CAR, EARNED]
+            rows = [EARNED, CAR]
+            if mode["many_ads"]:
+                rows += [{**CAR, "ref": "extra-ad-" + str(i),
+                          "driver": "Advertiser " + str(i), "monthlyTopRated": False}
+                         for i in range(9)]
         target = body.get("target")
+        if mode["expired_ad"]:
+            rows = [{**c, "sponsored": False} if c["ref"] == CAR["ref"] else c for c in rows]
         available = next((c for c in rows if not target or c["ref"] == target), None)
-        return {"available": available, "choices": rows,
-                "sponsored": [c for c in rows if c["sponsored"]],
-                "monthlyTopRated": [c for c in rows if c["monthlyTopRated"]],
-                "discoveryPolicy": POLICY}
+        result = {"available": available, "choices": rows,
+                  "sponsored": [] if mode["empty_ads"] else [c for c in rows if c["sponsored"]],
+                  "monthlyTopRated": [c for c in rows if c["monthlyTopRated"]],
+                  "discoveryPolicy": POLICY}
+        if mode["missing_ads"]:
+            del result["sponsored"]
+        return result
 
     def api(route):
         body = route.request.post_data_json
@@ -78,8 +91,32 @@ def run(engine, name):
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     assert p.locator("#sponsoredDrivers .featuredDriver").count() == 1
     assert p.locator("#monthlyDrivers .featuredDriver").count() == 2
-    assert "Paid placement" in p.locator("#sponsoredDrivers").inner_text()
+    assert "Sponsored · Ad" in p.locator("#sponsoredDrivers").inner_text()
     assert "High rating maintained for a full month" in p.locator("#monthlyDrivers").inner_text()
+    assert "Sponsored" not in p.locator("#monthlyDrivers").inner_text()
+    assert "at least 10 verified" in p.locator("#monthlyRules").text_content()
+    assert "Alex Test" in p.locator("#suggestion").inner_text()
+    assert p.evaluate("!!($('pastDrivers').compareDocumentPosition($('driverDiscovery')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+    assert p.evaluate("!!($('monthlyDrivers').compareDocumentPosition($('sponsoredDrivers')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+    # Even an older response with ten ads cannot crowd out the earned section.
+    mode["many_ads"] = True
+    p.evaluate("suggestions(true)")
+    assert p.locator("#sponsoredDrivers .featuredDriver").count() == 1
+    assert p.locator("#monthlyDrivers .featuredDriver").count() == 2
+    assert "Alex Test" in p.locator("#monthlyDrivers").inner_text()
+    assert "Alex Test" in p.locator("#suggestion").inner_text()
+    # Only the server may select the ad. Empty or missing slots stay empty even
+    # when organic results include drivers who have an active campaign.
+    mode["empty_ads"] = True
+    p.evaluate("suggestions(true)")
+    assert p.locator("#sponsoredDrivers .featuredDriver").count() == 0
+    assert p.locator("#monthlyDrivers .featuredDriver").count() == 2
+    mode["empty_ads"] = False
+    mode["missing_ads"] = True
+    p.evaluate("suggestions(true)")
+    assert p.locator("#sponsoredDrivers .featuredDriver").count() == 0
+    mode["missing_ads"] = mode["many_ads"] = False
+    p.evaluate("suggestions(true)")
     for width in (320, 390, 768):
         p.set_viewport_size({"width": width, "height": 844})
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
@@ -113,6 +150,45 @@ def run(engine, name):
     assert "Mika Test" not in p.locator("#driverDiscovery").inner_text()
     mode["hold"] = False
     p.evaluate("token='synthetic-old-session'; suggestions(true)")
+    # A sponsored-card entry is disclosed in details. Choosing any nearby
+    # driver from that view must not silently target the advertiser.
+    p.locator("#sponsoredDrivers .featuredAction").click()
+    p.wait_for_function("confirmedCar?.ref === 'paid-test'")
+    assert p.locator("#driverInfo .detailAdLabel").inner_text() == "Sponsored · Ad"
+    assert "Top rated for 30 days" in p.locator("#driverInfo").inner_text()
+    # Disclosure records the ad origin, including while checking and after
+    # expiry or an availability error. It must not assert a renewed campaign.
+    mode["expired_ad"] = mode["hold"] = True
+    with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "preview"):
+        p.evaluate("displayRide(choice)")
+    assert p.locator("#rideDetails").get_attribute("data-availability") == "checking"
+    assert p.locator("#driverInfo .detailAdLabel").inner_text() == "Sponsored · Ad"
+    mode["hold"] = False
+    held[-1][0].fulfill(json=held[-1][1])
+    p.wait_for_function("confirmedCar?.ref === 'paid-test' && confirmedCar.sponsored === false")
+    assert p.locator("#driverInfo .detailAdLabel").inner_text() == "Sponsored · Ad"
+    assert "Opened from a sponsored placement" in p.locator("#driverInfo").inner_text()
+    mode["error"] = True
+    p.evaluate("displayRide(choice)")
+    p.wait_for_function("$('rideDetails').dataset.availability === 'error'")
+    assert p.locator("#driverInfo .detailAdLabel").inner_text() == "Sponsored · Ad"
+    assert p.locator("#rdBook").is_disabled()
+    mode["error"] = False
+    p.evaluate("displayRide(choice)")
+    p.wait_for_function("confirmedCar?.ref === 'paid-test' && confirmedCar.sponsored === false")
+    mode["expired_ad"] = False
+    with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "request") as any_booking:
+        p.click("#anyDriver")
+    assert any_booking.value.post_data_json["target"] is None
+    p.reload()
+    p.locator("#sponsoredDrivers .featuredDriver").wait_for()
+    # The same driver's earned/organic entry is not falsely labeled an ad.
+    p.locator('#monthlyDrivers [data-driver-ref="paid-test"] button').click()
+    p.wait_for_function("confirmedCar?.ref === 'paid-test'")
+    assert p.locator("#driverInfo .detailAdLabel").count() == 0
+    assert "Top rated for 30 days" in p.locator("#driverInfo").inner_text()
+    p.click("#rdBack")
+    p.wait_for_function("!$('rideDetails').open && wantedPlacement === ''")
     # A reopened previous-driver sheet cannot receive the prior passenger's history.
     mode["hold_previous"] = True
     with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "previous"):
@@ -131,7 +207,7 @@ def run(engine, name):
         p.click("#rdBook")
     assert booking.value.post_data_json["target"] == "earned-test"
     assert not errors, errors
-    print(name + ": visible paid/monthly shelves, mobile layout, stable refresh, error state, legacy rejection, session race and chosen-driver booking passed")
+    print(name + ": earned-first layout, single server-selected ad, contextual disclosure, independent any-driver choice, mobile layout, stable refresh, error state, legacy rejection, session race and chosen-driver booking passed")
     ctx.close()
     browser.close()
 

@@ -172,11 +172,15 @@ def run(engine, name, index):
         assert not d.get_by_text("Request sponsored placement", exact=False).count()
         d.click("#close")
         p = page("passenger")
-        p.locator("#suggestion").filter(has_text="Sponsored").wait_for()
+        p.locator("#suggestion").filter(has_text="Mika").wait_for()
+        assert "Sponsored" not in p.locator("#suggestion").inner_text()
         p.locator("#sponsoredDrivers .featuredDriver").filter(has_text="Mika").wait_for()
-        assert "Paid placement" in p.locator("#sponsoredDrivers").inner_text()
+        assert p.locator("#sponsoredDrivers .featuredDriver").count() == 1
+        assert "Sponsored · Ad" in p.locator("#sponsoredDrivers").inner_text()
+        assert p.evaluate("!!($('monthlyDrivers').compareDocumentPosition($('sponsoredDrivers')) & Node.DOCUMENT_POSITION_FOLLOWING)")
         assert p.locator("#monthlyDrivers .featuredDriver").count() == 0
         assert "full 30-day record" in p.locator("#monthlyDrivers").inner_text()
+        assert "at least 10 verified" in p.locator("#monthlyRules").text_content()
         p.click("#methods button:nth-child(2)")
         go(p)
         p.wait_for_function('confirmedCar?.driver==="Mika"')
