@@ -93,15 +93,35 @@ final class RideActions {
  AlertDialog chat, consent;
  String chatId="", version="";
  long seen;
+ String unreadRide="";
+ int unreadCount(){
+  JSONObject tr=m.t;
+  String id=tr!=null&&tr.optInt("s")>=2&&tr.optInt("s")<=5?value(tr,"id"):"";
+  if(!unreadRide.equals(id)){unreadRide=id;seen=0;}
+  if(id.isEmpty())return 0;
+  JSONArray rows=tr.optJSONArray("messages");int count=0;
+  if(rows!=null)for(int i=0;i<rows.length();i++){
+   JSONObject msg=rows.optJSONObject(i);
+   if(msg!=null&&m.driver!="driver".equals(value(msg,"from"))&&msg.optLong("at")>seen)count++;
+  }
+  return count;
+ }
+ void resetMessages(){closeChat();seen=0;unreadRide="";}
+ void messageCenter(){
+  JSONObject tr=m.t;
+  if(tr!=null&&tr.optInt("s")>=2&&tr.optInt("s")<=5){unreadCount();openChat(value(tr,"id"));return;}
+  new AlertDialog.Builder(m).setTitle("Messages").setMessage("No active ride conversation. Chat, calls and SMS become available after a ride is accepted. Calls and SMS require consent to share a number.").setPositiveButton("Done",null).show();
+ }
  LinearLayout thread;
  ScrollView scroll;
  TextView sharing, hint;
+ LinearLayout chatContacts;
  void closeChat(){
   if(consent!=null)consent.dismiss();
   if(chat!=null)chat.dismiss();
   consent=chat=null;
   chatId=version="";
-  thread=null;scroll=null;sharing=hint=null;
+  thread=null;scroll=null;sharing=hint=null;chatContacts=null;
  }
  void syncChat(){
   if(chat==null)return;
@@ -109,6 +129,12 @@ final class RideActions {
   if(trip==null||!chatId.equals(value(trip,"id"))||trip.optInt("s")<2||trip.optInt("s")>5){closeChat();return;}
   sharing.setText(flag(trip,"sharingNumber")?"Stop sharing my number":"Share my number for calls & SMS");
   hint.setText(value(trip,"contact").isEmpty()?"Call and SMS appear when your match shares a number.":"Call or text from the ride screen. Carrier rates may apply.");
+  String number=value(trip,"contact");
+  chatContacts.removeAllViews();
+  if(number.matches("[+]639[0-9]{9}")){
+   m.button(chatContacts,"Call",false,v->launchContact(number,true));
+   m.button(chatContacts,"SMS",false,v->launchContact(number,false));
+  }
   JSONArray messages=trip.optJSONArray("messages");
   if(messages==null)messages=new JSONArray();
   if(messages.toString().equals(version))return;
@@ -172,6 +198,7 @@ final class RideActions {
     }).show();
   });
   hint=m.text(body,"",13,m.muted,false);
+  chatContacts=new LinearLayout(m);body.addView(chatContacts);
   chat=new AlertDialog.Builder(m).setTitle(value(m.t,"partner")).setView(body).setPositiveButton("Done",null).create();
   chat.setOnDismissListener(dialog->{if(chat==dialog){closeChat();if(!m.isDestroyed())m.drawPage();}});
   chat.show();
@@ -185,12 +212,7 @@ final class RideActions {
  }
  void contactControls(JSONObject trip){
   LinearLayout row=m.row();
-  JSONArray messages=trip.optJSONArray("messages");
-  boolean unread=false;
-  if(messages!=null)for(int i=0;i<messages.length();i++){
-   JSONObject msg=messages.optJSONObject(i);
-   if(m.driver!="driver".equals(value(msg,"from"))&&msg.optLong("at")>seen)unread=true;
-  }
+  boolean unread=unreadCount()>0;
   m.button(row,unread?"New message":"Chat",unread,v->openChat(value(trip,"id")));
   String number=value(trip,"contact");
   if(number.matches("[+]639[0-9]{9}")){
