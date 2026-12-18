@@ -146,7 +146,7 @@ def run(engine, name, index):
         a.locator("[data-driver-presence]").filter(has_text="Mika · Online").wait_for(timeout=25000)
         assert int(a.locator("[data-online-count]").inner_text()) >= 1
         d.bring_to_front()
-        d.get_by_text("Wallet", exact=True).click()
+        d.locator("#dock").get_by_role("button", name="Wallet", exact=True).click()
         assert d.locator("#sheet").get_attribute("data-page") == "wallet"
         assert d.locator("#walletBalance").inner_text() == d.evaluate("money(t.balance/100)")
         assert d.locator("#walletRate").inner_text() == d.evaluate("t.currentRate+'%'")
@@ -155,7 +155,7 @@ def run(engine, name, index):
         assert d.evaluate("document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1")
         d.get_by_text("Request sponsored placement", exact=False).click()
         d.wait_for_function("t.ad?.state==='pending'")
-        d.get_by_text("Wallet", exact=True).click()
+        d.locator("#dock").get_by_role("button", name="Wallet", exact=True).click()
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "pending"
         assert d.get_by_text("Withdraw sponsorship request").is_visible()
         d.click("#close")
@@ -167,7 +167,7 @@ def run(engine, name, index):
         d.bring_to_front()
         get(d)
         d.wait_for_function("t.ad?.state==='active'")
-        d.get_by_text("Wallet", exact=True).click()
+        d.locator("#dock").get_by_role("button", name="Wallet", exact=True).click()
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "active"
         assert not d.get_by_text("Request sponsored placement", exact=False).count()
         d.click("#close")
@@ -375,11 +375,11 @@ def run(engine, name, index):
         p.click("#close")
         d.bring_to_front()
         get(d)
-        d.get_by_text("Wallet", exact=True).click()
+        d.locator("#dock").get_by_role("button", name="Wallet", exact=True).click()
         for label, expression in (("gross","money(fees(t.history))"),("commission","money(costs(t.history))"),("net","money(fees(t.history)-costs(t.history))")):
             assert d.locator(f'[data-wallet-amount="{label}"]').inner_text() == d.evaluate(expression)
         d.click("#close")
-        d.get_by_text("Earnings", exact=True).click()
+        d.locator("#dock").get_by_role("button", name="Earnings", exact=True).click()
         assert d.locator("#sheet").get_attribute("data-page") == "earnings"
         assert d.locator("[data-wallet-amount=net]").inner_text() == d.evaluate("money(fees(t.history)-costs(t.history))")
         d.click("#close")
