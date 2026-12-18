@@ -19,7 +19,7 @@ function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
 
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
+function logout(){clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
 let method='Cash'
 const commission=h=>h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
@@ -587,7 +587,26 @@ async function accountAction(op,fields){
  try{await fleetAPI(op,fields);$('sheet').close();await call('get')}
  catch(e){alert(e.message)}
 }
-let conversation,seenMessage
+let conversation,seenMessage,chatRideId
+function incomingMessages(tr){return (tr?.messages||[]).filter(m=>m.from!==t?.role)}
+function updateMessageBadge(tr){
+ const id=tr&&tr.s>=2&&tr.s<=5?tr.id:null
+ if(chatRideId!==id){chatRideId=id;seenMessage=undefined}
+ const btn=$('dock').querySelector('[data-messages]')
+ if(!btn)return
+ const unread=id?incomingMessages(tr).filter(m=>seenMessage===undefined||m.at>seenMessage).length:0
+ btn.querySelector('[data-unread]').textContent=unread?String(Math.min(99,unread)):''
+ btn.querySelector('[data-unread]').hidden=!unread
+ btn.setAttribute('aria-label','Messages')
+ btn.title=unread?unread+' unread ride messages':'Messages'
+}
+function messageCenter(){
+ const tr=t?.trip
+ if(tr&&tr.s>=2&&tr.s<=5){openConversation(tr);return}
+ const body=sheet('Messages')
+ add(body,'No active ride conversation')
+ add(body,'Chat, calls and SMS become available after a ride is accepted. Calls and SMS require the other person to share their number.')
+}
 function clearChat(){
  if(conversation){
    conversation=null
@@ -603,6 +622,7 @@ $('sheet').addEventListener('close',()=>{
 })
 function rideContact(box,tr){
  if(conversation&&conversation.id!==tr?.id)clearChat()
+ updateMessageBadge(tr)
  if(!tr||tr.s<2||tr.s>5)return
  const incoming=tr.messages?.findLast(m=>m.from!==t.role)
  const open=add(box,'Chat',()=>openConversation(tr))
@@ -621,7 +641,11 @@ function rideContact(box,tr){
    }
  }
  if(conversation){
-   const {log,share,hint}=conversation
+   const {log,share,hint,contactLinks}=conversation
+   contactLinks.replaceChildren()
+   if(tr.contact){for(const [label,scheme] of [['Call','tel:'],['SMS','sms:']]){
+     const link=document.createElement('a');link.href=scheme+tr.contact;link.textContent=label;link.style.cssText='color:var(--l);padding:12px;font-weight:700';contactLinks.append(link)
+   }}
    share.textContent=tr.sharingNumber?'Stop sharing my number':'Share my number for calls & SMS'
    hint.textContent=tr.contact?'Call or text from the ride screen. Carrier rates may apply.':'Call and SMS appear when '+tr.partner+' shares a number.'
    const items=tr.messages||[]
@@ -641,7 +665,8 @@ function rideContact(box,tr){
      }
      if(bottom||items.at(-1)?.from===t.role)log.scrollTop=log.scrollHeight
    }
-   seenMessage=incoming?.at
+   if(!document.hidden)seenMessage=incoming?.at
+   updateMessageBadge(tr)
  }
  open.textContent=incoming&&incoming.at!==seenMessage?'New message · Open chat':'Chat with '+(driver?'passenger':'driver')
 }
@@ -672,7 +697,10 @@ function openConversation(tr){
  })
  const hint=add(body,'')
  hint.style.fontSize='13px'
- conversation={id:tr.id,log,share,hint}
+ const contactLinks=document.createElement('div')
+ contactLinks.style.cssText='display:flex;gap:10px;align-items:center'
+ body.append(contactLinks)
+ conversation={id:tr.id,log,share,hint,contactLinks}
  async function submit(op,text){
    if(send.disabled||conversation?.log!==log)return
    send.disabled=share.disabled=true
@@ -766,7 +794,17 @@ function renderExtras(s,edit,tr){
  const labels=driver?['Drive','Earnings','Wallet','Profile']:['Home','History','Saved','Profile']
  const keys=driver?['car','chart','wallet','user']:['home','clock','heart','user']
  $('dock').innerHTML=labels.map((x,i)=>'<button aria-label="'+x+'" class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
- Array.from($('dock').children).forEach((btn,i)=>btn.onclick=()=>{
+ const dock=$('dock')
+ const msg=document.createElement('button')
+ msg.type='button';msg.dataset.messages='1';msg.setAttribute('aria-label','Messages')
+ msg.style.cssText='position:relative;flex:1;min-width:0;gap:1px'
+ msg.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.6-4A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8 10h8M8 14h5"/></svg><span style="font-size:9px;line-height:1">Messages</span><span data-unread hidden style="position:absolute;top:0;right:0;background:#d33;color:white;border-radius:12px;min-width:18px;padding:2px;font-size:10px;line-height:14px"></span>'
+ dock.append(msg)
+ dock.style.gap='4px'
+ if(!driver){dock.style.width='min(390px,96%)';for(const btn of dock.children)btn.style.flex='1 1 0'}
+ updateMessageBadge(tr)
+ Array.from(dock.children).forEach((btn,i)=>btn.onclick=()=>{
+  if(i===4)return messageCenter()
   if(!i){window.scrollTo({top:0,behavior:'smooth'});return}
   const body=sheet(labels[i])
   if(i===3)return profilePage(body)
