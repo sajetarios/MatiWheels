@@ -29,6 +29,7 @@ function profilePage(body){
  part(copy,'small','eyebrow',driver?'Driver':'Passenger')
  part(copy,'h3','',name)
  part(copy,'small','','Mati City · Test pilot')
+ modeControl(body)
  const stats=part(body,'div','metrics')
  const rows=t.history.filter(h=>h.s===6)
  for(const [value,label] of [[rows.length,'Completed'],[driver?money(fees(rows)-costs(rows)):saved.length,driver?'Net earnings':'Saved this session']]){
@@ -42,7 +43,6 @@ function profilePage(body){
  const action=add(links,title,()=>$('dock').children[i].click())
  action.innerHTML=symbols[key]+'<span>'+title+'</span>›'
  }
- modeControl(body)
  add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
 }
 function historyPage(body,filter=0){

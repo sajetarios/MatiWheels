@@ -100,3 +100,12 @@ dialog.modePicker button:last-child{background:transparent;color:#343934}
 @media print {
   .paper .mwMark, .paper .mwMark > span {color:#101012;background:transparent;padding:0}
 }
+
+#auth #signinProfile{padding:4px;border:0;border-radius:18px;background:#eff1ec;margin:0 0 25px;min-width:0}
+#auth #signinProfile:not([hidden]){display:grid;grid-template-columns:1fr 1.45fr 1fr;gap:3px}
+#auth #signinProfile legend{font-size:13px;color:#39403a;padding:0 4px;background:white;border-radius:6px}
+#auth #signinProfile label{position:relative;display:grid;place-items:center;font-weight:650;font-size:14px;color:#39403a;margin:0;min-height:44px;border-radius:14px;cursor:pointer}
+#auth #signinProfile input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+#auth #signinProfile label:has(:checked){background:#e5fc54;color:#111}
+#auth #signinProfile label:has(:focus-visible){outline:2px solid #48570e}
+.modePicker a{display:block;padding:13px 10px;border-radius:16px;text-align:center;background:#ebff68;color:#151714;font-weight:700;text-decoration:none}

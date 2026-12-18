@@ -767,6 +767,7 @@ test("Pages Worker and persistent D1", async (t) => {
     const credentials = { phone, password };
     const login = (extra={}, status=200) => api("", "auto", "signin", {...credentials,...extra}, status);
     await signup(passenger,8);
+    await login({choice:driver},401);
     const one = await login({phone:"+63 900 000 0008"});
     assert.equal(one.role,passenger);
     assert.equal(one.proof,undefined);
@@ -779,6 +780,10 @@ test("Pages Worker and persistent D1", async (t) => {
     await api(one.token,passenger,"switchMode",{proof:both.proof},409);
     const ride = "mode-lock";
     await db.prepare("INSERT INTO rides(id,p,d,stage,stamp,data) SELECT ?,p.id,d.id,5,?,'{}' FROM accounts p JOIN accounts d ON d.phone=p.phone WHERE p.role='passenger' AND d.role='driver' AND p.profile LIKE '%Test 8%'").bind(ride,Date.now()).run();
+    assert.deepEqual(await login(),{chooseMode:true});
+    assert.equal((await login({choice:passenger})).role,passenger);
+    assert.equal((await login({choice:driver})).role,driver);
+    assert.equal((await db.prepare("SELECT stage FROM rides WHERE id=?").bind(ride).first()).stage,5);
     await api(both.token,driver,"switchMode",{proof:both.proof},409);
     await db.prepare("DELETE FROM rides WHERE id=?").bind(ride).run();
     const switched = await api(both.token,driver,"switchMode",{proof:both.proof});

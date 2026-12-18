@@ -556,7 +556,7 @@ function openMode(data){
  sessionStorage.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
-   location.replace('/'+role+'/')
+   location.replace(role==='passenger'?'/':'/driver/')
    return true
  }
  token=data.token
@@ -577,10 +577,23 @@ function modeControl(body){
  const wrap=document.createElement('div')
  wrap.className='modePicker'
  body.append(wrap)
+ const otherRole=target.toLowerCase()
+ const separate=document.createElement('a')
+ separate.href=(driver?'/':'/driver/')+'?login=1&profile='+otherRole
+ separate.target='_blank'
+ separate.rel='noopener noreferrer'
+ separate.textContent='Sign in as '+target+' in a new tab'
+ if(t.trip){
+  const reason=t.trip.s===5?'Payment is pending.':t.trip.s===1?'A ride request is pending.':'A ride is in progress.'
+  add(wrap,reason+' Finish it before switching here. A separate sign-in keeps the ride open.'+(driver?' Leaving this tab pauses GPS sharing.':''))
+  wrap.append(separate)
+  return
+ }
  const proof=sessionStorage.getItem(proofKey)
  const button=add(wrap,'Switch to '+target,async()=>{
-  if(busy||!t)return
-  if(t.trip){note.textContent='Finish your ride before switching.';return}
+  if(!t)return
+  if(busy){note.textContent='Syncing. Tap again in a moment.';return}
+  if(t.trip){note.textContent='Finish your ride before switching.';wrap.append(separate);return}
   if(!proof&&input.hidden){
    input.hidden=false;input.focus()
    note.textContent='Verify the '+target.toLowerCase()+' profile on the same mobile number. You only need to do this once per session.'
@@ -593,7 +606,7 @@ function modeControl(body){
    const data=await r.json()
    if(!r.ok)throw Error(data.error||'Try again.')
    openMode(data)
-  }catch(e){note.textContent=e.message}
+  }catch(e){note.textContent=e.message;wrap.append(separate)}
   finally{busy=false;button.disabled=false;input.value=''}
  })
  const input=document.createElement('input')
@@ -601,9 +614,8 @@ function modeControl(body){
  input.setAttribute('aria-label',input.placeholder)
  input.onkeydown=e=>{if(e.key==='Enter')button.click()}
  wrap.prepend(input)
- const note=add(wrap,t.trip?'Finish your ride before switching.':driver&&t.online?'Switching takes you offline.':'')
+ const note=add(wrap,driver&&t.online?'Switching takes you offline.':'')
  note.setAttribute('role','status')
- button.disabled=!!t.trip
 }
 function setMode(next){
  const create=next!=='signin',link=next==='link',isDriver=roleChoice()==='driver'
@@ -632,6 +644,8 @@ $('auth').onsubmit=async event=>{
  $('authError').textContent='';$('alert').textContent=''
  for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=true
  const payload={op:mode,role:mode==='signin'?'auto':roleChoice(),phone:$('mobile').value,password}
+ const preferred=$('signinProfile')?.querySelector('input:checked')?.value
+ if(mode==='signin'&&['passenger','driver'].includes(preferred))payload.choice=preferred
  if(mode!=='signin')Object.assign(payload,{name:$('display').value,v:$('carChoice').selectedIndex})
  if(mode==='link')payload.previous=$('previous').value.trim().toLowerCase()
  try{
@@ -643,6 +657,7 @@ $('auth').onsubmit=async event=>{
     r=await submit();data=await r.json().catch(()=>null)
   }
   if(!r.ok||!data?.token)throw Error(data?.error||'Sign-in unavailable. Try again.')
+  if(payload.choice&&data.role!==payload.choice)throw Error('Please check the selected profile and sign in again.')
   if(openMode({...data,role:data.role||appRole}))return
   $('pass').value=$('repeat').value=$('previous').value=$('mobile').value=$('display').value=''
   setMode('signin');busy=false;await call('get')

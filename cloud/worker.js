@@ -261,15 +261,11 @@ class Pilot {
       check(matches.length, "Check your sign-in details.", 401);
       const usable = matches.filter(r => !r.disabled);
       check(usable.length, "Account suspended. Contact the pilot coordinator.", 403);
-      let selected = usable[0];
-      if (usable.length === 2) {
-        const active = await this.first("SELECT p,d FROM rides WHERE (p IN (?,?) OR d IN (?,?)) AND stage<6 LIMIT 1",
-          usable[0].id, usable[1].id, usable[0].id, usable[1].id);
-        if (!active && !q.choice) return { chooseMode: true };
-        selected = usable.find(r => active ? [active.p,active.d].includes(r.id) : r.role === q.choice);
-        check(selected);
-        if (!active) this.noTrip(usable[0].id,usable[1].id);
-      }
+      // A fresh sign-in authenticates a profile independently. Only switchMode
+      // rotates an existing session and requires both profiles to be idle.
+      if (usable.length === 2 && !q.choice) return { chooseMode: true };
+      const selected = q.choice == null ? usable[0] : usable.find(r => r.role === q.choice);
+      check(selected, "Check your sign-in details and selected profile.", 401);
       this.actor = selected.id;
       for (const r of usable) this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",r.id,r.rev);
       return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+DAY,op);

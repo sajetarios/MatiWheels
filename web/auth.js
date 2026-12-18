@@ -41,6 +41,17 @@
  $('existing').onclick=()=>openLogin('signin');
 const accountForm=$('auth').querySelector('section')
 accountForm.insertAdjacentHTML('afterbegin','<small class="loginRole">'+role+'</small><h1 id="accountTitle"></h1>')
+const profiles=document.createElement('fieldset')
+profiles.id='signinProfile'
+profiles.innerHTML='<legend>Sign in as</legend>'
+const requested=new URLSearchParams(location.search).get('profile')
+for(const [value,title] of [['auto','Auto'],['passenger','Passenger'],['driver','Driver']]){
+ const label=document.createElement('label'),input=document.createElement('input')
+ input.type='radio';input.name='signinProfileChoice';input.value=value
+ input.checked=value===(['passenger','driver'].includes(requested)?requested:'auto')
+ label.append(input,title);profiles.append(label)
+}
+$('roleBox').before(profiles)
 $('repeat').placeholder='Repeat your password'
 const glyphs={
  mobile:'<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/>',
@@ -59,11 +70,12 @@ for(const id of ['display','mobile','pass','repeat','previous']){
 $('switchAuth').before(Object.assign(document.createElement('span'),{id:'accountPrompt'}))
 const extra=document.createElement('details')
 extra.id='helpLogin'
-extra.innerHTML='<summary>Account help</summary><p>Use your mobile number and password for either mode. To add another profile, create it with the same number, then verify its password when switching.</p>'
+extra.innerHTML='<summary>Account help</summary><p>Choose Passenger or Driver to open that profile directly. Auto asks you to choose when both profiles match. To add another profile, create it with the same number, then verify its password when switching.</p>'
 $('auth').after(extra)
 $('linkAccount').style.display='none';extra.append($('install'),document.querySelector('#login>small'))
 function syncAccount(){
  const create=mode!=='signin'
+ profiles.hidden=create;profiles.disabled=create
  accountForm.querySelector('.loginRole').textContent=create?(roleChoice()==='driver'?'Driver':'Passenger'):'Passenger & Driver'
  $('accountTitle').textContent=mode==='link'?'Link your profile':create?'Create an account':'Welcome back'
  $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'

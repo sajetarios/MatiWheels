@@ -255,6 +255,12 @@ def run(engine, name, index):
         get(p)
         assert p.locator("#dock [aria-label=Messages]").is_visible()
         assert d.locator("#dock [aria-label=Messages]").is_visible()
+        d.click("#dock [aria-label=Profile]")
+        other_login = d.get_by_role("link", name="Sign in as Passenger in a new tab")
+        assert other_login.is_visible()
+        assert other_login.get_attribute("href") == "/?login=1&profile=passenger"
+        assert other_login.get_attribute("rel") == "noopener noreferrer"
+        d.click("#close")
         p.click("#dock [aria-label=Messages]")
         p.fill("#sheet input", "Waiting by the gate")
         chat_action(p)
@@ -500,6 +506,9 @@ def run(engine, name, index):
         shared.goto(url + "/passenger/?login=1")
         shared.wait_for_url(url + "/?login=1")
         assert shared.locator("#roleBox").is_hidden()
+        shared.get_by_role("radio", name="Passenger", exact=True).check()
+        assert shared.locator("#signinProfile input:checked").input_value() == "passenger"
+        shared.get_by_role("radio", name="Auto", exact=True).check()
         shared.click("#switchAuth")
         shared.select_option("#accountRole", "driver")
         assert shared.locator("#carChoice").is_visible()
