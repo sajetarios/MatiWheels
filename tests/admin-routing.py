@@ -102,10 +102,16 @@ def usage(mode="ready", today=120, measured_at=STAMP):
     return result
 
 
-def report(value, passengers=8):
+def report(value, passengers=8, closed=2):
+    activity = [{"date": (NOW - timedelta(days=i)).date().isoformat(),
+                 "settled": closed if i == 0 else (1 if i == 8 and closed else 0),
+                 "cancelled": 1 if i == 1 and closed else 0} for i in range(13, -1, -1)]
+    recent = [["settled1", 6, 100, 1000, "Cash", 25, 5, STAMP],
+              ["cancel01", 7, 0, 0, None, 0, None, STAMP - 86400000]] if closed else []
     return {"drivers": [], "accounts": [], "rides": [], "wallet": [], "events": [],
             "passengers": passengers, "active": 0, "rate": 10, "rev": 0,
-            "totals": [3, 240, 2400], "recent": [], "routingUsage": value}
+            "totals": [3, 240, 2400], "recent": recent, "routingUsage": value,
+            "generatedAt": STAMP, "rideActivity": activity}
 
 
 def no_overflow(page, width):
@@ -120,7 +126,7 @@ def no_overflow(page, width):
         snapshot = page.evaluate("""() => ({
             viewport: [innerWidth, innerHeight, document.documentElement.clientWidth],
             scrollWidth: document.documentElement.scrollWidth,
-            bounds: Array.from(document.querySelectorAll('body,header,main,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart,.routingChartScale,.routingChartDates'))
+            bounds: Array.from(document.querySelectorAll('body,header,main,.adminOverview,.overviewPanel,.rideChart,.routingDashboard,.routingProviders,.routingProvider,.routingHistory,.routingChart,.routingChartScale,.routingChartDates'))
                 .map(el=>{const rect=el.getBoundingClientRect();return {
                     element:el.tagName+'.'+el.className,left:rect.left,right:rect.right
                 }})
@@ -159,7 +165,7 @@ def monitor(browser, name, origin):
         Object.defineProperty(document,'hidden',{configurable:true,get:()=>testHidden});
         addEventListener('securitypolicyviolation',e=>cspViolations.push(e.effectiveDirective));""")
     state = {"mode": "ready", "today": 120, "expired": False, "hold": False,
-             "failed": False, "measured_at": None, "passengers": 8}
+             "failed": False, "measured_at": None, "passengers": 8, "closed": 2}
     requests, held, errors = [], [], []
 
     def observed_usage():
@@ -183,7 +189,7 @@ def monitor(browser, name, origin):
             state["expired"] = False
             route.fulfill(json={"token": SESSION})
         elif op == "list":
-            route.fulfill(json=report(observed_usage(), state["passengers"]))
+            route.fulfill(json=report(observed_usage(), state["passengers"], state["closed"]))
         elif op == "routingUsage":
             value = {"routingUsage": observed_usage()}
             if state["failed"]:
@@ -220,7 +226,40 @@ def monitor(browser, name, origin):
     unlock()
     assert requests == ["unlock", "list"]
     assert page.locator("#key").input_value() == ""
+    expect(page.locator(".rideLegend")).to_have_text("2 settled1 cancelled")
+    expect(page.locator(".rideBar")).to_have_count(7)
+    for width in [320, 390, 1280]:
+        page.set_viewport_size({"width": width, "height": 900})
+        no_overflow(page, width)
+    page.get_by_label("Date range").select_option("14")
+    expect(page.locator(".rideBar")).to_have_count(14)
+    expect(page.locator(".rideLegend")).to_have_text("3 settled1 cancelled")
+    page.get_by_text("View daily counts").click()
+    expect(page.locator(".overviewDaily tbody tr")).to_have_count(14)
+    page.get_by_label("Status", exact=True).select_option("7")
+    expect(page.locator(".recentScroll tbody tr")).to_have_count(1)
+    expect(page.locator(".recentScroll tbody tr")).to_contain_text("Cancelled")
+    state["closed"] = 4
+    page.clock.fast_forward(15000)
+    expect(page.locator(".rideLegend")).to_have_text("5 settled1 cancelled")
+    assert page.locator(".overviewDaily").get_attribute("open") is not None
+    expect(page.get_by_label("Date range")).to_have_value("14")
+    expect(page.get_by_label("Status", exact=True)).to_have_value("7")
+    state["closed"] = 0
+    refresh()
+    expect(page.get_by_text("No rides closed in this date range.")).to_be_visible()
+    expect(page.get_by_text("No closed rides yet.")).to_be_visible()
+    page.get_by_role("button", name="Open driver applications").click()
+    expect(page.get_by_role("button", name="Drivers", exact=True)).to_have_attribute("aria-current", "page")
+    state["closed"] = 2
+    page.get_by_role("button", name="Overview", exact=True).click()
+    page.get_by_label("Status", exact=True).select_option("6")
+    expect(page.get_by_text("No closed rides yet.")).to_be_visible()
+    refresh()
+    expect(page.get_by_text("Includes ₱25 pickup")).to_be_visible()
+    initial_list_count = requests.count("list")
     assert page.locator("nav button").count() == 9
+    requests_before_tariff = list(requests)
     page.get_by_role("button", name="Fares & tariffs", exact=True).click()
     assert page.locator(".tariffMatrix tbody tr").count() == 8
     expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
@@ -237,7 +276,7 @@ def monitor(browser, name, origin):
         page.set_viewport_size({"width": width, "height": 900})
         no_overflow(page, width)
     page.clock.fast_forward(15000)
-    assert requests == ["unlock", "list"], "Tariff simulation must not modify the backend"
+    assert requests == requests_before_tariff, "Tariff simulation must not modify the backend"
     expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
     page.get_by_role("button", name="Routing & usage", exact=True).click()
     page.locator(".routingDashboard").wait_for()
@@ -282,7 +321,7 @@ def monitor(browser, name, origin):
         page.clock.fast_forward(15000)
         expect(tomtom.locator(".routingToday b")).to_have_text(str(600 - state["today"]) + " requests")
         idle(page)
-        assert requests.count("list") == 1 and requests[-1] == "routingUsage"
+        assert requests.count("list") == initial_list_count and requests[-1] == "routingUsage"
         assert page.get_by_label("Usage history range").input_value() == "7"
         assert page.locator(".routingBreakdown").get_attribute("open") is not None, "Live refresh must preserve expanded daily counts"
         assert tomtom.locator(".routingBudgetDetail").get_attribute("open") is not None, "Live refresh must preserve expanded budget details"
