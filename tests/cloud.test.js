@@ -826,6 +826,25 @@ test("Pages Worker and persistent D1", async (t) => {
       await api("", passenger, "signin", { phone: "09000000002", password });
       await owner("lock");
       await owner("list", {}, 403);
+      admin=(await api(bindings.MW_ADMIN_KEY,"admin","unlock")).token;
+      const initial=await owner("list");
+      const draft={vehicle:0,fuelCents:6500,basis:"trip",rounding:"prorate",effectiveAt:0,authority:"Synthetic authority",fuelSource:"Synthetic fuel reference",rev:initial.rev};
+      await api(pk,passenger,"tariffDraft",draft,409);
+      await owner("tariffDraft",{...draft,fuelCents:4999},409);
+      const savedPolicy=await owner("tariffDraft",draft);
+      assert.equal(savedPolicy.tariffPolicies.active.length,0);
+      const version=savedPolicy.tariffPolicies.drafts[0].version;
+      await owner("tariffApprove",{id:version,rev:savedPolicy.rev,attest:false},409);
+      const approvedPolicy=await owner("tariffApprove",{id:version,rev:savedPolicy.rev,attest:true});
+      assert.equal(approvedPolicy.tariffPolicies.active[0].version,version);
+      await owner("tariffApprove",{id:version,rev:approvedPolicy.rev,attest:true},409);
+      const scheduled=await owner("tariffDraft",{...draft,rev:approvedPolicy.rev,fuelCents:8000,effectiveAt:Date.now()+86400000});
+      const future=await owner("tariffApprove",{id:scheduled.tariffPolicies.drafts[0].version,rev:scheduled.rev,attest:true});
+      assert.equal(future.tariffPolicies.active[0].fuelCents,6500);
+      assert.equal(future.tariffPolicies.history[0].status,"scheduled");
+      assert.equal((await p("preview",route)).tariffVersion,version);
+      await p("request",route,409);
+      await p("fareQuote",{...route,consent:true},503);
     },
   );
   await t.test("automatic login, linked modes, rotation and trip lock", async () => {

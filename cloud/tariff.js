@@ -1,0 +1,48 @@
+
+import "../web/tariff-preview.js";
+import { check, integer, sign, equal } from "./security.js";
+const matrix = globalThis.MWTariffPreview;
+export const activeSQL = "SELECT target FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.vehicle')=? AND json_extract(detail,'$.effectiveAt')<=? ORDER BY json_extract(detail,'$.effectiveAt') DESC,seq DESC LIMIT 1";
+export async function activeTariff(db, vehicle, now=Date.now()) {
+  const row = await db.prepare(activeSQL.replace("SELECT target", "SELECT target,detail")).bind(vehicle,now).first();
+  return row ? {...JSON.parse(row.detail), version:row.target} : null;
+}
+export function validateDraft(q, now=Date.now()) {
+  const {vehicle,fuelCents,basis,rounding,effectiveAt,authority,fuelSource}=q;
+  check(integer(vehicle,0,2) && matrix.quote(fuelCents,3000) &&
+    ["trip","passenger"].includes(basis) && ["prorate","started-km","completed-km"].includes(rounding) &&
+    (effectiveAt===0 || Number.isSafeInteger(effectiveAt) && effectiveAt>=now && effectiveAt<=now+366*86400000) &&
+    typeof authority==="string" && authority.trim().length>=5 && authority.length<=240 &&
+    typeof fuelSource==="string" && fuelSource.trim().length>=5 && fuelSource.length<=240,
+    "Choose the vehicle, verified fuel price, charging rules, official reference and effective date.");
+  return {vehicle,fuelCents,basis,rounding,effectiveAt,authority:authority.trim(),fuelSource:fuelSource.trim()};
+}
+export async function tariffReport(db,now=Date.now()) {
+  const active=await Promise.all([0,1,2].map(v=>activeTariff(db,v,now)));
+  const rows=(await db.prepare("SELECT target,action,at,detail FROM audit WHERE action IN ('tariffDraft','tariffApprove') ORDER BY seq DESC LIMIT 100").all()).results;
+  const approved=new Set(rows.filter(r=>r.action==="tariffApprove").map(r=>r.target));
+  const entries=rows.map(r=>({...JSON.parse(r.detail),version:r.target,at:r.at,status:r.action==="tariffDraft"?"draft":(JSON.parse(r.detail).effectiveAt>now?"scheduled":"approved")}));
+  return {active:active.filter(Boolean),drafts:entries.filter(r=>r.status==="draft"&&!approved.has(r.version)),history:entries.filter(r=>r.status!=="draft")};
+}
+export function priceFor(policy, meters, riders, rate, minutes) {
+  const breakdown=matrix.quote(policy.fuelCents,meters,{basis:policy.basis,rounding:policy.rounding,riders});
+  check(breakdown,"The approved tariff does not cover this trip.");
+  return {fare:breakdown.fareCents/100,minutes,feeCents:Math.round(breakdown.fareCents*rate/100),
+    tariff:{...breakdown,version:policy.version,vehicle:policy.vehicle,fuelCents:policy.fuelCents,basis:policy.basis,rounding:policy.rounding,meters,effectiveAt:policy.effectiveAt}};
+}
+const payload=(session,q,offer)=>JSON.stringify(["mw-fare-v1",session,q.a,q.b,q.v,q.n,q.pin||null,offer.version,offer.rev,offer.meters,offer.minutes,offer.expires]);
+export async function makeFareOffer(secret,session,q,policy,rev,meters,minutes,now=Date.now()) {
+  const offer={version:policy.version,rev,meters,minutes,expires:now+180000};
+  offer.sig=await sign(secret,payload(session,q,offer));
+  return offer;
+}
+export async function verifyFareOffer(secret,session,q,policy,rev,rate,now=Date.now()) {
+  const o=q.priceQuote;
+  check(o && o.version===policy.version && o.rev===rev && integer(o.meters,1,200000) &&
+    integer(o.minutes,1,1440) && Number.isSafeInteger(o.expires) && o.expires>now && o.expires<=now+180000 &&
+    typeof o.sig==="string" && /^[a-f0-9]{64}$/.test(o.sig) &&
+    equal(o.sig,await sign(secret,payload(session,q,o))),
+    "Check the current fare before booking. The price may have changed; update the app if needed.");
+  return priceFor(policy,o.meters,q.n,rate,o.minutes);
+}
+export const feeFor=t=>Number.isSafeInteger(t.feeCents)?t.feeCents:Math.round(t.rate*t.fare);
