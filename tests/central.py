@@ -114,6 +114,27 @@ def run(engine, name, index):
         go(p)
         p.wait_for_function("t.trip?.s===" + str(s))
 
+    def chat_action(p, share=False):
+        operation = "shareNumber" if share else "message"
+        with p.expect_request(lambda r: r.url.endswith("/api/pilot")
+                              and r.post_data_json.get("op") == operation):
+            # Check idle state and use the real DOM action in one browser task,
+            # so a background poll cannot start between the check and submit.
+            p.wait_for_function("""share => {
+                if (busy) return false
+                const sheet = document.querySelector('#sheet')
+                if (!sheet?.open || sheet.dataset.page !== 'chat') return false
+                const form = sheet.querySelector('form')
+                const action = share
+                    ? Array.from(sheet.querySelectorAll('button')).find(button =>
+                        button.textContent === 'Share my number for calls & SMS')
+                    : form?.querySelector('button.primary')
+                if (!action?.isConnected || action.disabled) return false
+                if (share) action.click()
+                else form.requestSubmit(action)
+                return true
+            }""", arg=share, timeout=15000)
+
     try:
         d = page("driver")
         d.get_by_text("Fill with sample data").click()
@@ -226,7 +247,7 @@ def run(engine, name, index):
         assert d.locator("#dock [aria-label=Messages]").is_visible()
         p.click("#dock [aria-label=Messages]")
         p.fill("#sheet input", "Waiting by the gate")
-        p.click("#sheet .primary")
+        chat_action(p)
         p.get_by_text("Waiting by the gate", exact=False).wait_for()
         get(d)
         badge = d.locator("#dock [data-messages] [data-unread]")
@@ -236,9 +257,9 @@ def run(engine, name, index):
         badge.wait_for(state="hidden")
         d.get_by_text("Waiting by the gate", exact=False).wait_for()
         d.fill("#sheet input", "I see you")
-        d.click("#sheet .primary")
+        chat_action(d)
         d.get_by_text("I see you", exact=False).wait_for()
-        d.get_by_text("Share my number for calls & SMS").click()
+        chat_action(d, share=True)
         d.get_by_text("Stop sharing my number").wait_for()
         get(p)
         p.get_by_text("I see you", exact=False).wait_for()
