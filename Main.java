@@ -20,6 +20,7 @@ public class Main extends Activity {
  static final String[] actions={"Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"};
  static final int[][] xy={{40,67},{20,36},{37,49},{13,22},{90,76},{68,40}};
  int lime=0xffebff68,dark=0xff101112,card=0xff242528,muted=0xffbcbfc3,white=Color.WHITE;
+ final PilotAccess access=new PilotAccess(this);
  final RideActions rides=new RideActions(this);
  boolean driver,busy,active;
  String key="",alias="";
@@ -42,7 +43,7 @@ public class Main extends Activity {
   root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(10),dp(14),dp(22));scroll.addView(root);setContentView(frame);
   drawPage();
  }
- protected void onResume(){super.onResume();active=true;if(editable()&&rideDialog==null&&directory==null)drawPage();if(pendingStart)beginLive();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
+ protected void onResume(){super.onResume();active=true;access.showIfNeeded();if(editable()&&rideDialog==null&&directory==null)drawPage();if(pendingStart)beginLive();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
  protected void onPause(){active=false;h.removeCallbacks(refreshLive);stopGps();h.removeCallbacks(polling);super.onPause();}
  TextView text(LinearLayout host,String value,int size,int color,boolean bold){
   TextView e=new TextView(this);e.setText(value);e.setTextSize(size);e.setTextColor(color);e.setGravity(Gravity.CENTER_VERTICAL);
@@ -164,49 +165,29 @@ public class Main extends Activity {
  }
  void navigation(){
   dock.removeAllViews();dock.setVisibility(View.VISIBLE);
-  String[] labels=driver?new String[]{"Drive","Earnings","Wallet","Profile"}:new String[]{"Home","History","Saved","Profile"};
-  String[] icons=driver?new String[]{"car","chart","wallet","user"}:new String[]{"home","clock","heart","user"};
-  for(int i=0;i<4;i++){
+  String[] labels=driver?new String[]{"Drive","Earnings","Messages","Wallet","Profile"}:new String[]{"Home","History","Messages","Saved","Profile"};
+  String[] icons=driver?new String[]{"car","chart","chat","wallet","user"}:new String[]{"home","clock","chat","heart","user"};
+  for(int i=0;i<labels.length;i++){
    final int j=i;
+   int count=j==2?rides.unreadCount():0;boolean unread=count>0;
    TextView item=button(dock,labels[i],i==0,x->{
     if(t==null)return;
     if(j==0){scroll.smoothScrollTo(0,0);return;}
     if(j==1){history();return;}
-    if(j==3&&!driver){profileSheet();return;}
-    if(j==2&&!driver){
-     new AlertDialog.Builder(this).setTitle("Saved").setItems(new String[]{"Previous & preferred drivers","Saved routes"},(d,k)->{
-      if(k==1)recall();else if(editable())previous();else toast("Finish this ride first.");
-     }).show();return;
-    }
-    int total=gross(false);
-    String body=j==2?"Commission credit   "+money(t.optLong("balance")/100.0)+"\nNew requests   "+t.optInt("currentRate")+"%\n\nLast 10 rides · Test only\nGross fares   "+money(total)+"\nCommission   "+money(total-net(false))+"\nNet earnings   "+money(net(false))+"\n\nAsk Super Admin for test credits. No withdrawals.":t.optString("name")+"\n"+(driver?"Driver · "+cars[t.optInt("vehicle")]:"Passenger")+"\nMati City · Closed pilot";
-    AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(labels[j]).setMessage(body).setPositiveButton("Done",null);
-    if(j==3)dialog.setNeutralButton("Sign out",(d,k)->{if(!busy&&t!=null){send("logout",key);}});
-    dialog.show();
+    if(j==2){rides.messages();return;}
+    if(j==4){profileSheet();return;}
+    new AlertDialog.Builder(this).setTitle("Saved").setItems(new String[]{"Previous & preferred drivers","Saved routes"},(d,k)->{
+     if(k==1)recall();else if(editable())previous();else toast("Finish this ride first.");
+    }).show();
    });
-   if(!driver){
-    dock.setBackground(round(0xff060606,38));dock.setGravity(Gravity.CENTER);
-    item.setContentDescription(labels[i]);item.setText("");item.setPadding(0,0,0,0);
-    item.setBackground(round(i==0?lime:white,28));
-    item.setCompoundDrawables(icon("mw_"+icons[i],dark,24,24),null,null,null);
-    item.setPadding(dp(14),0,0,0);
-    LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(52),dp(52));
-    size.setMargins(dp(7),dp(7),dp(7),dp(7));item.setLayoutParams(size);continue;
-   }
-   item.setTextSize(11);item.setCompoundDrawables(null,icon("mw_"+icons[i],i==0?dark:white,20,20),null,null);item.setCompoundDrawablePadding(dp(3));
-  }
-  int unread=rides.unreadCount();
-  TextView messages=button(dock,unread>0?"Messages "+Math.min(99,unread):"Messages",unread>0,x->rides.messageCenter());
-  messages.setTextSize(11);
-  messages.setContentDescription(unread>0?"Messages, "+unread+" unread":"Messages");
-  messages.setPadding(dp(2),dp(6),dp(2),dp(6));
-  if(!driver){
-   for(int i=0;i<dock.getChildCount();i++){
-    View child=dock.getChildAt(i);
-    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(52),1);
-    lp.setMargins(dp(2),dp(5),dp(2),dp(5));child.setLayoutParams(lp);
-    if(i<4)child.setPadding(dp(6),0,0,0);
-   }
+   if(unread)item.setText("Messages "+Math.min(99,count));
+   item.setContentDescription(unread?"Messages, "+count+" unread":labels[i]);
+   item.setPadding(0,dp(6),0,dp(6));
+   item.setSingleLine(true);item.setTextSize(11);
+   item.setAutoSizeTextTypeUniformWithConfiguration(8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+   item.setCompoundDrawables(null,icon("mw_"+icons[i],i==0?dark:unread?lime:white,21,21),null,null);
+   item.setCompoundDrawablePadding(dp(3));
+   if(unread){item.setBackground(round(0xff414b24,24));item.setTextColor(lime);}
   }
  }
 
@@ -278,10 +259,10 @@ public class Main extends Activity {
   new Thread(()->{
    HttpURLConnection c=null;
    try{
-    c=(HttpURLConnection)new URL(END).openConnection();
+    c=PilotAccess.open(END,access);
     c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setConnectTimeout(9000);c.setReadTimeout(18000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);
     try(OutputStream out=c.getOutputStream()){out.write(payload.toString().getBytes("UTF-8"));}
-    int status=c.getResponseCode();
+    int status=PilotAccess.status(c,access);
     String data;try(Scanner in=new Scanner(status==200?c.getInputStream():c.getErrorStream(),"UTF-8")){data=in.useDelimiter("\\A").next();}
     JSONObject result=new JSONObject(data);String session=result.optString("token");
     runOnUiThread(()->{
@@ -337,10 +318,10 @@ public class Main extends Activity {
       new Thread(()->{
        HttpURLConnection c=null;String issue="";
        try{
-        c=(HttpURLConnection)new URL(END).openConnection();c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+session);
+        c=PilotAccess.open(END,access);c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+session);
         c.setConnectTimeout(9000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);
         try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
-        int status=c.getResponseCode();
+        int status=PilotAccess.status(c,access);
         try(Scanner reader=new Scanner(status==200?c.getInputStream():c.getErrorStream(),"UTF-8")){
          JSONObject reply=new JSONObject(reader.useDelimiter("\\A").next());
          if(status!=200)issue=reply.optString("error","Please refresh and try again.");
@@ -653,6 +634,14 @@ public class Main extends Activity {
  }
  void browse(){
   text(root,"Hello, "+t.optString("name","rider").trim().split(" ")[0]+"!",29,white,true);
+  JSONArray rows=t.optJSONArray("history");
+  for(int i=0;i<rows.length();i++){
+   JSONObject last=rows.optJSONObject(i);
+   if(last.optInt("s")==6){
+    button(root,"Latest receipt  ·  "+money(last.optInt("fare"))+"  ›",false,x->receiptSheet(last)).setTextColor(lime);
+    break;
+   }
+  }
   View.OnClickListener jump=x->{if(web!=null)scroll.smoothScrollTo(0,web.getTop()-dp(10));};
   TextView route=button(root,"Where to?\n"+(draft==null?places[a]:"Custom pickup")+" → "+places[b],false,jump);
   route.setTextColor(dark);route.setBackground(round(white,32));route.setGravity(Gravity.CENTER_VERTICAL);route.setPadding(dp(22),dp(12),dp(12),dp(12));
@@ -758,7 +747,7 @@ public class Main extends Activity {
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){rides.resetMessages();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
+ void logout(){rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
  LinearLayout inset(LinearLayout host,int color){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setBackground(round(color,22));box.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -805,15 +794,26 @@ public class Main extends Activity {
  String pickupName(JSONObject ride){
   return ride.optBoolean("custom")||ride.optInt("custom")==1?"Custom pickup pin":places[ride.optInt("a")];
  }
- void history(){
+ void history(){history(0);}
+ void history(int filter){
   Dialog dlg=new Dialog(this);LinearLayout box=openSheet(dlg,"Ride history");
   JSONArray rows=t.optJSONArray("history");
   LinearLayout summary=inset(box,lime);
   text(summary,"TEST FARES    /    LAST 10 RIDES",12,dark,true);
   text(summary,money(gross(false)),28,dark,true);
+  LinearLayout filters=new LinearLayout(this);box.addView(filters);
+  String[] tabs={"All","Completed","Cancelled"};
+  if(rows.length()>0)for(int k=0;k<3;k++){
+   final int selected=k;
+   button(filters,tabs[k],filter==k,x->{dlg.dismiss();history(selected);}).setTextSize(12);
+  }
+  int count=0;boolean unrated=false;
   if(rows.length()==0)text(box,"No trips yet. Receipts appear after payment confirmation.",16,muted,false);
   for(int i=0;i<rows.length();i++){
    JSONObject ride=rows.optJSONObject(i);boolean done=ride.optInt("s")==6;
+   if(filter!=0&&done!=(filter==1))continue;
+   count++;
+   if(done&&ride.optInt("stars")==0)unrated=true;
    LinearLayout item=inset(box,card);
    text(item,rideDate(ride),13,muted,false);
    text(item,"●   "+pickupName(ride),17,white,true);
@@ -823,7 +823,8 @@ public class Main extends Activity {
    if(ride.optInt("stars")>0)text(item,"★ "+ride.optInt("stars")+" / 5",14,white,true);
    sheetAction(item,"View Receipt",true,x->receiptSheet(ride));
   }
-  if(rows.length()>0)sheetAction(box,"Rate ride",false,x->{dlg.dismiss();rateTrips();});
+  if(rows.length()>0&&count==0)text(box,filter==1?"No completed rides.":"No cancelled or expired rides.",15,muted,false);
+  if(unrated)sheetAction(box,"Rate ride",false,x->{dlg.dismiss();rateTrips();});
   sheetAction(box,"Done",false,x->dlg.dismiss());
  }
  void receiptSheet(JSONObject ride){
@@ -857,10 +858,11 @@ public class Main extends Activity {
    HttpURLConnection c=null;
    try{
     data.put("op",op).put("role",driver?"driver":"passenger");
-    c=(HttpURLConnection)new URL(END+(op.equals("vehiclePhoto")?"/photo":"")).openConnection();
+    c=PilotAccess.open(END+(op.equals("vehiclePhoto")?"/photo":""),access);
     c.setRequestMethod("POST");c.setInstanceFollowRedirects(false);c.setConnectTimeout(9000);c.setReadTimeout(12000);
     c.setRequestProperty("Authorization","Bearer "+session);c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);
     try(OutputStream out=c.getOutputStream()){out.write(data.toString().getBytes("UTF-8"));}
+    PilotAccess.status(c,access);
     JSONObject result;
     try(Scanner reader=new Scanner(c.getInputStream(),"UTF-8")){result=new JSONObject(reader.useDelimiter("\\A").next());}
     JSONObject src=result.optJSONObject("available");if(src==null)src=result;
@@ -910,9 +912,9 @@ public class Main extends Activity {
   new Thread(()->{
    HttpURLConnection c=null;
    try{
-    c=(HttpURLConnection)new URL(END).openConnection();c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+id);c.setConnectTimeout(9000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
+    c=PilotAccess.open(END,access);c.setRequestMethod("POST");c.setRequestProperty("Authorization","Bearer "+id);c.setConnectTimeout(9000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
     try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
-    int code=c.getResponseCode();
+    int code=PilotAccess.status(c,access);
     if(code==401||code==403){runOnUiThread(()->{busy=false;logout();toast("Please sign in again.");});return;}
     if(code!=200){
      String reason=code==409?"Availability changed. Review the ride again.":"Check your details and try again.";
@@ -1094,5 +1096,5 @@ public class Main extends Activity {
   if(code==21){beginLive();return;}
   if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");
  }
- protected void onDestroy(){rides.closeChat();h.removeCallbacksAndMessages(null);if(rideDialog!=null)rideDialog.dismiss();if(directory!=null)directory.dismiss();if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
+ protected void onDestroy(){access.close();rides.closeChat();h.removeCallbacksAndMessages(null);if(rideDialog!=null)rideDialog.dismiss();if(directory!=null)directory.dismiss();if(enrollment!=null)enrollment.dismiss();stopGps();if(web!=null){loaded=false;root.removeView(web);web.destroy();}super.onDestroy();}
 }

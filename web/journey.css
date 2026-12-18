@@ -72,3 +72,22 @@ body:has(#sheet[open]){overflow:hidden}
 .mw-consent button+button{background:#444;color:white}
 
 #card .shift{display:flex;justify-content:space-between;align-items:center;color:#ebff68;border-top:1px solid #ffffff24;margin-top:14px;padding-top:14px;font-weight:650;font-size:14px}
+
+/* The same five destinations remain visible on both mobile apps. */
+html[data-role] #dock{display:flex;width:min(calc(100% - 20px),470px);background:#222326f7;border:1px solid #414247;gap:2px;border-radius:30px;padding:5px;box-shadow:0 8px 26px #0008}
+html[data-role] #dock button{display:grid;align-content:center;justify-items:center;gap:3px;position:relative;flex:1 1 0;min-width:0;padding:3px 0;height:54px;border-radius:25px;background:none;font-size:clamp(10px,2.8vw,12px);color:#dedee2;letter-spacing:-.2px}
+html[data-role] #dock svg{width:21px;height:21px}
+html[data-role] #dock button.sel,html[data-role]:has(#sheet:is([data-page=chat],[data-page=messages])[open]) #messagesTab{background:var(--l);color:#131411}
+#messagesTab .unreadCount{position:absolute;top:0;left:55%;padding:1px 4px;min-width:16px;border-radius:12px;border:2px solid #222326;background:var(--l);color:#111;font-weight:800;font-size:11px}
+#lastReceipt{color:var(--l);background:#262923;border:1px solid #414631;font-size:14px;min-height:44px;padding:9px 15px;margin:0 0 14px;width:auto}
+.filters,.phoneActions{display:flex;gap:6px;margin-bottom:12px}
+#sheet .filters button,.phoneActions a{flex:1;font-size:13px;padding:10px 4px;min-width:0;text-align:center}
+#sheet .filters button[aria-pressed=true]{color:#141615;background:var(--l)}
+.phoneActions a{background:#303624;border-radius:22px;text-decoration:none}
+#sheet [role=log]{overflow-wrap:anywhere}
+[data-role=driver] main:has(#app:not([hidden])) #bar{display:none}
+[data-role=driver] #app[data-stage="0"] #title{font-size:27px;letter-spacing:-.9px;margin:18px 0 10px}
+[data-role=driver] #app[data-waiting=true] #map:not(.big){height:clamp(215px,32dvh,330px)}
+[data-role=driver] #app[data-waiting=true] #verified{display:none}
+[data-role=driver] #app[data-waiting=true] #go{background:#303136;color:#fafafa}
+[data-role=driver] #card .vehicle{max-height:95px;object-fit:contain}

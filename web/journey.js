@@ -38,13 +38,13 @@ function profilePage(body){
  }
  part(body,'small','caption','Activity from your last 10 rides · Test only')
  const links=part(body,'div','links')
- for(const [key,title,i] of driver?[['chart','Earnings',1],['wallet','Wallet',2]]:[['clock','Ride history',1],['heart','Saved routes & drivers',2]]){
+ for(const [key,title,i] of driver?[['chart','Earnings',1],['wallet','Wallet',3]]:[['clock','Ride history',1],['heart','Saved routes & drivers',3]]){
  const action=add(links,title,()=>$('dock').children[i].click())
  action.innerHTML=symbols[key]+'<span>'+title+'</span>›'
  }
  add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
 }
-function historyPage(body){
+function historyPage(body,filter=0){
  $('sheet').dataset.page='history'
  const rows=t.history
  const hero=part(body,'div','rideSummary')
@@ -55,7 +55,16 @@ function historyPage(body){
  part(body,'h3','','No trips yet')
  part(body,'p','','Your completed rides and receipts will appear here.')
  }
- for(const h of rows){
+ if(rows.length){
+   const filters=part(body,'div','filters')
+   for(const [i,label] of ['All','Completed','Cancelled'].entries()){
+    const btn=add(filters,label,()=>{body.replaceChildren();historyPage(body,i)})
+    btn.setAttribute('aria-pressed',String(filter===i))
+   }
+ }
+ const shown=rows.filter(h=>!filter||(h.s===6)===(filter===1))
+ if(rows.length&&!shown.length)part(body,'p','',filter===1?'No completed rides.':'No cancelled or expired rides.')
+ for(const h of shown){
  const done=h.s===6
  const card=part(body,'article','journey')
  const top=part(card,'div','between')

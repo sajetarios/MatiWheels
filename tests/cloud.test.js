@@ -41,6 +41,16 @@ const application = {
   insurance: "AB123",
   insuredUntil: "2099-02-28",
 };
+test("Preview aliases cannot access the pilot database", async () => {
+  const { default: worker } = await import("../out/pages/_worker.js");
+  for (const path of ["/api/pilot", "/api/pilot/photo", "/admin/placements"]) {
+    const request = new Request("https://preview.matiwheels-pilot.pages.dev" + path, {method:"POST"});
+    const response = await worker.fetch(request, {});
+    assert.equal(response.status, 403);
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+  }
+});
+
 test("Pages Worker and persistent D1", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "mw-"));
   let mf, db, admin;
@@ -160,6 +170,8 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.equal((await d("get")).balance, 57500);
     await owner("revoke", vote);
     await d("online", { zone: 0 });
+    assert.deepEqual((await d("get")).matchingPoint, [6.95012,126.21707]);
+    assert.equal((await api(pk, passenger, "get", {})).matchingPoint, undefined);
   });
   await t.test("one driver, eight racing requests, one ride", async () => {
     target = (await api(pk, passenger, "preview", route)).available.ref;

@@ -105,6 +105,11 @@ def run(engine, name, index):
         d.wait_for_function("!!t.photoTag")
         go(d)
         d.wait_for_function("t.online")
+        assert d.locator("#map").is_visible()
+        assert d.evaluate("t.matchingPoint.length === 2")
+        d.click("#messagesTab")
+        d.get_by_text("No active chat").wait_for()
+        d.click("#close")
         a.bring_to_front()
         a.locator("[data-driver-presence]").filter(has_text="Mika · Online").wait_for(timeout=25000)
         assert int(a.locator("[data-online-count]").inner_text()) >= 1
@@ -133,6 +138,14 @@ def run(engine, name, index):
         p.wait_for_function("t.trip?.s===1")
         get(d)
         assert not d.locator(".mw-guide").count()
+        assert not d.locator("#map").is_visible()
+        assert d.evaluate("!t.matchingPoint && !t.trip.pin && t.trip.a===undefined")
+        for client in [p, d]:
+            assert client.locator("#dock button").count() == 5
+            client.click("#messagesTab")
+            client.get_by_text("Waiting for acceptance").wait_for()
+            assert not client.locator("#sheet input, #sheet a").count()
+            client.click("#close")
         step(d, 2)
         d.locator(".mw-stage").filter(has_text="To pickup").wait_for()
         assert d.locator("#map .mw-dot").count() == 2
@@ -167,6 +180,8 @@ def run(engine, name, index):
         d.get_by_text("Stop sharing my number").wait_for()
         get(p)
         p.get_by_text("I see you", exact=False).wait_for()
+        assert p.locator("#sheet a").count() == 2
+        assert not d.locator("#sheet a").count()
         for client in [p, d]:
             client.click("#close")
         for scheme in ["tel", "sms"]:
@@ -225,6 +240,16 @@ def run(engine, name, index):
         api(dk, 409, role="driver", op="confirmPayment", id=ride)
         get(p)
         p.wait_for_function("!t.trip")
+        d.locator("#dock [aria-label=Earnings]").click()
+        assert "Net" in d.locator(".journey").first.inner_text()
+        d.click("#close")
+        p.click("#lastReceipt")
+        assert ride in p.locator(".paper").text_content()
+        p.click("#close")
+        p.click("#messagesTab")
+        p.get_by_text("No active chat").wait_for()
+        assert not p.locator("#sheet input, #sheet a, #rideChat").count()
+        p.click("#close")
         p.get_by_text("Rate completed ride", exact=False).click()
         p.get_by_text("5/5", exact=False).click()
         p.wait_for_function("t.history[0].stars===5")
@@ -276,6 +301,12 @@ def run(engine, name, index):
         p.wait_for_function("!t.trip")
         p.locator("#dock [aria-label=History]").click()
         assert not p.locator(".journey").first.get_by_text("View Receipt").count()
+        p.locator(".filters").get_by_text("Completed").click()
+        assert p.locator(".journey").count() == 1 and p.locator(".journey .badge").count()
+        p.locator(".filters").get_by_text("Cancelled").click()
+        assert p.locator(".journey").count() == 1 and not p.locator(".journey button").count()
+        p.locator(".filters").get_by_text("All").click()
+        assert p.locator(".journey").count() == 2
         p.click("#close")
         # Complete a second long pickup to exercise the approved surcharge.
         paid = api(pk, op="request", role="passenger", a=0, b=1, v=0, n=1,

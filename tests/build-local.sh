@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 : "${SDK:?Set SDK to the absolute SDK directory described in README.md}"
 D=$(mktemp -d)
 trap 'rm -rf -- "$D"' EXIT
-cp -r Main.java driver LiveService.java RideActions.java assets res build.sh "$D/"
+cp -r Main.java driver LiveService.java PilotAccess.java RideActions.java assets res build.sh "$D/"
 python3 - "$D" <<'PY'
 from pathlib import Path
 import sys

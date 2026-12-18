@@ -299,6 +299,8 @@ class Pilot {
         vehicle,
         photoTag,
         online: online(u),
+        // Only this driver's own stationary matching location, never a passenger pin.
+        ...(!t && online(u) ? { matchingPoint: u.pin || points[u.zone] } : {}),
         ad: ad(u),
         currentRate: this.rate,
         approved: +valid,
@@ -1216,6 +1218,8 @@ export default {
       "X-Frame-Options": "DENY",
     };
     try {
+      if (url.hostname.endsWith(".pages.dev"))
+        check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
       const origin = request.headers.get("Origin");
       check(!origin || origin === url.origin, "Origin denied.", 403);
       return Response.json(await new Pilot(env).route(request, path), {

@@ -42,7 +42,7 @@ $service
 MAN
 "$B/aapt2" compile --dir res -o "$D/res.zip"
 "$B/aapt2" link -A assets -I "$A" --manifest "$D/AndroidManifest.xml" -o "$D/base.apk" "$D/res.zip"
-java -jar "$SDK/ecj.jar" -1.8 -proc:none -nowarn -bootclasspath "$A:$B/core-lambda-stubs.jar" -d "$D/classes" "$sourcefile" LiveService.java RideActions.java
+java -jar "$SDK/ecj.jar" -1.8 -proc:none -nowarn -bootclasspath "$A:$B/core-lambda-stubs.jar" -d "$D/classes" "$sourcefile" LiveService.java PilotAccess.java RideActions.java
 "$B/d8" --min-api 26 --lib "$A" --output "$D" "$D"/classes/ph/matiwheels/*.class
 (cd "$D";zip -q base.apk classes.dex)
 "$B/zipalign" -f 4 "$D/base.apk" "$D/aligned.apk"

@@ -343,7 +343,7 @@ function paint(force){
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
- if(!t.approved){$('sheet').close();verificationPanel();return}
+ if(!t.approved){clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
  banner.replaceChildren();banner.hidden=!vehicle
@@ -364,18 +364,27 @@ function paint(force){
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
  const pin=s?tr.pin:draft
- $('title').textContent=(!s?driver?t.online?'Ready for rides':'Go online':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
+ $('title').textContent=(!s?driver?t.online?'Ready for rides':'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
- const displayMap=!!view&&!pending&&!(driver&&!s&&t.online)
+ const waiting=driver&&!s&&t.online
+ const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if(driver)view?.guide(displayMap&&s>=2&&s<=4?tr:null)
- if(displayMap)view.show(a,station?null:b,pin,station||edit,force)
+ if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force)
+ $('app').dataset.waiting=String(waiting)
+ if(driver&& !s){
+   $('base').before($('title'),$('card'),$('go'))
+   $('cancel').after($('verified'))
+ }else if(driver){
+   $('base').before($('verified'))
+   $('cars').before($('card'),$('title'))
+ }
  if(driver){
   $('app').dataset.stage=s
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
-  if($('go').nextElementSibling!==next)next.before($('go'))
+  if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':driver&&!s?'Keep this page open for incoming requests.':edit?'Tap or drag A to set pickup. B is your destination.':'A · Pickup   B · Destination')
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?'Matching near your selected location. Keep this screen open.':edit?'Tap or drag A to set pickup. B is your destination.':'A · Pickup   B · Destination')
  $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
  Array.from($('a').options).forEach((o,i)=>{if(i!==+$('a').value)o.text=places[i]})
  $('swap').disabled=!!draft
@@ -600,13 +609,6 @@ function updateMessageBadge(tr){
  btn.setAttribute('aria-label','Messages')
  btn.title=unread?unread+' unread ride messages':'Messages'
 }
-function messageCenter(){
- const tr=t?.trip
- if(tr&&tr.s>=2&&tr.s<=5){openConversation(tr);return}
- const body=sheet('Messages')
- add(body,'No active ride conversation')
- add(body,'Chat, calls and SMS become available after a ride is accepted. Calls and SMS require the other person to share their number.')
-}
 function clearChat(){
  if(conversation){
    conversation=null
@@ -615,6 +617,7 @@ function clearChat(){
  }
 }
 $('sheet').addEventListener('close',()=>{
+ if(!$('sheet').open&&$('sheet').dataset.page==='chat')$('body').replaceChildren()
  if(conversation&&!$('sheet').open){
    clearChat()
    if(t?.trip)tripActions(t.trip.s,t.trip)
@@ -623,7 +626,8 @@ $('sheet').addEventListener('close',()=>{
 function rideContact(box,tr){
  if(conversation&&conversation.id!==tr?.id)clearChat()
  updateMessageBadge(tr)
- if(!tr||tr.s<2||tr.s>5)return
+ const enabled=tr&&tr.s>=2&&tr.s<=5
+ if(!enabled){clearChat();seenMessage=undefined;return}
  const incoming=tr.messages?.findLast(m=>m.from!==t.role)
  const open=add(box,'Chat',()=>openConversation(tr))
  open.id='rideChat'
@@ -641,13 +645,10 @@ function rideContact(box,tr){
    }
  }
  if(conversation){
-   const {log,share,hint,contactLinks}=conversation
-   contactLinks.replaceChildren()
-   if(tr.contact){for(const [label,scheme] of [['Call','tel:'],['SMS','sms:']]){
-     const link=document.createElement('a');link.href=scheme+tr.contact;link.textContent=label;link.style.cssText='color:var(--l);padding:12px;font-weight:700';contactLinks.append(link)
-   }}
+   const {log,share,hint,actions}=conversation
+   actions.replaceChildren(...Array.from(links.querySelectorAll('a'),a=>a.cloneNode(true)))
    share.textContent=tr.sharingNumber?'Stop sharing my number':'Share my number for calls & SMS'
-   hint.textContent=tr.contact?'Call or text from the ride screen. Carrier rates may apply.':'Call and SMS appear when '+tr.partner+' shares a number.'
+   hint.textContent=tr.contact?'Carrier rates may apply. Calls and texts can reveal your number.':'Call and SMS appear when '+tr.partner+' shares a number.'
    const items=tr.messages||[]
    if(log.dataset.version!==JSON.stringify(items)){
      const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<48
@@ -671,7 +672,10 @@ function rideContact(box,tr){
  open.textContent=incoming&&incoming.at!==seenMessage?'New message · Open chat':'Chat with '+(driver?'passenger':'driver')
 }
 function openConversation(tr){
+ if(!tr||t?.trip?.id!==tr.id||tr.s<2||tr.s>5)return
  const body=sheet(tr.partner)
+ $('sheet').dataset.page='chat'
+ const actions=part(body,'div','phoneActions')
  const log=document.createElement('div')
  log.setAttribute('role','log')
  log.style.cssText='overflow:auto;max-height:30dvh;min-height:12dvh;margin:12px 0'
@@ -697,10 +701,7 @@ function openConversation(tr){
  })
  const hint=add(body,'')
  hint.style.fontSize='13px'
- const contactLinks=document.createElement('div')
- contactLinks.style.cssText='display:flex;gap:10px;align-items:center'
- body.append(contactLinks)
- conversation={id:tr.id,log,share,hint,contactLinks}
+ conversation={id:tr.id,log,share,hint,actions}
  async function submit(op,text){
    if(send.disabled||conversation?.log!==log)return
    send.disabled=share.disabled=true
@@ -767,7 +768,7 @@ function rateRide(h){
 }
 
 function renderExtras(s,edit,tr){
- if(tr?.id!==lastTripId||s!==renderExtras.prev||!!tr?.offered!==renderExtras.offered){$('sheet').close();lastTripId=tr?.id;renderExtras.prev=s;renderExtras.offered=!!tr?.offered}
+ if(tr?.id!==lastTripId||(!conversation&&(s!==renderExtras.prev||!!tr?.offered!==renderExtras.offered))){$('sheet').close();lastTripId=tr?.id;renderExtras.prev=s;renderExtras.offered=!!tr?.offered}
  const today=t.history.filter(x=>x.s===6&&localDay(x.updated)===localDay(Date.now()))
  $('card').innerHTML=driver?'<section><div class=split><div><small>Today’s test earnings</small><div class=amount>'+money(fees(today)-costs(today))+'</div><small>'+today.length+' settled · last 10 rides</small></div><img class=vehicle alt="" src="'+artwork[t.vehicle]+'"></div><hr><div class=split><strong></strong><b>'+vehicles[t.vehicle]+'</b></div></section>':tr?'<section class=split><img style="width:32%" alt="" src="'+artwork[tr.v]+'"><div><strong></strong><small>'+vehicles[tr.v]+' · '+steps[s]+'</small></div></section>':''
  if(driver){
@@ -791,25 +792,35 @@ function renderExtras(s,edit,tr){
  }
  $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+'% test fee</small><b>'+money(tr.fare-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!draft&&$('a').value!==$('b').value)
- const labels=driver?['Drive','Earnings','Wallet','Profile']:['Home','History','Saved','Profile']
- const keys=driver?['car','chart','wallet','user']:['home','clock','heart','user']
+ const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
+ const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
+ symbols.chat='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z M8 9h8 M8 13h5"/></svg>'
  $('dock').innerHTML=labels.map((x,i)=>'<button aria-label="'+x+'" class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
- const dock=$('dock')
- const msg=document.createElement('button')
- msg.type='button';msg.dataset.messages='1';msg.setAttribute('aria-label','Messages')
- msg.style.cssText='position:relative;flex:1;min-width:0;gap:1px'
- msg.innerHTML='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.6-4A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8 10h8M8 14h5"/></svg><span style="font-size:9px;line-height:1">Messages</span><span data-unread hidden style="position:absolute;top:0;right:0;background:#d33;color:white;border-radius:12px;min-width:18px;padding:2px;font-size:10px;line-height:14px"></span>'
- dock.append(msg)
- dock.style.gap='4px'
- if(!driver){dock.style.width='min(390px,96%)';for(const btn of dock.children)btn.style.flex='1 1 0'}
- updateMessageBadge(tr)
- Array.from(dock.children).forEach((btn,i)=>btn.onclick=()=>{
-  if(i===4)return messageCenter()
+ const msg=$('dock').children[2]
+ msg.id='messagesTab'
+ msg.dataset.messages='1'
+ const badge=part(msg,'span','unreadCount')
+ badge.dataset.unread=''
+ badge.hidden=true
+ Array.from($('dock').children).forEach((btn,i)=>btn.onclick=()=>{
+  if(i===2){
+   if(t.trip?.s>=2&&t.trip.s<=5)return openConversation(t.trip)
+   const body=sheet('Messages')
+   $('sheet').dataset.page='messages'
+   const card=part(body,'div','identity')
+   part(card,'div','initials').innerHTML=symbols.chat
+   const copy=part(card,'div','')
+   part(copy,'h3','',t.trip?'Waiting for acceptance':'No active chat')
+   part(copy,'small','','Chat opens when a ride is accepted and clears when it ends.')
+   add(body,'Back to '+labels[0],()=>$('sheet').close()).className='primary'
+   return
+  }
   if(!i){window.scrollTo({top:0,behavior:'smooth'});return}
   const body=sheet(labels[i])
-  if(i===3)return profilePage(body)
+  $('sheet').dataset.page='menu'
+  if(i===4)return profilePage(body)
   if(i===1&&!driver)return historyPage(body)
-  if(i===2&&!driver){
+  if(i===3&&!driver){
    if(appRole==='passenger'&&!t.trip)add(body,'Previous & preferred drivers',previousDrivers)
    if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
    saved.forEach((r,index)=>{
@@ -819,7 +830,7 @@ function renderExtras(s,edit,tr){
   }
   const gross=fees(t.history)
   const cost=costs(t.history)
-  if(i===2){
+  if(i===3){
    if(t.ad?.state==='active')add(body,'Sponsored until '+new Date(t.ad.ends).toLocaleString())
    else if(t.ad?.state==='pending')add(body,'Withdraw sponsorship request',()=>accountAction('withdrawAd',{}))
    else add(body,'Request sponsored placement · ₱25 test',()=>{if(confirm('Spend ₱25 in test credits for 24 hours of labeled placement if Super Admin approves?'))accountAction('promote',{amount:25})})
@@ -829,9 +840,19 @@ function renderExtras(s,edit,tr){
    for(const [k,m] of [['Gross fares',gross],['Commission',cost],['Net earnings',gross-cost]])add(body,k+'   '+money(m))
    add(body,'Ask Super Admin for test credits. No withdrawals.');return
   }
-  add(body,'Last 10 rides · '+(driver?'Test earnings ':'Test fares ')+money(driver?gross-cost:gross))
+  $('sheet').dataset.page='earnings'
+  const summary=part(body,'div','rideSummary')
+  part(summary,'small','eyebrow','Net test earnings · Last 10 rides')
+  part(summary,'strong','',money(gross-cost))
   if(!t.history.length)add(body,'No rides yet.')
-  for(const h of t.history){add(body,(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?h.method+' · '+money(h.fare)+(driver?' · Fee '+h.rate+'% ('+money(commission(h))+') · Net '+money(h.fare-commission(h)):'')+' · '+h.ref:'Cancelled or expired'));if(h.s===6)body.insertAdjacentHTML('beforeend',progress(6))}
+  for(const h of t.history){
+   const card=part(body,'article','journey')
+   part(card,'time','between',rideTime(h)+' · '+h.ref)
+   if(h.s!==6){part(card,'p','','Cancelled or expired');continue}
+   itinerary(card,h)
+   part(card,'small','',h.method+' · '+money(h.fare)+' · Fee '+h.rate+'% ('+money(commission(h))+')')
+   part(card,'strong','stars','Net '+money(h.fare-commission(h)))
+  }
  })
 }
 $('saveRoute').onclick=()=>{
@@ -848,6 +869,7 @@ function refreshSession(){if(t&&!t.register&&!editingApplication&&!document.hidd
 setInterval(refreshSession,5000)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return
+ if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
  refreshSession()
  if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
 })

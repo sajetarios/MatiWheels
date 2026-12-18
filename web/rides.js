@@ -25,6 +25,7 @@ $('art').innerHTML='<img alt="" src="'+sedanPath+'">'
 v=0;capacity()
 $('map').insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
 <h1 id="hello"></h1>
+<button id="lastReceipt" hidden></button>
 <button id="routeJump"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Where to?<small id="locations"></small></span>${wheelArrow}</button>
 <div id="feature"><small>Ride type · Illustration</small><div class="split"><strong id="carName"></strong><span id="seats"></span></div>
 <button id="openImage" aria-label="View vehicle details"><img id="rideImage" alt=""></button><div class="split"><div><small>Test estimate</small><div id="fareTime"></div></div><button id="rideJump">View details ${wheelArrow}</button></div></div>
@@ -120,6 +121,12 @@ function passengerHome(edit,q,a,b,pin){
  show('title',!edit)
  if(!edit){homeSeq++;homeList=[];homePhoto=null;suggestions.route='';$('rideDetails').close();return}
  $('hello').textContent='Hello, '+(t.name||'rider').trim().split(/\s+/)[0]+'!'
+ const last=t.history.find(h=>h.s===6)
+ show('lastReceipt',!!last)
+ if(last){
+  $('lastReceipt').textContent='Latest receipt  ·  '+money(last.fare)+'  ›'
+  $('lastReceipt').onclick=()=>receiptPage(last)
+ }
  $('locations').textContent=(pin?'Custom pickup':places[a])+' → '+places[b]
  $('fareTime').textContent=!pin&&a===b?'Select stops':'₱'+q.fare+' · '+q.minutes+' min'
  suggestions()

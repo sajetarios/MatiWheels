@@ -6,7 +6,7 @@ This is a rebuild for a separate Cloudflare Free account. No legacy database, ho
 
 Pages hosts the original role pages, icons and manifests at `/passenger/` and `/driver/`, plus the operations console at `/admin/`. The output directory contains an advanced-mode Worker. Only `/api/*` and `/admin/placements` invoke it. All three interfaces use the same D1 binding, DB. Passenger and Driver use JSON POST at `/api/pilot` and `/api/pilot/photo`. Use one approved HTTPS origin with no cross-origin redirects. Install each iPhone role separately from its own Safari URL.
 
-After checks, set MW_ORIGIN to that HTTPS origin and run `bash build-central.sh` with the SDK layout in README.md. The script builds in a scratch directory. Both v0.15 APKs retain the v0.14 pilot application IDs and labels. Use the existing private signing certificate for an in-place update. Without it, test on a clean device profile. Do not uninstall an existing pilot or distribute disposable signed builds. Existing sessions and legacy profile linking cannot transfer to a different issuer.
+After checks, set MW_ORIGIN to that HTTPS origin and run `bash build-central.sh` with the SDK layout in README.md. The script builds in a scratch directory. For the private Pages origin, also set MW_ACCESS_TEAM as described in ANDROID-ACCESS.md. Both v0.16 APKs retain the v0.14 pilot application IDs and labels. Use the existing private signing certificate for an in-place update. Without it, test on a clean device profile. Do not uninstall an existing pilot or distribute disposable signed builds. Existing sessions and legacy profile linking cannot transfer to a different issuer.
 
 ## Security and scope
 
