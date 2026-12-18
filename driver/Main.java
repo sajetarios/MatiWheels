@@ -140,7 +140,9 @@ public class Main extends Activity {
  }
  void earningsCard(){
   LinearLayout c=panel(),top=new LinearLayout(this),left=new LinearLayout(this);left.setOrientation(LinearLayout.VERTICAL);
-  c.addView(top);top.addView(left,new LinearLayout.LayoutParams(0,-2,1));text(left,"Today’s test earnings",12,muted,false);text(left,money(net(true)),23,white,true);
+  c.addView(top);top.addView(left,new LinearLayout.LayoutParams(0,-2,1));c.setBackground(round(0xff272e21,22));
+  text(left,t.optBoolean("online")?"●  ONLINE":"○  OFFLINE",12,lime,true);
+  text(left,"Today’s test earnings",12,muted,false);text(left,money(net(true)),27,white,true);
   ImageView image=photo(t.optInt("vehicle"));image.setBackground(round(lime,14));top.addView(image,dp(118),dp(70));
   text(c,cars[t.optInt("vehicle")]+"   ·   Last 10 rides",13,muted,false);
   text(c,"Test credit   "+money(t.optLong("balance")/100.0),14,lime,true);
@@ -648,6 +650,7 @@ public class Main extends Activity {
  void position(boolean fit){
   if(t==null||t.optInt("s")==6)return;
   boolean edit=editable();
+  js("map.guide("+(liveTrip()?t.optJSONObject("trip").toString():"null")+")");
   js("map.show("+(edit?a:t.optInt("a"))+","+(edit&&driver?"null":String.valueOf(edit?b:t.optInt("b")))+","+pin()+","+editable()+","+(fit?"true":"undefined")+")");
  }
  void mount(){
@@ -666,6 +669,7 @@ public class Main extends Activity {
     public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      android.net.Uri uri=r.getUrl();
+     if("https".equals(uri.getScheme())&&"router.project-osrm.org".equals(uri.getHost())&&uri.getPath().startsWith("/route/v1/driving/"))return null;
      if("https".equals(uri.getScheme())&&"tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png"))return null;
      if("https".equals(uri.getScheme())&&"local.mati.invalid".equals(uri.getHost())){
       String file=uri.getLastPathSegment();
@@ -680,8 +684,8 @@ public class Main extends Activity {
    web.loadUrl("https://local.mati.invalid/map.html");
   }
   web.setClipToOutline(true);web.setBackground(round(0xff192a2c,20));
-  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(expanded?400:222));mapSize.topMargin=dp(12);root.addView(web,mapSize);
-  web.post(()->position(false));
+  LinearLayout.LayoutParams mapSize=new LinearLayout.LayoutParams(-1,dp(liveTrip()?(expanded?600:450):(expanded?400:222)));mapSize.topMargin=dp(12);root.addView(web,mapSize);
+  web.post(()->position(liveTrip()));
   LinearLayout tools=row();
   if(editable()){
    button(tools,"Use GPS",false,x->gps());

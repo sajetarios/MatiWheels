@@ -181,6 +181,8 @@ test("Pages Worker and persistent D1", async (t) => {
       await mf.dispose();
       await start();
       assert.equal((await p("get")).trip.rate, 10);
+      assert.equal((await p("get")).trip.origin, undefined);
+      assert.ok((await d("get")).trip.origin);
       const fix = { id: ride, sid: random().slice(0, 32) };
       await d("liveStart", fix);
       const update = {
@@ -215,6 +217,11 @@ test("Pages Worker and persistent D1", async (t) => {
         p("reviewRide", { id: ride, stars: 5 }, 0),
       ]);
       const report = await owner("list");
+      const settled = (await p("get")).history[0];
+      assert.equal(settled.receipt.passenger, who === pk ? "Test 2" : "Test 3");
+      assert.equal(settled.receipt.driver, "Test 1");
+      assert.equal(settled.receipt.vehicle.number, application.number);
+      assert.equal((await d("get")).history[0].receipt, undefined);
       assert.equal(report.drivers[0].votes, 1);
       assert.equal(report.drivers[0].balance, 56500);
       assert.equal(

@@ -172,6 +172,7 @@ public class Main extends Activity {
     if(t==null)return;
     if(j==0){scroll.smoothScrollTo(0,0);return;}
     if(j==1){history();return;}
+    if(j==3&&!driver){profileSheet();return;}
     if(j==2&&!driver){
      new AlertDialog.Builder(this).setTitle("Saved").setItems(new String[]{"Previous & preferred drivers","Saved routes"},(d,k)->{
       if(k==1)recall();else if(editable())previous();else toast("Finish this ride first.");
@@ -744,10 +745,96 @@ public class Main extends Activity {
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
  void logout(){cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
+ LinearLayout inset(LinearLayout host,int color){
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+  box.setBackground(round(color,22));box.setPadding(dp(16),dp(13),dp(16),dp(13));
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+  lp.bottomMargin=dp(12);host.addView(box,lp);return box;
+ }
+ void sheetAction(LinearLayout host,String label,boolean primary,View.OnClickListener action){
+  TextView b=button(host,label,primary,action);
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+  lp.topMargin=dp(8);b.setLayoutParams(lp);
+ }
+ LinearLayout openSheet(Dialog dialog,String title){
+  dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  ScrollView sc=new ScrollView(this);
+  LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+  box.setPadding(dp(18),dp(20),dp(18),dp(26));sc.addView(box);
+  text(box,title,26,white,true).setPadding(0,0,0,dp(18));
+  dialog.setContentView(sc);Window w=dialog.getWindow();
+  w.setBackgroundDrawable(round(dark,26));w.setGravity(Gravity.BOTTOM);
+  dialog.show();w.setLayout(Math.min(dp(510),getResources().getDisplayMetrics().widthPixels),-2);
+  return box;
+ }
+ void profileSheet(){
+  Dialog dlg=new Dialog(this);LinearLayout box=openSheet(dlg,"Profile");
+  LinearLayout hero=inset(box,0xff303622);
+  text(hero,"PASSENGER    /    MATI CITY",12,lime,true);
+  text(hero,t.optString("name"),26,white,true);
+  text(hero,"MatiWheels  ·  Test pilot",14,muted,false);
+  JSONArray rows=t.optJSONArray("history");int completed=0;
+  for(int i=0;i<rows.length();i++)if(rows.optJSONObject(i).optInt("s")==6)completed++;
+  LinearLayout stats=inset(box,card);
+  text(stats,completed+" completed  ·  Last 10 rides",16,white,true);
+  text(stats,saved.size()+" routes saved this session",14,muted,false);
+  sheetAction(box,"Ride history",true,x->{dlg.dismiss();history();});
+  sheetAction(box,"Saved routes",false,x->{dlg.dismiss();recall();});
+  sheetAction(box,"Sign out",false,x->{if(!busy&&t!=null){dlg.dismiss();send("logout",key);}});
+  sheetAction(box,"Done",false,x->dlg.dismiss());
+ }
+ String rideDate(JSONObject ride){
+  java.text.SimpleDateFormat fmt=new java.text.SimpleDateFormat("MMM d, yyyy · h:mm a",Locale.US);
+  fmt.setTimeZone(TimeZone.getTimeZone("Asia/Manila"));
+  return ride.optLong("updated")>0?fmt.format(new Date(ride.optLong("updated")))+" PHT":"Time unavailable";
+ }
+ String pickupName(JSONObject ride){
+  return ride.optBoolean("custom")||ride.optInt("custom")==1?"Custom pickup pin":places[ride.optInt("a")];
+ }
  void history(){
-  StringBuilder lines=new StringBuilder();int sum=0;JSONArray trips=t.optJSONArray("history");
-  for(int i=0;i<trips.length();i++){JSONObject j=trips.optJSONObject(i);if(j.optInt("s")==7){lines.append("Cancelled or expired\n");continue;}sum+=j.optInt("fare");lines.append((j.optInt("custom")==1?"Custom pickup":places[j.optInt("a")])+" → "+places[j.optInt("b")]+"   ₱"+j.optInt("fare")+"   ·   "+j.optString("method","Cash")+"   ·   "+j.optString("ref")+(driver?"   ·   Fee "+j.optInt("rate",10)+"%  "+money(fee(j))+"   ·   Net "+money(j.optInt("fare")-fee(j)):"")+"\n\n");}
-  new AlertDialog.Builder(this).setTitle(driver?"Test earnings · "+money(net(false)):"Last 10 trips  ·  ₱"+sum).setMessage(trips.length()==0?"No trips yet":lines.toString()).setNeutralButton("Rate ride",(d,k)->rateTrips()).setPositiveButton("Done",null).show();
+  Dialog dlg=new Dialog(this);LinearLayout box=openSheet(dlg,"Ride history");
+  JSONArray rows=t.optJSONArray("history");
+  LinearLayout summary=inset(box,lime);
+  text(summary,"TEST FARES    /    LAST 10 RIDES",12,dark,true);
+  text(summary,money(gross(false)),28,dark,true);
+  if(rows.length()==0)text(box,"No trips yet. Receipts appear after payment confirmation.",16,muted,false);
+  for(int i=0;i<rows.length();i++){
+   JSONObject ride=rows.optJSONObject(i);boolean done=ride.optInt("s")==6;
+   LinearLayout item=inset(box,card);
+   text(item,rideDate(ride),13,muted,false);
+   text(item,"●   "+pickupName(ride),17,white,true);
+   text(item,"◉   "+places[ride.optInt("b")],17,white,true);
+   if(!done){text(item,"Cancelled or expired",14,muted,false);continue;}
+   text(item,"Completed  ·  "+cars[ride.optInt("v")]+"  ·  "+ride.optString("method")+"  ·  "+money(ride.optInt("fare")),14,lime,true);
+   if(ride.optInt("stars")>0)text(item,"★ "+ride.optInt("stars")+" / 5",14,white,true);
+   sheetAction(item,"View Receipt",true,x->receiptSheet(ride));
+  }
+  if(rows.length()>0)sheetAction(box,"Rate ride",false,x->{dlg.dismiss();rateTrips();});
+  sheetAction(box,"Done",false,x->dlg.dismiss());
+ }
+ void receiptSheet(JSONObject ride){
+  if(ride.optInt("s")!=6||t==null)return;
+  Dialog dlg=new Dialog(this);LinearLayout box=openSheet(dlg,"Ride receipt");
+  LinearLayout paper=inset(box,0xfff8f9f5);
+  text(paper,"MatiWheels",24,dark,true).setTypeface(Typeface.DEFAULT,Typeface.BOLD_ITALIC);
+  text(paper,"Pilot receipt · No real payment",13,dark,false);
+  JSONObject snap=ride.optJSONObject("receipt");if(snap==null)snap=new JSONObject();
+  JSONObject car=snap.optJSONObject("vehicle");
+  String vehicle=cars[ride.optInt("v")]+(car==null?"":" · "+car.optString("make")+" · "+vehicleSummary(car));
+  int total=ride.optInt("fare"),extra=ride.optInt("extra");
+  String[][] rows={{"Ride ID",ride.optString("id",ride.optString("ref"))},{"Date & time",rideDate(ride)},
+   {"Passenger",snap.optString("passenger",t.optString("name"))},{"Driver",snap.optString("driver","Not recorded")},
+   {"Vehicle",vehicle},{"Pickup",pickupName(ride)},{"Drop-off",places[ride.optInt("b")]},
+   {"Base fare",money(total-extra)},{"Extra pickup fee",extra>0?money(extra):null},
+   {"Payment method",ride.optString("method","Not recorded")},{"Payment status","Confirmed · Test"},{"Total paid",money(total)}};
+  StringBuilder copy=new StringBuilder("MatiWheels · Pilot receipt · No real payment\n");
+  for(String[] line:rows)if(line[1]!=null){
+   text(paper,line[0],12,0xff515654,false);
+   text(paper,line[1],line[0].equals("Total paid")?23:15,dark,true);
+   copy.append(line[0]).append(": ").append(line[1]).append("\n");
+  }
+  sheetAction(box,"Share receipt",true,x->startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,copy.toString()),"Share receipt")));
+  sheetAction(box,"Back to history",false,x->dlg.dismiss());
  }
  interface VehicleResult {void done(JSONObject reply,Bitmap bitmap);}
  void fleet(String op,JSONObject data,VehicleResult callback){

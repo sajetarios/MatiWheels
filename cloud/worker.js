@@ -321,6 +321,7 @@ class Pilot {
       updated: r.stamp,
       ref: r.id.slice(0, 8),
     }));
+    if (driver) for (const row of out.history) delete row.receipt;
     if (t) {
       const {
         p,
@@ -334,6 +335,7 @@ class Pilot {
         live,
         ...view
       } = t;
+      if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
       const car = driver ? u : await this.user(d);
       if (t.s === 1) {
         view.canQuote = driver && t.direct && t.km > 5 && !t.extra;
@@ -462,7 +464,7 @@ class Pilot {
     await this.commit();
     return this.state(u);
   }
-  close(t, d, paid) {
+  close(t, d, paid, passenger) {
     if (paid) {
       this.money(d, -t.rate * t.fare, "Ride commission", t.id);
       this.save(d);
@@ -502,6 +504,10 @@ class Pilot {
       rate,
       custom,
       offered,
+      // Freeze display fields at settlement. Never retain pins, GPS or documents.
+      receipt: paid ? {
+        passenger, driver: d.name, vehicle: d.check.vehicle,
+      } : undefined,
       s: paid ? 6 : 7,
       extra: paid ? t.extra || 0 : 0,
     });
@@ -817,7 +823,7 @@ class Pilot {
         return {};
       }
       if (op === "confirmPayment" && driver && s === 5 && t.offered)
-        this.close(t, d, true);
+        this.close(t, d, true, (await this.user(t.p)).name);
       else if (op === "cancel" && s <= 3 && (!driver || s >= 2) && q.s === s)
         this.close(t, d, false);
       else if (op === "skip" && s === 1 && driver) await this.rotate(t, d);

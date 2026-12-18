@@ -368,7 +368,13 @@ function paint(force){
  show('base',station);show('form',edit);show('cars',edit)
  const displayMap=!!view&&!pending&&!(driver&&!s&&t.online)
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
+ if(driver)view?.guide(displayMap&&s>=2&&s<=4?tr:null)
  if(displayMap)view.show(a,station?null:b,pin,station||edit,force)
+ if(driver){
+  $('app').dataset.stage=s
+  const next=s>=2&&s<=4?$('tracking'):$('cancel')
+  if($('go').nextElementSibling!==next)next.before($('go'))
+ }
  note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':driver&&!s?'Keep this page open for incoming requests.':edit?'Tap or drag A to set pickup. B is your destination.':'A · Pickup   B · Destination')
  $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
  Array.from($('a').options).forEach((o,i)=>{if(i!==+$('a').value)o.text=places[i]})
@@ -570,7 +576,7 @@ const localDay=ms=>new Date(ms+28800000).toISOString().slice(0,10)
 let saved=[],lastTripId
 $('expand').onclick=()=>{$('expand').textContent=$('map').classList.toggle('big')?'Reduce':'Expand';view.resize();paint(true)}
 $('close').onclick=()=>$('sheet').close()
-function sheet(label){$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
+function sheet(label){$('sheet').scrollTop=0;$('sheet').removeAttribute('data-page');$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
 function add(parent,label,fn){
  const el=document.createElement(fn?'button':'p')
  el.textContent=label;if(fn)el.onclick=fn;parent.append(el);return el
@@ -633,6 +639,11 @@ function renderExtras(s,edit,tr){
  if(tr?.id!==lastTripId||s!==renderExtras.prev||!!tr?.offered!==renderExtras.offered){$('sheet').close();lastTripId=tr?.id;renderExtras.prev=s;renderExtras.offered=!!tr?.offered}
  const today=t.history.filter(x=>x.s===6&&localDay(x.updated)===localDay(Date.now()))
  $('card').innerHTML=driver?'<section><div class=split><div><small>Today’s test earnings</small><div class=amount>'+money(fees(today)-costs(today))+'</div><small>'+today.length+' settled · last 10 rides</small></div><img class=vehicle alt="" src="'+artwork[t.vehicle]+'"></div><hr><div class=split><strong></strong><b>'+vehicles[t.vehicle]+'</b></div></section>':tr?'<section class=split><img style="width:32%" alt="" src="'+artwork[tr.v]+'"><div><strong></strong><small>'+vehicles[tr.v]+' · '+steps[s]+'</small></div></section>':''
+ if(driver){
+  const balance=part($('card').querySelector('section'),'div','shift')
+  part(balance,'span','',s?'●  On assignment':t.online?'●  Online':'○  Offline')
+  part(balance,'span','','Credit  '+money(t.balance/100))
+ }
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
   const box=$('card').querySelector('section')
@@ -651,11 +662,12 @@ function renderExtras(s,edit,tr){
  show('saveRoute',edit&&!draft&&$('a').value!==$('b').value)
  const labels=driver?['Drive','Earnings','Wallet','Profile']:['Home','History','Saved','Profile']
  const keys=driver?['car','chart','wallet','user']:['home','clock','heart','user']
- $('dock').innerHTML=labels.map((x,i)=>'<button class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
+ $('dock').innerHTML=labels.map((x,i)=>'<button aria-label="'+x+'" class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
  Array.from($('dock').children).forEach((btn,i)=>btn.onclick=()=>{
   if(!i){window.scrollTo({top:0,behavior:'smooth'});return}
   const body=sheet(labels[i])
-  if(i===3){add(body,$('chip').textContent);add(body,'Mati City · Test pilot');add(body,'Sign out',()=>{$('sheet').close();$('out').click()});return}
+  if(i===3)return profilePage(body)
+  if(i===1&&!driver)return historyPage(body)
   if(i===2&&!driver){
    if(appRole==='passenger'&&!t.trip)add(body,'Previous & preferred drivers',previousDrivers)
    if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
@@ -677,7 +689,6 @@ function renderExtras(s,edit,tr){
    add(body,'Ask Super Admin for test credits. No withdrawals.');return
   }
   add(body,'Last 10 rides · '+(driver?'Test earnings ':'Test fares ')+money(driver?gross-cost:gross))
-  if(!driver)for(const h of t.history.filter(h=>h.s===6))add(body,h.ref+' · '+(h.stars?'★ '+h.stars:'Rate ride'),h.stars?null:()=>rateRide(h))
   if(!t.history.length)add(body,'No rides yet.')
   for(const h of t.history){add(body,(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?h.method+' · '+money(h.fare)+(driver?' · Fee '+h.rate+'% ('+money(commission(h))+') · Net '+money(h.fare-commission(h)):'')+' · '+h.ref:'Cancelled or expired'));if(h.s===6)body.insertAdjacentHTML('beforeend',progress(6))}
  })

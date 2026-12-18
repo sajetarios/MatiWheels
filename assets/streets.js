@@ -8,7 +8,7 @@ function customFare(pin,b,v,n){
 function streets(node,onPin,onNote){
  const m=L.map(node,{boxZoom:false,preferCanvas:true,maxBounds:[[6.84,126.09],[7.05,126.39]],minZoom:11,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
  const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,keepBuffer:1,updateWhenIdle:true}).addTo(m)
- 
+
  tiles.on('tileerror',()=>{onNote('Street tiles unavailable. You can still choose a landmark.')})
  let pickup,dest,link,last='',edit=false
  function choose(p){
@@ -23,18 +23,23 @@ function streets(node,onPin,onNote){
    if(k===last&&!force)return
    last=k
    if(pickup){pickup.remove();dest.remove();link.remove()}
-   link=L.polyline([start,end],{color:'#edff64',weight:4,dashArray:'5 8',interactive:false,opacity:b===null?0:1}).addTo(m)
+   link=L.polyline([start,end],{color:'#edff64',weight:4,dashArray:'5 8',interactive:false,opacity:b===null?0:tripInfo?.s===2 ? 0.46 : tripInfo?0:1}).addTo(m)
    dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:false,opacity:b===null?0:1}).addTo(m)
    pickup=L.marker(start,{title:'Pickup',icon:icon('A','#edff64'),draggable:edit,zIndexOffset:200}).addTo(m)
+   if(tripInfo){
+     pickup.bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14],className:'mw-label'})
+     dest.bindTooltip('Drop-off',{permanent:true,direction:'top',offset:[0,-14],className:'mw-label'})
+   }
    pickup.on('dragend',()=>{const q=pickup.getLatLng();if(!choose([q.lat,q.lng]))pickup.setLatLng(start)})
-   if(force!==false)m.fitBounds([start,end],{padding:[40,40],maxZoom:17,animate:false})
+   if(tripInfo)updateGuide(true)
+   else if(force!==false)m.fitBounds([start,end],{padding:tripInfo?[52,58]:[40,40],maxZoom:17,animate:false})
  }
  m.on('click',e=>{if(edit)choose([e.latlng.lat,e.latlng.lng])})
  let car=null,frame=0,expiry=0,fixAt=0
  function clearCar(){
   clearTimeout(expiry);cancelAnimationFrame(frame)
   if(car)car.remove()
-  car=null;fixAt=0
+  car=null;fixAt=0;moveGuide(null)
  }
  function focusCar(){
   if(car)m.setView(car.getLatLng(),Math.max(16,m.getZoom()),{animate:false})
@@ -42,7 +47,7 @@ function streets(node,onPin,onNote){
  function track(f,v){
   if(!f||!inside(f.pos)||!(f.remaining>0)){clearCar();return}
   if(fixAt===f.at)return
-  fixAt=f.at
+  fixAt=f.at;moveGuide(f.pos)
   clearTimeout(expiry);expiry=setTimeout(clearCar,Math.min(30000,f.remaining))
   const goal=L.latLng(f.pos),first=!car
   if(first){
@@ -66,5 +71,122 @@ function streets(node,onPin,onNote){
   }
   frame=requestAnimationFrame(tick)
  }
- return {show,choose,track,focusCar,focus:p=>m.setView(p,17,{animate:false}),resize:()=>m.invalidateSize()}
+ // Guidance is scoped to the assigned ride and current leg.
+ let leg='', tripInfo, gps, road, request, panel, routeLayer, departure, lastRequest=0
+ function guide(r){
+   const key=r?r.id+':'+r.s:''
+   if(leg===key)return
+   leg=key
+   request?.abort();request=null;road=null
+   panel?.remove();routeLayer?.remove();departure?.remove()
+   if(!r||r.id!==tripInfo?.id)gps=null
+   tripInfo=r
+   last=''
+   if(!r)return
+   panel=document.createElement('div')
+   panel.className='mw-guide'
+   panel.innerHTML='<div class="mw-stage"></div><strong></strong><div class="mw-distance"></div><div class="mw-instruction"></div><button type="button">Road route</button><div class="mw-consent" hidden>Send this leg’s start and end coordinates to the public OSRM demo for driving directions?<br><button type="button">Load route</button> <button type="button">Cancel</button></div>'
+   node.before(panel)
+   const [open,load,cancel]=panel.querySelectorAll('button')
+   const prompt=panel.querySelector('.mw-consent')
+   open.onclick=()=>{prompt.hidden=false;open.hidden=true;m.invalidateSize()}
+   cancel.onclick=()=>{prompt.hidden=true;open.hidden=false;m.invalidateSize()}
+   load.onclick=()=>{cancel.click();loadRoad()}
+   if(m.getZoom()==null)m.setView(r.pin||stops[r.a],15,{animate:false})
+   routeLayer=L.layerGroup().addTo(m)
+   updateGuide(true)
+ }
+ function endpoints(){
+   const r=tripInfo, pickup=r.pin||stops[r.a], end=stops[r.b]
+   const from=r.s===2?gps||r.origin:r.s===4&&gps?gps:pickup
+   return [from,r.s===2?pickup:end,pickup,end]
+ }
+ function updateGuide(fit=false){
+   if(!tripInfo)return
+   const r=tripInfo,[from,to,pickup,end]=endpoints()
+   const direct=inside(from)?m.distance(from,to):null
+   const meters=road?road.distance:direct
+   const minutes=road?road.duration/60:meters==null?null:meters/1000*1.25*[2.6,2.8,3.2][r.v]
+   panel.firstChild.textContent=['','','01  /  To pickup','02  /  At pickup · Next stop','03  /  On trip'][r.s]
+   panel.querySelector('strong').textContent=r.s===2?(r.pin?'Custom pickup pin':names[r.a]):names[r.b]
+   const metric=meters<1000?Math.round(meters)+' m':(meters/1000).toFixed(1)+' km'
+   panel.querySelector('.mw-distance').textContent=meters==null?'Share GPS for pickup distance':metric+'  ·  '+(meters<20?'Nearby':'~'+Math.ceil(minutes)+' min')+'  ·  '+(road?'Driving route':'Direct distance')
+   panel.querySelector('.mw-instruction').textContent=road?road.hint:r.s===3?'Start trip when your passenger is ready.':(gps?'Live GPS':r.s===2?'Matching location':'From pickup')+' · Estimated time, no traffic'
+   const open=panel.querySelector('button')
+   open.disabled=!!request||!inside(from)
+   open.textContent=request?'Routing…':road?'Refresh route':'Road route'
+   routeLayer.clearLayers()
+   if(departure)departure.remove()
+   if(!inside(from))return
+   const points=road?road.points:[from,to]
+   if(!gps&&r.s===2)departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#338cff',fillOpacity:1}).addTo(m)
+   for(const [color,weight] of [['#101517',9],['#ebff68',5]])
+     L.polyline(points,{color,weight,interactive:false,dashArray:road?null:'7 9'}).addTo(routeLayer)
+   if(fit)m.fitBounds([...points,pickup,end],{padding:tripInfo?[52,58]:[40,40],maxZoom:17,animate:false})
+ }
+ const names=['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
+ async function loadRoad(){
+   const [from,to]=endpoints()
+   if(!inside(from)||request)return
+   if(Date.now()-lastRequest<1100){
+     panel.querySelector('.mw-instruction').textContent='Please wait a moment before refreshing.'
+     return
+   }
+   lastRequest=Date.now()
+   const current=request=new AbortController()
+   const timer=setTimeout(()=>current.abort(),9000)
+   road=null;updateGuide()
+   try{
+     const pair=[from,to].map(([y,x])=>x+','+y).join(';')
+     const res=await fetch('https://router.project-osrm.org/route/v1/driving/'+pair+'?overview=full&geometries=geojson&steps=true',{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal:current.signal})
+     if(!res.ok)throw Error()
+     const data=await res.json(),row=data.routes[0]
+     if(request!==current)return
+     const points=row.geometry.coordinates.map(([x,y])=>[y,x])
+     if(points.length<2||!points.every(p=>p.every(Number.isFinite))||!Number.isFinite(row.distance)||!Number.isFinite(row.duration))throw Error()
+     const steps=row.legs[0].steps, step=steps[0]
+     road={points,steps,distance:row.distance,duration:row.duration,hint:(step.name?'Start on '+step.name+' · ':'')+'OSRM · © OpenStreetMap contributors'}
+     request=null;updateGuide(true)
+   }catch{
+     if(request!==current)return
+     request=null;road=null;updateGuide()
+     panel.querySelector('.mw-instruction').textContent='Road route unavailable · Direct estimate only'
+   }finally{clearTimeout(timer)}
+ }
+ // Trim the active line to the nearest segment without sending additional fixes.
+ function progressRoad(pos){
+   const points=road.points
+   let best=Infinity,index=0,feet,remaining=0,total=0
+   for(let i=points.length-1;i>0;i--){
+     const a=points[i-1],b=points[i],dy=b[0]-a[0],dx=b[1]-a[1]
+     const scale=Math.min(1,Math.max(0,((pos[0]-a[0])*dy+(pos[1]-a[1])*dx)/(dy*dy+dx*dx||1)))
+     const foot=[a[0]+dy*scale,a[1]+dx*scale]
+     const distance=m.distance(pos,foot)
+     if(distance<best){
+       best=distance;feet=foot;index=i;remaining=total+m.distance(foot,b)
+     }
+     total+=m.distance(a,b)
+   }
+   if(best>80||!total){road=null;return}
+   road.points=[feet,...points.slice(index)]
+   const passed=road.distance*(1-remaining/total)
+   road.distance*=remaining/total
+   road.duration*=remaining/total
+   road.offset=(road.offset||0)+passed
+   while(road.steps.length>1&&road.offset>=road.steps[0].distance){
+     road.offset-=road.steps.shift().distance
+   }
+   const next=road.steps[1],turn=next?.maneuver
+   const hint=turn?[turn.type,turn.modifier,next.name].filter(Boolean).join(' '):''
+   road.hint=(hint?'In '+Math.round(road.steps[0].distance-road.offset)+' m · '+hint+' · ':'')+'OSRM · © OpenStreetMap contributors'
+ }
+ function moveGuide(pos){
+   if(!tripInfo||(!gps&&!pos))return
+   if(tripInfo.s!==3){
+     if(!pos){request?.abort();request=null;road=null}
+     else if(road)progressRoad(pos)
+   }
+   gps=pos;updateGuide()
+ }
+ return {guide,show,choose,track,focusCar,focus:p=>m.setView(p,17,{animate:false}),resize:()=>m.invalidateSize()}
 }

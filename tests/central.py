@@ -132,7 +132,20 @@ def run(engine, name, index):
         p.click("#rdBook")
         p.wait_for_function("t.trip?.s===1")
         get(d)
+        assert not d.locator(".mw-guide").count()
         step(d, 2)
+        d.locator(".mw-stage").filter(has_text="To pickup").wait_for()
+        assert d.locator("#map .mw-dot").count() == 2
+        assert "Mati Baywalk" in d.locator(".mw-guide").inner_text()
+        routes = []
+        def road(route):
+            routes.append(route.request.url)
+            route.fulfill(json={"routes": [{
+                "geometry": {"coordinates": [[126.21, 6.95], [126.213, 6.952], [126.21707, 6.95012]]},
+                "duration": 300, "distance": 1250,
+                "legs": [{"steps": [{"name": "Sample Road"}]}]
+            }]})
+        d.route("https://router.project-osrm.org/**", road)
         dk = d.evaluate("token")
         pk = p.evaluate("token")
         ride = d.evaluate("t.trip.id")
@@ -141,6 +154,14 @@ def run(engine, name, index):
         d.bring_to_front()
         d.click("#startGps")
         d.wait_for_function("!!sharing?.sent")
+        get(d)
+        d.locator(".mw-instruction").filter(has_text="Live GPS").wait_for()
+        d.get_by_text("Road route", exact=True).click()
+        assert not routes
+        d.get_by_text("Load route", exact=True).click()
+        d.locator(".mw-instruction").filter(has_text="Sample Road").wait_for()
+        assert "5 min" in d.locator(".mw-distance").inner_text()
+        assert len(routes) == 1 and "126.21,6.95;126.21707,6.95012" in routes[0]
         live = api(pk, op="get", role="passenger")["trip"]["live"]
         assert abs(live["time"] - now()) < 30000 and live["pos"] == [6.95, 126.21]
         with d.expect_response(
@@ -162,6 +183,12 @@ def run(engine, name, index):
         a.locator("section").filter(has_text="Accepted").first.wait_for()
         for s in [3, 4, 5]:
             step(d, s)
+            if s == 5:
+                assert not d.locator(".mw-guide").count()
+            else:
+                guide = d.locator(".mw-guide").text_content()
+                assert ("At pickup" if s == 3 else "On trip") in guide
+                assert "Mati Public Market" in guide and "Sample Road" not in guide
         get(p)
         p.wait_for_selector("#pay canvas")
         assert p.evaluate("t.trip.qr.length") == 33
@@ -176,6 +203,21 @@ def run(engine, name, index):
         p.get_by_text("Rate completed ride", exact=False).click()
         p.get_by_text("5/5", exact=False).click()
         p.wait_for_function("t.history[0].stars===5")
+        p.locator("#dock [aria-label=Profile]").click()
+        assert "Pat" in p.locator(".identity").inner_text()
+        p.locator(".links button").first.click()
+        assert "Completed" in p.locator(".journey").inner_text()
+        p.get_by_text("View Receipt", exact=True).click()
+        paper = p.locator(".paper").text_content()
+        for value in [ride, "Pat", "Mika", "PHT", "Mati Baywalk", "Mati Public Market", "₱100", "Confirmed"]:
+            assert value in paper, value
+        assert "Extra pickup fee" not in paper
+        assert p.evaluate("document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth")
+        with p.expect_download() as download:
+            p.get_by_text("Download", exact=True).click()
+        assert ride in download.value.path().read_text()
+        p.get_by_text("← Ride history", exact=True).click()
+        p.click("#close")
         go(d)
         d.wait_for_function("!t.online")
         a.bring_to_front()
@@ -207,6 +249,25 @@ def run(engine, name, index):
         p.wait_for_function("t.trip?.fare===120 && t.trip.s===2")
         p.click("#cancel")
         p.wait_for_function("!t.trip")
+        p.locator("#dock [aria-label=History]").click()
+        assert not p.locator(".journey").first.get_by_text("View Receipt").count()
+        p.click("#close")
+        # Complete a second long pickup to exercise the approved surcharge.
+        paid = api(pk, op="request", role="passenger", a=0, b=1, v=0, n=1,
+                   method="Cash", target=api(pk, op="previous", role="passenger")["drivers"][0]["ref"])["trip"]["id"]
+        api(dk, role="driver", op="proposePickup", id=paid, amount=20)
+        api(pk, role="passenger", op="approvePickup", id=paid, amount=20)
+        for stage in (2, 3, 4):
+            api(dk, role="driver", op="advance", id=paid, s=stage)
+        api(pk, role="passenger", op="offerPayment", id=paid)
+        api(dk, role="driver", op="confirmPayment", id=paid)
+        get(p)
+        p.locator("#dock [aria-label=History]").click()
+        p.get_by_text("View Receipt", exact=True).first.click()
+        text = p.locator(".paper").text_content()
+        for item in (paid, "Base fare₱100", "Extra pickup fee₱20", "Total paid₱120", "Cash"):
+            assert item in text, item
+        p.click("#close")
         assert (
             ctx.request.post(
                 url + "/admin/placements",
