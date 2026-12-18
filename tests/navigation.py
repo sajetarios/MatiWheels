@@ -287,6 +287,7 @@ def exercise_layout(browser, name, base):
                 window.gpsCleared=0;
                 Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
                     watchPosition(ok,failed){window.testGPS=ok;window.testGPSError=failed;return 1;},
+                    getCurrentPosition(ok){window.freshGPS=ok;},
                     clearWatch(){gpsCleared++;}
                 }});
             })()""")
@@ -431,6 +432,12 @@ def exercise_local_gps(page, account, requests):
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
     assert page.evaluate("tts.active===null")
 
+    # No watch events on a stationary device: only a new reading may be sent.
+    page.wait_for_function("!sharing.sending")
+    page.evaluate("testNow+=16000;sharing.tick()")
+    page.evaluate("freshGPS({coords:{latitude:6.95,longitude:126.21,accuracy:12},timestamp:testNow})")
+    page.wait_for_function("sharing.sent===testNow")
+    assert len([r for r in requests if r["op"]=="liveFix"])>=2
     page.evaluate("testGPSError({code:1})")
     page.wait_for_function("sharing===null && gpsCleared>0")
     assert any(request["op"] == "liveStop" for request in requests)

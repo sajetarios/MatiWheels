@@ -317,6 +317,53 @@ def run(engine, name, index):
         a.locator("section").filter(has_text="Accepted").first.wait_for()
         for s in [3, 4, 5]:
             step(d, s)
+            if s == 4:
+                # Check the passenger UI, not only the API, during On trip.
+                api(dk, op="liveStart", **args)
+                get(p)
+                assert "Getting a GPS fix" in p.inner_text("#liveStatus")
+                api(dk, op="liveCheck", weak=True, **args)
+                get(p)
+                assert "too imprecise" in p.inner_text("#liveStatus")
+                assert not p.evaluate("t.trip.live || t.trip.sid")
+                api(dk, op="liveFix", pos=[6.95,126.21], accuracy=12, time=now(), **args)
+                get(p)
+                assert "Live GPS" in p.inner_text("#liveStatus")
+                assert p.locator("#map .vehicle-dot").count() == 1
+                assert p.locator("#centerCar").is_visible()
+                api(dk, op="liveStop", **args)
+                get(p)
+                assert p.locator("#map .vehicle-dot").count() == 0
+                assert "No live location" in p.inner_text("#liveStatus")
+                if name == "webkit":
+                    # Desktop Chromium driver to mobile WebKit passenger.
+                    desktop = pw.chromium.launch()
+                    try:
+                        pc = desktop.new_context(
+                            permissions=["geolocation"],
+                            geolocation={"latitude":6.95,"longitude":126.21,"accuracy":450})
+                        pc.route("https://**/*", lambda r: r.abort())
+                        pc.add_init_script("sessionStorage.setItem('mwPilot:driver','"+dk+"')")
+                        driver_tab = pc.new_page()
+                        driver_tab.on("dialog", lambda dialog: dialog.accept())
+                        driver_tab.goto(url+"/driver/")
+                        driver_tab.click("#startGps")
+                        driver_tab.locator("#liveStatus").filter(has_text="too imprecise").wait_for()
+                        p.bring_to_front()
+                        p.locator("#liveStatus").filter(has_text="too imprecise").wait_for(timeout=15000)
+                        assert not p.locator("#map .vehicle-dot").count()
+                        pc.set_geolocation({"latitude":6.95,"longitude":126.21,"accuracy":15})
+                        driver_tab.locator("#liveStatus").filter(has_text="Sharing GPS").wait_for()
+                        p.locator("#liveStatus").filter(has_text="Live GPS").wait_for(timeout=15000)
+                        assert p.locator("#map .vehicle-dot").count() == 1
+                        with driver_tab.expect_response(lambda r: r.request.method=="POST"
+                                and r.request.post_data_json.get("op")=="liveStop"):
+                            driver_tab.click("#startGps")
+                        p.locator("#liveStatus").filter(has_text="No live location").wait_for(timeout=15000)
+                        assert not p.locator("#map .vehicle-dot").count()
+                        print("Desktop to WebKit GPS recovery PASS",flush=True)
+                    finally:
+                        desktop.close()
             if s == 5:
                 assert not d.locator(".mw-guide").count()
             else:

@@ -706,11 +706,15 @@ function renderLive(){
  const f=driver?(sharing?.started?localNavigationFix():null):r.live?.at===lastPosition?r.live:null
  show('startGps',driver);show('centerCar',!!f)
  $('startGps').textContent=sharing?'Stop sharing':'Share live GPS'
- $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:f?'● Live GPS · ±'+Math.round(f.accuracy)+' m':driver?'Start navigation to share live GPS.':'Waiting for driver GPS')
+ $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:f?'● Live GPS · ±'+Math.round(f.accuracy)+' m':driver?(liveMsg||'Start navigation to share live GPS.'):
+   r.gpsState==='weak'?'Driver location is too imprecise · Waiting for better GPS…':
+   r.gpsState==='acquiring'?'Driver started sharing · Getting a GPS fix…':
+   r.gpsState?'GPS update delayed · Waiting for a fresh location…':'No live location · Ask the driver to tap Share live GPS')
 }
 function refreshLive(){
  const r=trackingTrip()
  if(sharing&&r?.id!==sharing.id)stopSharing()
+ if(!r)liveMsg=''
  const f=driver?(sharing?.started?localNavigationFix():null):r?.live
  if(f){
   if(lastPosition!==f.at){
@@ -722,10 +726,12 @@ function refreshLive(){
 }
 async function sendLive(session,op,details={}){
  const resp=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:JSON.stringify(forApp({op,id:session.id,sid:session.sid,...details})),keepalive:op==='liveStop',signal:AbortSignal.timeout(10000)})
- if(!resp.ok)throw Object.assign(Error('GPS unavailable'),{status:resp.status})
+ if(!resp.ok||resp.redirected||!resp.headers.get('content-type')?.includes('application/json'))
+  throw Object.assign(Error('GPS unavailable'),{status:resp.status})
+ await resp.json()
 }
 function stopSharing(message=''){
- const s=sharing;sharing=null;liveMsg=''
+ const s=sharing;sharing=null;liveMsg=message
  if(navigationWake){navigationWake.release().catch(()=>{});navigationWake=null}
  if(s){
   if(s.watch!=null)navigator.geolocation.clearWatch(s.watch)
@@ -740,16 +746,26 @@ function stopSharing(message=''){
 async function stream(s){
  if(s!==sharing||s.sending||!s.started)return
  const p=s.fix
- if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(!p||Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
+ if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(p&&Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
  if(Date.now()-s.last<8000)return
  s.sending=true;s.last=Date.now()
  try{
   await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
   if(sharing!==s)return
-  s.sent=p.time;liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m';renderLive()
+  s.sent=p.time;s.weakReported=false
+  if(s.fix)liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m'
+  renderLive()
  }catch(e){
   if(s!==sharing)return
-  if([401,403,409].includes(e.status))stopSharing('Sharing ended.')
+  if(e.status===409){
+   // A ride-stage update can race a fix. Check ownership before retrying.
+   try{
+    await sendLive(s,'liveCheck')
+    if(sharing===s){liveMsg='GPS delayed · Retrying…';renderLive()}
+   }catch(check){
+    if(sharing===s&&[401,403,409].includes(check.status))stopSharing('Sharing ended. Tap Share live GPS to restart.')
+   }
+  }else if([401,403].includes(e.status))stopSharing('Sharing ended. Sign in again.')
   else{liveMsg='GPS update delayed. Retrying…';renderLive()}
  }finally{s.sending=false}
 }
@@ -764,20 +780,59 @@ async function startLiveNavigation(){
   await sendLive(s,'liveStart')
   if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return false}
   s.started=true
-  s.watch=navigator.geolocation.watchPosition(p=>{
+  const gps=navigator.geolocation
+  const accept=p=>{
    if(sharing!==s)return
    const pos=[p.coords.latitude,p.coords.longitude]
-   if(!inside(pos)||!Number.isFinite(p.coords.accuracy)||p.coords.accuracy<0||p.coords.accuracy>100){s.fix=null;liveMsg=!inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…';refreshLive();return}
+   if(!inside(pos)||!Number.isFinite(p.coords.accuracy)||p.coords.accuracy<0||p.coords.accuracy>100){
+    s.fix=null
+    const weak=p.coords.accuracy>100
+    liveMsg=weak?'Location too imprecise (±'+Math.ceil(p.coords.accuracy)+' m). Use a phone with precise location enabled. Required: ±100 m or better.':
+      !inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…'
+    if(weak&&!s.weakReported&&!s.sending){
+     s.weakReported=true
+     sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
+    }
+    refreshLive();return
+   }
    // Some WebKit location providers return epoch microseconds. Keep the
    // original fix time and let the API enforce its freshness window.
    const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+   if(!Number.isFinite(time)||time>Date.now()+3000||Date.now()-time>24000){
+    s.fix=null;liveMsg='Waiting for fresh GPS…';refreshLive();return
+   }
+   if(s.fix&&time<=s.fix.time)return
    s.fix={pos,time,accuracy:p.coords.accuracy}
    if(Number.isFinite(p.coords.heading)&&p.coords.heading>=0&&p.coords.heading<360)s.fix.heading=p.coords.heading
    if(Number.isFinite(p.coords.speed)&&p.coords.speed>=0)s.fix.speed=p.coords.speed
-   liveMsg='Live GPS · ±'+Math.round(p.coords.accuracy)+' m'
+   if(!s.sent||Date.now()-s.sent>24000)liveMsg='Sending GPS to passenger…'
    refreshLive();stream(s)
-  },e=>{if(s!==sharing)return;if(e.code===1)stopSharing('Location permission denied.');else{s.fix=null;liveMsg='Waiting for GPS…';refreshLive()}},{enableHighAccuracy:true,maximumAge:0,timeout:14000})
-  s.timer=setInterval(()=>stream(s),1500)
+  }
+  const failed=e=>{
+   if(sharing!==s)return
+   if(e.code===1)stopSharing('Location permission denied.')
+   else if(!localNavigationFix()){s.fix=null;liveMsg='Waiting for GPS…';refreshLive()}
+  }
+  const options={enableHighAccuracy:true,maximumAge:0,timeout:10000}
+  s.watch=gps.watchPosition(accept,failed,options)
+  // A stationary phone can stop firing watchPosition. Request a genuine
+  // new reading before expiry without re-stamping the previous coordinates.
+  s.requested=Date.now()
+  s.tick=()=>{
+   if(sharing!==s||document.hidden||trackingTrip()?.id!==s.id)return
+   const now=Date.now()
+   if(gps.getCurrentPosition&&!s.pending&&now-s.requested>=12000&&(!s.fix||now-s.fix.time>=12000)){
+    s.pending=true;s.requested=now
+    const finish=fn=>value=>{
+     s.pending=false
+     if(sharing===s&&!document.hidden&&trackingTrip()?.id===s.id&&(!s.fix||s.fix.time<=now))fn(value)
+    }
+    try{gps.getCurrentPosition(finish(accept),finish(failed),options)}
+    catch{finish(failed)({code:2})}
+   }
+   stream(s)
+  }
+  s.timer=setInterval(s.tick,1500)
   keepNavigationVisible(s)
   return true
  }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.');return false}

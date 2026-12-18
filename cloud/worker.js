@@ -511,6 +511,7 @@ class Pilot {
         rev,
         sid,
         lastFix,
+        weakGps,
         expires,
         rotate,
         skipped,
@@ -534,8 +535,15 @@ class Pilot {
         view.vehicleCard = { ...car.check.vehicle, photoTag: car.photoTag };
       if (!driver || t.s > 1)
         view.partner = driver ? (await this.user(p)).name : car.name;
-      if (live && live.at + 30000 > Date.now())
-        view.live = { ...live, remaining: live.at + 30000 - Date.now() };
+      if (!driver && sid && t.s >= 2 && t.s <= 4) {
+        // Never expose the sharing session key or an expired location.
+        view.gpsState = weakGps ? "weak" : lastFix ? "delayed" : "acquiring";
+      }
+      const remaining = live && live.at + 30000 - Date.now();
+      if (remaining > 0 && t.s >= 2 && t.s <= 4) {
+        view.live = { ...live, remaining };
+        if (!driver) view.gpsState = "live";
+      }
       if (t.s === 5 && t.method !== "Cash") view.qr = matrix(t);
       if (t.s >= 2 && t.s <= 5) {
         view.sharingNumber = !!contacts?.[u.role];
@@ -855,6 +863,7 @@ class Pilot {
         clearMatching(u);
         this.save(u);
         if (t) {
+          delete t.weakGps;
           delete t.sid;
           delete t.lastFix;
           delete t.live;
@@ -1044,12 +1053,14 @@ class Pilot {
         );
         if (op === "liveStart") {
           delete t.live;
+          delete t.weakGps;
           t.sid = q.sid;
           t.lastFix = 0;
         } else {
           check(q.sid === t.sid);
           if (op === "liveStop") {
             delete t.live;
+            delete t.weakGps;
             delete t.sid;
             delete t.lastFix;
           } else if (op === "liveFix") {
@@ -1068,9 +1079,15 @@ class Pilot {
               time: q.time,
               at: Date.now(),
             };
+            delete t.weakGps;
             t.lastFix = q.time;
           } else {
             check(op === "liveCheck");
+            if (q.weak !== true || t.weakGps) return {};
+            // Only a quality flag. No inaccurate coordinates are uploaded.
+            t.weakGps = true;
+            this.store(t);
+            await this.commit();
             return {};
           }
         }
@@ -1112,6 +1129,7 @@ class Pilot {
           t.s++;
           if (t.s === 5) {
             delete t.live;
+            delete t.weakGps;
             delete t.sid;
             delete t.lastFix;
           }
