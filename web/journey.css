@@ -91,3 +91,49 @@ html[data-role] #dock button.sel,html[data-role]:has(#sheet:is([data-page=chat],
 [data-role=driver] #app[data-waiting=true] #verified{display:none}
 [data-role=driver] #app[data-waiting=true] #go{background:#303136;color:#fafafa}
 [data-role=driver] #card .vehicle{max-height:95px;object-fit:contain}
+
+/* Driver Wallet & Earnings — compact, touch-friendly and honest about test funds. */
+#sheet:is([data-page=wallet],[data-page=earnings]){background:#121416;padding-inline:16px;scrollbar-width:thin}
+#sheet:is([data-page=wallet],[data-page=earnings])>.split{background:#121416f7;backdrop-filter:blur(12px)}
+#sheet:is([data-page=wallet],[data-page=earnings]) #body{display:grid;gap:12px}
+#sheet:is([data-page=wallet],[data-page=earnings]) #body>section{margin:0}
+#sheet .mwWalletIntro{padding:0 2px}
+#sheet .mwWalletIntro p{color:#bfc4c1;font-size:13px;margin:7px 0 0;line-height:1.5}
+#sheet .mwTestTag{display:inline-flex;align-items:center;width:fit-content;background:#303926;color:#e7fb8e;font-size:10px;font-weight:800;letter-spacing:1px;padding:5px 9px;border-radius:20px}
+#sheet .mwWalletHero{position:relative;overflow:hidden;isolation:isolate;display:grid;gap:8px;background:linear-gradient(135deg,#ecff9a,#e3f75e 67%,#c0d94b);border:1px solid #e6ff8d;color:#121712;border-radius:24px;padding:20px}
+#sheet .mwWalletHero:after{content:"";position:absolute;right:-70px;top:-115px;width:240px;height:240px;border-radius:50%;border:26px solid #ffffff42;z-index:-1;pointer-events:none}
+#sheet .mwWalletHeroTop{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:700}
+#sheet .mwWalletIcon{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:#1a2017;color:#e8fc71;flex:none}
+#sheet .mwWalletIcon svg{width:21px;height:21px}
+#sheet .mwWalletBalance{font-size:clamp(36px,11vw,48px);line-height:1.05;font-weight:800;letter-spacing:-2px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#sheet .mwWalletHero p{font-size:13px;line-height:1.45;color:#30391e;margin:0;max-width:340px}
+#sheet .mwWalletHero .mwTestTag{background:#273319;color:#ecff93}
+#sheet .mwWalletRate{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:13px;margin-top:5px;border-top:1px solid #1d291b35;font-size:13px}
+#sheet .mwWalletRate strong{font-size:18px;flex:none}
+#sheet .mwWalletBreakdown,#sheet .mwWalletPromo{background:#202326;border:1px solid #353a39;border-radius:23px;padding:17px}
+#sheet .mwWalletSectionTop{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}
+#sheet .mwWalletSectionTop h3{font-size:17px;letter-spacing:-.4px;margin:0;font-weight:750}
+#sheet .mwWalletSectionTop small{font-size:11px;color:#adb6b1;white-space:nowrap}
+#sheet .mwWalletCount{font-size:12px;color:#adb6b1;padding:0 0 8px}
+#sheet .mwWalletLine{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 0;font-size:14px;color:#c2c8c4}
+#sheet .mwWalletLine strong{color:#fff;font-size:17px;text-align:right;font-weight:750;font-variant-numeric:tabular-nums}
+#sheet .mwWalletLine+.mwWalletLine{border-top:1px solid #ffffff12}
+#sheet .mwWalletTotal{margin-top:4px;padding:12px;background:#303a25;border:1px solid #465434!important;border-radius:14px;color:#e4f0d6;font-weight:650}
+#sheet .mwWalletTotal strong{color:#ebff68;font-size:20px}
+#sheet .mwWalletPromo p{color:#c5cbc8;font-size:13px;line-height:1.5;margin:9px 0 13px}
+#sheet .mwWalletPromo>small{color:#aeb7b1;font-size:11px;line-height:1.5;margin-top:11px}
+#sheet .mwWalletStatus{font-size:11px;font-weight:750;border-radius:30px;padding:5px 9px;background:#303734;color:#dce2de;white-space:nowrap}
+#sheet .mwWalletStatus[data-state=active]{background:#344c2c;color:#ccf6b5}
+#sheet .mwWalletStatus[data-state=pending]{background:#4a3d21;color:#ffe1a2}
+#sheet .mwWalletPrice{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+#sheet .mwWalletPrice strong{font-size:26px;letter-spacing:-.8px}
+#sheet .mwWalletPrice span{font-size:12px;color:#b9c2bc}
+#sheet .mwWalletPromo button{margin:0;width:100%;min-height:48px;border-radius:15px;font-size:13px}
+#sheet .mwWalletSecondary{background:#30373b;color:#e2e6e4;border:1px solid #48514f}
+#sheet .mwWalletNotice{display:flex;align-items:flex-start;gap:10px;padding:13px;border-radius:17px;background:#191c1e;border:1px solid #2d3332}
+#sheet .mwWalletNoticeIcon{display:grid;place-items:center;width:24px;height:24px;background:#343e2d;color:#ebff68;border-radius:50%;font-weight:800;font-size:13px;flex:none}
+#sheet .mwWalletNotice strong{font-size:13px;color:#e6eae5}
+#sheet .mwWalletNotice p{font-size:12px;color:#b6bfba;line-height:1.5;margin:4px 0 0}
+#sheet .mwEarningsHeading{font-size:17px;margin:6px 2px 0}
+#sheet[data-page=earnings] .journey{margin:0}
+@media(max-width:350px){#sheet:is([data-page=wallet],[data-page=earnings]){padding-inline:10px}#sheet .mwWalletSectionTop{flex-wrap:wrap}#sheet .mwWalletHero{padding:16px}}

@@ -147,13 +147,30 @@ def run(engine, name, index):
         assert int(a.locator("[data-online-count]").inner_text()) >= 1
         d.bring_to_front()
         d.get_by_text("Wallet", exact=True).click()
+        assert d.locator("#sheet").get_attribute("data-page") == "wallet"
+        assert d.locator("#walletBalance").inner_text() == d.evaluate("money(t.balance/100)")
+        assert d.locator("#walletRate").inner_text() == d.evaluate("t.currentRate+'%'")
+        assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "available"
+        assert d.locator(".mwWalletNotice").get_by_text("Pilot credits only").is_visible()
+        assert d.evaluate("document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1")
         d.get_by_text("Request sponsored placement", exact=False).click()
         d.wait_for_function("t.ad?.state==='pending'")
+        d.get_by_text("Wallet", exact=True).click()
+        assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "pending"
+        assert d.get_by_text("Withdraw sponsorship request").is_visible()
+        d.click("#close")
         a.get_by_text("Refresh", exact=True).click()
         a.wait_for_timeout(200)
         a.get_by_text("Sponsored", exact=True).click()
         a.get_by_text("approve", exact=True).click()
         a.locator("aside").filter(has_text="Until").last.wait_for()
+        d.bring_to_front()
+        get(d)
+        d.wait_for_function("t.ad?.state==='active'")
+        d.get_by_text("Wallet", exact=True).click()
+        assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "active"
+        assert not d.get_by_text("Request sponsored placement", exact=False).count()
+        d.click("#close")
         p = page("passenger")
         p.locator("#suggestion").filter(has_text="Sponsored").wait_for()
         p.click("#methods button:nth-child(2)")
@@ -356,6 +373,16 @@ def run(engine, name, index):
         for item in (paid, "Base fare₱100", "Extra pickup fee₱20", "Total paid₱120", "Cash"):
             assert item in text, item
         p.click("#close")
+        d.bring_to_front()
+        get(d)
+        d.get_by_text("Wallet", exact=True).click()
+        for label, expression in (("gross","money(fees(t.history))"),("commission","money(costs(t.history))"),("net","money(fees(t.history)-costs(t.history))")):
+            assert d.locator(f'[data-wallet-amount="{label}"]').inner_text() == d.evaluate(expression)
+        d.click("#close")
+        d.get_by_text("Earnings", exact=True).click()
+        assert d.locator("#sheet").get_attribute("data-page") == "earnings"
+        assert d.locator("[data-wallet-amount=net]").inner_text() == d.evaluate("money(fees(t.history)-costs(t.history))")
+        d.click("#close")
         assert (
             ctx.request.post(
                 url + "/admin/placements",

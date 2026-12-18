@@ -828,31 +828,8 @@ function renderExtras(s,edit,tr){
     add(body,'Remove route',()=>{saved.splice(index,1);$('sheet').close();btn.click()})
    });return
   }
-  const gross=fees(t.history)
-  const cost=costs(t.history)
-  if(i===3){
-   if(t.ad?.state==='active')add(body,'Sponsored until '+new Date(t.ad.ends).toLocaleString())
-   else if(t.ad?.state==='pending')add(body,'Withdraw sponsorship request',()=>accountAction('withdrawAd',{}))
-   else add(body,'Request sponsored placement · ₱25 test',()=>{if(confirm('Spend ₱25 in test credits for 24 hours of labeled placement if Super Admin approves?'))accountAction('promote',{amount:25})})
-   add(body,'Commission credit · '+money(t.balance/100))
-   add(body,'Current rate for new requests · '+t.currentRate+'%')
-   add(body,'Last 10 rides · Test amounts')
-   for(const [k,m] of [['Gross fares',gross],['Commission',cost],['Net earnings',gross-cost]])add(body,k+'   '+money(m))
-   add(body,'Ask Super Admin for test credits. No withdrawals.');return
-  }
-  $('sheet').dataset.page='earnings'
-  const summary=part(body,'div','rideSummary')
-  part(summary,'small','eyebrow','Net test earnings · Last 10 rides')
-  part(summary,'strong','',money(gross-cost))
-  if(!t.history.length)add(body,'No rides yet.')
-  for(const h of t.history){
-   const card=part(body,'article','journey')
-   part(card,'time','between',rideTime(h)+' · '+h.ref)
-   if(h.s!==6){part(card,'p','','Cancelled or expired');continue}
-   itinerary(card,h)
-   part(card,'small','',h.method+' · '+money(h.fare)+' · Fee '+h.rate+'% ('+money(commission(h))+')')
-   part(card,'strong','stars','Net '+money(h.fare-commission(h)))
-  }
+  if(i===3)return walletPage(body)
+  return driverEarningsPage(body)
  })
 }
 $('saveRoute').onclick=()=>{

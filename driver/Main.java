@@ -619,17 +619,70 @@ public class Main extends Activity {
   sheetAction(box,"Sign out",false,x->{if(!busy&&t!=null){dlg.dismiss();send("logout",key);}});
   sheetAction(box,"Done",false,x->dlg.dismiss());
  }
+ void walletLine(LinearLayout host,String label,String amount,boolean total){
+  LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);line.setOrientation(LinearLayout.HORIZONTAL);
+  line.setPadding(dp(12),dp(7),dp(12),dp(7));
+  if(total){line.setBackground(round(0xff303a25,14));}
+  LinearLayout.LayoutParams outer=new LinearLayout.LayoutParams(-1,-2);outer.topMargin=dp(4);host.addView(line,outer);
+  TextView title=text(line,label,14,total?0xffe4f0d6:muted,total);title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+  TextView value=text(line,amount,total?20:16,total?lime:white,true);value.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);value.setMaxWidth(dp(160));value.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+ }
+ int completedWalletRides(){
+  JSONArray rows=t.optJSONArray("history");int count=0;
+  if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r!=null&&r.optInt("s")==6)count++;}
+  return count;
+ }
+ void walletBreakdown(LinearLayout host){
+  LinearLayout breakdown=inset(host,card);int total=gross(false),count=completedWalletRides();double netEarnings=net(false);
+  text(breakdown,"Earnings breakdown",18,white,true);
+  text(breakdown,"Last 10 rides · "+count+" completed "+(count==1?"ride":"rides"),12,muted,false);
+  walletLine(breakdown,"Gross fares",money(total),false);
+  walletLine(breakdown,"Commission deducted",money(total-netEarnings),false);
+  walletLine(breakdown,"Net earnings",money(netEarnings),true);
+ }
  void wallet(){
-  int total=gross(false);
-  String body="Commission credit   "+money(t.optLong("balance")/100.0)+"\nNew requests   "+t.optInt("currentRate")+"%\n\nLast 10 rides · Test only\nGross fares   "+money(total)+"\nCommission   "+money(total-net(false))+"\nNet earnings   "+money(net(false))+"\n\nAsk Super Admin for test credits. No withdrawals.";
-  AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Wallet").setMessage(body).setPositiveButton("Done",null);
-  rides.sponsorship(dialog);dialog.show();
+  if(t==null)return;
+  Dialog dlg=new Dialog(this);LinearLayout box=openSheet(dlg,"Wallet");
+  text(box,"TEST WALLET",12,lime,true);
+  text(box,"Track your commission credits and ride earnings.",13,muted,false);
+  LinearLayout hero=inset(box,lime);
+  text(hero,"Commission credit",15,dark,true);
+  TextView credit=text(hero,money(t.optLong("balance")/100.0),38,dark,true);
+  credit.setAutoSizeTextTypeUniformWithConfiguration(24,38,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+  credit.setSingleLine(true);
+  text(hero,"Available for pilot commission fees and sponsored placement.",13,0xff30391e,false);
+  text(hero,"Commission rate · New requests   "+t.optInt("currentRate")+"%",14,dark,true);
+  walletBreakdown(box);
+  LinearLayout promo=inset(box,card);
+  text(promo,"Sponsored placement",18,white,true);
+  JSONObject ad=t.optJSONObject("ad");String state=RideActions.value(ad,"state");
+  if(state.equals("active")){
+   text(promo,"ACTIVE",12,lime,true);
+   java.text.SimpleDateFormat fmt=new java.text.SimpleDateFormat("MMM d, h:mm a",Locale.US);
+   fmt.setTimeZone(TimeZone.getTimeZone("Asia/Manila"));
+   text(promo,"Active until "+fmt.format(new Date(ad.optLong("ends")))+" PHT.",14,muted,false);
+  }else if(state.equals("pending")){
+   text(promo,"PENDING ADMIN APPROVAL",12,0xffffe1a2,true);
+   text(promo,"Your placement has not started.",13,muted,false);
+   sheetAction(promo,"Withdraw sponsorship request",false,x->{dlg.dismiss();rides.sponsorship();});
+  }else{
+   text(promo,"₱25 · Test credits / 24 hours",22,white,true);
+   text(promo,"Optional labeled visibility for eligible passengers. Super Admin approval is required.",13,muted,false);
+   sheetAction(promo,"Request sponsored placement",true,x->{dlg.dismiss();rides.sponsorship();});
+  }
+  text(promo,"Sponsored placement is labeled and does not change your driver rating.",12,muted,false);
+  LinearLayout notice=inset(box,0xff202522);
+  text(notice,"Pilot credits only",14,lime,true);
+  text(notice,"Ask Super Admin for test credits. No real payments, transfers or withdrawals.",13,muted,false);
+  sheetAction(box,"Done",false,x->dlg.dismiss());
  }
  void history(){
   Dialog dlg=new Dialog(this);LinearLayout box=openSheet(dlg,"Earnings");
   LinearLayout summary=inset(box,lime);
   text(summary,"NET TEST EARNINGS   /   LAST 10 RIDES",12,dark,true);
-  text(summary,money(net(false)),28,dark,true);
+  text(summary,money(net(false)),36,dark,true);
+  walletBreakdown(box);
+  text(box,"Ride activity",18,white,true);
   JSONArray rows=t.optJSONArray("history");
   if(rows.length()==0)text(box,"No trips yet.",16,muted,false);
   for(int i=0;i<rows.length();i++){

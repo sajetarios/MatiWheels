@@ -48,19 +48,22 @@ final class RideActions {
    if(!m.busy)m.send("get",m.key);
   });
  }
- void sponsorship(AlertDialog.Builder wallet){
+ void sponsorship(){
+  if(m.t==null||!m.driver)return;
   JSONObject ad=m.t.optJSONObject("ad");
   String state=value(ad,"state");
   if("active".equals(state)){
-   wallet.setNeutralButton("Sponsored",(d,k)->new AlertDialog.Builder(m).setTitle("Sponsored placement")
-    .setMessage("Visible to eligible passengers until "+android.text.format.DateFormat.format("MMM d, h:mm a",ad.optLong("ends"))+" (device time). Paid placement is labeled separately from reviews.")
-    .setPositiveButton("Done",null).show());
+   new AlertDialog.Builder(m).setTitle("Sponsored placement")
+    .setMessage("Your labeled placement is already active. It does not change your driver rating.")
+    .setPositiveButton("Done",null).show();
   }else if("pending".equals(state)){
-   wallet.setNeutralButton("Withdraw ad",(d,k)->new AlertDialog.Builder(m).setTitle("Withdraw pending request?")
-    .setNegativeButton("Keep",null).setPositiveButton("Withdraw",(e,j)->change("withdrawAd",fields(),()->m.toast("Request withdrawn"))).show());
-  }else wallet.setNeutralButton("Promote",(d,k)->new AlertDialog.Builder(m).setTitle("Sponsored placement")
-   .setMessage("Request 24 hours of placement for ₱25 in test credits. Super Admin must approve it. Eligible passengers will see a Sponsored label. This does not change your rating.")
-   .setNegativeButton("Cancel",null).setPositiveButton("Request · ₱25",(e,j)->change("promote",fields("amount",25),()->m.toast("Sent for admin approval"))).show());
+   new AlertDialog.Builder(m).setTitle("Withdraw pending request?")
+    .setNegativeButton("Keep",null).setPositiveButton("Withdraw",(e,j)->change("withdrawAd",fields(),()->m.toast("Request withdrawn"))).show();
+  }else{
+   new AlertDialog.Builder(m).setTitle("Sponsored placement")
+    .setMessage("Request 24 hours of placement for ₱25 in test credits. Super Admin must approve it. Eligible passengers will see a Sponsored label. This does not change your rating.")
+    .setNegativeButton("Cancel",null).setPositiveButton("Request · ₱25",(e,j)->change("promote",fields("amount",25),()->m.toast("Sent for admin approval"))).show();
+  }
  }
  boolean same(String id,int fare,int extra){
   JSONObject tr=m.t;

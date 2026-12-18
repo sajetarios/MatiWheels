@@ -31,7 +31,7 @@ for p in [base/'Main.java',base/'driver/Main.java']:
     assert n==1
     p.write_text(s)
 p=base/'build.sh'
-p.write_text(p.read_text().replace('0.14','0.18').replace('versionCode="14"','versionCode="18"'))
+p.write_text(p.read_text().replace('0.14','0.19').replace('versionCode="14"','versionCode="19"'))
 PY
 bash "$D/build.sh"
 mkdir -p out/central

@@ -115,3 +115,94 @@ function receiptPage(h){
  if(window.print)add(body,'Print / Save PDF',()=>window.print())
  add(body,'← Ride history',()=>historyPage(sheet('History')))
 }
+
+// Driver finance presentation. All amounts come from the existing pilot account
+// response; credit is not a withdrawable balance or a real payment.
+function walletBreakdown(body,gross,cost,completed){
+ const card=part(body,'section','mwWalletBreakdown');
+ const top=part(card,'div','mwWalletSectionTop');
+ part(top,'h3','','Earnings breakdown');
+ part(top,'small','','Last 10 rides');
+ const count=part(card,'div','mwWalletCount',completed+' completed '+(completed===1?'ride':'rides')+' in this history');
+ for(const [id,label,value] of [['gross','Gross fares',gross],['commission','Commission deducted',cost],['net','Net earnings',gross-cost]]){
+  const row=part(card,'div','mwWalletLine'+(id==='net'?' mwWalletTotal':''));
+  part(row,'span','',label);
+  const amount=part(row,'strong','',money(value));
+  amount.dataset.walletAmount=id;
+ }
+ return card;
+}
+function walletPage(body){
+ $('sheet').dataset.page='wallet';
+ const rows=t.history||[],gross=fees(rows),cost=costs(rows);
+ const completed=rows.filter(h=>h.s===6).length;
+ const intro=part(body,'div','mwWalletIntro');
+ part(intro,'span','mwTestTag','TEST WALLET');
+ part(intro,'p','','Track your commission credits and ride earnings.');
+ const hero=part(body,'section','mwWalletHero');
+ const head=part(hero,'div','mwWalletHeroTop');
+ part(head,'span','','Commission credit');
+ const mark=part(head,'span','mwWalletIcon');
+ mark.innerHTML=symbols.wallet;
+ mark.setAttribute('aria-hidden','true');
+ part(hero,'strong','mwWalletBalance',money(t.balance/100)).id='walletBalance';
+ part(hero,'p','','Available for pilot commission fees and sponsored placement.');
+ const rate=part(hero,'div','mwWalletRate');
+ part(rate,'span','','Commission rate · New requests');
+ part(rate,'strong','',t.currentRate+'%').id='walletRate';
+ walletBreakdown(body,gross,cost,completed);
+ const promo=part(body,'section','mwWalletPromo');
+ const promoTop=part(promo,'div','mwWalletSectionTop');
+ part(promoTop,'h3','','Sponsored placement');
+ const state=t.ad?.state==='active'?'active':t.ad?.state==='pending'?'pending':'available';
+ const status=part(promoTop,'span','mwWalletStatus',state==='active'?'Active':state==='pending'?'Pending':'Optional');
+ status.dataset.state=state;
+ promo.dataset.sponsorship=state;
+ if(state==='active'){
+  part(promo,'p','','Your placement is active until '+new Date(t.ad.ends).toLocaleString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+' PHT.');
+ }else if(state==='pending'){
+  part(promo,'p','','Your request is awaiting Super Admin approval. Sponsored visibility has not started.');
+  add(promo,'Withdraw sponsorship request',()=>accountAction('withdrawAd',{})).className='mwWalletSecondary';
+ }else{
+  const price=part(promo,'div','mwWalletPrice');
+  part(price,'strong','','₱25');
+  part(price,'span','','Test credits · 24 hours');
+  part(promo,'p','','Request optional labeled visibility for eligible passengers. Super Admin approval is required.');
+  add(promo,'Request sponsored placement',()=>{if(confirm('Spend ₱25 in test credits for 24 hours of labeled placement if Super Admin approves?'))accountAction('promote',{amount:25})}).className='primary';
+ }
+ part(promo,'small','','Sponsored placement is labeled and does not change your driver rating.');
+ const notice=part(body,'div','mwWalletNotice');
+ const info=part(notice,'span','mwWalletNoticeIcon','i');info.setAttribute('aria-hidden','true');
+ const copy=part(notice,'div','');
+ part(copy,'strong','','Pilot credits only');
+ part(copy,'p','','Ask Super Admin for test credits. No real payments, transfers or withdrawals.');
+}
+function driverEarningsPage(body){
+ $('sheet').dataset.page='earnings';
+ const rows=t.history||[],gross=fees(rows),cost=costs(rows),completed=rows.filter(h=>h.s===6).length;
+ const summary=part(body,'section','mwWalletHero');
+ part(summary,'span','mwTestTag','TEST EARNINGS');
+ part(summary,'p','','Net earnings · Last 10 rides');
+ part(summary,'strong','mwWalletBalance',money(gross-cost));
+ part(summary,'p','',completed+' completed '+(completed===1?'ride':'rides'));
+ walletBreakdown(body,gross,cost,completed);
+ part(body,'h3','mwEarningsHeading','Ride activity');
+ if(!rows.length){
+  const empty=part(body,'div','journey');
+  part(empty,'strong','','No rides yet');
+  part(empty,'p','','Completed and cancelled rides will appear here.');
+ }
+ for(const h of rows){
+  const card=part(body,'article','journey');
+  const top=part(card,'div','between');
+  part(top,'time','',rideTime(h));
+  part(top,'span',h.s===6?'badge':'',h.s===6?'Completed':'Cancelled or expired');
+  part(card,'small','','Ride '+h.ref);
+  if(h.s!==6)continue;
+  itinerary(card,h);
+  part(card,'small','',h.method+' · Gross '+money(h.fare)+' · Fee '+h.rate+'% ('+money(commission(h))+')');
+  const net=part(card,'div','mwWalletLine mwWalletTotal');
+  part(net,'span','','Net earnings');
+  part(net,'strong','',money(h.fare-commission(h)));
+ }
+}
