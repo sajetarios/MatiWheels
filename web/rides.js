@@ -2,14 +2,22 @@ const sedanPath='/passenger/cityride.webp'
 const wheelArrow='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
 $('art').innerHTML='<img alt="" src="'+sedanPath+'">'
 v=0;capacity()
-$('map').insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
-<h1 id="hello"></h1>
-<button id="lastReceipt" hidden></button>
+// Home content must sit outside the bounded, clipped map canvas.
+const homeAnchor=$('mapStage')||$('map')
+homeAnchor.insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
+<div class="homeHeading"><div><p class="homeEyebrow">LET'S GET YOU THERE</p><h1 id="hello"></h1></div>
+<button id="lastReceipt" hidden></button></div>
 <button id="routeJump"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Where to?<small id="locations"></small></span>${wheelArrow}</button>
-<div id="feature"><small>Ride type · Illustration</small><div class="split"><strong id="carName"></strong><span id="seats"></span></div>
-<button id="openImage" aria-label="View vehicle details"><img id="rideImage" alt=""></button><div class="split"><div><small>Test estimate</small><div id="fareTime"></div></div><button id="rideJump">View details ${wheelArrow}</button></div></div>
-<h2>Pickup &amp; destination</h2></div>`)
+<article id="feature" aria-labelledby="carName">
+<div class="homeFeatureTop"><span class="homeEyebrow">Suggested ride</span><span id="featureStatus" class="homeStatus"></span></div>
+<div class="homeVehicle"><button id="openImage" aria-label="View vehicle details"><img id="rideImage" alt=""></button>
+<div class="homeVehicleCopy"><strong id="carName"></strong><span id="seats"></span><small id="suggestion">Finding a driver</small><span id="featureRating"></span></div></div>
+<small id="featureBadge" hidden></small>
+<div class="homeFeatureFoot"><div><small>Estimated test fare</small><div id="fareTime"></div></div><button id="rideJump">View details ${wheelArrow}</button></div></article>
+<h2 class="homeRouteHeading">Your route <span>Pickup &amp; destination</span></h2></div>`)
 $('feature').before($('cars'))
+$('cars').setAttribute('role','group')
+$('cars').setAttribute('aria-label','Choose a ride type')
 $('routeJump').onclick=$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
 let wanted=null,wantedPlacement='',confirmedCar=null,homeSeq=0,previousSeq=0,homeList=[],homePhoto=null,homeRequest='',homeLoadedAt=0,homeSession=''
 function resetDiscovery(){
@@ -18,10 +26,14 @@ function resetDiscovery(){
  $('sponsoredDrivers')?.replaceChildren();$('monthlyDrivers')?.replaceChildren()
  if($('rideDetails')?.open)$('rideDetails').close()
 }
+function ratingLabel(c){
+ const rating=Number(c.rating),votes=Number(c.votes)||0
+ return rating>0?'★ '+rating.toFixed(1)+' · '+votes+(votes===1?' rating':' ratings'):'No ratings yet'
+}
 function vehicleLine(c){
  // An active campaign does not make an organic result an advertisement.
  const badges=[c.monthlyTopRated===true?'Top rated for 30 days':'']
- return [...badges,c.driver,c.rating?'★ '+c.rating+' ('+c.votes+' ratings)':'New · No ratings',c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
+ return [...badges,c.driver,ratingLabel(c),c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
 }
 $('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Previous & preferred drivers</button>')
 $('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" aria-labelledby="discoveryTitle">
@@ -40,6 +52,9 @@ $('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" ar
  <details id="discoveryRules"><summary>How matching and recognition stay fair</summary><p>Nearby ride suggestions and automatic matching are independent of payments and ratings. Suitable drivers at similar pickup distances take turns; your explicit driver choice is respected.</p><p id="monthlyRules">The top-rated badge is earned by maintaining a 4.8+ rolling rating with at least 10 verified completed-ride ratings for 30 consecutive days. New and undated ratings cannot prove a full month.</p><p id="sponsorshipRules">One sponsored card appears below earned recognition. Eligible advertisers rotate through this shared space. Sponsorship buys visibility, not ratings, guaranteed bookings or priority in automatic matching.</p><p>These drivers match your selected vehicle, passenger count and nearby pickup. Availability is checked again before a request.</p></details>
  <small id="discoveryStatus" role="status" aria-live="polite"></small>
 </section>`)
+// Keep optional discovery below the route, payment and booking action.
+$('saveRoute').insertAdjacentHTML('afterend','<div id="homeMore" hidden></div>')
+$('homeMore').append($('pastDrivers'),$('driverDiscovery'))
 $('refreshDiscovery').onclick=()=>suggestions(true)
 function discoveryEmpty(host,title,description){
  const empty=part(host,'div','discoveryEmpty')
@@ -111,7 +126,19 @@ function renderDiscovery(data,state='ready'){
  if(focused){const card=Array.from($('driverDiscovery').querySelectorAll('.featuredDriver')).find(c=>c.dataset.driverRef===focused.ref&&c.closest('[data-placement]')?.dataset.placement===focused.placement);card?.querySelector('button')?.focus({preventScroll:true})}
 }
 $('rideImage').after(Object.assign(document.createElement('span'),{id:'noPic'}))
-$('feature').querySelector('small').id='suggestion'
+$('rideImage').onerror=()=>{
+ $('rideImage').hidden=true;$('rideImage').removeAttribute('src')
+ $('noPic').hidden=false;$('noPic').textContent='Photo unavailable'
+}
+function homeDriver(car,state='available'){
+ $('feature').dataset.state=state
+ $('suggestion').textContent=car?car.driver:state==='loading'?'Finding a driver':state==='error'?'Check route or refresh':state==='invalid'?'Choose different stops':'No eligible drivers nearby'
+ $('featureRating').textContent=car?ratingLabel(car):''
+ $('featureStatus').textContent=car?(car.far?'Distant pickup':'Online'):state==='loading'?'Checking…':''
+ $('featureStatus').hidden=!$('featureStatus').textContent
+ $('featureBadge').textContent=car?[car.monthlyTopRated===true?'Top rated for 30 days':'',car.previous?'Previous driver':''].filter(Boolean).join(' · '):''
+ $('featureBadge').hidden=!$('featureBadge').textContent
+}
 function bookChoice(car){
  if(!t?.approved){$('rideDetails').close();v=choice;capacity();openPassenger('signin');return}
  if(busy||t.trip)return
@@ -139,21 +166,21 @@ async function suggestions(force=false){
  $('driverDiscovery').setAttribute('aria-busy','true')
  if(changed){
   suggestions.route=route;image.hidden=true;no.hidden=false;no.textContent='Checking availability…'
-  $('carName').textContent=vehicles[v];$('seats').textContent='';$('suggestion').textContent='Suggested rides';el.replaceChildren();homeList=[]
+  $('carName').textContent=vehicles[v];$('seats').textContent='';homeDriver(null,'loading');el.replaceChildren();homeList=[]
  }
  if(changed||!renderDiscovery.signature)renderDiscovery(null,'loading')
  else $('discoveryStatus').textContent='Updating availability…'
  if(!draft&&$('a').value===$('b').value){
   renderDiscovery(null,'invalid');homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')
-  image.hidden=true;no.hidden=false;no.textContent='Choose different stops to see available drivers.';homeList=[];return
+  image.hidden=true;no.hidden=false;no.textContent='Choose different stops to see available drivers.';homeDriver(null,'invalid');homeList=[];return
  }
  try{
   const data=await fleetAPI('preview',{...selection(),pin:draft,known:homePhoto?.tag})
   if(seq!==homeSeq||requestToken!==token||!t?.approved||t.trip)return
   const c=data.available;homeList=c?[c,...(data.choices||[]).filter(x=>x.ref!==c.ref)]:[];el.replaceChildren()
-  $('suggestion').textContent=c?vehicleLine(c):'No eligible drivers online nearby'
+  homeDriver(c,c?'available':'empty')
   $('carName').textContent=c?c.model:vehicles[v]
-  $('seats').textContent=c?c.color+' · '+c.seats+' seats':''
+  $('seats').textContent=c?[c.color,c.seats+(c.seats===1?' seat':' seats')].filter(Boolean).join(' · '):''
   if(c?.jpeg)homePhoto=c
   if(!c?.tag)homePhoto=null
   image.hidden=!c?.tag||c.tag!==homePhoto?.tag
@@ -164,7 +191,7 @@ async function suggestions(force=false){
   renderDiscovery(data)
  }catch(e){
   if(seq!==homeSeq||requestToken!==token)return
-  homeList=[];el.replaceChildren();image.hidden=true;no.hidden=false;no.textContent=e.message;$('carName').textContent=vehicles[v];$('seats').textContent='';$('suggestion').textContent='Check route or refresh'
+  homeList=[];el.replaceChildren();image.hidden=true;no.hidden=false;no.textContent=e.message;$('carName').textContent=vehicles[v];$('seats').textContent='';homeDriver(null,'error')
   renderDiscovery(null,'error')
  }finally{if(seq===homeSeq){homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')}}
 }
@@ -204,6 +231,7 @@ $('pastDrivers').onclick=previousDrivers
 
 function passengerHome(edit,q,a,b,pin){
  show('explore',edit)
+ show('homeMore',edit)
  if(edit&&$('rideDetails').open){wanted=confirmedCar?.ref||wanted;displayRide(choice)}
  show('title',!edit)
  if(!edit){homeSeq++;homeList=[];homePhoto=null;homeRequest='';homeLoadedAt=0;suggestions.route='';$('rideDetails').close();return}
@@ -211,7 +239,10 @@ function passengerHome(edit,q,a,b,pin){
  const last=t.history.find(h=>h.s===6)
  show('lastReceipt',!!last)
  if(last){
-  $('lastReceipt').textContent='Latest receipt  ·  '+money(last.fare)+'  ›'
+  $('lastReceipt').replaceChildren()
+  part($('lastReceipt'),'span','','Latest receipt')
+  part($('lastReceipt'),'strong','',money(last.fare)+' ›')
+  $('lastReceipt').setAttribute('aria-label','View latest receipt for '+money(last.fare))
   $('lastReceipt').onclick=()=>receiptPage(last)
  }
  $('locations').textContent=(pin?'Custom pickup':places[a])+' → '+places[b]

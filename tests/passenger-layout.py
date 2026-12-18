@@ -1,0 +1,267 @@
+"""Passenger home layout regression using local files and synthetic accounts.
+
+Run: python tests/passenger-layout.py
+MW_CHROME / MW_WEBKIT may select a browser binary; MW_UI_BROWSERS selects
+engines (default chromium,webkit). No live map, account or payment is used.
+"""
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PHOTO = (
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/"
+    "2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAgADADASIAAhEBAxEB/"
+    "8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6"
+    "Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/"
+    "8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5"
+    "OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/"
+    "9oADAMBAAIRAxEAPwDlKKKKwMQooooAKKKKACiiigAooooAKKKKAP/Z"
+)
+RECEIPT = {"id": "layout-settled", "ref": "LAYOUT-SETTLED", "s": 6,
+           "a": 0, "b": 1, "v": 0, "n": 1, "fare": 100, "minutes": 7,
+           "method": "Cash", "rate": 10, "stars": 5, "partner": "Mika Test",
+           "updated": 1797616800000,
+           "receipt": {"passenger": "Pat Test", "driver": "Mika Test",
+                       "vehicle": {"make": "Suzuki", "model": "Everywagon",
+                                   "color": "Black", "year": 2024, "number": "TEST-001"}}}
+PASSENGER = {"role": "passenger", "name": "Pat Test", "approved": True,
+             "register": False, "history": [RECEIPT]}
+CAR = {"ref": "layout-driver", "driver": "Mika Test", "make": "Suzuki",
+       "model": "Everywagon", "year": 2024, "color": "Black", "seats": 4,
+       "v": 0, "rating": 5, "votes": 1, "previous": True,
+       "sponsored": False, "monthlyTopRated": False,
+       "tag": "synthetic-vehicle-photo", "jpeg": PHOTO}
+
+
+def reachable(page, selector):
+    """An action must scroll into view without a clipping ancestor or dock."""
+    node = page.locator(selector)
+    node.evaluate("e => e.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'})")
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    result = node.evaluate("""e => {
+        const box=e.getBoundingClientRect();
+        let left=Math.max(0,box.left),top=Math.max(0,box.top),
+            right=Math.min(innerWidth,box.right),bottom=Math.min(innerHeight,box.bottom);
+        for(let parent=e.parentElement;parent;parent=parent.parentElement){
+            const style=getComputedStyle(parent),clip=parent.getBoundingClientRect();
+            if(/^(hidden|clip|auto|scroll)$/.test(style.overflowX)){
+                left=Math.max(left,clip.left);right=Math.min(right,clip.right);
+            }
+            if(/^(hidden|clip|auto|scroll)$/.test(style.overflowY)){
+                top=Math.max(top,clip.top);bottom=Math.min(bottom,clip.bottom);
+            }
+        }
+        const width=right-left,height=bottom-top;
+        const hit=width>0&&height>0?document.elementFromPoint((left+right)/2,(top+bottom)/2):null;
+        return {width,height,boxHeight:box.height,boxWidth:box.width,
+            unobstructed:!!hit&&(e===hit||e.contains(hit)),hit:hit?.id||hit?.tagName};
+    }""")
+    assert result["width"] >= min(40, result["boxWidth"]) - 1, (selector, result)
+    assert result["height"] >= min(40, result["boxHeight"]) - 1, (selector, result)
+    assert result["unobstructed"], (selector, result)
+
+
+def run(engine, name, origin):
+    binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+    browser = engine.launch(**({"executable_path": binary} if binary else {}))
+    context = browser.new_context(viewport={"width": 390, "height": 844},
+                                  is_mobile=True, has_touch=True)
+    context.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-layout-session')")
+    # Fail closed for all non-local resources, including OSM tiles.
+    context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
+    mode = {"state": "available", "long": False}
+    account = {**PASSENGER}
+    errors, requests = [], []
+
+    def api(route):
+        body = route.request.post_data_json
+        requests.append(body)
+        if body["op"] == "preview":
+            if mode["state"] == "error":
+                route.fulfill(status=503, json={"error": "Synthetic availability outage"})
+                return
+            vehicle = body.get("v", 0)
+            car = {**CAR, "v": vehicle, "seats": [4, 1, 2][vehicle],
+                   "model": ["Everywagon", "Motorcycle", "Pedicab"][vehicle]}
+            if mode["state"] == "no-photo":
+                car.pop("tag")
+                car.pop("jpeg")
+            if mode["long"]:
+                car.update(driver="AlexandriaDeLaCruz" * 4,
+                           model="ExtendedFamilyVehicle" * 4,
+                           color="MidnightForestMetallic" * 4)
+            rows = [] if mode["state"] == "empty" else [car]
+            route.fulfill(json={"available": rows[0] if rows else None,
+                                "choices": rows, "sponsored": [], "monthlyTopRated": []})
+        elif body["op"] == "request":
+            route.fulfill(json={**account, "trip": {**body, "id": "layout-request", "s": 1,
+                                "fare": 100, "minutes": 7}})
+        elif body["op"] == "previous":
+            route.fulfill(json={"drivers": []})
+        else:
+            route.fulfill(json=account)
+
+    context.route(origin + "/api/pilot", api)
+    page = context.new_page()
+    page.set_default_timeout(5000)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(origin + "/passenger/")
+        page.wait_for_function("$('rideImage').complete && $('rideImage').naturalWidth > 0")
+        assert page.locator("#explore").is_visible()
+        assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
+        assert page.locator("#mapStage #feature").count() == 0
+        assert page.locator("#dock button").count() == 5
+
+        for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
+                              (768, 1024), (1024, 768), (844, 390)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
+            assert page.locator("#map").bounding_box()["height"] >= 200, (name, width, height, "Map collapsed")
+            for selector in ["#routeJump", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
+                reachable(page, selector)
+            for button in page.locator("#dock button").all():
+                box = button.bounding_box()
+                assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (name, box)
+            # The destination entry must scroll to the route editor or map,
+            # both of which remain separate from the home presentation.
+            page.locator("#routeJump").click()
+            page.wait_for_function("""() => ['map','form'].some(id => {
+                const e=document.getElementById(id),b=e.getBoundingClientRect();
+                return !e.hidden && b.top>=-1 && b.top<innerHeight-100;
+            })""")
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        # Home must reset the scroll container used by the booking screen.
+        page.locator("#homeMore").evaluate("e => e.scrollIntoView({block:'start', behavior:'instant'})")
+        page.wait_for_function("document.querySelector('main').scrollTop > 0")
+        page.locator('#dock [aria-label="Home"]').click()
+        page.wait_for_function("document.querySelector('main').scrollTop <= 1")
+        assert page.evaluate("scrollY <= 1")
+
+        # All three payment controls remain clickable above the persistent dock.
+        for label in ["GCash QR", "Maya QR", "Cash"]:
+            choice = page.locator("#methods").get_by_role("button", name=label, exact=True)
+            choice.click()
+            assert page.locator("#methods").get_by_role("button", name=label, exact=True).get_attribute("aria-pressed") == "true"
+        page.locator("#lastReceipt").click()
+        assert page.locator("#sheet").get_attribute("data-page") == "receipt"
+        assert "₱100" in page.locator("#sheet .paper").inner_text()
+        # A fixed-height screen viewport must never truncate the printed receipt.
+        page.emulate_media(media="print")
+        print_layout = page.evaluate("""() => {
+            const main=document.querySelector('main'),sheet=$('sheet');
+            const box=sheet.getBoundingClientRect(),paper=sheet.querySelector('.paper').getBoundingClientRect();
+            const total=sheet.querySelector('.paper .line:last-child').getBoundingClientRect();
+            return {overflow:getComputedStyle(main).overflowY,
+                clientHeight:main.clientHeight,scrollHeight:main.scrollHeight,
+                sheetMaxHeight:getComputedStyle(sheet).maxHeight,
+                sheetHeight:sheet.clientHeight,sheetScrollHeight:sheet.scrollHeight,
+                complete:paper.height>0&&paper.top>=box.top-1&&paper.bottom<=box.bottom+1&&total.height>0&&total.bottom<=box.bottom+1};
+        }""")
+        assert print_layout["overflow"] == "visible", print_layout
+        assert print_layout["scrollHeight"] <= print_layout["clientHeight"] + 1, print_layout
+        # Open dialogs live in the browser's top layer, outside main's flow.
+        assert print_layout["sheetScrollHeight"] <= print_layout["sheetHeight"] + 1, print_layout
+        assert print_layout["sheetMaxHeight"] == "none" and print_layout["complete"], print_layout
+        page.emulate_media(media="screen")
+        page.locator("#close").click()
+
+        # Vehicle selection still changes the real preview request and capacity.
+        page.locator("#cars").get_by_role("button", name="Motorcycle", exact=True).click()
+        page.wait_for_function("$('carName').textContent === 'Motorcycle' && homeRequest === ''")
+        assert page.locator("#n option").count() == 1
+        assert any(r.get("op") == "preview" and r.get("v") == 1 for r in requests)
+        page.locator("#cars").get_by_role("button", name="Car", exact=True).click()
+        page.wait_for_function("$('carName').textContent === 'Everywagon' && homeRequest === ''")
+        page.locator("#rideJump").click()
+        page.wait_for_function("confirmedCar?.ref === 'layout-driver'")
+        assert page.locator("#rdBook").is_enabled()
+        assert "Mika Test" in page.locator("#driverInfo").inner_text()
+        page.locator("#rdBack").click()
+
+        # A server-confirmed active ride hides home-only content; returning to
+        # idle restores both booking and driver discovery outside the map.
+        account["trip"] = {"id": "layout-active-trip", "s": 2, "a": 0, "b": 1,
+                           "v": 0, "n": 1, "fare": 100, "minutes": 7, "rate": 10,
+                           "method": "Cash", "partner": "Mika Test", "origin": [6.95, 126.21]}
+        page.wait_for_function("!busy")
+        page.evaluate("call('get')")
+        page.wait_for_function("$('app').dataset.stage === '2'")
+        assert not page.locator("#explore").is_visible()
+        assert not page.locator("#homeMore").is_visible()
+        assert page.locator("#mapStage").is_visible()
+        account.pop("trip")
+        page.wait_for_function("!busy")
+        page.evaluate("call('get')")
+        page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
+        assert page.locator("#explore").is_visible()
+        assert page.locator("#homeMore").is_visible()
+        assert page.locator("#mapStage #explore,#mapStage #homeMore").count() == 0
+
+        # Realistic error/empty/photo states must retain usable booking actions.
+        for state in ["no-photo", "empty", "error"]:
+            mode["state"] = state
+            page.evaluate("suggestions(true)")
+            page.wait_for_function("homeRequest === ''")
+            assert page.locator("#noPic").is_visible(), state
+            assert page.locator("#feature").bounding_box()["height"] >= 100, state
+            reachable(page, "#rideJump")
+            reachable(page, "#form")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), state
+
+        mode.update(state="available", long=True)
+        page.evaluate("""() => {
+            places[0]='BaywalkPublicPickupPoint' .repeat(4);
+            places[1]='PublicMarketTransportTerminal'.repeat(4);
+            t.name='AlexandriaDeLaCruz'.repeat(4);paint();
+        }""")
+        page.evaluate("suggestions(true)")
+        page.wait_for_function("homeRequest === ''")
+        for width in [320, 390, 768]:
+            page.set_viewport_size({"width": width, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, "Long content")
+            reachable(page, "#rideJump")
+
+        # A failed map library must not hide the home or payment form.
+        no_map = context.new_page()
+        no_map.set_default_timeout(5000)
+        no_map.route("**/leaf.js", lambda route: route.fulfill(content_type="application/javascript", body=""))
+        no_map.on("pageerror", lambda error: errors.append(str(error)))
+        no_map.goto(origin + "/passenger/")
+        no_map.locator("#explore").wait_for(state="visible")
+        assert not no_map.locator("#mapStage").is_visible()
+        reachable(no_map, "#routeJump")
+        no_map.locator("#routeJump").click()
+        assert no_map.locator("#form").is_visible()
+        reachable(no_map, "#methods button:last-child")
+        no_map.close()
+        assert not errors, errors
+        print(name + ": home/map isolation, 7 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, long content, vehicle details, and map/error/photo fallback passed")
+    finally:
+        context.close()
+        browser.close()
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT / "web")))
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as playwright:
+            for name in os.environ.get("MW_UI_BROWSERS", "chromium,webkit").split(","):
+                run(getattr(playwright, name), name, origin)
+    finally:
+        server.shutdown()

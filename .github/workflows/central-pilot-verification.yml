@@ -24,10 +24,11 @@ jobs:
       - run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium webkit
-      - name: Featured drivers and navigation in mobile browsers
+      - name: Passenger layout, featured drivers and mobile navigation
         shell: bash
         run: |
           set -euo pipefail
+          python tests/passenger-layout.py
           python tests/navigation.py
           python tests/discovery-ui.py
           python tests/admin-routing.py

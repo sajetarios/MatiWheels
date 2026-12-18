@@ -1,6 +1,13 @@
 # MatiWheels · Cloud pilot candidate
 
-## Current routing release · 0.32
+## Current candidate · 0.33
+
+The [passenger UI update](RELEASE-0.33.md) fixes clipped home content, gives the
+booking flow a compact charcoal-and-lime layout, and reserves space for mobile
+navigation. It includes browser regressions for phone and tablet layouts,
+payment controls, receipt printing and map-unavailable states.
+
+### Routing integration · introduced in 0.32
 
 The [routing operations guide](ROUTING.md) describes TomTom integration,
 centralized driver/passenger routes, voice navigation, Super Admin API usage,

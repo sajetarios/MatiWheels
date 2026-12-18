@@ -1104,7 +1104,11 @@ function renderExtras(s,edit,tr){
    add(body,'Back to '+labels[0],()=>$('sheet').close()).className='primary'
    return
   }
-  if(!i){window.scrollTo({top:0,behavior:'smooth'});return}
+  if(!i){
+   const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'
+   $('app').closest('main').scrollTo({top:0,behavior})
+   window.scrollTo({top:0,behavior});return
+  }
   const body=sheet(labels[i])
   $('sheet').dataset.page='menu'
   if(i===4)return profilePage(body)
