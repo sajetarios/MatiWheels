@@ -60,6 +60,17 @@ with tempfile.TemporaryDirectory() as tmp:
    h.postDelayed(this,1800);
    if(t==null||busy||!active)return;
    int s=t.optInt("s");
+   if(s==2){
+    JSONArray messages=t.optJSONArray("messages");
+    if(messages==null||messages.length()==0)return;
+    if(messages.length()==1){
+     if(rides.unreadCount()==1&&"WebKit pickup".equals(messages.optJSONObject(0).optString("text"))){
+      rides.change("message",RideActions.fields("id",t.optString("id"),"text","Android confirmed"),()->{});
+     }
+     return;
+    }
+    if(driver&&messages.length()<3)return;
+   }
    if(t.has("live"))android.util.Log.i("MWPair","fix received DISPLAY");
    if(s==0&&t.optJSONArray("history").length()>(driver?1:0)){android.util.Log.i("MWPair","closed");return;}
    if(driver){
@@ -134,6 +145,14 @@ with sync_playwright() as pw:
             return true
         }""")
 
+    def chat(pg):
+        pg.click("#dock [aria-label=Messages]")
+        pg.fill("#sheet input", "WebKit pickup")
+        pg.click("#sheet .primary")
+        pg.get_by_text("Android confirmed", exact=False).wait_for()
+        pg.click("#close")
+        print("PASS WebKit to Android unread count and native reply", flush=True)
+
     def launch(role):
         print("Starting Android", role, flush=True)
         adb("shell", "am", "start", "-n", package(role) + "/ph.matiwheels.Main")
@@ -181,7 +200,12 @@ with sync_playwright() as pw:
         d.wait_for_function("t.trip?.s===1")
         go(d)
         d.wait_for_function("t.trip?.s===2")
+        chat(d)
+        d.bring_to_front()
+        ctx.set_geolocation({"latitude": 6.9501, "longitude": 126.21, "accuracy": 15})
         d.click("#startGps")
+        d.wait_for_function("sharing?.started")
+        ctx.set_geolocation({"latitude": 6.9502, "longitude": 126.21, "accuracy": 15})
         d.wait_for_function("!!sharing?.sent")
         for _ in range(45):
             if "fix received " + name in adb("logcat", "-d", "-s", "MWPair:I"):
@@ -208,6 +232,13 @@ with sync_playwright() as pw:
         p.evaluate('openChoice(0,homeList.find(c=>c.driver==="' + name + '").ref)')
         p.wait_for_function('confirmedCar?.driver==="' + name + '"')
         p.click("#rdBook")
+        p.wait_for_function("t.trip?.s===2")
+        chat(p)
+        p.click("#dock [aria-label=Messages]")
+        p.fill("#sheet input", "Continue ride")
+        p.click("#sheet .primary")
+        p.get_by_text("Continue ride", exact=False).wait_for()
+        p.click("#close")
         p.wait_for_function("t.trip?.s===5")
         go(p)
         p.wait_for_function("!t.trip")
@@ -224,7 +255,7 @@ with sync_playwright() as pw:
         api(key, "lock")
     except Exception:
         for pg in ctx.pages:
-            print(pg.url, pg.locator("body").inner_text()[-400:])
+            print(pg.url, pg.evaluate("({stage:window.document.querySelector('#go')?.textContent, live:document.querySelector('#liveStatus')?.textContent})"))
         raise
     finally:
         browser.close()

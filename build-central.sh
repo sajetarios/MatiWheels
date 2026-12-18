@@ -11,7 +11,16 @@ from pathlib import Path
 origin=os.environ['MW_ORIGIN'].rstrip('/')
 if not re.fullmatch(r'https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?',origin):sys.exit('Expected HTTPS origin without path or credentials')
 base=Path(sys.argv[1])
-if origin.endswith(".pages.dev"):
+mode=os.environ.get("MW_PILOT_ACCESS","private")
+if mode not in ("private","app"):sys.exit("Unknown pilot access mode")
+if mode=="app":
+    if origin!="https://matiwheels-pilot.pages.dev" or os.environ.get("MW_ACCESS_TEAM"):
+        sys.exit("App-only login requires the exact production pilot origin and no Access team")
+    if not os.environ.get("MW_SIGN_PASSWORD") or not Path(os.environ.get("KEY","")).is_file():
+        sys.exit("Provide the existing pilot signing key and its private password")
+    # Only the two native pilot endpoints use MatiWheels sign-in directly.
+    # Leave the private Access WebView disabled as for non-Access origins.
+elif origin.endswith(".pages.dev"):
     team=os.environ.get("MW_ACCESS_TEAM","")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]",team):sys.exit("Set MW_ACCESS_TEAM to the Cloudflare Zero Trust team slug")
     gate=base/"PilotAccess.java"

@@ -54,6 +54,8 @@ jobs:
           kill -- -"$server" 2>/dev/null || true
           wait "$server" || true
           bash tests/recovery.sh
+      - name: Android emulator and mobile WebKit ride exchange
+        run: bash tests/android-webkit.sh
 
   # Opt-in only after the owner verifies the existing production Pages project,
   # D1 binding, admin Access policy, and initial release on physical devices.
