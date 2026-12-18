@@ -319,7 +319,7 @@ $('rdFareCheck').onclick=async()=>{
   if(result.priceQuote?.version!==version||result.priceQuote.rev!==revision)throw Error('Fare changed. Refresh and check again.')
   fareOffer={...result,route,session}
   const checked=fareOffer
-  setTimeout(()=>{if(fareOffer===checked&&$('rideDetails').open){fareOffer=null;paintFare()}},Math.max(0,result.priceQuote.expires-Date.now()))
+  setTimeout(()=>{if(fareOffer===checked&&$('rideDetails').open){fareOffer=null;paintFare()}},Math.min(180000,Math.max(0,result.priceQuote.expires-Date.now())))
   $('rdBook').disabled=!confirmedCar
  }catch(e){if(session===token&&route===fareRoute()&&$('rideDetails').open)alert(e.message)}
  finally{fareBusy=false;if($('rideDetails').open)paintFare()}
