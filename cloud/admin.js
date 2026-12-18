@@ -10,6 +10,7 @@ let key = "",
   queuedApproval = null,
   latestData = null,
   routingDays = 14;
+let tariffFuel = "65.00", tariffDistance = "5.00";
 const eligibilityLabels = {
   accountEnabled: "Account enabled",
   verificationApproved: "Driver verification approved",
@@ -81,6 +82,8 @@ function lock() {
 }
 function refreshVisible() {
   if (!key || document.hidden || form.style.display !== "none") return;
+  // This local preview has no live account data and must not reset inputs during polling.
+  if (tab === "Fares & tariffs") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
@@ -200,6 +203,7 @@ function draw(data) {
     "Wallet",
     "Sponsored",
     "Routing & usage",
+    "Fares & tariffs",
     "Activity",
   ])
     button(
@@ -269,6 +273,8 @@ function draw(data) {
               (stars ? " · ★ " + stars : "")
             : "Cancelled"),
       );
+  } else if (tab === "Fares & tariffs") {
+    drawTariff(data);
   } else if (tab === "Routing & usage") {
     drawRouting(data.routingUsage, routingCountsOpen);
   } else if (tab === "Accounts") {
@@ -744,4 +750,68 @@ function drawRouting(usage, countsOpen = false) {
     const link = el(notes, "a", label);
     link.href = href; link.target = "_blank"; link.rel = "noopener noreferrer";
   }
+}
+
+function drawTariff(data) {
+  el(main, "h2", "Fares & tariffs");
+  el(main, "p", "Preview the supplied fuel-based tariff. This calculator does not change ride prices.");
+  const panel = el(main, "section", "", "tariffSimulator");
+  const fields = el(panel, "div", "", "tariffFields");
+  function field(id, label, value, step, min, max, change) {
+    const wrap = el(fields, "div", "", "tariffField");
+    const caption = el(wrap, "label", label);
+    caption.htmlFor = id;
+    const input = el(wrap, "input", "");
+    Object.assign(input, {id, type:"number", inputMode:"decimal", min, max, step, value});
+    input.addEventListener("input", () => {change(input.value); render();});
+    return input;
+  }
+  const fuel = field("tariffFuel", "Fuel price (₱ per liter)", tariffFuel, "0.01", "50", "200", value => tariffFuel = value);
+  const km = field("tariffDistance", "Trip distance (km)", tariffDistance, "0.001", "0.001", "500", value => tariffDistance = value);
+  const result = el(panel, "div", "", "tariffResult");
+  result.setAttribute("role", "status");
+  result.setAttribute("aria-live", "polite");
+  function render() {
+    result.replaceChildren();
+    const cents = /^\d+(?:\.\d{1,2})?$/.test(fuel.value) ? Math.round(Number(fuel.value)*100) : NaN;
+    const meters = /^\d+(?:\.\d{1,3})?$/.test(km.value) ? Math.round(Number(km.value)*1000) : NaN;
+    const q = globalThis.MWTariffPreview.quote(cents, meters);
+    if (!q) {
+      el(result, "p", "Enter a fuel price from ₱50 to ₱200 and a valid trip distance. Outside these tiers, review the official tariff before quoting.");
+      return;
+    }
+    el(result, "small", "Tier " + q.tier + " · Estimated fare");
+    el(result, "strong", "₱" + (q.fareCents/100).toFixed(2), "tariffTotal");
+    for (const [label, amount] of [
+      ["First 3 km", q.baseCents],
+      ["Additional " + (q.extraMeters/1000).toLocaleString("en-PH") + " km", q.extraCents],
+      ["Rate per additional km", q.perKmCents],
+    ]) {
+      const row = el(result, "div", "", "tariffLine");
+      el(row, "span", label);
+      el(row, "b", "₱" + (amount/100).toFixed(2));
+    }
+  }
+  render();
+  el(main, "p", "Fractional kilometers are prorated for this simulation only. No pickup fee, surge, commission, or discounts are added.");
+  el(main, "h3", "Fuel price matrix");
+  const table = el(main, "table", "", "tariffMatrix");
+  const thead = el(table, "thead", "");
+  const hr = el(thead, "tr", "");
+  for (const label of ["Tier", "Fuel per liter", "First 3 km", "Extra / km"]) el(hr, "th", label).scope = "col";
+  const tbody = el(table, "tbody", "");
+  globalThis.MWTariffPreview.tiers.forEach(([lo, hi, base, extra], index) => {
+    const row = el(tbody, "tr", "");
+    for (const value of [String(index+1), (lo/100).toFixed(2)+"–"+(hi/100).toFixed(2), money(base/100), money(extra/100)]) el(row, "td", value);
+  });
+  el(main, "h3", "Favorite-driver pilot policy");
+  const policy = data.favoritePolicy;
+  if (policy) {
+    const summary = el(main, "section", "", "tariffPolicy");
+    for (const [label, value] of [["Favorites per passenger", policy.maxFavorites], ["Nearby pickup radius (approx.)", policy.pickupRadiusKm+" km"], ["Time to accept", policy.responseSeconds+" seconds"], ["Favorite fee", "None"]]) {
+      const cell = el(summary, "div", "");
+      el(cell, "small", label); el(cell, "b", value);
+    }
+  }
+  el(main, "p", "Current bookings retain the existing test fare and commission rules. Verify vehicle coverage, per-passenger versus per-trip basis, distance rounding, fuel-price reference and official effective date before activating this matrix.");
 }

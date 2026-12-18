@@ -758,8 +758,26 @@ test("Pages Worker and persistent D1", async (t) => {
       const link = (await p("previous")).drivers[0].link;
       await p("prefer", { id: link, on: true });
       await d("offline");
+      await d("online", { zone: 0 });
+      await d("favoriteRequests", { enabled: false });
+      assert.equal((await p("preview", { ...route, target, favorite: true })).available, null);
+      await d("favoriteRequests", { enabled: true });
+      assert.equal((await p("preview", { ...route, target, favorite: true })).available.ref, target);
+      const favoriteRequest = (await p("request", { ...route, target, favorite: true })).trip;
+      assert.equal(favoriteRequest.favorite, true);
+      assert.equal(favoriteRequest.fare, 100);
+      const row = await db.prepare("SELECT data FROM rides WHERE id=?").bind(favoriteRequest.id).first();
+      const saved = JSON.parse(row.data);
+      assert.ok(saved.expires > Date.now() && saved.expires <= Date.now() + 30000);
+      await d("proposePickup", { id: favoriteRequest.id, amount: 10 }, 409);
+      await d("skip", { id: favoriteRequest.id });
+      assert.equal((await p("get")).trip, undefined);
+      await db.prepare("DELETE FROM rides WHERE id=?").bind(favoriteRequest.id).run();
+      await d("offline");
       assert.equal((await p("previous")).drivers[0].status, "Offline");
       await d("online", { zone: 4 });
+      assert.equal((await p("preview", { ...route, target, favorite: true })).available, null);
+      await p("request", { ...route, target, favorite: true }, 409);
       await p("message", { id: ride, text: "Too late" }, 409);
       assert.doesNotMatch(
         JSON.stringify(await p("get")),
