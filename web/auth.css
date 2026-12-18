@@ -110,14 +110,14 @@ dialog.modePicker button:last-child{background:transparent;color:#343934}
 #auth #signinProfile label:has(:focus-visible){outline:2px solid #48570e}
 .modePicker a{display:block;padding:13px 10px;border-radius:16px;text-align:center;background:#ebff68;color:#151714;font-weight:700;text-decoration:none}
 
-/* The approved illustration occupies rows 224–612 of the 852 × 1846 artwork.
+/* The approved illustration occupies rows 228–604 of the 852 × 1846 artwork.
    Keep the brand, all controls and all text live and accessible. */
 body:not(.intro):has(#login.signInView:not([hidden])){background:white;color:#111}
 body:not(.intro) main:has(#login.signInView:not([hidden])) header{
   min-height:0;justify-content:flex-start;padding:max(12px,env(safe-area-inset-top)) 5% 3px
 }
 body:not(.intro) main:has(#login.signInView:not([hidden])) header strong{
-  font-size:clamp(17px,4.9vw,23px);padding:.34em .72em .34em .56em
+  font-size:clamp(18px,5.45vw,26px);padding:.34em .72em .34em .56em
 }
 body:not(.intro) #login.signInView{
   --gutter:5%;padding:0 var(--gutter) max(8px,env(safe-area-inset-bottom));
@@ -125,12 +125,12 @@ body:not(.intro) #login.signInView{
 }
 body:not(.intro) #login.signInView::before{
   content:"";display:block;width:111.111%;margin:0 -5.555% clamp(8px,1.5svh,16px);
-  aspect-ratio:852/388;background:url('/mati-login.webp') center 15.3649% / 100% auto no-repeat
+  aspect-ratio:852/376;background:url('/mati-login.webp') center 15.510204% / 100% auto no-repeat
 }
 #login.signInView .loginRole{display:none}
 #login.signInView #accountTitle{
   text-align:left;font-size:clamp(29px,7.8vw,37px);line-height:1.12;
-  font-weight:780;letter-spacing:-.045em;margin:0 0 15px 1%
+  font-weight:730;letter-spacing:normal;word-spacing:.04em;margin:0 0 15px 1%
 }
 #auth #signinProfile{padding:0;background:none;text-align:left;margin:0 0 19px}
 #auth #signinProfile:not([hidden]){grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
@@ -179,12 +179,14 @@ body:not(.intro) #login.signInView::before{
   background:#111;color:white;border-radius:16px;font-size:18px;
   min-height:52px;margin:0 0 6px;font-weight:700
 }
-#login.signInView #enter::after{content:"➜";color:#e1fa19;font:22px/1 system-ui}
+#login.signInView #enter::after{content:"";width:20px;height:20px;background:#e1fa19;
+  clip-path:polygon(0 44%,76% 44%,44% 12%,53% 3%,100% 50%,53% 97%,44% 88%,76% 56%,0 56%)}
 #login.signInView #accountPrompt{color:#191919}
 #login.signInView #helpLogin{margin:0}
 #login.signInView #helpLogin summary{font-size:14px;min-height:44px}
-@media(max-height:760px){
-  body:not(.intro) #login.signInView::before{max-width:36svh;margin:0 auto 6px}
+/* Browser toolbars reduce height. Compact the gaps, never the shoreline. */
+@media(max-height:800px){
+  body:not(.intro) #login.signInView::before{margin-bottom:6px}
   #login.signInView #accountTitle,#auth #signinProfile,#login.signInView #auth .mwField,#auth #rememberLabel:not([hidden]){margin-bottom:9px}
   #auth #signinProfile legend{margin-bottom:6px}
 }

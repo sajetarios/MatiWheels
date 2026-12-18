@@ -56,6 +56,24 @@ def trusted_device(browser):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert page.evaluate("getComputedStyle(document.querySelector('#login'),'::before').backgroundImage.includes('mati-login.webp')")
         page.evaluate("async()=>{const i=new Image();i.src='/mati-login.webp';await i.decode()}")
+        # A 430 x 932 phone with browser controls has about 751px usable height.
+        for width, height in [(430,751),(430,761),(375,667),(320,568),(390,844)]:
+            page.set_viewport_size({"width":width,"height":height})
+            layout = page.evaluate("""() => {
+                const login = document.querySelector('#login')
+                const art = getComputedStyle(login,'::before')
+                const title = getComputedStyle(document.querySelector('#accountTitle'))
+                return [parseFloat(art.width),parseFloat(art.height),login.clientWidth,
+                        document.documentElement.scrollWidth,innerWidth,
+                        document.querySelector('#enter').getBoundingClientRect().bottom,
+                        parseFloat(title.letterSpacing)||0]
+            }""")
+            w,h,container,scroll,viewport,bottom,spacing = layout
+            assert abs(w-container)<1 and abs(h-w*376/852)<1, layout
+            assert scroll<=viewport and spacing>=0,layout
+            if height>=751:
+                assert bottom<=height,layout
+        print("Full-width login layout passed",path)
         toggle = page.get_by_role("switch", name="Keep me signed in")
         assert not toggle.is_checked()
         row = page.locator("#rememberLabel").bounding_box()
