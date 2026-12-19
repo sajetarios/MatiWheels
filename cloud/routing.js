@@ -9,8 +9,7 @@ const REQUEST_GAP_MS = 30000;
 const LEASE_MS = 20000;
 const MAX_POINTS = 12000;
 const MAX_BODY = 1500000;
-const stops = [[6.95012,126.21707],[6.9568,126.20755],[6.95196,126.21626],
-  [6.95744,126.20773],[6.92443,126.28302],[6.93227,126.25522]];
+import { points as stops } from "./ride-rules.js";
 const nonnegative = n => Number.isFinite(n) && n >= 0;
 const within = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
   p[0] >= 6.9 && p[0] <= 6.99 && p[1] >= 126.17 && p[1] <= 126.31;

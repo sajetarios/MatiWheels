@@ -268,3 +268,15 @@ html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer 
   #feature #suggestion { font-size: 15px; }
 
 }
+
+#placeSearch { margin-bottom: 6px; scroll-margin-top: 12px; }
+#placeSearch summary { color: #ebff68; cursor: pointer; padding: 12px 0; font-weight: 650; }
+#placeSearch .placeTabs { display: flex; gap: 6px; }
+#placeSearch button { min-height: 44px; width: 100%; margin: 0; padding: 10px; color: #f2f5ec; background: #303733; border-radius: 12px; }
+#placeSearch button[aria-pressed=true] { background: #ebff68; color: #161912; }
+#placeSearch input { font-size: 16px; color: white; margin-top: 8px; background: #111512; }
+#placeSearch small { display: block; color: #bcc7bb; padding: 6px 0; font-size: 12px; font-weight: 400; }
+#placeSearch .placeResults { max-height: min(34dvh, 300px); overflow: auto; overscroll-behavior: contain; }
+#placeSearch .placeResults button { text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid #404841; overflow-wrap: anywhere; }
+#placeSearch .placeResults button small { padding: 3px 0 0; }
+#placeSearch .placeResults button:is(:hover,:focus) { background: #374139; }

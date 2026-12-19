@@ -1,4 +1,4 @@
-const stops=[[6.95012,126.21707],[6.9568,126.20755],[6.95196,126.21626],[6.95744,126.20773],[6.92443,126.28302],[6.93227,126.25522]]
+const stops=globalThis.matiLocations?.map(([,lat,lon])=>[lat,lon])??[[6.95012,126.21707],[6.9568,126.20755],[6.95196,126.21626],[6.95744,126.20773],[6.92443,126.28302],[6.93227,126.25522]]
 function inside(p){return Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&p[0]>=6.9&&p[0]<=6.99&&p[1]>=126.17&&p[1]<=126.31}
 function rounded(p){return p.map(z=>Math.round(z*10000)/10000)}
 function customFare(pin,b,v,n){
@@ -227,7 +227,7 @@ function streets(node,onPin,onNote,options={}){
  const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
  const passenger=options.passenger===true
  const canRoute=passenger||typeof options.requestRoute==='function'
- const names=['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
+ const names=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
  let pickup,dest,link,last='',edit=false,car=null,frame=0,expiry=0,fixAt=0,fixExpiresAt=0,accuracyRing,carHeading=null
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
  let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
@@ -247,7 +247,7 @@ function streets(node,onPin,onNote,options={}){
  const spokenCues=new Set()
  tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
 
- const stopNames=['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
+ const stopNames=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
  let pinRing=null,pinAccuracy=0
  function nearestLandmark(p){
   let best=0,bestD=Infinity

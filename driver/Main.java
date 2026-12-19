@@ -18,7 +18,7 @@ import org.json.*;
 
 public class Main extends Activity {
  static final String END="https://matiwheels-pilot.pages.dev/api/pilot";
- static final String[] places={"Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"};
+ String[] places={"Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"};
  static final String[] cars={"Car","Motorcycle","Pedicab"}, stages={"Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"};
  static final String[] actions={"Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"};
  static final int[][] xy={{40,67},{20,36},{37,49},{13,22},{90,76},{68,40}};
@@ -52,6 +52,7 @@ public class Main extends Activity {
  int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
  public void onCreate(Bundle state){
   super.onCreate(state);
+  loadLocations();
   driver=true;
   if(driver)initNavigationSpeech();
   scroll=new ScrollView(this);
@@ -107,10 +108,41 @@ public class Main extends Activity {
   LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(parent==root?-1:0,-2,parent==root?0:1);
   lp.setMargins(dp(2),dp(5),dp(2),dp(5));x.setLayoutParams(lp);x.setOnClickListener(listener);return x;
  }
+ void loadLocations(){
+  try(Scanner file=new Scanner(getAssets().open("locations.js"),"UTF-8")){
+   String source=file.useDelimiter("\\A").next();
+   JSONArray rows=new JSONArray(source.substring(source.indexOf('['),source.lastIndexOf(']')+1));
+   String[] labels=new String[rows.length()];
+   double[][] coords=new double[rows.length()][2];
+   for(int i=0;i<rows.length();i++){
+    JSONArray row=rows.getJSONArray(i);
+    labels[i]=row.getString(0);
+    coords[i][0]=row.getDouble(1);
+    coords[i][1]=row.getDouble(2);
+   }
+   places=labels;stops=coords;
+  }catch(IOException|JSONException e){toast("Only the original locations are available.");}
+ }
+ double estimatedKm(){
+  if(draft!=null)return distance(draft,b);
+  if(a<xy.length&&b<xy.length)return Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
+  return Math.hypot((stops[a][0]-stops[b][0])*111,(stops[a][1]-stops[b][1])*110.4)*1.25;
+ }
  void choose(boolean pickup){
-  new AlertDialog.Builder(this).setTitle(pickup?"Pickup":"Destination").setItems(places,(d,i)->{
+  EditText search=new EditText(this);
+  search.setHint("Search Mati locations");
+  search.setSingleLine(true);
+  ArrayAdapter<String> items=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,new ArrayList<>(Arrays.asList(places)));
+  search.addTextChangedListener(new android.text.TextWatcher(){
+   public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+   public void onTextChanged(CharSequence s,int start,int before,int count){items.getFilter().filter(s);}
+   public void afterTextChanged(android.text.Editable s){}
+  });
+  new AlertDialog.Builder(this).setCustomTitle(search).setAdapter(items,(d,index)->{
+   int i=Arrays.asList(places).indexOf(items.getItem(index));
+   if(i<0)return;
    if(pickup){stopGps();draft=null;a=i;}else b=i;drawPage();
-  }).show();
+  }).setNegativeButton("Cancel",null).show();
  }
  void toast(String m){Toast.makeText(this,m,Toast.LENGTH_SHORT).show();}
  LinearLayout dock;
@@ -629,7 +661,7 @@ public class Main extends Activity {
     field(form,"◎   Destination",places[b],false);
     LinearLayout dual=row();button(dual,"⇅ Swap",false,x->{if(draft!=null){toast("Reset pin to swap landmarks.");return;}int z=a;a=b;b=z;drawPage();});
     button(dual,n+" passenger"+(n==1?"":"s")+"  +",false,x->{n=n%new int[]{4,1,2}[v]+1;drawPage();});
-    double km=draft!=null?distance(draft,b):Math.hypot(xy[a][0]-xy[b][0],xy[a][1]-xy[b][1])/12;
+    double km=estimatedKm();
     text(root,a==b&&draft==null?"Choose different stops":"Review road fare before booking",17,lime,true);
    }else if(s!=0){
     LinearLayout summary=panel();
@@ -830,7 +862,7 @@ public class Main extends Activity {
    if(driver&&matchingSample!=null&&System.currentTimeMillis()-matchingSample.optLong("time")<=30000&&
      ((op.equals("online")&&useMatchingFix)||(op.equals("get")&&active&&t!=null&&t.optInt("s")==0&&t.optBoolean("online")&&"gps".equals(t.optString("matchingSource"))&&matchingSample.optLong("time")>t.optLong("matchingAt"))))q.put("matchingFix",matchingSample);
    useMatchingFix=false;
-   q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a);
+   q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a).put("locationCount",places.length);
 
    if(op.equals("request")){
     if(target==null||target.isEmpty()){busy=false;toast("Choose an available driver first.");return;}
@@ -949,7 +981,7 @@ public class Main extends Activity {
  TextView note;
  LocationListener listener;
  int ticket;
- final double[][] stops={{6.95012,126.21707},{6.9568,126.20755},{6.95196,126.21626},{6.95744,126.20773},{6.92443,126.28302},{6.93227,126.25522}};
+ double[][] stops={{6.95012,126.21707},{6.9568,126.20755},{6.95196,126.21626},{6.95744,126.20773},{6.92443,126.28302},{6.93227,126.25522}};
  boolean editable(){return t!=null&&t.optInt("approved")==1&&t.optInt("s")==0&&!t.optBoolean("online");}
  JSONArray pin(){return editable()&&draft!=null?draft:t.optJSONArray("pin");}
  double distance(JSONArray p,int end){return Math.hypot((p.optDouble(0)-stops[end][0])*111,(p.optDouble(1)-stops[end][1])*110.4)*1.25;}
@@ -1050,7 +1082,7 @@ public class Main extends Activity {
       String file=uri.getLastPathSegment();
       if(Arrays.asList("maplibre-gl.css","maplibre-gl-csp.js","maplibre-gl-csp-worker.js").contains(file))
        try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":"text/css","UTF-8",getAssets().open("maplibre-5.24.2/"+file));}catch(IOException e){}
-      if(Arrays.asList("map.html","leaf.js","leaf.css","map.css","streets.js","vector-map.js").contains(file))
+      if(Arrays.asList("map.html","leaf.js","leaf.css","map.css","locations.js","streets.js","vector-map.js").contains(file))
        try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":file.endsWith("css")?"text/css":"text/html","UTF-8",getAssets().open(file));}catch(IOException e){}
      }
      return new WebResourceResponse("text/plain","UTF-8",null);

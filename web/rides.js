@@ -17,7 +17,77 @@ homeAnchor.insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
 $('feature').before($('cars'))
 $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
-$('routeJump').onclick=$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
+$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
+function installPlaceSearch(){
+ const box=document.createElement('details')
+ box.id='placeSearch'
+ box.innerHTML=`<summary>Search locations</summary>
+ <div class="placeTabs"><button type="button">Pickup</button><button type="button">Destination</button></div>
+ <input type="search" aria-label="Search Mati locations" placeholder="Place, street or neighborhood" autocomplete="off">
+ <small role="status"></small><div class="placeResults"></div>
+ <small>Check the pin before booking. Street and area pins are approximate. © OpenStreetMap contributors</small>`
+ $('form').prepend(box)
+ const input=box.querySelector('input'),status=box.querySelector('[role=status]'),results=box.querySelector('.placeResults')
+ const tabs=[...box.querySelectorAll('button')]
+ const normalize=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()
+ const entries=places.map((name,id)=>{
+  const category=globalThis.matiLocations?.[id]?.[3]||'Landmark'
+  const aliases=id===5?'Davao Oriental State University DOSCST':name==='Davao Oriental Provincial Medical Center'?'DOPMC':''
+  return {name,id,category,key:normalize([name,category,aliases].join(' '))}
+ })
+ let field
+ function render(){
+  const query=normalize(input.value),words=query.split(' ')
+  const matches=entries.filter(e=>words.every(word=>e.key.includes(word)))
+  if(query)matches.sort((a,b)=>Number(b.key.startsWith(query))-Number(a.key.startsWith(query)))
+  status.textContent=matches.length?matches.length+(matches.length===1?' location':' locations')+' in Mati':'No match. Try a nearby landmark or a shorter name.'
+  results.replaceChildren()
+  results.scrollTop=0
+  let offset=0
+  function more(){
+   for(const {name,id,category} of matches.slice(offset,offset+20)){
+    const button=document.createElement('button'),detail=document.createElement('small')
+    button.type='button'
+    button.textContent=name
+    detail.textContent=category
+    button.append(detail)
+    button.onclick=()=>{
+     if(t?.trip||driver)return
+     $(field).value=id
+     $(field).dispatchEvent(new Event('change',{bubbles:true}))
+     box.open=false
+     $(field).focus({preventScroll:true})
+     $('form').scrollIntoView({block:'center'})
+    }
+    results.append(button)
+   }
+   offset+=20
+   if(offset<matches.length){
+    const next=document.createElement('button')
+    next.type='button'
+    next.textContent='Show more locations'
+    next.onclick=()=>{next.remove();more()}
+    results.append(next)
+   }
+  }
+  more()
+ }
+ function openField(id){
+  field=id
+  tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===(id==='a'?0:1))))
+  box.open=true
+  input.value=''
+  render()
+  input.focus({preventScroll:true})
+  box.scrollIntoView({block:'start'})
+ }
+ tabs.forEach((tab,i)=>tab.onclick=()=>openField(i?'b':'a'))
+ input.oninput=render
+ input.onkeydown=e=>{if(e.key==='Escape'){box.open=false;box.querySelector('summary').focus()}}
+ box.ontoggle=()=>{if(!box.open)field=null;else if(!field)openField('b')}
+ $('routeJump').onclick=()=>openField('b')
+}
+installPlaceSearch()
 let bookingPending=false
 let wanted=null,wantedPlacement='',favoriteMode=false,confirmedCar=null,homeSeq=0,previousSeq=0,homeList=[],homePhoto=null,homeRequest='',homeLoadedAt=0,homeSession=''
 function resetDiscovery(){

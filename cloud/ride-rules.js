@@ -15,14 +15,8 @@ const FAVORITE_POLICY = Object.freeze({
   pickupRadiusKm: 5,
   responseSeconds: 30,
 });
-const points = [
-  [6.95012, 126.21707],
-  [6.9568, 126.20755],
-  [6.95196, 126.21626],
-  [6.95744, 126.20773],
-  [6.92443, 126.28302],
-  [6.93227, 126.25522],
-];
+import "../web/locations.js";
+const points = globalThis.matiLocations.map(([,lat,lon])=>[lat,lon]);
 export const distance = ([a, b], [x, y]) =>
   Math.hypot((a - x) * 111, (b - y) * 110.4);
 const pin = (p) =>
@@ -61,6 +55,7 @@ export function matchDrivers(rows, q, fee, price) {
   for (const r of rows) {
     const d = unpack(r);
     if (
+      Math.max(q.a,q.b) >= (d.locationCount || 6) ||
       !matchingReady(d) ||
       d.vehicle !== q.v ||
       d.check.vehicle.seats < q.n ||
