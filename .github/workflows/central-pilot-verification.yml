@@ -24,14 +24,15 @@ jobs:
       - run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium webkit
-      - name: Passenger layout, featured drivers and mobile navigation
+      - name: Passenger and Super Admin browser regressions
         shell: bash
         run: |
           set -euo pipefail
-          python tests/passenger-layout.py
-          python tests/navigation.py
-          python tests/discovery-ui.py
-          python tests/admin-routing.py
+          browser_status=0
+          for suite in passenger-layout navigation discovery-ui admin-routing admin-usability revenue-ui; do
+            python "tests/$suite.py" || browser_status=1
+          done
+          exit "$browser_status"
       - name: Browser and synthetic D1 restore checks
         shell: bash
         run: |

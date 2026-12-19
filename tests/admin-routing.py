@@ -71,6 +71,8 @@ def usage(mode="ready", today=120, measured_at=STAMP):
              "externalReserve": 0, "dailyRemaining": 600, "monthlyRemaining": 18000,
              "success": 0, "failures": 0, "percent": 0, "daily": []}
     result = {"storageReady": True, "enabled": True, "primaryConfigured": True,
+              "tomtomConfigured": True, "orsConfigured": False,
+              "geoapifyConfigured": False, "valhallaConfigured": False,
               "fallbackConfigured": False, "providers": [record, other], "generatedAt": measured_at,
               "day": NOW.date().isoformat(), "month": "2026-12", "timezone": "UTC", "alerts": [],
               # Unknown provider fields must never be dumped into the UI.
@@ -85,7 +87,7 @@ def usage(mode="ready", today=120, measured_at=STAMP):
     elif mode == "monthly-tight":
         record.update(monthlyUsed=17875, rollingUsed=17875, monthlyRemaining=25, percent=100)
     elif mode == "unconfigured":
-        result["primaryConfigured"] = False
+        result.update(primaryConfigured=False, tomtomConfigured=False)
     elif mode == "storage":
         result.update(storageReady=False, providers=[], reason="Usage storage unavailable")
     elif mode == "paused":
@@ -99,6 +101,17 @@ def usage(mode="ready", today=120, measured_at=STAMP):
     elif mode == "cooldown":
         record.update(cooldownUntil=measured_at + 600000, reason=HOSTILE)
         result["alerts"] = [{"provider": "tomtom", "level": "warning", "message": HOSTILE}]
+    elif mode == "ors-only":
+        result.update(primaryConfigured=True, tomtomConfigured=False, orsConfigured=True)
+        result["providers"].append({**record, "provider": "ors", "dailyUsed": 45,
+            "dailyLimit": 900, "dailyRemaining": 855,
+            "daily": [{"date": NOW.date().isoformat(), "used": 45, "success": 44, "failures": 1}]})
+        result["alerts"] = [{"provider": "ors", "level": "notice", "message": "Synthetic ORS warning"}]
+    elif mode in ["valhalla-first", "valhalla-exhausted"]:
+        result.update(orsConfigured=True, valhallaConfigured=True)
+        result["providers"].extend([{**record, "provider": "ors"}, {**record, "provider": "valhalla"}])
+        if mode == "valhalla-exhausted":
+            result["providers"][-1].update(dailyUsed=600, dailyRemaining=0)
     return result
 
 
@@ -158,6 +171,32 @@ def until(page, predicate):
 
 def idle(page):
     until(page, lambda: page.evaluate("!busy"))
+
+
+def navigate(page, section):
+    picker = page.locator("#admin-section")
+    if picker.is_visible():
+        picker.select_option(section)
+    else:
+        page.locator(f'[data-admin-tab="{section}"]').click()
+    idle(page)
+    expect(page.locator(f'[data-admin-tab="{section}"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator("#admin-section")).to_have_value(section)
+
+
+def expand(details):
+    if details.get_attribute("open") is None:
+        details.locator(":scope > summary").click()
+    expect(details).to_have_attribute("open", "")
+
+
+def reveal_routing_details(page):
+    # Inactive services and monthly diagnostics are intentionally collapsed in
+    # the compact UI. Open them through their controls before checking values.
+    if page.locator(".routingInactive").count():
+        expand(page.locator(".routingInactive"))
+    for details in page.locator(".routingBudgetDetail").all():
+        expand(details)
 
 
 def monitor(browser, name, origin):
@@ -223,12 +262,19 @@ def monitor(browser, name, origin):
     def unlock():
         page.fill("#key", UNLOCK)
         page.get_by_role("button", name="Unlock", exact=True).click()
-        page.locator("nav").wait_for()
+        page.locator(".adminNav").wait_for(state="attached")
         idle(page)
 
     def refresh():
         page.get_by_role("button", name="Refresh", exact=True).click()
         idle(page)
+
+    def read_diagnostics(expected_count):
+        return {"expected_requests": expected_count, "requests": requests.copy(),
+                "held": len(held), **page.evaluate("""() => ({
+                    busy, notice: document.querySelector('#notice').textContent,
+                    pending: routingReadPending, failed: routingReadFailed
+                })""")}
 
     unlock()
     assert requests == ["unlock", "list"]
@@ -257,16 +303,17 @@ def monitor(browser, name, origin):
     expect(page.get_by_text("No rides closed in this date range.")).to_be_visible()
     expect(page.get_by_text("No closed rides yet.")).to_be_visible()
     page.get_by_role("button", name="Open driver applications").click()
-    expect(page.get_by_role("button", name="Drivers", exact=True)).to_have_attribute("aria-current", "page")
+    expect(page.locator('[data-admin-tab="Drivers"]')).to_have_attribute("aria-current", "page")
     state["closed"] = 2
-    page.get_by_role("button", name="Overview", exact=True).click()
+    navigate(page, "Overview")
     page.get_by_label("Status", exact=True).select_option("6")
     expect(page.get_by_text("No closed rides yet.")).to_be_visible()
     refresh()
     expect(page.get_by_text("Includes ₱25 pickup")).to_be_visible()
     initial_list_count = requests.count("list")
-    assert page.locator("nav button").count() == 11
-    page.get_by_role("button", name="Revenue", exact=True).click()
+    assert page.locator("[data-admin-tab]").count() == 11
+    assert page.locator("#admin-section option").count() == 11
+    navigate(page, "Revenue")
     expect(page.get_by_text("Pilot · charges off")).to_be_visible()
     for panel in ["Summary", "Rates & credits", "Partners & codes", "Ledger"]:
         page.get_by_role("button", name=panel, exact=True).click()
@@ -277,7 +324,7 @@ def monitor(browser, name, origin):
             no_overflow(page,width)
     before_sim = requests.copy()
     page.set_viewport_size({"width": 320, "height": 844})
-    page.get_by_role("button", name="Simulation", exact=True).click()
+    navigate(page, "Simulation")
     page.locator(".sim #role").select_option("watch")
     page.locator(".sim #speed").select_option("10")
     page.locator(".sim #start").click()
@@ -294,13 +341,14 @@ def monitor(browser, name, origin):
     page.clock.fast_forward(120000)
     expect(page.locator(".sim #status")).to_have_text("Heading to pickup")
     assert before_sim == requests and not errors, (requests, errors)
-    page.get_by_role("button", name="Overview", exact=True).click()
+    navigate(page, "Overview")
     expect(page.locator(".sim")).to_have_count(0)
     requests_before_tariff = list(requests)
-    page.get_by_role("button", name="Fares & tariffs", exact=True).click()
+    navigate(page, "Fares & tariffs")
     expect(page.locator(".tariffReference")).not_to_have_attribute("open", "")
     expect(page.locator(".tariffEditor")).not_to_have_attribute("open", "")
     assert page.locator(".tariffMatrix tbody tr").count() == 8
+    expand(page.locator('[data-disclosure="fuel-editor"]'))
     page.get_by_label("Authorized vehicle").select_option("2")
     page.get_by_label("Verified fuel price (₱/L)").fill("65")
     page.get_by_label("Charge per").select_option("passenger")
@@ -333,9 +381,10 @@ def monitor(browser, name, origin):
     page.clock.fast_forward(15000)
     assert requests == requests_before_tariff, "Tariff simulation must not modify the backend"
     expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
-    page.get_by_role("button", name="Routing & usage", exact=True).click()
+    navigate(page, "Routing & usage")
     page.locator(".routingDashboard").wait_for()
     idle(page)
+    reveal_routing_details(page)
     tomtom = page.locator('[data-routing-provider="tomtom"]')
     osrm = page.locator('[data-routing-provider="osrm"]')
     assert tomtom.locator(".routingBadge").inner_text() == "Requests allowed"
@@ -368,7 +417,7 @@ def monitor(browser, name, origin):
     assert len(requests) == request_count, "History filtering must reuse measured data"
     page.get_by_label("Usage history range").select_option("7")
     page.locator(".routingBreakdown > summary").click()
-    tomtom.locator(".routingBudgetDetail > summary").click()
+    expand(tomtom.locator(".routingBudgetDetail"))
     for offset, focus in enumerate(["history-range", "budget-tomtom", "daily-counts"]):
         control = page.locator('[data-routing-focus="' + focus + '"]')
         control.focus()
@@ -389,12 +438,13 @@ def monitor(browser, name, origin):
     page.evaluate("testHidden=false;document.dispatchEvent(new Event('visibilitychange'))")
     idle(page)
     assert len(requests) == request_count + 1 and requests[-1] == "routingUsage"
-    page.get_by_role("button", name="Activity", exact=True).click()
-    page.get_by_role("heading", name="Latest 60 actions").wait_for()
+    navigate(page, "Activity")
+    page.locator(".adminContent h2").wait_for()
     refresh()
     assert requests[-1] == "list"
-    page.get_by_role("button", name="Routing & usage", exact=True).click()
+    navigate(page, "Routing & usage")
     idle(page)
+    reveal_routing_details(page)
 
     for mode, badge in [("exhausted", "Daily limit reached"), ("daily-exhausted", "Daily limit reached"),
                         ("monthly-exhausted", "Monthly safety limit reached"), ("monthly-tight", "Requests allowed"),
@@ -405,6 +455,7 @@ def monitor(browser, name, origin):
                         ("cooldown", "Provider cooldown")]:
         state["mode"] = mode
         refresh()
+        reveal_routing_details(page)
         assert tomtom.locator(".routingBadge").inner_text() == badge
         assert osrm.locator(".routingBadge").inner_text() == "Backup off"
         assert osrm.locator(".routingMeter").count() == 0
@@ -428,8 +479,48 @@ def monitor(browser, name, origin):
             assert page.locator(".routingDashboard img").count() == 0
             assert not page.evaluate("!!window.injected")
 
-    state["mode"] = "ready"
+    # Aggregate primaryConfigured may mean ORS or Valhalla. It must never
+    # advertise TomTom as ready when TomTom's own key is absent.
+    state["mode"] = "ors-only"
     refresh()
+    reveal_routing_details(page)
+    ors = page.locator('[data-routing-provider="ors"]')
+    expect(tomtom.locator(".routingBadge")).to_have_text("Key not configured")
+    expect(ors.locator(".routingBadge")).to_have_text("Requests allowed")
+    expect(page.locator(".routingSummary h3")).to_have_text("OpenRouteService · Requests allowed")
+    expect(page.locator(".routingMode")).to_have_text("Service order: OpenRouteService")
+    expect(page.locator(".routingAlert").filter(has_text="Synthetic ORS warning")).to_have_text("OpenRouteService · Synthetic ORS warning")
+    page.get_by_label("Usage history service", exact=True).select_option("ors")
+    expect(page.locator(".routingHistory h3")).to_have_text("OpenRouteService daily requests")
+    expect(page.locator(".routingChartScale span").first).to_have_text("0–900 requests")
+    expect(page.locator(".routingBreakdown tbody tr").first.locator("td").nth(1)).to_have_text("45")
+    expect(page.locator(".routingChart svg")).to_have_attribute(
+        "aria-label", "OpenRouteService requests for the last 7 days. Dates are UTC; the dotted line is the daily safety limit.")
+
+    # The summary should follow the real failover order, then select the next
+    # available service if Valhalla reaches its protected allowance.
+    state["mode"] = "valhalla-first"
+    refresh()
+    reveal_routing_details(page)
+    expect(page.locator(".routingMode")).to_have_text("Service order: Valhalla → OpenRouteService → TomTom")
+    expect(page.locator(".routingSummary h3")).to_have_text("Valhalla · Requests allowed")
+    expect(page.locator('[data-routing-provider="valhalla"] .routingProviderHeading small')).to_contain_text("First choice")
+    page.get_by_label("Usage history service", exact=True).select_option("valhalla")
+    expect(page.locator(".routingHistory h3")).to_have_text("Valhalla daily requests")
+    state["mode"] = "valhalla-exhausted"
+    refresh()
+    expect(page.locator('[data-routing-provider="valhalla"] .routingBadge')).to_have_text("Daily limit reached")
+    expect(page.locator(".routingSummary h3")).to_have_text("OpenRouteService · Requests allowed")
+    expect(page.locator(".routingSummary")).to_contain_text("OpenRouteService can handle the next route request.")
+
+    # An accepted reading can be close to its 45-second freshness limit while
+    # the next request is still inside the separate 12-second request deadline.
+    # Age the measurement first; holding a request for 46 seconds would now
+    # exercise timeout handling instead of successful-but-stale delivery.
+    state.update(mode="ready", measured_at=page.evaluate("Date.now() - 40000"))
+    refresh()
+    reveal_routing_details(page)
+    expect(page.get_by_label("Usage history service", exact=True)).to_have_value("tomtom")
     measured = page.locator(".routingMeasured").inner_text()
     available = tomtom.locator(".routingToday b").inner_text()
     state["hold"] = True
@@ -439,17 +530,23 @@ def monitor(browser, name, origin):
     expect(page.locator(".routingFreshness")).to_contain_text("Updating usage")
     assert page.locator(".routingDashboard.outdated").count() == 0
     request_count = len(requests)
-    page.clock.fast_forward(15000)
-    assert len(requests) == request_count and page.locator("#notice").inner_text() == ""
+    page.clock.fast_forward(2000)
+    page.evaluate("refreshVisible()")
+    assert len(requests) == request_count, ("The polling callback must not start another request while a read is pending", read_diagnostics(request_count))
+    assert page.evaluate("busy"), ("The stale-reading scenario must remain inside the 12-second request deadline", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("A duplicate background refresh must not display an error", read_diagnostics(request_count))
     # With a response held, the last confirmed measurement eventually becomes
     # stale even though the app's refresh timer keeps running.
-    page.clock.fast_forward(31000)
+    page.clock.fast_forward(5000)
     until(page, lambda: page.locator(".routingDashboard.outdated").count() == 1)
     expect(page.locator(".routingFreshness")).to_contain_text("Reading is out of date")
     assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
     assert page.locator(".routingMeasured").inner_text() == measured
     assert tomtom.locator(".routingToday b").inner_text() == available
-    assert len(requests) == request_count, "A slow request must not spawn overlapping refreshes"
+    page.evaluate("refreshVisible()")
+    assert len(requests) == request_count, ("A slow request must not spawn overlapping refreshes", read_diagnostics(request_count))
+    assert page.evaluate("busy"), ("A stale measurement must not be confused with a timed-out request", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("A pending stale reading must retain its freshness warning without a timeout error", read_diagnostics(request_count))
     state["hold"] = False
     route, value = held.pop()
     route.fulfill(json=value)
@@ -457,6 +554,7 @@ def monitor(browser, name, origin):
     assert page.locator(".routingDashboard.outdated").count() == 1, "A delayed success must not make an old measurement look fresh"
     expect(page.locator(".routingFreshness")).to_contain_text("Reading is out of date")
     assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
+    state["measured_at"] = None
     refresh()
     assert page.locator(".routingDashboard.outdated").count() == 0
     expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
@@ -488,8 +586,11 @@ def monitor(browser, name, origin):
     page.get_by_role("button", name="Refresh", exact=True).click()
     until(page, lambda: bool(held))
     request_count = len(requests)
-    page.clock.fast_forward(15000)
-    assert len(requests) == request_count and page.locator("#notice").inner_text() == ""
+    page.clock.fast_forward(5000)
+    page.evaluate("refreshVisible()")
+    assert len(requests) == request_count, ("A background poll must not overlap the pending retry", read_diagnostics(request_count))
+    assert page.evaluate("busy"), ("The successful retry must still be pending before the 12-second deadline", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("Starting a retry should clear the old error notice without declaring the reading fresh", read_diagnostics(request_count))
     expect(page.locator(".routingFreshness")).to_contain_text("Update failed")
     expect(page.locator(".routingFreshness")).to_contain_text("Retrying")
     assert page.locator(".routingFreshness.warning.pending").count() == 1
@@ -507,6 +608,49 @@ def monitor(browser, name, origin):
     assert tomtom.locator(".routingBadge").inner_text() == "Requests allowed"
     expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
 
+    # A request that exceeds the real deadline is a different outcome from an
+    # old measurement. Preserve the last confirmed values, release the busy
+    # state, tell the administrator how to recover, and allow a fresh retry.
+    measured = page.locator(".routingMeasured").inner_text()
+    available = tomtom.locator(".routingToday b").inner_text()
+    state.update(hold=True, today=240)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    until(page, lambda: len(held) == 1)
+    request_count = len(requests)
+    page.clock.fast_forward(11000)
+    assert page.evaluate("busy"), ("A request must remain pending before its 12-second deadline", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("No timeout notice should appear before the deadline", read_diagnostics(request_count))
+    expect(page.locator(".routingFreshness")).to_contain_text("Updating usage")
+    assert page.locator(".routingMeasured").inner_text() == measured
+    assert tomtom.locator(".routingToday b").inner_text() == available
+    # Suppress an unrelated scheduled poll at the deadline so it cannot start
+    # another request and overwrite the timeout state being asserted. This
+    # fixture already models document.hidden for visibility/polling checks.
+    page.evaluate("testHidden=true")
+    page.clock.fast_forward(1500)
+    expect(page.locator("#notice"), "A held read must show the request-timeout recovery message after 12 seconds: " + str(read_diagnostics(request_count))).to_have_text(
+        "The update took too long. Use Refresh to try again.")
+    idle(page)
+    assert len(requests) == request_count, ("Timing out must not itself start another request", read_diagnostics(request_count))
+    assert len(held) == 1, "Only the timed-out request should remain in the synthetic server queue"
+    timed_out_route, _ = held.pop()
+    timed_out_route.abort()
+    page.evaluate("testHidden=false;updateRoutingFreshness()")
+    expect(page.locator(".routingFreshness")).to_contain_text("Update failed")
+    assert page.locator(".routingDashboard.outdated").count() == 1, "A timeout must mark the retained reading as outdated"
+    assert page.locator(".routingFreshness.pending").count() == 0, "A timeout must release the pending state"
+    assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
+    assert page.locator(".routingMeasured").inner_text() == measured, "A timed-out response must not replace the confirmed timestamp"
+    assert tomtom.locator(".routingToday b").inner_text() == available, "A timed-out response must not replace the confirmed allowance"
+    state["hold"] = False
+    refresh()
+    assert len(requests) == request_count + 1, ("Refresh must be usable again after a request timeout", read_diagnostics(request_count + 1))
+    expect(tomtom.locator(".routingToday b")).to_have_text("360 requests")
+    assert page.locator(".routingMeasured").inner_text() != measured
+    assert page.locator(".routingDashboard.outdated,.routingFreshness.warning,.routingFreshness.pending").count() == 0
+    assert page.locator("#notice").inner_text() == ""
+    expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
+
     state["expired"] = True
     refresh()
     page.locator("#key").wait_for(state="visible")
@@ -517,7 +661,11 @@ def monitor(browser, name, origin):
     state["passengers"] = 99
     unlock()
     assert requests[-2:] == ["unlock", "list"], "A new admin session must fetch fresh account data"
-    assert "99" in page.locator(".stats").inner_text()
+    assert page.evaluate("latestData.passengers") == 99
+    navigate(page, "Overview")
+    assert page.locator(".stats > div").count() == 4
+    navigate(page, "Routing & usage")
+    reveal_routing_details(page)
 
     for width in [320, 390, 1280]:
         page.set_viewport_size({"width": width, "height": 900})
@@ -595,18 +743,19 @@ def role_csp(browser, name, origin):
     print(name, "passenger/driver CSP, photos and map tiles PASS", flush=True)
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), partial(PagesHandler, directory=str(ROOT)))
-Thread(target=server.serve_forever, daemon=True).start()
-origin = "http://127.0.0.1:" + str(server.server_port)
-try:
-    with sync_playwright() as pw:
-        for name in sys.argv[1:] or ["chromium", "webkit"]:
-            binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
-            browser = getattr(pw, name).launch(**({"executable_path": binary} if binary else {}))
-            try:
-                monitor(browser, name, origin)
-                role_csp(browser, name, origin)
-            finally:
-                browser.close()
-finally:
-    server.shutdown()
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(PagesHandler, directory=str(ROOT)))
+    Thread(target=server.serve_forever, daemon=True).start()
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    try:
+        with sync_playwright() as pw:
+            for name in sys.argv[1:] or ["chromium", "webkit"]:
+                binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+                browser = getattr(pw, name).launch(**({"executable_path": binary} if binary else {}))
+                try:
+                    monitor(browser, name, origin)
+                    role_csp(browser, name, origin)
+                finally:
+                    browser.close()
+    finally:
+        server.shutdown()

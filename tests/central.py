@@ -148,8 +148,8 @@ def run(engine, name, index):
         d.click("#pending .next")
         d.wait_for_function("() => t.check.state==='pending'")
         a = page("admin")
-        a.get_by_text("Drivers", exact=True).click()
-        a.locator("section").filter(has_text="pending").first.locator("summary").click()
+        a.locator("#admin-section").select_option("Drivers")
+        a.locator('[data-disclosure^="driver-application-"] > summary').first.click()
         a.get_by_text("Approve driver").click()
         a.get_by_text("approved", exact=True).last.wait_for()
         get(d)
@@ -171,7 +171,9 @@ def run(engine, name, index):
         d.click("#close")
         a.bring_to_front()
         a.locator("[data-driver-presence]").filter(has_text="Mika · Online").wait_for(timeout=25000)
+        a.locator("#admin-section").select_option("Overview")
         assert int(a.locator("[data-online-count]").inner_text()) >= 1
+        a.locator("#admin-section").select_option("Drivers")
         d.bring_to_front()
         d.locator("#dock").get_by_role("button", name="Wallet", exact=True).click()
         assert d.locator("#sheet").get_attribute("data-page") == "wallet"
@@ -188,7 +190,7 @@ def run(engine, name, index):
         d.click("#close")
         a.get_by_text("Refresh", exact=True).click()
         a.wait_for_timeout(200)
-        a.get_by_text("Sponsored", exact=True).click()
+        a.locator("#admin-section").select_option("Sponsored")
         a.locator("[data-eligibility-review]").get_by_text("Ready to approve", exact=True).wait_for()
         assert a.locator("[data-eligibility-check='noUnfinishedRide']").get_attribute("data-passed") == "true"
         a.get_by_text("approve", exact=True).wait_for(state="visible")
@@ -365,7 +367,7 @@ def run(engine, name, index):
         assert api(pk, op="get", role="passenger")["trip"]["live"]["accuracy"] == 15
         api(dk, op="liveStop", **args)
         assert "live" not in api(pk, op="get", role="passenger")["trip"]
-        a.get_by_text("Rides", exact=True).click()
+        a.locator("#admin-section").select_option("Rides")
         a.get_by_text("Refresh", exact=True).click()
         a.locator("section").filter(has_text="Accepted").first.wait_for()
         for s in [3, 4, 5]:
@@ -465,7 +467,7 @@ def run(engine, name, index):
         go(d)
         d.wait_for_function("() => !t.online")
         a.bring_to_front()
-        a.get_by_text("Drivers", exact=True).click()
+        a.locator("#admin-section").select_option("Drivers")
         a.locator("[data-driver-presence]").filter(has_text="Mika · Offline").wait_for(timeout=25000)
         p.bring_to_front()
         p.click("#go")
@@ -551,7 +553,7 @@ def run(engine, name, index):
         p.close()
         api(pk, op="logout", role="passenger")
         api(pk, 401, op="get", role="passenger")
-        a.get_by_text("Wallet", exact=True).click()
+        a.locator("#admin-section").select_option("Wallet")
         a.get_by_text("Refresh", exact=True).click()
         a.locator("section").filter(has_text="Ride commission").first.wait_for()
         a.get_by_text("Lock", exact=True).click()

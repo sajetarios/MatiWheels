@@ -1,5 +1,6 @@
 const DAY = 86400000,
-  offset = 8 * 3600000;
+  offset = 8 * 3600000,
+  PAGE_SIZE = 10;
 const date = (ms) => new Date(ms + offset).toISOString().slice(0, 10);
 const php = (n) =>
   new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(
@@ -26,20 +27,45 @@ function csv(rows) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
-export function mount(host, request, el, button) {
+export function mount(host, request, el, button, options = {}) {
   let start = date(Date.now()).slice(0, 8) + "01",
     end = date(Date.now()),
     page = 0,
     offerPage = 0,
-    tab = "Summary",
+    rowPage = 0,
+    campaignPage = 0,
+    driverPage = 0,
+    driverSearch = "",
+    tab = ["Summary", "Rates & credits", "Partners & codes", "Ledger"].includes(
+      options.tab,
+    )
+      ? options.tab
+      : "Summary",
     busy = false;
+  const openPanels = new Set();
   const notice = el(host, "p", "");
   notice.role = "status";
+  notice.setAttribute("aria-live", "polite");
+  const retry = button(host, "Retry report", () => load());
+  retry.hidden = true;
   const body = el(host, "div", "");
   const day = (s) => Date.parse(s + "T00:00:00+08:00");
-  const box = (title) => {
-    const b = el(body, "article", "", "revBox");
-    el(b, "h3", title);
+  const box = (title, disclosure = false) => {
+    const b = el(
+      body,
+      disclosure ? "details" : "article",
+      "",
+      "revBox" + (disclosure ? " revDisclosure" : ""),
+    );
+    el(b, disclosure ? "summary" : "h3", title);
+    if (disclosure) {
+      b.open = openPanels.has(title);
+      b.addEventListener("toggle", () => {
+        if (!b.isConnected) return;
+        if (b.open) openPanels.add(title);
+        else openPanels.delete(title);
+      });
+    }
     return b;
   };
   const note = (b, t) => el(b, "p", t);
@@ -54,20 +80,38 @@ export function mount(host, request, el, button) {
       if (type === "number") {
         x.min = 0;
         x.step = "0.01";
+        x.inputMode = "decimal";
       }
     }
     return x;
   }
   function move(b, i, hasMore, change) {
+    if (!i && !hasMore) return;
     const bar = el(b, "div", "", "revBar");
     button(bar, "Previous", () => change(i - 1)).disabled = !i;
-    el(bar, "span", "Page " + (i + 1));
+    el(bar, "span", "Page " + (i + 1)).setAttribute("aria-live", "polite");
     button(bar, "Next", () => change(i + 1)).disabled = !hasMore;
   }
-  const amount = (x) => Math.round(Number(x.value) * 100);
+  const cents = (value, signed = false) => {
+    const input = String(value).trim();
+    const unsigned = signed && input.startsWith("-") ? input.slice(1) : input;
+    if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(unsigned)) return null;
+    const valueInCents = Math.round(Number(input) * 100);
+    return Number.isSafeInteger(valueInCents) ? valueInCents : null;
+  };
+  const amount = (x) => cents(x.value);
+  const validAmount = (value) =>
+    value !== null && value > 0 && value <= 100000000;
+  const validRef = (value) => /^[a-z0-9][a-z0-9._/-]{3,63}$/i.test(value);
   async function load(change) {
-    if (busy || !host.isConnected) return;
+    if (busy || !host.isConnected) return false;
     busy = true;
+    host.setAttribute("aria-busy", "true");
+    retry.hidden = true;
+    const controls = [...host.querySelectorAll("button,input,select")].map(
+      (control) => [control, control.disabled],
+    );
+    for (const [control] of controls) control.disabled = true;
     notice.textContent = change ? "Saving…" : "Loading report…";
     let saved = false;
     try {
@@ -86,16 +130,29 @@ export function mount(host, request, el, button) {
         draw(data);
         notice.textContent = saved ? "Saved." : "";
       }
+      return true;
     } catch (e) {
+      if (!host.isConnected) return false;
+      const timedOut = e.name === "TimeoutError" || e.name === "AbortError";
+      const message = timedOut
+        ? change && !saved
+          ? "The connection took too long. Retry the report to check whether your change was saved before sending it again."
+          : "The report took too long to load. Retry the report."
+        : e.message || "Could not load the report. Please retry.";
       notice.textContent =
-        (saved ? "Saved. Refresh to see changes. " : "") + e.message;
+        (saved ? "Saved. Retry the report to see the latest values. " : "") +
+        message;
+      retry.hidden = false;
+      return false;
     } finally {
       busy = false;
+      host.setAttribute("aria-busy", "false");
+      for (const [control, disabled] of controls) control.disabled = disabled;
     }
   }
   function draw(d) {
     body.replaceChildren();
-    const head = el(body, "div", "", "revBar");
+    const head = el(body, "div", "", "revBar revHead");
     el(head, "h2", "Revenue & Monetization");
     el(
       head,
@@ -103,14 +160,15 @@ export function mount(host, request, el, button) {
       d.enabled ? "Charges on" : "Pilot · charges off",
       "revFlag",
     );
-    const tabs = el(body, "div", "", "revBar");
+    const tabs = el(body, "div", "", "revBar revTabs");
+    tabs.setAttribute("aria-label", "Revenue sections");
     for (const name of [
       "Summary",
       "Rates & credits",
       "Partners & codes",
       "Ledger",
-    ])
-      button(
+    ]) {
+      const item = button(
         tabs,
         name,
         () => {
@@ -119,24 +177,29 @@ export function mount(host, request, el, button) {
         },
         name === tab,
       );
+      item.setAttribute("aria-pressed", String(name === tab));
+    }
     if (["Summary", "Ledger"].includes(tab)) {
-      const bar = el(body, "div", "", "revBar");
+      const bar = el(body, "div", "", "revBar revDates");
       const from = field(bar, "From · PHT", "date", start),
         to = field(bar, "Through", "date", end);
-      button(bar, "Apply dates", () => {
+      button(bar, "Apply dates", async () => {
         if (
           !from.value ||
           !to.value ||
           from.value > to.value ||
           day(to.value) - day(from.value) >= 366 * DAY
         ) {
-          notice.textContent = "Choose up to 366 days in order.";
+          notice.textContent =
+            "Choose a start date before the end date, up to 366 days apart.";
           return;
         }
+        const previous = { start, end, page, rowPage };
         start = from.value;
         end = to.value;
         page = 0;
-        load();
+        rowPage = 0;
+        if (!(await load())) ({ start, end, page, rowPage } = previous);
       });
     }
     const total = (k) => d.summary.reduce((s, r) => s + r[k], 0);
@@ -144,7 +207,7 @@ export function mount(host, request, el, button) {
       d.drivers.map((r) => [r.id, r.name + " · " + r.id.slice(-6)]),
     );
     if (tab === "Summary") {
-      const grid = el(body, "div", "", "revGrid");
+      const grid = el(body, "div", "", "revGrid revMetrics");
       for (const [k, v] of [
         ["Revenue", total("income")],
         ["Recorded costs", total("cost")],
@@ -155,11 +218,12 @@ export function mount(host, request, el, button) {
         el(card, "small", k);
         el(card, "strong", php(v), "revValue");
       }
+      if (!d.enabled)
+        note(
+          body,
+          "Charges are off. Pilot test credits are excluded from this money report.",
+        );
       const b = box("Income and costs");
-      note(
-        b,
-        "Top-ups fund service credits. Revenue includes commissions, subscriptions and ad receipts. Profit deducts recorded fees, rewards and expenses before tax.",
-      );
       if (!d.summary.length) note(b, "No transactions for these dates.");
       for (const r of d.summary)
         note(
@@ -173,13 +237,23 @@ export function mount(host, request, el, button) {
             php(r.cost) +
             " cost",
         );
-      const c = box("Reconciliation");
+      const help = el(b, "details", "", "revHelp");
+      el(help, "summary", "What do these figures mean?");
+      note(
+        help,
+        "Revenue is earned from commissions, subscriptions and paid advertising. Top-ups add driver credits and are not revenue by themselves.",
+      );
+      note(
+        help,
+        "Operating profit is revenue minus recorded costs, before tax. Net cash is money received minus money paid out.",
+      );
+      const c = box("Payments to check");
       note(
         c,
         total("unmatched") +
-          " unmatched cash entries in this period. " +
+          " payments need matching to a statement. " +
           d.discrepancies.length +
-          " driver balance differences across all dates.",
+          " driver balances need checking across all dates.",
       );
       for (const r of d.discrepancies) note(c, names.get(r.id));
       button(c, "Review ledger", () => {
@@ -187,20 +261,36 @@ export function mount(host, request, el, button) {
         draw(d);
       });
     } else if (tab === "Rates & credits") {
-      const b = box("New bookings");
+      const b = box("Charges and prices");
       note(
         b,
-        "Existing rides keep their booked terms. Pilot mode uses test credits. Set the pass price to zero to stop new subscriptions.",
+        "Commission: " +
+          d.rate +
+          "% · 30-day pass: " +
+          (d.pass ? php(d.pass) : "Not offered"),
+      );
+      note(
+        b,
+        "Changes apply to new bookings. Existing rides keep their booked prices.",
       );
       note(
         b,
         d.ready
-          ? "Live PayMongo credentials configured."
-          : "To enable charges, configure production mode and the PayMongo live key and webhook secret.",
+          ? d.enabled
+            ? "The GCash and Maya connection is configured. Real charges are on."
+            : "The GCash and Maya connection is configured. Real charges stay off until you enable them."
+          : "Online payments need setup. GCash and Maya are unavailable until the production payment connection is configured.",
       );
-      const bar = el(b, "div", "", "revBar");
-      note(b,"MatiWheels funds the discount on 2 or more cars. Enter 0 to disable it. Driver earnings stay the same.");
-      const discount=field(bar,"Group Ride discount (%)","number",d.groupPercent??5);
+      const edit = el(b, "details", "", "revHelp");
+      el(edit, "summary", "Edit commission, discount & pass price");
+      note(
+        edit,
+        "A pass removes commission for 30 days. Set its price to zero to stop offering new passes.",
+      );
+      const bar = el(edit, "div", "", "revBar");
+      note(b, "Group Ride discount: " + (d.groupPercent ?? 5) + "% · Funded by MatiWheels for 2 or more cars.");
+      note(edit, "Set the Group Ride discount to 0 to disable it. Driver earnings stay the same.");
+      const discount = field(bar, "Group Ride discount (%)", "number", d.groupPercent ?? 5);
       const rate = field(bar, "Commission (%)", "number", d.rate),
         pass = field(
           bar,
@@ -216,10 +306,12 @@ export function mount(host, request, el, button) {
           !Number.isInteger(+rate.value) ||
           rate.value < 0 ||
           rate.value > 100 ||
-          pass.value < 0
+          amount(pass) === null ||
+          amount(pass) < 0 ||
+          amount(pass) > 10000000
         ) {
           notice.textContent =
-            "Enter a whole percentage from 0–100 and a nonnegative pass price.";
+            "Enter whole commission and discount percentages from 0–100%, and a pass price from ₱0–₱100,000 with at most two decimal places.";
           return;
         }
         if (
@@ -227,7 +319,9 @@ export function mount(host, request, el, button) {
             (enabled ? "Apply real charges" : "Use test credits") +
               " for new bookings at " +
               rate.value +
-              "% commission and "+discount.value+"% Group Ride discount?",
+              "% commission, " + discount.value + "% Group Ride discount and " +
+              php(amount(pass)) +
+              " per 30-day pass?",
           )
         )
           load({
@@ -239,33 +333,75 @@ export function mount(host, request, el, button) {
             pass: amount(pass),
           });
       };
+      rate.step = "1";
+      rate.max = "100";
+      discount.step = "1";
+      discount.max = "100";
+      pass.max = "100000";
       button(bar, "Save prices", () => save(d.enabled));
+      const actions = el(b, "div", "", "revBar revToolbar");
       button(
-        bar,
+        actions,
         d.enabled ? "Disable monetization" : "Enable monetization",
         () => save(!d.enabled),
         true,
       ).disabled = !d.enabled && !d.ready;
-      const c = box("Prepaid credits and subscriptions");
+      const c = box("Driver service credits");
       note(
         c,
-        "Drivers top up in Wallet with GCash or Maya. Passes expire automatically without renewal.",
+        d.enabled
+          ? "Drivers can add credits in Wallet using GCash or Maya. Passes expire without automatic renewal."
+          : "These are prepaid service balances. Pilot test credits are shown separately in Wallet and Drivers.",
       );
-      for (const r of d.drivers)
-        note(
-          c,
-          names.get(r.id) +
-            " · " +
-            php(r.balance) +
-            (r.until > Date.now()
-              ? " · Pass until " + date(r.until)
-              : " · Per ride"),
+      const search = field(c, "Find a driver", "search", driverSearch);
+      const list = el(c, "div", "", "revDriverList");
+      function driverRows() {
+        list.replaceChildren();
+        const matching = d.drivers.filter((r) =>
+          (r.name + " " + r.id)
+            .toLowerCase()
+            .includes(driverSearch.toLowerCase()),
         );
+        driverPage = Math.min(
+          driverPage,
+          Math.max(0, Math.ceil(matching.length / PAGE_SIZE) - 1),
+        );
+        if (!matching.length) note(list, "No drivers match this search.");
+        for (const r of matching.slice(
+          driverPage * PAGE_SIZE,
+          (driverPage + 1) * PAGE_SIZE,
+        )) {
+          const row = el(list, "div", "", "revRow");
+          el(row, "strong", names.get(r.id));
+          note(
+            row,
+            php(r.balance) +
+              (r.until > Date.now()
+                ? " · Pass until " + date(r.until)
+                : " · Commission per ride"),
+          );
+        }
+        move(
+          list,
+          driverPage,
+          (driverPage + 1) * PAGE_SIZE < matching.length,
+          (n) => {
+            driverPage = n;
+            driverRows();
+          },
+        );
+      }
+      search.oninput = () => {
+        driverSearch = search.value;
+        driverPage = 0;
+        driverRows();
+      };
+      driverRows();
     } else if (tab === "Partners & codes") {
-      const b = box("Create a campaign or code");
+      const b = box("Create a campaign or code", true);
       note(
         b,
-        "Paid partner names rotate in Passenger History until paused or expired. A paid top-up qualifies a driver for promo credits. Referrals reward both drivers once per referred driver.",
+        "Choose paid advertising, a driver promo, or a driver referral reward.",
       );
       const bar = el(b, "div", "", "revBar");
       const kind = field(bar, "Type", ["Partner", "Promo", "Referral"]),
@@ -281,13 +417,48 @@ export function mount(host, request, el, button) {
         ),
         owner = field(bar, "Referring driver", []);
       for (const [id, name] of names) el(owner, "option", name).value = id;
-      kind.onchange = () =>
-        (owner.parentNode.hidden = kind.value !== "Referral");
+      kind.onchange = () => {
+        owner.parentNode.hidden = kind.value !== "Referral";
+        price.parentNode.firstChild.textContent =
+          kind.value === "Partner"
+            ? "Advertising price (₱)"
+            : "Credit reward (₱)";
+        quota.parentNode.firstChild.textContent =
+          kind.value === "Partner" ? "Payment limit" : "Redemption limit";
+      };
       kind.onchange();
+      quota.min = "1";
+      quota.max = "10000";
+      quota.step = "1";
+      code.maxLength = 24;
+      code.placeholder = "e.g. MATI10";
+      label.maxLength = 70;
       button(
         bar,
         "Create",
-        () =>
+        () => {
+          if (!/^[A-Z0-9_-]{3,24}$/.test(code.value.trim().toUpperCase())) {
+            notice.textContent =
+              "Use 3–24 letters, numbers, underscores or hyphens for the code.";
+            return;
+          }
+          if (
+            label.value.trim().length < 2 ||
+            label.value.length > 70 ||
+            !validAmount(amount(price)) ||
+            !Number.isInteger(+quota.value) ||
+            +quota.value < 1 ||
+            +quota.value > 10000 ||
+            !ends.value ||
+            !Number.isFinite(day(ends.value)) ||
+            day(ends.value) + DAY <= Date.now() ||
+            day(ends.value) + DAY > Date.now() + 366 * DAY ||
+            (kind.value === "Referral" && !owner.value)
+          ) {
+            notice.textContent =
+              "Enter an offer name, an amount from ₱0.01–₱1,000,000, a whole use limit, and an end date within the next year. Referrals also need a driver.";
+            return;
+          }
           load({
             action: "offer",
             kind: kind.value,
@@ -297,11 +468,23 @@ export function mount(host, request, el, button) {
             quota: +quota.value,
             ends: day(ends.value) + DAY,
             owner: owner.value,
-          }),
+          });
+        },
         true,
       );
+      const help = el(b, "details", "", "revHelp");
+      el(help, "summary", "How campaigns and rewards work");
+      note(
+        help,
+        "Paid partner names appear in Passenger History until paused or expired. Driver promos require a paid top-up. A referral rewards both drivers once for each referred driver.",
+      );
       const c = box("Campaigns and codes");
-      for (const o of d.offers) {
+      body.insertBefore(c, b);
+      if (!d.offers.length) note(c, "No campaigns or codes on this page.");
+      for (const o of d.offers.slice(
+        campaignPage * PAGE_SIZE,
+        (campaignPage + 1) * PAGE_SIZE,
+      )) {
         const row = el(c, "div", "", "revRow");
         el(row, "strong", o.label + " · " + o.code);
         note(
@@ -329,28 +512,49 @@ export function mount(host, request, el, button) {
         )
           button(row, "Record ad receipt", () => {
             const ref = prompt(
-              "Receipt reference for " +
+              "Receipt reference (4–64 characters) for " +
                 php(o.amount) +
                 " received from " +
                 o.label,
             );
-            if (ref) load({ action: "ad", ref, code: o.code, cents: o.amount });
+            if (ref) {
+              if (!validRef(ref.trim())) {
+                notice.textContent =
+                  "Use a receipt reference with 4–64 letters, numbers, dots, slashes, underscores or hyphens.";
+                return;
+              }
+              load({
+                action: "ad",
+                ref: ref.trim(),
+                code: o.code,
+                cents: o.amount,
+              });
+            }
           });
       }
-      move(c, offerPage, d.offers.length === 100, (n) => {
-        offerPage = n;
-        load();
-      });
+      move(
+        c,
+        offerPage * 10 + campaignPage,
+        (campaignPage + 1) * PAGE_SIZE < d.offers.length ||
+          d.offers.length === 100,
+        async (n) => {
+          const previous = { offerPage, campaignPage };
+          offerPage = Math.floor(n / 10);
+          campaignPage = n % 10;
+          if (offerPage === previous.offerPage) draw(d);
+          else if (!(await load())) ({ offerPage, campaignPage } = previous);
+        },
+      );
     } else {
       const b = box("Transactions");
-      note(
-        b,
-        "Match net cash against the statement amount and a unique statement line ID. Use 4–64 letters, digits, dots, slashes, underscores or hyphens for references.",
+      const visibleRows = d.rows.slice(
+        rowPage * PAGE_SIZE,
+        (rowPage + 1) * PAGE_SIZE,
       );
-      if (d.rows.length)
-        button(b, "Export this page · CSV in centavos", () => csv(d.rows));
+      if (visibleRows.length)
+        button(b, "Export this page · CSV in centavos", () => csv(visibleRows));
       else note(b, "No entries on this page.");
-      for (const r of d.rows) {
+      for (const r of visibleRows) {
         const row = el(b, "div", "", "revRow");
         el(row, "strong", r.kind + " · " + (names.get(r.subject) || r.subject));
         note(row, date(r.at) + " · " + (r.reference || r.event));
@@ -368,23 +572,64 @@ export function mount(host, request, el, button) {
         if (r.matched) note(row, "Matched · " + r.matched);
         else if (r.cash)
           button(row, "Match statement", () => {
-            const ref = prompt("Statement line ID"),
-              value = ref && prompt("Signed net amount in pesos");
-            if (value)
+            const ref = prompt(
+              "Unique reference from the payment statement (4–64 characters)",
+            );
+            if (!ref) return;
+            if (!validRef(ref.trim())) {
+              notice.textContent =
+                "Use a statement reference with 4–64 letters, numbers, dots, slashes, underscores or hyphens.";
+              return;
+            }
+            const value = prompt(
+              "Amount on the statement in pesos. Use a minus sign for money paid out.",
+            );
+            if (value) {
+              if (
+                cents(value, true) === null ||
+                cents(value, true) !== r.cash
+              ) {
+                notice.textContent =
+                  "The statement amount must match this entry's net cash: " +
+                  php(r.cash) +
+                  ".";
+                return;
+              }
               load({
                 action: "match",
-                ref,
+                ref: ref.trim(),
                 event: r.event,
-                cents: Math.round(+value * 100),
+                cents: cents(value, true),
               });
+            }
           });
       }
-      move(b, page, (page + 1) * 100 < total("n"), (n) => {
-        page = n;
-        load();
-      });
-      const c = box("Unconfirmed checkouts · latest 100");
-      if (!d.pending.length) note(c, "None for these dates.");
+      move(
+        b,
+        page * 10 + rowPage,
+        page * 100 + (rowPage + 1) * PAGE_SIZE < total("n"),
+        async (n) => {
+          const previous = { page, rowPage };
+          page = Math.floor(n / 10);
+          rowPage = n % 10;
+          if (page === previous.page) draw(d);
+          else if (!(await load())) ({ page, rowPage } = previous);
+        },
+      );
+      if (d.rows.length) {
+        const help = el(b, "details", "", "revHelp");
+        el(help, "summary", "How to check a payment");
+        note(
+          help,
+          "Compare this entry's net cash with your payment statement, then enter the statement's unique reference. CSV amounts are in centavos: 100 centavos = ₱1.",
+        );
+      }
+      const c = box(
+        "Payments awaiting confirmation (" + d.pending.length + ")",
+        true,
+      );
+      if (!d.pending.length)
+        note(c, "No payments are awaiting confirmation for these dates.");
       for (const o of d.pending)
         button(
           c,
@@ -399,17 +644,27 @@ export function mount(host, request, el, button) {
           () => load({ action: "verify", session: o.session }),
         );
       if (d.enabled) {
-        const f = box("Record an expense"),
+        const f = box("Record an expense", true),
           bar = el(f, "div", "", "revBar");
         const code = field(bar, "Purpose"),
           ref = field(bar, "Receipt reference"),
           value = field(bar, "Paid (₱)", "number");
         button(bar, "Record expense", () => {
+          if (
+            code.value.trim().length < 2 ||
+            code.value.length > 70 ||
+            !validRef(ref.value.trim()) ||
+            !validAmount(amount(value))
+          ) {
+            notice.textContent =
+              "Enter a purpose, a receipt reference with 4–64 characters, and an amount from ₱0.01–₱1,000,000 with at most two decimal places.";
+            return;
+          }
           if (confirm("Record " + php(amount(value)) + " paid?"))
             load({
               action: "expense",
-              code: code.value,
-              ref: ref.value,
+              code: code.value.trim(),
+              ref: ref.value.trim(),
               cents: amount(value),
             });
         });
@@ -417,4 +672,5 @@ export function mount(host, request, el, button) {
     }
   }
   load();
+  return { refresh: () => load() };
 }
