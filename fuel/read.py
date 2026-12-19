@@ -28,6 +28,7 @@ def links(source):
             found.append(url)
     return found
 def read_page(page):
+    page="\n".join(" ".join(line.split()) for line in page.splitlines())
     if not re.search(r'Mindanao\s+Field\s+Office',page,re.I) or not re.search(r'REGION\s+XI\b',page,re.I): return
     if not re.search(r'Davao\s+Oriental',page,re.I) or not re.search(r'\bCOMMON\b.{0,280}\bPRICE\b',page,re.I|re.S): return
     date=re.search(r'For the week\s*:\s*([A-Za-z]+)\s+(\d{1,2})\s*[-–]\s*(?:([A-Za-z]+)\s+)?(\d{1,2}),?\s+(20\d\d)',page,re.I)
@@ -51,8 +52,10 @@ def run():
         try:
             data=get(url)
             if not data.startswith(b'%PDF-'):continue
-            pages=subprocess.run(['pdftotext','-layout','-','-'],input=data,stdout=subprocess.PIPE,timeout=15,check=True).stdout.decode().split('\f')
+            pages=subprocess.run(['pdftotext','-layout','-','-'],input=data,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15,check=True).stdout.decode().split('\f')
             for page in pages:
+                if re.search(r'Mati\s+City',page,re.I):
+                    print("Report:", " ".join(page.split())[:400])
                 row=read_page(page)
                 if row:prices.setdefault(row[0],set()).add(row[1])
         except Exception as e:print('Skipped report',type(e).__name__)

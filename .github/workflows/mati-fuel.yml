@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: command -v pdftotext || (sudo apt-get update -qq && sudo apt-get install -y poppler-utils)
+      - run: command -v pdftotext || (sudo apt-get install -y poppler-utils || (sudo apt-get update -qq && sudo apt-get install -y poppler-utils))
       - run: python3 fuel/check.py
       - id: price
         run: python3 fuel/read.py "$GITHUB_OUTPUT"
