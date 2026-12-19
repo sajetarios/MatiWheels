@@ -1,0 +1,24 @@
+name: Mati City unleaded
+on:
+  push:
+    branches: [main]
+    paths: ['fuel/read.py', '.github/workflows/mati-fuel.yml']
+  schedule:
+    - cron: '23 0 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      week: ${{ steps.price.outputs.week }}
+      cents: ${{ steps.price.outputs.cents }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: command -v pdftotext || (sudo apt-get update -qq && sudo apt-get install -y poppler-utils)
+      - id: price
+        run: python3 fuel/read.py "$GITHUB_OUTPUT"
