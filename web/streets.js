@@ -202,8 +202,9 @@ const mwNavigation=(()=>{
   if(!valid(point))return ''
   return 'https://waze.com/ul?ll='+encodeURIComponent(point.join(','))+'&navigate=yes&utm_source=matiwheels'
  }
+ const deviationGap=6000
  function retryDelay({now,lastRequest,nextRequestAt,reason,failures=0,waiting=false}){
-  const gap=reason==='refresh'?90000:30000
+  const gap=reason==='refresh'?90000:reason==='off-route'&&!waiting?deviationGap:30000
   // Recover after transient failures throughout an active trip, with a capped
   // backoff rather than a permanent stop after the third failed request.
   const backoff=failures&&!waiting?Math.min(300000,30000*2**Math.min(failures,4)):0
@@ -216,7 +217,29 @@ const mwNavigation=(()=>{
   if(ready&&(!reason||['traffic-aware','fallback-no-live-traffic'].includes(reason)))return 'ready'
   return ['provider-retry-compact','provider-timeout','provider-unavailable','provider-cooldown'].includes(reason)?'retry':'unavailable'
  }
- return {distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
+ // Smooth small drift at rest without averaging a moving vehicle back
+ // toward a stale fix. Speed is in m/s, accuracy and displacement in m.
+ function filterPosition(previous,oldAccuracy,fix,accuracy,elapsed){
+  const pos=fix.pos
+  if(!previous||elapsed<=0||elapsed>4000||accuracy>35||oldAccuracy>35)return pos
+  const step=distance(previous,pos)
+  if(step>=Math.max(6,accuracy)||fix.speed>=1.5&&accuracy<=15)return pos
+  const weight=(oldAccuracy**2+1)/(oldAccuracy**2+accuracy**2+2)
+  const alpha=Math.max(.25,Math.min(.85,weight))
+  return [previous[0]+(pos[0]-previous[0])*alpha,previous[1]+(pos[1]-previous[1])*alpha]
+ }
+ function course(anchor,pos,accuracy,fix,current){
+  const moved=anchor&&distance(anchor,pos)>=Math.max(7,accuracy*1.25)
+  const stopped=Number.isFinite(fix.speed)&&fix.speed<1.5
+  const measured=Number.isFinite(fix.heading)&&fix.heading>=0&&fix.heading<360
+  const reliable=fix.speed>=1.5||moved||current===null
+  const angle=stopped?null:measured&&reliable?fix.heading:moved?bearing(anchor,pos):null
+  return {anchor:!anchor||moved||stopped?pos:anchor,angle}
+ }
+ function canSnap(accuracy,away){
+  return accuracy<=20&&away<=Math.min(15,Math.max(5,accuracy*1.2))
+ }
+ return {deviationGap,filterPosition,course,canSnap,distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
 })()
 
 function streets(node,onPin,onNote,options={}){
@@ -230,7 +253,7 @@ function streets(node,onPin,onNote,options={}){
  const names=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
  let pickup,dest,link,last='',edit=false,car=null,frame=0,expiry=0,fixAt=0,fixExpiresAt=0,accuracyRing,carHeading=null
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
- let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
+ let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,retryReason=null,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
@@ -413,24 +436,12 @@ function streets(node,onPin,onNote,options={}){
   const prevAt=fixAt
   const previous=gps||lastGps
   const rawAcc=Number.isFinite(f.accuracy)&&f.accuracy>=0?f.accuracy:100
-  let pos=f.pos
-  if(previous&&prevAt>0&&f.at>prevAt){
-   const stepDist=mwNavigation.distance(previous,pos)
-   if(stepDist<35&&rawAcc<=50&&gpsAccuracy<100&&rawAcc>0){
-    const wNew=1/(rawAcc*rawAcc+1),wOld=1/(gpsAccuracy*gpsAccuracy+1),alpha=Math.min(0.85,Math.max(0.25,wNew/(wNew+wOld)))
-    pos=[previous[0]+(pos[0]-previous[0])*alpha,previous[1]+(pos[1]-previous[1])*alpha]
-   }
-  }
+  const pos=mwNavigation.filterPosition(gps,gpsAccuracy,f,rawAcc,f.at-prevAt)
   fixAt=f.at
   fixExpiresAt=Date.now()+Math.min(30000,f.remaining)
   clearTimeout(expiry);expiry=setTimeout(clearCar,Math.min(30000,f.remaining))
   gps=pos;lastGps=pos;gpsAccuracy=rawAcc
   localSpeed=!passenger&&gpsAccuracy<=35&&Number.isFinite(f.speed)&&f.speed>=0&&f.speed<=85?Math.round(f.speed*3.6):null
-  if(!Number.isFinite(f.heading)&&previous&&mwNavigation.distance(previous,pos)>=2.5){
-   const dy=pos[0]-previous[0],dx=(pos[1]-previous[1])*Math.cos(pos[0]*Math.PI/180)
-   const cog=(Math.atan2(dx,dy)*180/Math.PI+360)%360
-   f={...f,heading:cog}
-  }
   if(drivePreference&&tripInfo&&tripInfo.s!==3){
    if(canCenterDrive()){
     if(!cameraViewport)setDriveView(true)
@@ -441,9 +452,10 @@ function streets(node,onPin,onNote,options={}){
    }
   }else if(!manualView&&tripInfo?.s!==3&&!following&&gpsAccuracy<=60)setFollowing(true)
   if(gpsAccuracy<=35){
-   const moved=headingAnchor&&mwNavigation.distance(headingAnchor,gps)>=Math.max(6,gpsAccuracy*.75)
-   const heading=Number.isFinite(f.heading)&&f.heading>=0&&f.heading<360?f.heading:moved?mwNavigation.bearing(headingAnchor,gps):null
-   if(!headingAnchor||moved)headingAnchor=gps
+   const result=mwNavigation.course(headingAnchor,gps,gpsAccuracy,f,carHeading)
+   headingAnchor=result.anchor
+   const heading=result.angle
+   if(heading===null&&Date.now()-headingAt>30000)carHeading=null
    if(heading!==null){carHeading=carHeading===null?heading:carHeading+((heading-carHeading+540)%360+360)%360-180;headingAt=Date.now()}
   }else{carHeading=headingAnchor=null;headingAt=0}
   const goal=L.latLng(gps),first=!car
@@ -872,7 +884,7 @@ function streets(node,onPin,onNote,options={}){
   }
   routeLayer.clearLayers();departure?.remove();departure=null
   const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
-  const snapped=road&&hasGps&&road.offRoute===0&&projection&&projection.away<=Math.max(25,gpsAccuracy*1.2)
+  const snapped=road&&goodGps&&road.offRoute===0&&projection&&mwNavigation.canSnap(gpsAccuracy,projection.away)
   const displayPos=snapped?projection.point:(hasGps?gps:null)
   let displayHeading=carHeading
   if(snapped&&displayHeading==null&&road.points[projection.index]&&road.points[projection.index-1]){
@@ -955,7 +967,7 @@ function streets(node,onPin,onNote,options={}){
    stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
    road=parsed;routingState=state;failures=0;message=''
    lastRequest=Math.max(lastRequest,parsed.generatedAt)
-   nextRequestAt=Math.max(nextRequestAt,parsed.generatedAt+30000)
+   nextRequestAt=Math.max(nextRequestAt,parsed.generatedAt+mwNavigation.deviationGap)
    let credit=stage.querySelector('.mw-route-credit')
    if(!credit){credit=document.createElement('span');credit.className='mw-route-credit';stage.querySelector('.credit')?.append(credit)}
    credit.textContent=parsed.provider==='tomtom'?' · © TomTom':parsed.provider==='ors'?' · OpenRouteService':parsed.provider==='geoapify'?' · Geoapify':parsed.provider==='valhalla'?' · Valhalla':' · OSRM'
@@ -980,7 +992,7 @@ function streets(node,onPin,onNote,options={}){
   if(now<minNext){if(automatic)scheduleReroute(reason);return}
   clearTimeout(retryTimer);retryTimer=0
   if(!automatic)failures=0
-  lastRequest=now;nextRequestAt=now+30000
+  lastRequest=now;nextRequestAt=now+mwNavigation.deviationGap
   const current=request=new AbortController(),requestLeg=leg,requestStage=tripInfo.s,from=gps.slice()
   const timer=setTimeout(()=>current.abort(),14000)
   message='';updateGuide()
@@ -1000,7 +1012,12 @@ function streets(node,onPin,onNote,options={}){
     message=routingMessage(state)
     if(outcome==='waiting'||outcome==='retry')scheduleReroute(reason)
    }else{
-    if(automatic&&road.offRoute&&mwNavigation.distance(from,gps)>Math.max(32,gpsAccuracy*1.6)){road.offRoute=2;scheduleReroute('off-route')}
+    // The server may still see the previous shared fix. Retry a retained
+    // route only while the local deviation remains confirmed.
+    if(automatic&&road&&gps&&road.offRoute){
+     if(mwNavigation.distance(from,gps)>Math.max(32,gpsAccuracy*1.6))road.offRoute=2
+     if(road.offRoute>=2)scheduleReroute('off-route')
+    }
    }
    if(!automatic&&ready&&gps)setFollowing(true)
    updateGuide(!automatic&&ready)
@@ -1020,10 +1037,15 @@ function streets(node,onPin,onNote,options={}){
   return !!road&&road.offRoute===0&&Date.now()>=road.freshUntil&&(mwNavigation.distance(road.start,gps||road.start)>=25||Date.now()-road.generatedAt>=300000)
  }
  function scheduleReroute(reason=road?'off-route':'start'){
+  // A scheduled traffic refresh must never hold up a confirmed turn.
+  if(retryTimer&&retryReason==='refresh'&&reason==='off-route'){
+   clearTimeout(retryTimer);retryTimer=0
+  }
   if(retryTimer||request||!canRoute||passenger||consentLeg!==leg||![2,4].includes(tripInfo?.s)||offline||navigator.onLine===false||document.hidden)return
   if(!road&&['provider-configuration-required','provider-not-configured','routing-disabled','free-limit-protected','provider-request-rejected','provider-invalid-route','provider-cooldown','usage-storage-unavailable'].includes(routingState?.reason))return
   const now=Date.now()
   const wait=mwNavigation.retryDelay({now,lastRequest,nextRequestAt,reason,failures,waiting:mwNavigation.requestOutcome(routingState,false)==='waiting'})
+  retryReason=reason
   retryTimer=setTimeout(()=>{
    retryTimer=0
    const eligible=!road||reason==='refresh'&&trafficRefreshDue()||road.offRoute>=2

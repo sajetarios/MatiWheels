@@ -157,7 +157,7 @@ window.mwVectorMap = (() => {
   const recent=new Map(),baseTiles=new Set()
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false
   const mapListeners=[]
-  let markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D
+  let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D
   function fail(error){
    if(removed)return
    remove()
@@ -199,11 +199,12 @@ window.mwVectorMap = (() => {
     padding:{top:drive?Math.round(host.clientHeight*.36):0,bottom:0,left:0,right:0}}
    const key=JSON.stringify(camera)
    if(key!==lastCamera){
-    if(ready&&drive&&!reduced&&lastCamera)map.easeTo({...camera,duration:420})
+    if(ready&&drive&&!reduced&&lastCamera)map.easeTo({...camera,duration:180})
     else map.jumpTo(camera)
     lastCamera=key
    }
-   if(!ready||preview)return
+   if(!ready||preview||renderedState===s)return
+   renderedState=s
    const data=geometry(s),signature=JSON.stringify(data)
    if(signature!==lastGeometry){map.getSource('mw-path').setData(data);lastGeometry=signature}
    ;[s.start,s.end,s.position].forEach((p,i)=>{

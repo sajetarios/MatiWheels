@@ -350,3 +350,31 @@ test('geometry-only snapshot preserves ETA and marks missing turn instructions',
  assert.equal(nav.guidance(snapshot).duration,240)
  assert.equal(nav.trafficIndicator(snapshot,now,false,false).state,'unknown')
 })
+
+test('moving driver keeps pace while a stationary fix dampens noise',()=>{
+ const start=[6.95,126.21],pos=[6.95004,126.21]
+ assert.equal(nav.filterPosition(start,3,{pos,speed:5},9,1000),pos)
+ assert.equal(nav.filterPosition(start,3,{pos},9,8000),pos)
+ const filtered=nav.filterPosition(start,3,{pos,speed:0},9,1000)
+ assert.ok(filtered[0]>start[0]&&filtered[0]<pos[0])
+})
+test('heading ignores drift and low-speed compass swings but accepts a real turn',()=>{
+ const a=[6.95,126.21],b=[6.95004,126.21]
+ assert.equal(nav.course(a,b,9,{},90).angle,null)
+ assert.equal(nav.course(a,b,9,{speed:0,heading:270},90).angle,null)
+ assert.equal(nav.course(a,b,9,{speed:6,heading:270},90).angle,270)
+ assert.equal(nav.course(a,[6.9502,126.21],9,{},90).angle,0)
+})
+test('route snapping respects precise fixes and leaves weak positions unsnapped',()=>{
+ assert.equal(nav.canSnap(3,20),false)
+ assert.equal(nav.canSnap(29,8),false)
+ assert.equal(nav.canSnap(9,6),true)
+})
+
+test('confirmed deviation waits six seconds after success and respects longer cooldowns',()=>{
+ const base={now:101000,lastRequest:100000,nextRequestAt:106000,reason:'off-route'}
+ assert.equal(nav.retryDelay(base),5000)
+ assert.equal(nav.retryDelay({...base,now:106000}),0)
+ assert.equal(nav.retryDelay({...base,nextRequestAt:160000}),59000)
+ assert.equal(nav.retryDelay({...base,failures:1}),59000)
+})

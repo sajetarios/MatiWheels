@@ -485,3 +485,22 @@ test("a retained route exposes the current refresh lease and provider cooldown w
   t.mock.timers.setTime(now + 610000);
   assert.equal((await routingSnapshot(db, env, context.trip, Date.now())).route, null);
 });
+
+test("only a verified deviation can replace a fresh route after six seconds", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), ctx = ride(sqlite, 0, now);
+  let calls = 0;
+  const fetcher = async () => { calls++; return Response.json(tomtom()); };
+  const first = (await requestRoute(db, env, ctx, now, fetcher)).routing;
+  const at = first.generatedAt + 6000;
+  ctx.trip.live = { pos: [6.94955,126.212], accuracy: 8, at: at-100, time: at-100 };
+  sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(ctx.trip), ctx.trip.id);
+  const query = (reason, time) => requestRoute(db, env, { ...ctx, reason }, time, fetcher);
+  await query("off-route", at-1);
+  await query("refresh", at);
+  assert.equal(calls, 1);
+  const updated = (await query("off-route", at)).routing;
+  assert.equal(updated.status, "ready");
+  assert.notEqual(updated.revision, first.revision);
+  await query("off-route", at+1000);
+  assert.equal(calls, 2);
+});
