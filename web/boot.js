@@ -24,8 +24,15 @@
     location.replace(freshURL());
   });
   const recovered = new URL(location.href).searchParams.has(key);
+  let blocked = false;
+  document.addEventListener('securitypolicyviolation', event => {
+    if (!screen.isConnected || !['script-src', 'script-src-elem', 'style-src', 'style-src-elem'].includes(event.effectiveDirective)) return;
+    blocked = true;
+    clearTimeout(timer);
+    message.textContent = 'App resources were blocked (e.g. access login redirect). Retry below or ask the administrator to exclude public app assets from Access.';
+  });
   let timer = setTimeout(() => {
-    if (!screen.isConnected) return;
+    if (!screen.isConnected || blocked) return;
     if (!recovered && navigator.onLine !== false) {
       message.textContent = 'Refreshing the app…';
       location.replace(freshURL());

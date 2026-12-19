@@ -13,8 +13,16 @@ export async function verifyProduction({ project, release, fetchImpl = fetch }) 
     throw new Error("Production has not confirmed the checked release.");
   for (const path of ["/", "/driver/"]) {
     const page = await fetchImpl(origin + path, { ...options, signal: AbortSignal.timeout(15000) });
-    if (!page.ok || !(await page.text()).includes(`name="matiwheels-release" content="${release.version}"`))
+    const html = page.ok ? await page.text() : "";
+    if (!page.ok || !html.includes(`name="matiwheels-release" content="${release.version}"`))
       throw new Error("A production role page does not match the checked release.");
+    const assets = [...new Set([...html.matchAll(/(?:src|href)="(\/static\/[a-f0-9]+\/[a-z-]+\.(?:js|css))"/g)].map((m) => m[1]))];
+    for (const assetPath of assets) {
+      const asset = await fetchImpl(origin + assetPath, { ...options, redirect: "manual", signal: AbortSignal.timeout(15000) });
+      const loc = asset.headers?.get?.("location") || "";
+      if (asset.status !== 200 || loc.includes("cloudflareaccess.com"))
+        throw new Error(`Public static asset ${assetPath} is not directly reachable (status ${asset.status}).`);
+    }
   }
   return { origin, version: release.version, revision: release.revision };
 }

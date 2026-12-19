@@ -18,6 +18,7 @@ $('feature').before($('cars'))
 $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
 $('routeJump').onclick=$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
+let bookingPending=false
 let wanted=null,wantedPlacement='',favoriteMode=false,confirmedCar=null,homeSeq=0,previousSeq=0,homeList=[],homePhoto=null,homeRequest='',homeLoadedAt=0,homeSession=''
 function resetDiscovery(){
  homeSeq++;previousSeq++;homeRequest='';homeLoadedAt=0;homeSession='';homeList=[];homePhoto=null;suggestions.route='';renderDiscovery.signature=''
@@ -138,9 +139,10 @@ function homeDriver(car,state='available'){
  $('featureBadge').textContent=car?[car.monthlyTopRated===true?'Top rated for 30 days':'',car.previous?'Previous driver':''].filter(Boolean).join(' · '):''
  $('featureBadge').hidden=!$('featureBadge').textContent
 }
-function bookChoice(car){
+async function bookChoice(car){
  if(!t?.approved){$('rideDetails').close();v=choice;capacity();openPassenger('signin');return}
- if(busy||t.trip)return
+ if(bookingPending||t.trip)return
+ if(busy&&callInFlight?.op!=='get'){alert('Another action is still processing. Please try again.');return}
  if(!draft&&$('a').value===$('b').value)return alert('Choose different stops first.')
  if(+$('n').value>[4,1,2][choice])return alert('Select a vehicle with enough seats.')
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
@@ -150,10 +152,46 @@ function bookChoice(car){
  if(!approvedFare&&car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
  if(!approvedFare&&!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
- $('rideDetails').close();v=choice;capacity()
- call('request',{...selection(),pin:draft,method,target:car?.ref||null,...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})})
+ const session=token,route=fareRoute(),vehicle=choice
+ const intent={...selection(),v:vehicle,pin:draft?draft.slice():null,method,target:car?.ref||null,...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
+ bookingPending=true
+ const status=$('rdBookingStatus')
+ status.textContent='Submitting your ride request…'
+ const controls=['rdBook','anyDriver','rdFareCheck','rdPrev','rdNext','rdRefresh','rdBack','rdHeart']
+ controls.forEach(id=>$(id).disabled=true)
+ try{
+  // A confirmed request must not be lost to an ordinary background poll.
+  const pending=callInFlight
+  if(busy&&pending?.op==='get')await pending.done
+  if(token!==session||!t?.approved||t.role!=='passenger'||!$('rideDetails').open)return
+  if(t.trip){$('rideDetails').close();return}
+  if(busy||route!==fareRoute()||method!==intent.method||choice!==vehicle||(car&&confirmedCar!==car)||(approvedFare&&currentFare()!==approvedFare)){
+   status.textContent='Trip or fare changed. Review the details and try again.';return
+  }
+  v=vehicle;capacity()
+  await call('request',intent)
+  if(token!==session||!$('rideDetails').open)return
+  if(t?.trip){$('rideDetails').close();return}
+  const message=$('alert').textContent
+  // A response can be lost after the server commits. Read state, never
+  // automatically resend a booking mutation or substitute a driver.
+  await call('get')
+  if(token!==session||!$('rideDetails').open)return
+  if(t?.trip){$('rideDetails').close();return}
+  status.textContent=message||'Request not confirmed. Refresh availability and try again.'
+ }finally{
+  bookingPending=false
+  controls.forEach(id=>$(id).disabled=false)
+  if($('rideDetails').open){
+   $('rdBook').disabled=!confirmedCar
+   paintFare()
+  }else{
+   $('rdBook').disabled=true
+  }
+ }
 }
 function openChoice(j,ref,placement=''){
+ if(bookingPending)return
  favoriteMode=!!ref&&placement==='favorite';wanted=ref||null;wantedPlacement=ref&&placement==='sponsored'?'sponsored':'';displayRide(j)
 }
 async function suggestions(force=false){
@@ -286,6 +324,9 @@ document.body.insertAdjacentHTML('beforeend',`<dialog id="rideDetails" aria-labe
 </div></dialog>`)
 $('rdBook').after(Object.assign(document.createElement('button'),{id:'anyDriver',textContent:'Request any nearby driver'}))
 $('anyDriver').onclick=()=>bookChoice(null)
+const bookingStatus=document.createElement('p')
+bookingStatus.id='rdBookingStatus';bookingStatus.setAttribute('role','status')
+$('anyDriver').after(bookingStatus)
 let choice=0,previewIntent=new URLSearchParams(location.search).get('details')==='pedicab'
 const fav=()=>Number(portalSessions.tab.getItem('mwRideFavorite')??-1)
 let fareNotice=null
@@ -308,10 +349,10 @@ function paintFare(){
   breakdown.textContent=(r.meters/1000).toFixed(3)+' km by road · '+r.minutes+' min · Base '+money(r.baseCents/100)+' + distance '+money(r.extraCents/100)+' + time '+money(r.timeCents/100)+' · Per ride'
  }
  if(active){$('rdCost').textContent=offer?'₱'+offer.fare.toFixed(2):'Check fare';$('rdTime').textContent=offer?offer.minutes+' min':'—'}
- if(active){$('rdBook').disabled=!offer||!confirmedCar;$('anyDriver').disabled=!offer}else $('anyDriver').disabled=false
+ if(active){$('rdBook').disabled=bookingPending||!offer||!confirmedCar;$('anyDriver').disabled=bookingPending||!offer}else $('anyDriver').disabled=bookingPending
 }
 $('rdFareCheck').onclick=async()=>{
- if(fareBusy||!fareVersion||!t?.approved)return
+ if(bookingPending||fareBusy||!fareVersion||!t?.approved)return
  const route=fareRoute(),session=token,version=fareVersion,revision=fareRevision
  fareNotice=null;fareBusy=true;paintFare()
  try{
@@ -352,7 +393,8 @@ function setDetailState(state){
  $('rdHeart').disabled=state!=='available'&&state!=='illustration'
  if(state!=='available'){$('rdAlternatives').hidden=true;$('rdAlternatives').replaceChildren()}
 }
-$('rideDetails').addEventListener('close',()=>{previewSeq++;latestPhoto=null;wantedPlacement='';favoriteMode=false;fareOffer=null;fareVersion=null;fareRevision=null;$('rdPhoto').removeAttribute('src')})
+$('rideDetails').addEventListener('cancel',e=>{if(bookingPending)e.preventDefault()})
+$('rideDetails').addEventListener('close',()=>{$('rdBookingStatus').textContent='';previewSeq++;latestPhoto=null;wantedPlacement='';favoriteMode=false;fareOffer=null;fareVersion=null;fareRevision=null;$('rdPhoto').removeAttribute('src')})
 async function updateAvailable(j,count){
  confirmedCar=null
  setDetailState(t?.approved?'checking':'illustration')
@@ -430,9 +472,11 @@ async function updateAvailable(j,count){
   photo.src='data:image/jpeg;base64,'+latestPhoto.jpeg;photo.alt='Driver-shared '+car.model+' exterior';photo.hidden=false;notice.hidden=true;$('rdActual').hidden=false
  }catch(e){if(seq===previewSeq&&requestToken===token){setDetailState('error');$('rdName').textContent='Availability could not be checked';$('rdBook').firstElementChild.textContent='Check route';empty('Cannot check availability');statusInfo(e.message)}}
 }
-setInterval(()=>{if(!document.hidden&&$('rideDetails').open&&t?.approved&&!fareBusy){wanted=confirmedCar?.ref||wanted;displayRide(choice)}},15000)
+setInterval(()=>{if(!document.hidden&&$('rideDetails').open&&t?.approved&&!fareBusy&&!bookingPending){wanted=confirmedCar?.ref||wanted;displayRide(choice)}},15000)
 
 function displayRide(i){
+ if(bookingPending)return
+ $('rdBookingStatus').textContent=''
  choice=(i+3)%3
  const j=choice,cap=[4,1,2][j],count=Math.min(cap,+$('n').value||1),from=+$('a').value,to=+$('b').value
  const q=draft?customFare(draft,to,j,count):quote(from,to,j,count)

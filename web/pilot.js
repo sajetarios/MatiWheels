@@ -396,8 +396,11 @@ function verificationPanel(){
  },t.approved?()=>{editingApplication=false;paint();window.scrollTo(0,0)}:null)
 }
 async function fleetAPI(op,fields={}){
- const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
+ const requestToken=token
+ const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
  const data=await res.json()
+ if(requestToken!==token)throw Error('Session changed. Please try again.')
+ if(res.status===401)expirePortalSession()
  if(!res.ok)throw Error(data.error||'Please refresh.')
  return data
 }
@@ -545,7 +548,7 @@ function paint(force){
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
  const pin=s?tr.pin:draft
- $('title').textContent=(!s?driver?t.online?'Ready for rides':'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
+ $('title').textContent=(!s?driver?t.online?(t.matchingReady===false?'Location paused':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
  const waiting=driver&&!s&&t.online
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
@@ -609,6 +612,16 @@ function syncDelay(state,idle,failures){
  return Math.min(60000,(idle>=60000?30000:10000)*2**Math.min(3,failures))
 }
 let callInFlight=null,cancelPending=null
+function expirePortalSession(){
+ stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
+ clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
+ token='';t=null;draft=null;stamp++;storedTag='';storedJPEG=''
+ show('app',false);show('login',true);show('bar',false);show('pending',false)
+ editingApplication=false;view?.guide(null);view?.track(null)
+ document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
+ if($('welcome'))$('welcome').hidden=true
+ setMode('signin');$('authError').textContent='Please sign in again.'
+}
 async function call(op,extra={}){
  if(op==='get')extra={...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
@@ -622,7 +635,9 @@ async function call(op,extra={}){
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
  if(requestToken!==token)return
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t))expirePortalSession();throw Error(data.error||'Try again')}
+ // A restored portal may only render a state for its own authenticated role.
+ if(op==='get'&&appRole&&data?.role!==appRole){expirePortalSession();throw Error('Session could not be verified. Please sign in again.')}
  syncFailures=0
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
@@ -1283,7 +1298,7 @@ document.addEventListener('DOMContentLoaded',()=>{
  window.mwBootComplete?.()
  if(token)call('get')
 },{once:true})
-function refreshSession(){if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')}
+function refreshSession(){if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication))&&!document.hidden)call('get')}
 // Keep booking and live ride latency independent of the previous idle interval.
 setInterval(()=>{
  const now=Date.now()
