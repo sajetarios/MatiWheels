@@ -1,3 +1,4 @@
+import {sampleCapacity,capacity} from "./capacity.js";
 import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
 import { refreshFuel } from "./mati-fuel.js";
 import qr from "qrcode-generator";
@@ -159,11 +160,19 @@ class Pilot {
   sql(statement, ...values) {
     return this.db.prepare(statement).bind(...values);
   }
+  async usage() {
+    const result = await routingUsage(this.db,this.env);
+    result.capacity = await capacity(this.db,result.day).catch(()=>null);
+    return result;
+  }
   first(...args) {
+    if(this.sample)return this.all(...args).then(rows=>rows[0]||null);
     return this.sql(...args).first();
   }
   async all(...args) {
-    return (await this.sql(...args).all()).results;
+    const result=await this.sql(...args).all();
+    this.sample?.add(result);
+    return result.results;
   }
   add(...args) {
     this.jobs.push(this.sql(...args));
@@ -183,7 +192,8 @@ class Pilot {
         Date.now(),
       );
     try {
-      await this.db.batch(this.jobs);
+      const results=await this.db.batch(this.jobs);
+      if(this.sample)results.forEach(this.sample.add);
     } catch (e) {
       if (/stale_revision|UNIQUE constraint/.test(e.message)) check(false);
       throw e;
@@ -476,10 +486,10 @@ class Pilot {
       } : {}),
     };
   }
-  async state(u) {
+  async state(u, knownTrip = undefined) {
     const driver = u.role === "driver",
       key = driver ? "d" : "p",
-      t = await this.active(u);
+      t = knownTrip === undefined ? await this.active(u) : knownTrip;
     const out = { name: u.name, role: u.role, approved: 1, discoveryPolicy };
     if (!driver && !t) out.tariffVehicles=this.roadFares?[0,1,2]:(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
@@ -926,7 +936,7 @@ class Pilot {
           await this.commit();
         }
       }
-      return this.state(u);
+      return this.state(u,t);
     }
     if (op === "logout") {
       if (this.browser) this.cookies.push(browserCookie(this.browser.selector, "", 0));
@@ -1335,12 +1345,12 @@ class Pilot {
       recent,
       rideActivity,
       generatedAt,
-      routingUsage: await routingUsage(this.db, this.env),
+      routingUsage: await this.usage(),
     };
   }
   async admin(q) {
     const { op, id: k } = q;
-    if (op === "routingUsage") return { routingUsage: await routingUsage(this.db, this.env) };
+    if (op === "routingUsage") return { routingUsage: await this.usage() };
     let detail = {};
     if (op === "tariffDraft" || op === "tariffApprove") {
       check(q.rev===this.settingRev,"Settings changed. Refresh and review again.");
@@ -1648,6 +1658,8 @@ class Pilot {
       }
       check(token.length === 64, "Sign in again.", 401);
     }
+    if (path === "/api/pilot" && ["navigationMap","liveFix","liveCheck","liveStop","liveStart","route"].includes(q.op))
+      return this.act(token,q,ip);
     const settings = await this.first(
       "SELECT rate,rev FROM settings WHERE id=1",
     );
@@ -1659,7 +1671,7 @@ class Pilot {
   }
 }
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url),
       path = url.pathname;
     if (!["/api/pilot", "/api/pilot/photo", "/admin/placements"].includes(path))
@@ -1677,7 +1689,13 @@ export default {
       check(!origin || origin === url.origin, "Origin denied.", 403);
       const pilot = new Pilot(env);
       pilot.roadFares = url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
-      const result = await pilot.route(request, path);
+      const started=Date.now();
+      pilot.sample = ctx?.waitUntil && sampleCapacity();
+      let result;
+      try { result=await pilot.route(request,path); }
+      finally {
+        if(pilot.sample)ctx.waitUntil(pilot.sample.save(env.DB,started).catch(()=>{}));
+      }
       if (result instanceof Response) return result;
       const response = Response.json(result, { headers });
       for (const cookie of pilot.cookies) response.headers.append("Set-Cookie", cookie);

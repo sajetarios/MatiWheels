@@ -24,7 +24,7 @@ public class LiveService extends Service implements LocationListener {
  private final ExecutorService calls=Executors.newSingleThreadExecutor();
  private String token="",sid="",id="";
  private LocationManager lm;
- private Location last;
+ private Location last,delivered;
  private boolean sending=false,started=false,ended=false;
  private long sentTime=0,success=0;
  public IBinder onBind(Intent intent){return null;}
@@ -65,6 +65,12 @@ public class LiveService extends Service implements LocationListener {
   if(!sending){
    Location p=last;
    boolean current=p!=null&&p.getTime()>sentTime&&System.currentTimeMillis()-p.getTime()<22000&&p.hasAccuracy()&&p.getAccuracy()<=100&&p.getLatitude()>=6.9&&p.getLatitude()<=6.99&&p.getLongitude()>=126.17&&p.getLongitude()<=126.31;
+   if(started&&current&&delivered!=null&&System.currentTimeMillis()-sentTime<15000
+      &&(!p.hasSpeed()||p.getSpeed()<=1)&&p.getAccuracy()>=delivered.getAccuracy()*.6
+      &&p.distanceTo(delivered)<5){
+    ui.postDelayed(this,8000);
+    return;
+   }
    String op=!started?"liveStart":current?"liveFix":"liveCheck";
    if(!current&&(last==null||System.currentTimeMillis()-last.getTime()>22000||last.getTime()!=sentTime))message="Waiting for accurate GPS in Mati…";
    sending=true;
@@ -76,7 +82,7 @@ public class LiveService extends Service implements LocationListener {
      if(code==401||code==403||code==409){stopSelf();return;}
      if(code!=200){message=code==400?"Waiting for GPS…":"GPS update delayed";return;}
      started=true;success=SystemClock.elapsedRealtime();
-     if(op.equals("liveFix")){sentTime=p.getTime();message="Sharing GPS · ±"+Math.round(p.getAccuracy())+" m";}
+     if(op.equals("liveFix")){delivered=p;sentTime=p.getTime();message="Sharing GPS · ±"+Math.round(p.getAccuracy())+" m";}
      if(op.equals("liveStart")){ui.removeCallbacks(pulse);ui.post(pulse);}
     });
    });

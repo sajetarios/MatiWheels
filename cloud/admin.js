@@ -861,6 +861,17 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
   el(host, "small", "Last measured · " + measuredAt, "routingMeasured");
   el(host, "span", usage.fallbackConfigured ? "TomTom primary · OSRM backup configured" :
     "TomTom-only pilot · Backup off", "routingMode");
+  if(usage.capacity){
+    const panel=el(host,"section","","routingSummary neutral");
+    el(panel,"h3","Daily server and map usage");
+    el(panel,"small","Resets at 8 AM Philippine time. Estimates sample 1 in 64 requests since rollout. D1 covers core queries only and excludes map and routing work. Check Cloudflare for account totals.");
+    for(const {name,used,limit,warning,estimated} of usage.capacity){
+      const row=el(panel,"p","",warning?"routingAlert":"");
+      const prefix=estimated?"≈ ":"";
+      el(row,"strong",name+(warning?" · "+warning+"% threshold reached":""));
+      el(row,"span",used==null?" · Awaiting samples":" · "+prefix+used.toLocaleString()+" of "+limit.toLocaleString()+" used · "+prefix+Math.max(0,limit-used).toLocaleString()+" remaining");
+    }
+  }else if(usage.capacity===null)el(host,"p","Server counters unavailable. Refresh to retry.");
   const primary = usage.providers?.find(item => item.provider === "tomtom"),
     primaryStatus = routingProviderStatus(usage, "tomtom", primary),
     summary = el(host, "section", "", "routingSummary " + primaryStatus.tone);

@@ -35,7 +35,20 @@ public class Main extends Activity {
  Handler h=new Handler(Looper.getMainLooper());
  LinearLayout root;
  TextView sync;
- Runnable polling=new Runnable(){public void run(){if(active){if(enrollment==null&&!busy&&key.length()>0&&t!=null&&!t.optBoolean("register"))send("get",key);h.postDelayed(this,5000);}}};
+ long lastPoll=-60000,lastTouch=SystemClock.elapsedRealtime();
+ @Override public void onUserInteraction(){super.onUserInteraction();lastTouch=SystemClock.elapsedRealtime();}
+ Runnable polling=new Runnable(){public void run(){
+  if(!active)return;
+  long now=SystemClock.elapsedRealtime();
+  if(enrollment==null&&!busy&&key.length()>0&&t!=null&&!t.optBoolean("register")){
+   boolean urgent=t.optInt("s")>0||t.optBoolean("online")||t.optInt("approved")==0;
+   if(now-lastPoll>=(urgent?5000:now-lastTouch>=60000?30000:10000)){
+    lastPoll=now;
+    send("get",key);
+   }
+  }
+  h.postDelayed(this,1000);
+ }};
  int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
  public void onCreate(Bundle state){
   super.onCreate(state);
@@ -57,7 +70,7 @@ public class Main extends Activity {
   }
   drawPage();
  }
- protected void onResume(){super.onResume();active=true;if(web!=null)web.onResume();access.showIfNeeded();if(pendingStart)beginLive();if(wantMatchingStart)startMatchingWatch();else syncMatchingWatch();h.post(refreshLive);h.removeCallbacks(polling);h.post(polling);}
+ protected void onResume(){super.onResume();active=true;if(web!=null)web.onResume();access.showIfNeeded();if(pendingStart)beginLive();if(wantMatchingStart)startMatchingWatch();else syncMatchingWatch();h.post(refreshLive);h.removeCallbacks(polling);lastPoll=-60000;h.post(polling);}
  protected void onPause(){active=false;getWindow().getDecorView().setKeepScreenOn(false);stopNavigationSpeech();js("map.track(null)");if(web!=null)web.onPause();h.removeCallbacks(refreshLive);stopMatchingWatch();stopGps();h.removeCallbacks(polling);super.onPause();}
  void initNavigationSpeech(){
   navigationSpeech=new TextToSpeech(getApplicationContext(),status->h.post(()->{

@@ -198,7 +198,7 @@ async function suggestions(force=false){
   renderDiscovery(null,'error')
  }finally{if(seq===homeSeq){homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')}}
 }
-setInterval(()=>{if(!document.hidden&&!$('rideDetails').open)suggestions()},20000)
+setInterval(()=>{if(!document.hidden&&!busy&&!$('rideDetails').open&&(Date.now()-lastInteraction<60000||Date.now()-homeLoadedAt>=60000))suggestions()},20000)
 async function previousDrivers(){
  const seq=++previousSeq,requestToken=token
  const box=sheet('Your drivers')

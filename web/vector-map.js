@@ -33,6 +33,8 @@ window.mwVectorMap = (() => {
   credit.className='mw-vector-credit'
   stage.append(host,credit)
   const protocol='mwtrip'+(++serial),controller=new AbortController(),flow=[]
+  // POST resources cannot use browser HTTP caching. Only reuse in this mount.
+  const recent=new Map()
   let gl,map,s,removed=false,ready=false,raf,timer,seenBase=false,seenFlow=false,failedFlow=false
   let markers=[],lastGeometry='',lastCamera=''
   const timeout=setTimeout(remove,18000)
@@ -40,7 +42,7 @@ window.mwVectorMap = (() => {
   function remove(){
    if(removed)return
    removed=true;clearTimeout(timeout);clearInterval(timer);cancelAnimationFrame(raf)
-   controller.abort();resize.disconnect();leaflet.off('move zoom resize',schedule)
+   recent.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',schedule)
    map?.remove();gl?.removeProtocol(protocol)
    host.remove();credit.remove();delete stage.dataset.vector
    if(!leaflet.hasLayer(tiles))tiles.addTo(leaflet)
@@ -106,9 +108,17 @@ window.mwVectorMap = (() => {
     const raw=decodeURIComponent(url.split('://')[1])
     const traffic=raw.includes('/traffic/')
     try{
+     const key=type+'|'+raw,hit=recent.get(key)
+     if(hit&&Date.now()<hit.until)return {data:hit.data.slice(0)}
+     recent.delete(key)
      const res=await request(raw,AbortSignal.any([abort.signal,controller.signal]))
      const data=type==='json'?await res.json():await res.arrayBuffer()
      if(res.headers.get('X-MW-Map-Resource')==='map')seenBase=true
+     const seconds=Number(res.headers.get('Cache-Control')?.match(/max-age=(\d+)/i)?.[1])
+     if(!removed&&seconds>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
+      if(recent.size>=32)recent.delete(recent.keys().next().value)
+      recent.set(key,{data:data.slice(0),until:Date.now()+1000*Math.min(seconds,traffic?45:300)})
+     }
      if(traffic)seenFlow=true
      return {data}
     }catch(error){

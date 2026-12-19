@@ -583,11 +583,19 @@ async function requestRouting(payload,{signal}={}){
  // authority for ride state; a routing response must never replace it.
  return result
 }
+let lastInteraction=Date.now(),lastSync=0,syncFailures=0
+for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true})
+function syncDelay(state,idle,failures){
+ const active=state?.trip||state?.online||!state?.approved
+ if(active)return 5000
+ return Math.min(60000,(idle>=60000?30000:10000)*2**Math.min(3,failures))
+}
 let callInFlight=null,cancelPending=null
 async function call(op,extra={}){
  if(op==='get')extra={...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
+ lastSync=Date.now()
  let finishCall
  const requestToken=token
  const currentCall={op,done:new Promise(resolve=>{finishCall=resolve})}
@@ -597,6 +605,7 @@ async function call(op,extra={}){
  let data=await r.json()
  if(requestToken!==token)return
  if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ syncFailures=0
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
@@ -610,7 +619,7 @@ async function call(op,extra={}){
  }
  syncMatchingWatch()
  return true
- }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{
+ }catch(e){if(op==='get')syncFailures++;$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{
   if(callInFlight===currentCall){callInFlight=null;busy=false}
   finishCall()
  }
@@ -857,16 +866,21 @@ function stopSharing(message=''){
  renderLive()
  if(message)$('liveStatus').textContent=message
 }
+function holdStationary(s,p,now){
+ if(!s.delivered||s.weakReported||now-s.sent>=15000||p.speed>1||p.accuracy<s.delivered.accuracy*.6)return false
+ const [lat,lon]=s.delivered.pos
+ return Math.hypot((p.pos[0]-lat)*111000,(p.pos[1]-lon)*110400)<5
+}
 async function stream(s){
  if(s!==sharing||s.sending||!s.started)return
  const p=s.fix
  if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(p&&Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
- if(Date.now()-s.last<8000)return
+ if(Date.now()-s.last<8000||holdStationary(s,p,Date.now()))return
  s.sending=true;s.last=Date.now()
  try{
   await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
   if(sharing!==s)return
-  s.sent=p.time;s.weakReported=false
+  s.delivered=p;s.sent=p.time;s.weakReported=false
   if(s.fix)liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m'
   renderLive()
  }catch(e){
@@ -1259,7 +1273,11 @@ if(appRole==='passenger'){
  },{once:true})
 }else if(token)call('get')
 function refreshSession(){if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')}
-setInterval(refreshSession,5000)
+// Keep booking and live ride latency independent of the previous idle interval.
+setInterval(()=>{
+ const now=Date.now()
+ if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures))refreshSession()
+},1000)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return
  if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
