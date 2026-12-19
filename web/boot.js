@@ -23,6 +23,7 @@
     event.preventDefault();
     location.replace(freshURL());
   });
+  retry.dataset.bootReady = '1';
   const recovered = new URL(location.href).searchParams.has(key);
   let blocked = false;
   document.addEventListener('securitypolicyviolation', event => {

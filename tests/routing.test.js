@@ -29,7 +29,7 @@ const fallback = { OSRM_BASE_URL: "https://routing.matiwheels.example",
 function database(t) {
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
-  for (const file of ["0001.sql", "0002-routing.sql", "0002-routing.sql"])
+  for (const file of ["0001.sql", "0002-routing.sql", "0002-routing.sql", "0003-production-hardening.sql", "0003-production-hardening.sql"])
     sqlite.exec(readFileSync("cloud/migrations/" + file, "utf8"));
   const make = (query, args = []) => ({ query, args,
     bind(...values) { return make(query, values); },

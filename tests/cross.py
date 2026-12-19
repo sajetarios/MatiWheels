@@ -136,6 +136,7 @@ with sync_playwright() as pw:
         permissions=["geolocation"],
     )
     ctx.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
+    ctx.route("https://tiles.openfreemap.org/**", lambda r: r.abort())
 
     def api(key, op, **q):
         resp = ctx.request.post(

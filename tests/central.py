@@ -25,6 +25,7 @@ def run(engine, name, index):
         permissions=["geolocation"],
     )
     ctx.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
+    ctx.route("https://tiles.openfreemap.org/**", lambda r: r.abort())
     errors = []
 
     def page(role):
@@ -322,6 +323,7 @@ def run(engine, name, index):
         ride = d.evaluate("t.trip.id")
         sid = secrets.token_hex(16)
         # Exercise the browser location provider, including WebKit timestamp units.
+        ctx.set_geolocation({"latitude": 6.95, "longitude": 126.21, "accuracy": 15})
         d.bring_to_front()
         d.click("#startGps")
         d.wait_for_function("() => !!sharing?.sent")

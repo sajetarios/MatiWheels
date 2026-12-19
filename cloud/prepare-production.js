@@ -16,7 +16,8 @@ function tokens(sql) {
 
 function canonical(sql) {
   const parts = tokens(sql);
-  if (parts.slice(2, 5).join(" ") === "if not exists") parts.splice(2, 3);
+  if (parts[1] === "unique" && parts.slice(3, 6).join(" ") === "if not exists") parts.splice(3, 3);
+  else if (parts.slice(2, 5).join(" ") === "if not exists") parts.splice(2, 3);
   if (parts.at(-1) === ";") parts.pop();
   return parts.join(" ");
 }
@@ -75,6 +76,10 @@ export function assertProjectTarget(project, target, requireNavigation = false) 
     throw new Error("Production D1 binding does not match; refusing deployment.");
   if (production?.env_vars?.TOMTOM_API_KEY?.type !== "secret_text")
     throw new Error("Production TOMTOM_API_KEY must be a Cloudflare secret before deployment.");
+  for (const name of ["ORS_API_KEY", "GEOAPIFY_API_KEY", "PAYMONGO_WEBHOOK_SECRET", "XENDIT_CALLBACK_TOKEN"]) {
+    if (production?.env_vars?.[name] && production.env_vars[name].type !== "secret_text")
+      throw new Error(`Production ${name} must be a Cloudflare secret before deployment.`);
+  }
   if (requireNavigation) {
     const vars = production?.env_vars || {};
     // This opt-in is an operator attestation, not evidence of a live route by
@@ -103,9 +108,12 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
-  const objects = validateRoutingMigration(migration);
+  const objects = [
+    ...validateRoutingMigration(migration),
+    ...(hardening ? validateHardeningMigration(hardening) : []),
+  ];
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.account}`;
   async function api(path, body) {
     let response;
@@ -153,9 +161,51 @@ export async function prepareProduction({ env = process.env, migration, fetchImp
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update(migration).digest("hex");
-  log(`Existing production project, branch and D1 binding verified. Routing schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
+  const digest = createHash("sha256").update(hardening ? migration + "\n" + hardening : migration).digest("hex");
+  log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
+}
+
+const HARDENING_TABLES = new Set([
+  "idempotency_keys", "payment_intents", "payment_webhook_events",
+  "routing_v2_usage", "routing_v2_state", "fare_distance_cache",
+]);
+
+export function validateHardeningMigration(sql) {
+  if (typeof sql !== "string" || !sql.trim() || Buffer.byteLength(sql) > 32768)
+    throw new Error("Hardening migration is empty or oversized; refusing deployment.");
+  const statements = [];
+  let current = [];
+  for (const token of tokens(sql)) {
+    if (token === ";") {
+      if (current.length) statements.push(current);
+      current = [];
+    } else current.push(token);
+  }
+  if (current.length) throw new Error("Hardening migration has an unterminated statement.");
+  const objects = [];
+  for (const parts of statements) {
+    let type, name, table;
+    if (parts.slice(0, 5).join(" ") === "create table if not exists" && HARDENING_TABLES.has(parts[5]) && parts[6] === "(" && parts.at(-1) === ")") {
+      type = "table";
+      name = table = parts[5];
+    } else if (
+      (parts.slice(0, 5).join(" ") === "create index if not exists" && parts[6] === "on" && HARDENING_TABLES.has(parts[7])) ||
+      (parts.slice(0, 6).join(" ") === "create unique index if not exists" && parts[7] === "on" && HARDENING_TABLES.has(parts[8]))
+    ) {
+      const unique = parts[1] === "unique";
+      type = "index";
+      name = unique ? parts[6] : parts[5];
+      table = unique ? parts[8] : parts[7];
+    } else throw new Error("Only reviewed, idempotent hardening table and index creation is permitted.");
+    if (parts.some((token) => ["select", "insert", "update", "delete", "drop", "alter", "attach", "detach", "pragma", "trigger"].includes(token)))
+      throw new Error("Hardening migration contains an unsupported operation.");
+    if (objects.some((object) => object.name === name)) throw new Error("Hardening migration repeats an object.");
+    objects.push({ type, name, tbl_name: table, sql: parts.join(" ") });
+  }
+  if (objects.filter((object) => object.type === "table").length !== HARDENING_TABLES.size)
+    throw new Error("Hardening migration must contain all reviewed hardening tables.");
+  return objects;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -165,9 +215,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const release = JSON.parse(await readFile(new URL("../out/pages/release.json", import.meta.url), "utf8"));
     if (release.revision !== process.env.GITHUB_SHA) throw new Error("Built release does not match the checked commit.");
     const migration = await readFile(new URL("migrations/0002-routing.sql", import.meta.url), "utf8");
+    const hardening = await readFile(new URL("migrations/0003-production-hardening.sql", import.meta.url), "utf8");
     // Any release from v0.41 onward contains the navigation migration.
     const [major, minor] = release.version.split(".").map(Number);
-    await prepareProduction({ migration, requireNavigation: major > 0 || minor >= 41 });
+    await prepareProduction({ migration, hardening, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

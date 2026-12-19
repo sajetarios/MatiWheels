@@ -20,7 +20,7 @@ test('map gateway confines provider, query, service area and opt-in',()=>{
 test('Worker authenticates both roles, strips keys and enforces ride and quota before provider access',async t=>{
  const db=new DatabaseSync(':memory:')
  t.after(()=>db.close())
- for(const name of ['0001','0002-routing'])db.exec(readFileSync('cloud/migrations/'+name+'.sql','utf8'))
+ for(const name of ['0001','0002-routing','0003-production-hardening'])db.exec(readFileSync('cloud/migrations/'+name+'.sql','utf8'))
  const env={MW_PEPPER:'a'.repeat(32),MW_ADMIN_KEY:'b'.repeat(32),MW_MEDIA:'c'.repeat(32),
   TOMTOM_API_KEY:'test-only-credential',MW_NAVIGATION_MAP_READY:'true',DB:{
    prepare:q=>({bind:(...args)=>({first:()=>db.prepare(q).get(...args),run:()=>db.prepare(q).run(...args)})}),

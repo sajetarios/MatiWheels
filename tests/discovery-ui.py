@@ -269,9 +269,10 @@ def run(engine, name):
     # A restored account can respond before the last passenger script arrives.
     delayed = []
     p.route("**/rides.js*", lambda route: delayed.append(route))
+    p.wait_for_function("document.querySelector('#mwBoot a')?.dataset.bootReady === '1'")
     with p.expect_navigation(wait_until="commit"):
         retry.click(no_wait_after=True)
-    p.wait_for_function("typeof call === 'function' && typeof passengerHome === 'undefined'")
+    p.wait_for_function("typeof call === 'function' && typeof passengerHome === 'undefined'", polling=100)
     p.wait_for_timeout(350)
     assert not requests, (name, "Passenger session started before rides.js", requests, p.locator("#alert").text_content())
     assert len(delayed) == 1

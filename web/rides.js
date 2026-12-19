@@ -153,7 +153,7 @@ async function bookChoice(car){
  if(!approvedFare&&!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
  const session=token,route=fareRoute(),vehicle=choice
- const intent={...selection(),v:vehicle,pin:draft?draft.slice():null,method,target:car?.ref||null,...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
+ const intent={...selection(),v:vehicle,pin:draft?draft.slice():null,method,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
  bookingPending=true
  const status=$('rdBookingStatus')
  status.textContent='Submitting your ride request…'
