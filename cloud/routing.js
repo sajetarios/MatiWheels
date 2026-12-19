@@ -338,7 +338,12 @@ export function normalizeTomTom(data, allowPartial = false) {
 
 function roadResult(source, coordinates, distance, duration, steps) {
   const summary = source.summary;
-  const trafficDelaySeconds = nonnegative(summary.trafficDelayInSeconds) ? summary.trafficDelayInSeconds : null;
+  // Only compare an explicitly live estimate with the no-traffic baseline.
+  // Ordinary duration may include historical speeds or fallback routing.
+  const live = summary.liveTrafficIncidentsTravelTimeInSeconds;
+  const baseline = summary.noTrafficTravelTimeInSeconds;
+  const trafficDelaySeconds = nonnegative(summary.trafficDelayInSeconds) ? summary.trafficDelayInSeconds :
+    nonnegative(live) && baseline > 0 && nonnegative(baseline) && live >= baseline ? live - baseline : null;
   const geometryOnly = !steps.length;
   if (geometryOnly) steps = [{distance, duration, name: "", instruction: "Turn guidance unavailable", maneuver: {type: "notification", location: coordinates[0]}}];
   return { geometryOnly, route: { code: "Ok", routes: [{ distance, duration,

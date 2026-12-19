@@ -155,6 +155,7 @@ def run(engine, name, base):
         assert page.locator(".mw-traffic-segment").count() == 1
         assert page.locator(".mw-traffic-status").get_attribute("data-traffic") == "moderate"
         assert page.locator(".mw-signal").inner_text() == "Moderate traffic"
+        assert page.locator(".mw-navfooter .mw-traffic-status").is_visible()
         assert page.locator(".mw-incident").count() == 1
         page.get_by_role("button", name="Drive view").click()
         assert page.locator(".mw-drive").get_attribute("aria-pressed") == "true"
@@ -756,6 +757,7 @@ def exercise_layout(browser, name, base):
             assert "TomTom traffic ETA" in page.locator(".mw-traffic-status").inner_text()
             assert not road_requests
             assert page.locator(".mw-signal").inner_text() == "Heavy traffic"
+            assert page.locator(".mw-navfooter .mw-traffic-status").is_visible()
             assert page.locator(".mw-signal").evaluate("e=>getComputedStyle(e,'::before').backgroundColor") == "rgb(255, 48, 72)"
             assert page.locator(".mw-traffic-segment").get_attribute("stroke") == "#ff3048"
             assert not page.locator(".mw-voice").count()

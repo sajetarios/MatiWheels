@@ -256,6 +256,8 @@ test('route-wide delay levels do not fabricate street incidents or imply clear r
  const flow=road=>nav.trafficIndicator(road,now,false,true)
  assert.equal(flow(sample(0)).state,'clear')
  assert.equal(flow(sample(0,null)).state,'unknown')
+ assert.equal(flow(sample(0,null)).label,'No reported delay')
+ assert.equal(flow(sample(null,null)).label,'Traffic unavailable')
  assert.equal(flow(sample(60)).state,'minor')
  const delayed=sample(360)
  assert.equal(flow(delayed).label,'Heavy traffic')
