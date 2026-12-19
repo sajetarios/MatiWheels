@@ -128,7 +128,7 @@ test("driver route is authenticated, deduplicated and shared with the same snaps
   assert.equal(outbound.url.searchParams.get("routeRepresentation"), "polyline");
   assert.equal(outbound.url.searchParams.get("departAt"), "now");
   assert.equal(outbound.url.searchParams.get("key"), secret);
-  assert.equal(outbound.options.redirect, "error");
+  assert.equal(outbound.options.redirect, "manual");
   const shared = await routingSnapshot(db, env, context.trip, now);
   assert.equal(shared.revision, ready.revision);
   assert.deepEqual(shared.route, ready.route);
@@ -320,7 +320,13 @@ test("Fare distance shares the TomTom budget, requires a passenger session, and 
   const config={...env,MW_PEPPER:"synthetic-fare-test",TOMTOM_DAILY_LIMIT:"2"};
   const context={owner:"rider",session:"rider-session",from:[6.95,126.21],to:[6.9568,126.20755],vehicle:2};
   let calls=0;
-  const provider=async(url)=>{calls++;assert.equal(new URL(url).hostname,"api.tomtom.com");return Response.json(tomtom())};
+  const provider=async(url,init)=>{
+    calls++;
+    assert.equal(init.redirect,"manual");
+    assert.equal(new URL(url).hostname,"api.tomtom.com");
+    assert.equal(new URL(url).searchParams.get("routeRepresentation"),"summaryOnly");
+    return Response.json({routes:[{summary:tomtom().routes[0].summary}]});
+  };
   await assert.rejects(()=>requestFareDistance(db,config,{...context,session:"wrong"},now,provider));
   assert.deepEqual(await requestFareDistance(db,config,context,now,provider),{meters:1000,minutes:3});
   await assert.rejects(()=>requestFareDistance(db,config,context,now+100,provider));

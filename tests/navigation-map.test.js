@@ -32,6 +32,7 @@ test('Worker authenticates both roles, strips keys and enforces ride and quota b
  }
  db.exec("INSERT INTO rides(id,p,d,stage,stamp,data) VALUES('ride','passenger','driver',4,0,'{}')")
  const provider=t.mock.method(globalThis,'fetch',async(url,opts)=>{
+  assert.equal(opts.redirect,'manual')
   assert.equal(opts.headers['TomTom-Api-Key'],env.TOMTOM_API_KEY)
   assert.ok(!url.includes(env.TOMTOM_API_KEY))
   if(url.includes('/raster/'))return new Response(new Uint8Array([137,80,78,71]),{headers:{'Content-Type':'image/png'}})

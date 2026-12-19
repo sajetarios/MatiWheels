@@ -252,8 +252,9 @@ def run(engine, name):
     # Keep the failure in place across browser retries and speculative loads.
     p.route("**/rides.js*", lambda route: route.fulfill(status=503, content_type="application/javascript", body=""))
     p.goto(ORIGIN + "/passenger/")
-    retry = p.get_by_role("button", name="Reload passenger app")
+    retry = p.locator("#mwBoot a")
     retry.wait_for(state="visible", timeout=5000)
+    assert not p.locator("#auth").is_visible()
     assert not requests, (name, requests, errors)
     p.unroute("**/rides.js*")
     assert "passengerHome" not in p.locator("#alert").text_content()
