@@ -584,9 +584,14 @@ function streets(node,onPin,onNote,options={}){
   panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
   stage.querySelector('.mw-route-credit')?.remove()
  }
- function guide(r){
+ let preview=null
+ function guide(r,showPreview=false){
+  if(!showPreview){preview?.remove();preview=null}
   if(!r||typeof r.id!=='string'||!r.id||![2,3,4].includes(r.s)||!inside(r.pin||stops[r.a])||!inside(stops[r.b])){
    if(tripInfo){clearGuidance();tripInfo=null;leg='';lastGps=null;last='';voiceEnabled=false;voiceFault='';clearCar()}
+   if(showPreview&&!preview&&options.mapResource&&window.mwStreetPreview){
+    preview=window.mwStreetPreview(stage,m,tiles,(raw,signal)=>options.mapResource(null,raw,signal))
+   }
    return
   }
   const key=r.id+':'+r.s+':'+JSON.stringify([r.pin||stops[r.a],stops[r.b]])
@@ -1001,6 +1006,6 @@ function streets(node,onPin,onNote,options={}){
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
  return {guide,show,choose,track,focusCar,startNavigation,focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
-  resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
+  preview?.remove();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}
 }
