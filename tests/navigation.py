@@ -875,6 +875,11 @@ def exercise_local_gps(page, account, requests):
     page.evaluate("freshGPS({coords:{latitude:6.95,longitude:126.21,accuracy:12},timestamp:testNow})")
     page.wait_for_function("() => sharing.sent===testNow")
     assert len([r for r in requests if r["op"]=="liveFix"])>=2
+    # A silent watch should trigger a fresh local read before the next upload.
+    page.evaluate("testNow+=3000;sharing.tick()")
+    assert page.evaluate("sharing.pending && sharing.requested===testNow")
+    page.evaluate("freshGPS({coords:{latitude:6.95,longitude:126.2101,accuracy:4},timestamp:testNow})")
+    assert page.evaluate("lastPosition===testNow && sharing.fix.pos[1]===126.2101")
     page.evaluate("testGPSError({code:1})")
     page.wait_for_function("() => sharing===null && gpsCleared>0")
     assert any(request["op"] == "liveStop" for request in requests)

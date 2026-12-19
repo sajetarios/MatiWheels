@@ -57,3 +57,23 @@ test("admin distinguishes missing samples from zero and reports threshold crossi
     [50, 75, 90],
   );
 });
+
+test("a silent or repeating watch requests a fresh fix without overlapping probes", () => {
+  const due = client("needsNavigationFix");
+  const s = {requested: 1000, changedAt: 1000, fix: {time: 1000}};
+  assert.equal(due(s,3999),false);
+  assert.equal(due(s,4000),true);
+  s.fix.time=3900;
+  assert.equal(due(s,4000),true);
+  assert.equal(due({...s,pending:true},4000),false);
+  assert.equal(due({...s,changedAt:3900},4000),false);
+  assert.equal(due({...s,requested:4000},5000),false);
+});
+
+test("a driver without a reported speed can still use the moving upload cadence", () => {
+  const moving=client("movingFix");
+  const start={pos:[6.95,126.21],accuracy:4};
+  assert.equal(moving({...start,pos:[6.9501,126.21]},start),true);
+  assert.equal(moving({...start,pos:[6.95002,126.21]},start),false);
+  assert.equal(moving({...start,pos:[6.9501,126.21],accuracy:29},start),false);
+});
