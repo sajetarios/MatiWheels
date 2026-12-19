@@ -395,3 +395,93 @@ test("HTTP 400 retries with coded guidance only after a new GPS fix and quota re
  assert.equal(calls,2)
  assert.equal((await routingUsage(db,env,now+61000)).providers[0].dailyUsed,2)
 })
+
+test("cached route refresh keeps the failed job's retry state and recovers with coded guidance", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), context = ride(sqlite, 1, now);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  let calls = 0;
+  const requests = [];
+  const fetcher = async url => {
+    calls++;
+    requests.push(new URL(url).searchParams);
+    if (calls === 2) return new Response(secret, { status: 400 });
+    const raw = tomtom();
+    if (calls === 3) for (const item of raw.routes[0].guidance.instructions) delete item.message;
+    return Response.json(raw);
+  };
+  const initial = (await requestRoute(db, env, context, now, fetcher)).routing;
+  const advance = milliseconds => {
+    t.mock.timers.setTime(now + milliseconds);
+    context.trip.live.at = context.trip.live.time = now + milliseconds;
+    sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(context.trip), context.trip.id);
+  };
+  context.reason = "refresh";
+  advance(100000);
+  const failed = (await requestRoute(db, env, context, Date.now(), fetcher)).routing;
+  assert.equal(failed.reason, "provider-retry-compact");
+  const shared = await routingSnapshot(db, env, context.trip, Date.now());
+  assert.equal(shared.reason, "provider-retry-compact");
+  assert.equal(shared.retryAfterMs, 30000);
+  assert.equal(shared.revision, initial.revision);
+  assert.equal(shared.generatedAt, initial.generatedAt);
+  assert.equal(shared.freshUntil, initial.freshUntil);
+  assert.equal(shared.expiresAt, initial.expiresAt);
+  assert.deepEqual(shared.route, initial.route);
+  assert.equal(shared.trafficAware, false);
+  assert.equal(shared.trafficStale, true);
+  assert.ok(!JSON.stringify(shared).includes(secret));
+
+  advance(110000);
+  await requestRoute(db, env, context, Date.now(), fetcher);
+  assert.equal(calls, 2, "polling cannot skip the failed job's request gap");
+  assert.equal((await routingSnapshot(db, env, context.trip, Date.now())).reason, "provider-retry-compact");
+  advance(131000);
+  assert.equal((await routingSnapshot(db, env, context.trip, Date.now())).retryAfterMs, 0,
+    "polling after the retry deadline cannot keep postponing recovery");
+  const recovered = (await requestRoute(db, env, context, Date.now(), fetcher)).routing;
+  assert.equal(requests[2].get("instructionsType"), "coded");
+  assert.equal(requests[2].get("traffic"), "true");
+  assert.equal(requests[2].get("vehicleCommercial"), "true");
+  assert.equal(recovered.status, "ready");
+  assert.equal(recovered.reason, "traffic-aware");
+  assert.notEqual(recovered.revision, initial.revision);
+  assert.equal(recovered.geometryOnly, false);
+  assert.equal(recovered.trafficAware, true);
+  assert.equal(recovered.route.routes[0].legs[0].steps[1].maneuver.modifier, "left");
+  const current = await routingSnapshot(db, env, context.trip, Date.now());
+  assert.equal(current.reason, "traffic-aware");
+  assert.equal(current.retryAfterMs, 90000);
+  assert.equal((await routingUsage(db, env, Date.now())).providers[0].dailyUsed, 3);
+});
+
+test("a retained route exposes the current refresh lease and provider cooldown without extending its life", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), context = ride(sqlite, 1, now);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  let calls = 0, pending;
+  const fetcher = async () => {
+    calls++;
+    if (calls === 1) return Response.json(tomtom());
+    pending = await routingSnapshot(db, env, context.trip, Date.now());
+    return new Response(secret, { status: 429, headers: { "Retry-After": "300" } });
+  };
+  const initial = (await requestRoute(db, env, context, now, fetcher)).routing;
+  t.mock.timers.setTime(now + 100000);
+  context.trip.live.at = context.trip.live.time = Date.now();
+  context.reason = "refresh";
+  sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(context.trip), context.trip.id);
+  await requestRoute(db, env, context, Date.now(), fetcher);
+  assert.equal(pending.reason, "route-pending");
+  assert.equal(pending.revision, initial.revision);
+  assert.equal(pending.retryAfterMs, 30000);
+  const cooled = await routingSnapshot(db, env, context.trip, Date.now());
+  assert.equal(cooled.reason, "provider-cooldown");
+  assert.equal(cooled.retryAfterMs, 300000);
+  assert.deepEqual(cooled.route, initial.route);
+  assert.equal(cooled.expiresAt, initial.expiresAt);
+  t.mock.timers.setTime(now + 110000);
+  assert.equal((await routingSnapshot(db, env, context.trip, Date.now())).retryAfterMs, 290000);
+  await requestRoute(db, env, context, Date.now(), fetcher);
+  assert.equal(calls, 2);
+  t.mock.timers.setTime(now + 610000);
+  assert.equal((await routingSnapshot(db, env, context.trip, Date.now())).route, null);
+});

@@ -4,9 +4,10 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import unquote, urlsplit
-import os, sys, time
+import os, struct, subprocess, sys, time, zlib
 
 from playwright.sync_api import sync_playwright
+from navigation_recovery import exercise_cached_route_retry
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEECH = """() => {
@@ -244,6 +245,40 @@ def run(engine, name, base):
         fix([6.9592, 126.211])
         assert len(spoken()) == before and page.evaluate("tts.active===null")
 
+        # Repeated provider failures must recover after reconnecting. Advance
+        # the synthetic clock while offline so no real backoff wait is needed.
+        def wait_for_route_count(expected):
+            deadline = time.monotonic() + 5
+            while len(routes) < expected and time.monotonic() < deadline:
+                page.wait_for_timeout(20)
+            assert len(routes) == expected
+            page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent!=='Rerouting'")
+
+        for delay in (61000, 121000):
+            context.set_offline(True)
+            fix([6.9592, 126.211], advance=delay)
+            expected = len(routes) + 1
+            context.set_offline(False)
+            wait_for_route_count(expected)
+        assert len(routes) == 5, "The first three failures were exercised"
+        context.set_offline(True)
+        fix([6.9592, 126.211], advance=241000, accuracy=100)
+        mode["value"] = "ok"
+        context.set_offline(False)
+        page.wait_for_timeout(50)
+        assert len(routes) == 5, "Reconnect cannot route using weak GPS"
+        page.evaluate("testHidden=true;document.dispatchEvent(new Event('visibilitychange'))")
+        fix([6.9592, 126.211])
+        page.wait_for_timeout(50)
+        assert len(routes) == 5, "Hidden pages cannot restart recovery"
+        page.evaluate("testNow+=31000;testHidden=false;document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_timeout(50)
+        assert len(routes) == 5, "Resume cannot route using an expired GPS fix"
+        fix([6.9592, 126.211])
+        wait_for_route_count(6)
+        assert page.locator(".mw-navstatus").inner_text() == "Guidance ready"
+        assert page.locator(".mw-steps li").count() == 3
+
         # A late result cannot leak from pickup to the next leg.
         page.evaluate("view.guide(null)")
         context.set_offline(False)
@@ -378,10 +413,140 @@ def run(engine, name, base):
         assert not page.locator("a[href*='waze.com'],.mw-waze").count()
         assert not errors, errors
         print(name, "navigation and voice PASS")
+        exercise_cached_route_retry(browser, name, base, routing_payload)
+        exercise_basemap_recovery(browser, name, base)
         exercise_native_bridge(browser, name, base)
         exercise_layout(browser, name, base)
     finally:
         browser.close()
+
+
+def exercise_basemap_recovery(browser, name, base):
+    """Real Leaflet/MapLibre assets; synthetic tiles never contact a provider."""
+    def chunk(kind, body):
+        return struct.pack("!I", len(body)) + kind + body + struct.pack("!I", zlib.crc32(kind + body))
+
+    rows = []
+    for y in range(256):
+        row = bytearray([0])
+        for x in range(256):
+            row.extend((250, 250, 250) if abs(x - 128) < 12 or abs(y - 128) < 12 else (185, 211, 190))
+        rows.append(bytes(row))
+    tile = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!2I5B", 256, 256, 8, 2, 0, 0, 0))
+    tile += chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+    vector_tile = subprocess.check_output(["node", "--input-type=module", "-e", """
+        import {fromGeojsonVt} from '@maplibre/vt-pbf';
+        const features=[
+            {id:1,type:3,tags:{},geometry:[[[0,0],[4096,0],[4096,4096],[0,4096],[0,0]]]},
+            {id:2,type:2,tags:{},geometry:[[[0,2048],[4096,2048]]]},
+            {id:3,type:2,tags:{},geometry:[[[2048,0],[2048,4096]]]}
+        ];
+        process.stdout.write(Buffer.from(fromGeojsonVt({fixture:{features}},{version:2,extent:4096})));
+    """], cwd=ROOT)
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    errors, provider_requests = [], []
+    mode = {"style": "fail"}
+    ctx.route("https://tile.openstreetmap.org/**", lambda route: route.fulfill(content_type="image/png", body=tile))
+
+    def renderer_asset(route):
+        filename = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
+        assert filename in ("maplibre-gl-csp.js", "maplibre-gl-csp-worker.js", "maplibre-gl.css")
+        content = (ROOT / "node_modules" / "maplibre-gl" / "dist" / filename).read_bytes()
+        if filename == "maplibre-gl-csp.js":
+            content += b"\n;const FixtureMap=maplibregl.Map;maplibregl.Map=class extends FixtureMap{constructor(options){super(options);window.testVector=this;window.testMapErrors=[];this.on('error',event=>testMapErrors.push(event.error?.message))}};"
+        route.fulfill(content_type="text/css" if filename.endswith("css") else "application/javascript", body=content)
+
+    def map_provider(route):
+        provider_requests.append(route.request.url)
+        if urlsplit(route.request.url).path == "/styles/liberty":
+            if mode["style"] == "fail":
+                route.fulfill(status=503, body="Synthetic map outage")
+            else:
+                route.fulfill(json={"version": 8, "sources": {"fixture": {"type": "vector",
+                    "tiles": ["https://tiles.openfreemap.org/fixture/{z}/{x}/{y}.pbf"]}},
+                    "layers": [
+                        {"id": "fixture-land", "type": "fill", "source": "fixture", "source-layer": "fixture",
+                         "filter": ["==", ["geometry-type"], "Polygon"], "paint": {"fill-color": "#b9d3be"}},
+                        {"id": "fixture-roads", "type": "line", "source": "fixture", "source-layer": "fixture",
+                         "filter": ["==", ["geometry-type"], "LineString"],
+                         "paint": {"line-color": "#fafafa", "line-width": 12}}]})
+        else:
+            assert urlsplit(route.request.url).path.startswith("/fixture/")
+            if urlsplit(route.request.url).query == "missing=1":
+                route.fulfill(status=404, body="Synthetic missing vector tile")
+            else:
+                route.fulfill(content_type="application/x-protobuf", body=vector_tile)
+
+    ctx.route(base + "/maplibre-5.24.2/**", renderer_asset)
+    ctx.route("https://tiles.openfreemap.org/**", map_provider)
+    ctx.route(base + "/basemap-test.html", lambda route: route.fulfill(content_type="text/html", body="""
+        <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
+        <style>body{margin:0;padding:10px;background:#101112}#mapStage{height:760px}</style>
+        <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">© OpenStreetMap contributors</div></div></div>
+        <script src="/leaf.js"></script><script src="/vector-map.js"></script><script src="/streets.js"></script>
+        </html>"""))
+    page = ctx.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(base + "/basemap-test.html")
+    state = routing_payload([6.95,126.21], [6.9568,126.20755], "synthetic-map", 4, page.evaluate("Date.now()"))
+    page.evaluate("""routing => {
+        window.view=streets(document.querySelector('#map'),()=>{},()=>{}, {requestRoute:async()=>({status:'unavailable'})});
+        view.guide({id:'synthetic-map',s:4,a:0,b:1,v:0,origin:[6.95,126.21],vectorMap:true,routing});
+        view.show(0,1,null,false,true);
+        view.track({pos:[6.95,126.21],accuracy:10,heading:90,at:Date.now(),remaining:30000},0);
+    }""", state)
+    page.wait_for_function("() => [...document.querySelectorAll('.leaflet-tile')].some(tile=>tile.complete&&tile.naturalWidth===256)")
+    page.locator(".mw-map-health").filter(has_text="Retry").wait_for(timeout=20000)
+    assert page.locator("#mapStage").get_attribute("data-vector") is None
+    page.get_by_role("button", name="Drive view").click()
+    assert page.locator(".mw-drive-window").get_attribute("data-drive-view") == "heading"
+    assert page.locator(".mw-drive-window .leaflet-tile-loaded").first.is_visible()
+    assert page.locator(".mw-map-health").is_visible(), "Map recovery must be reachable in driving view"
+    assert page.locator(".mw-drive-window > .credit").is_visible()
+
+    mode["style"] = "ok"
+    page.locator(".mw-map-health").click()
+    page.wait_for_function("""() => document.querySelector('#mapStage').dataset.vector==='on' ||
+        (!document.querySelector('.mw-map-health').disabled&&document.querySelector('.mw-map-health').textContent.includes('Retry'))""", timeout=20000)
+    if page.locator("#mapStage").get_attribute("data-vector") == "on":
+        assert any("/fixture/" in url for url in provider_requests), "Only loaded map tiles can replace Leaflet"
+        assert page.locator(".mw-vector canvas").is_visible(), page.evaluate("testMapErrors")
+        assert page.locator(".mw-vector").bounding_box()["height"] > 300
+        assert page.locator(".mw-vector-credit").is_visible()
+        assert page.locator(".mw-dim-toggle").is_visible()
+        assert page.locator(".leaflet-tile").count() == 0
+        page.wait_for_function("() => testVector.queryRenderedFeatures({layers:['fixture-roads']}).length>0")
+        page.wait_for_function("() => testVector.queryRenderedFeatures({layers:['mw-line']}).length>0")
+        assert not page.evaluate("testMapErrors"), page.evaluate("testMapErrors")
+        page.evaluate("testVector.fire('error',{sourceId:'fixture',error:Error('Synthetic lost street tiles')})")
+        page.locator(".mw-map-health").filter(has_text="Retry").wait_for()
+        page.wait_for_function("() => [...document.querySelectorAll('.leaflet-tile')].some(tile=>tile.complete&&tile.naturalWidth===256)")
+        assert page.locator("#mapStage").get_attribute("data-vector") is None
+        assert page.locator(".mw-vector").count() == 0
+        page.locator(".mw-map-health").click()
+        page.wait_for_function("() => document.querySelector('#mapStage').dataset.vector==='on'", timeout=20000)
+        # MapLibre settles missing vector tiles without a source error. Sustained
+        # empty content must still restore the fallback after a bounded grace.
+        page.evaluate("testVector.getSource('fixture').setTiles(['https://tiles.openfreemap.org/fixture/{z}/{x}/{y}.pbf?missing=1'])")
+        page.locator(".mw-map-health").filter(has_text="Retry").wait_for(timeout=20000)
+        assert page.locator("#mapStage").get_attribute("data-vector") is None
+        assert page.locator(".mw-vector").count() == 0
+        assert any(url.endswith("?missing=1") for url in provider_requests)
+        page.locator(".mw-map-health").click()
+        page.wait_for_function("() => document.querySelector('#mapStage').dataset.vector==='on'", timeout=20000)
+        page.evaluate("testVector.fire('webglcontextlost')")
+        page.locator(".mw-map-health").filter(has_text="3D unavailable").wait_for()
+        assert page.locator(".mw-vector").count() == 0
+        print(name, "3D basemap handoff, source/context-loss fallback and retry PASS")
+    else:
+        assert "3D unavailable" in page.locator(".mw-map-health").text_content(), "A supported renderer must load synthetic tiles"
+        assert page.locator(".leaflet-tile-loaded").first.is_visible()
+        print(name, "WebGL unavailable: visible street-map fallback and retry PASS")
+    page.evaluate("view.destroy()")
+    assert page.locator(".mw-vector,.mw-map-health,.mw-dim-toggle").count() == 0
+    assert not errors, errors
+    ctx.close()
 
 
 def exercise_native_bridge(browser, name, base):

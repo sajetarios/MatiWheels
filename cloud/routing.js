@@ -407,10 +407,20 @@ export async function routingSnapshot(db, env, trip, now = Date.now()) {
     const row = await sql(db,
       "SELECT data,expires_at FROM routing_routes WHERE ride=? AND stage=? AND sharing=?",
       trip.id, trip.s, trip.sid).first();
-    if (row?.expires_at > now) return freshen(JSON.parse(row.data), now);
-    if (row) await sql(db, "DELETE FROM routing_routes WHERE ride=? AND expires_at<=?", trip.id, now).run();
-    const job = await sql(db, "SELECT reason,next_at,until_ms FROM routing_jobs WHERE ride=? AND stage=? AND sharing=?",
+    const job = await sql(db, "SELECT lease,reason,next_at,until_ms FROM routing_jobs WHERE ride=? AND stage=? AND sharing=?",
       trip.id, trip.s, trip.sid).first();
+    if (row?.expires_at > now) {
+      const value = freshen(JSON.parse(row.data), now);
+      // Keep the last route available while a later refresh is pending or has
+      // failed. Its job owns the retry reason and delay, including compact
+      // guidance retries and provider cooldowns; it cannot renew this route.
+      if (job && job.lease !== value.revision) {
+        value.reason = job.until_ms > now ? "route-pending" : job.reason || value.reason;
+        value.retryAfterMs = Math.max(0, (job.next_at || now + REQUEST_GAP_MS) - now);
+      }
+      return value;
+    }
+    if (row) await sql(db, "DELETE FROM routing_routes WHERE ride=? AND expires_at<=?", trip.id, now).run();
     return envelope(config, job?.until_ms > now ? "route-pending" : job?.reason ||
       (config.primaryConfigured || config.fallbackConfigured ? "waiting-for-driver" : "provider-not-configured"),
       Math.max(1000, (job?.next_at || now + REQUEST_GAP_MS) - now));
