@@ -129,6 +129,15 @@ def exercise(browser, name, origin):
     page.get_by_role("button", name="Change commission rate", exact=True).click()
     panel = page.locator(".revPanel")
     notice = panel.locator('[role="status"]')
+
+    def open_disclosure(title):
+        summary = panel.get_by_text(title, exact=True)
+        details = summary.locator("xpath=..")
+        if details.get_attribute("open") is None:
+            summary.click()
+        expect(details).to_have_attribute("open", "")
+        return details
+
     expect(notice).to_contain_text("Synthetic initial failure")
     panel.get_by_role("button", name="Retry report", exact=True).click()
     expect(panel.get_by_role("button", name="Rates & credits", exact=True)).to_have_attribute("aria-pressed", "true")
@@ -147,7 +156,7 @@ def exercise(browser, name, origin):
     expect(panel.get_by_label("Find a driver", exact=True)).to_have_value("Driver 104")
     panel.get_by_label("Find a driver", exact=True).fill("")
 
-    panel.get_by_text("Edit commission, discount & pass price", exact=True).click()
+    open_disclosure("Edit commission, discount & pass price")
     expect(panel.get_by_label("Group Ride discount (%)", exact=True)).to_have_value("7")
     panel.get_by_label("Commission (%)", exact=True).fill("10")
     panel.get_by_label("30-day zero-commission pass (₱)", exact=True).fill("100.001")
@@ -166,7 +175,7 @@ def exercise(browser, name, origin):
     # Saving unrelated prices must preserve the configured Group Ride discount,
     # rather than restoring its default 5%. An explicit edit still reaches the
     # existing settings endpoint and survives the subsequent report refresh.
-    panel.get_by_text("Edit commission, discount & pass price", exact=True).click()
+    open_disclosure("Edit commission, discount & pass price")
     discount = panel.get_by_label("Group Ride discount (%)", exact=True)
     expect(discount).to_have_value("7")
     discount.fill("9")
@@ -175,7 +184,7 @@ def exercise(browser, name, origin):
     settings = [body for body in requests if body.get("action") == "settings"]
     assert [body["groupPercent"] for body in settings] == [7, 9]
     assert settings[-1]["pass"] == 49999 and settings[-1]["rate"] == 12
-    panel.get_by_text("Edit commission, discount & pass price", exact=True).click()
+    open_disclosure("Edit commission, discount & pass price")
     expect(discount).to_have_value("9")
 
     panel.get_by_role("button", name="Partners & codes", exact=True).click()
@@ -184,19 +193,25 @@ def exercise(browser, name, origin):
         has=page.locator("summary", has_text="Create a campaign or code")
     )
     assert create.get_attribute("open") is None
-    create.locator("summary").first.click()
+    open_disclosure("Create a campaign or code")
     panel.get_by_label("Unique code", exact=True).fill("SUMMER")
     panel.get_by_label("Public business name or offer name", exact=True).fill("Summer campaign")
     panel.get_by_label("Advertising price (₱)", exact=True).fill("100.25")
     state["save_fail"] = True
     panel.get_by_role("button", name="Create", exact=True).click()
     expect(notice).to_contain_text("Synthetic save failure")
+    expect(create).to_have_attribute("open", "")
     expect(panel.get_by_label("Unique code", exact=True)).to_have_value("SUMMER")
     expect(panel.get_by_label("Advertising price (₱)", exact=True)).to_have_value("100.25")
     panel.get_by_role("button", name="Create", exact=True).click()
     expect(notice).to_have_text("Saved.")
+    expect(create).to_have_attribute("open", "")
     assert any(body.get("action") == "offer" and body["code"] == "SUMMER" and
                body["cents"] == 10025 and body["quota"] == 1 for body in requests)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    expect(panel).to_have_attribute("aria-busy", "false")
+    expect(panel.get_by_role("button", name="Partners & codes", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(create).to_have_attribute("open", "")
 
     panel.get_by_role("button", name="Ledger", exact=True).click()
     panel.get_by_label("From · PHT", exact=True).fill("2026-12-10")

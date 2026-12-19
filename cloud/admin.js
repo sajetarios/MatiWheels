@@ -359,7 +359,10 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     latestData = data;
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
-    if ((presenceOnly || requestMain !== main) && !focusNext) updatePresence(data);
+    // Service status must render the same measurement used by its freshness
+    // indicator, even when this read began before navigating to that view.
+    const refreshRoutingView = isRead && tab === "Routing & usage" && data.routingUsage;
+    if ((presenceOnly || requestMain !== main) && !focusNext && !refreshRoutingView) updatePresence(data);
     else { draw(data, isRead); restoreFocus(); }
     readSucceeded = op === "list";
   } catch (e) {

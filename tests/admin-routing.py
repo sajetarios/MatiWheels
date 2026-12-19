@@ -269,6 +269,13 @@ def monitor(browser, name, origin):
         page.get_by_role("button", name="Refresh", exact=True).click()
         idle(page)
 
+    def read_diagnostics(expected_count):
+        return {"expected_requests": expected_count, "requests": requests.copy(),
+                "held": len(held), **page.evaluate("""() => ({
+                    busy, notice: document.querySelector('#notice').textContent,
+                    pending: routingReadPending, failed: routingReadFailed
+                })""")}
+
     unlock()
     assert requests == ["unlock", "list"]
     assert page.locator("#key").input_value() == ""
@@ -506,7 +513,11 @@ def monitor(browser, name, origin):
     expect(page.locator(".routingSummary h3")).to_have_text("OpenRouteService · Requests allowed")
     expect(page.locator(".routingSummary")).to_contain_text("OpenRouteService can handle the next route request.")
 
-    state["mode"] = "ready"
+    # An accepted reading can be close to its 45-second freshness limit while
+    # the next request is still inside the separate 12-second request deadline.
+    # Age the measurement first; holding a request for 46 seconds would now
+    # exercise timeout handling instead of successful-but-stale delivery.
+    state.update(mode="ready", measured_at=page.evaluate("Date.now() - 40000"))
     refresh()
     reveal_routing_details(page)
     expect(page.get_by_label("Usage history service", exact=True)).to_have_value("tomtom")
@@ -519,17 +530,23 @@ def monitor(browser, name, origin):
     expect(page.locator(".routingFreshness")).to_contain_text("Updating usage")
     assert page.locator(".routingDashboard.outdated").count() == 0
     request_count = len(requests)
-    page.clock.fast_forward(15000)
-    assert len(requests) == request_count and page.locator("#notice").inner_text() == ""
+    page.clock.fast_forward(2000)
+    page.evaluate("refreshVisible()")
+    assert len(requests) == request_count, ("The polling callback must not start another request while a read is pending", read_diagnostics(request_count))
+    assert page.evaluate("busy"), ("The stale-reading scenario must remain inside the 12-second request deadline", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("A duplicate background refresh must not display an error", read_diagnostics(request_count))
     # With a response held, the last confirmed measurement eventually becomes
     # stale even though the app's refresh timer keeps running.
-    page.clock.fast_forward(31000)
+    page.clock.fast_forward(5000)
     until(page, lambda: page.locator(".routingDashboard.outdated").count() == 1)
     expect(page.locator(".routingFreshness")).to_contain_text("Reading is out of date")
     assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
     assert page.locator(".routingMeasured").inner_text() == measured
     assert tomtom.locator(".routingToday b").inner_text() == available
-    assert len(requests) == request_count, "A slow request must not spawn overlapping refreshes"
+    page.evaluate("refreshVisible()")
+    assert len(requests) == request_count, ("A slow request must not spawn overlapping refreshes", read_diagnostics(request_count))
+    assert page.evaluate("busy"), ("A stale measurement must not be confused with a timed-out request", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("A pending stale reading must retain its freshness warning without a timeout error", read_diagnostics(request_count))
     state["hold"] = False
     route, value = held.pop()
     route.fulfill(json=value)
@@ -537,6 +554,7 @@ def monitor(browser, name, origin):
     assert page.locator(".routingDashboard.outdated").count() == 1, "A delayed success must not make an old measurement look fresh"
     expect(page.locator(".routingFreshness")).to_contain_text("Reading is out of date")
     assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
+    state["measured_at"] = None
     refresh()
     assert page.locator(".routingDashboard.outdated").count() == 0
     expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
@@ -568,8 +586,11 @@ def monitor(browser, name, origin):
     page.get_by_role("button", name="Refresh", exact=True).click()
     until(page, lambda: bool(held))
     request_count = len(requests)
-    page.clock.fast_forward(15000)
-    assert len(requests) == request_count and page.locator("#notice").inner_text() == ""
+    page.clock.fast_forward(5000)
+    page.evaluate("refreshVisible()")
+    assert len(requests) == request_count, ("A background poll must not overlap the pending retry", read_diagnostics(request_count))
+    assert page.evaluate("busy"), ("The successful retry must still be pending before the 12-second deadline", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("Starting a retry should clear the old error notice without declaring the reading fresh", read_diagnostics(request_count))
     expect(page.locator(".routingFreshness")).to_contain_text("Update failed")
     expect(page.locator(".routingFreshness")).to_contain_text("Retrying")
     assert page.locator(".routingFreshness.warning.pending").count() == 1
@@ -585,6 +606,49 @@ def monitor(browser, name, origin):
     assert page.locator(".routingMeasured").inner_text() != measured
     assert page.locator(".routingDashboard.outdated,.routingFreshness.warning,.routingFreshness.pending").count() == 0
     assert tomtom.locator(".routingBadge").inner_text() == "Requests allowed"
+    expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
+
+    # A request that exceeds the real deadline is a different outcome from an
+    # old measurement. Preserve the last confirmed values, release the busy
+    # state, tell the administrator how to recover, and allow a fresh retry.
+    measured = page.locator(".routingMeasured").inner_text()
+    available = tomtom.locator(".routingToday b").inner_text()
+    state.update(hold=True, today=240)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    until(page, lambda: len(held) == 1)
+    request_count = len(requests)
+    page.clock.fast_forward(11000)
+    assert page.evaluate("busy"), ("A request must remain pending before its 12-second deadline", read_diagnostics(request_count))
+    assert page.locator("#notice").inner_text() == "", ("No timeout notice should appear before the deadline", read_diagnostics(request_count))
+    expect(page.locator(".routingFreshness")).to_contain_text("Updating usage")
+    assert page.locator(".routingMeasured").inner_text() == measured
+    assert tomtom.locator(".routingToday b").inner_text() == available
+    # Suppress an unrelated scheduled poll at the deadline so it cannot start
+    # another request and overwrite the timeout state being asserted. This
+    # fixture already models document.hidden for visibility/polling checks.
+    page.evaluate("testHidden=true")
+    page.clock.fast_forward(1500)
+    expect(page.locator("#notice"), "A held read must show the request-timeout recovery message after 12 seconds: " + str(read_diagnostics(request_count))).to_have_text(
+        "The update took too long. Use Refresh to try again.")
+    idle(page)
+    assert len(requests) == request_count, ("Timing out must not itself start another request", read_diagnostics(request_count))
+    assert len(held) == 1, "Only the timed-out request should remain in the synthetic server queue"
+    timed_out_route, _ = held.pop()
+    timed_out_route.abort()
+    page.evaluate("testHidden=false;updateRoutingFreshness()")
+    expect(page.locator(".routingFreshness")).to_contain_text("Update failed")
+    assert page.locator(".routingDashboard.outdated").count() == 1, "A timeout must mark the retained reading as outdated"
+    assert page.locator(".routingFreshness.pending").count() == 0, "A timeout must release the pending state"
+    assert tomtom.locator(".routingBadge").inner_text() == "Last check: Requests allowed"
+    assert page.locator(".routingMeasured").inner_text() == measured, "A timed-out response must not replace the confirmed timestamp"
+    assert tomtom.locator(".routingToday b").inner_text() == available, "A timed-out response must not replace the confirmed allowance"
+    state["hold"] = False
+    refresh()
+    assert len(requests) == request_count + 1, ("Refresh must be usable again after a request timeout", read_diagnostics(request_count + 1))
+    expect(tomtom.locator(".routingToday b")).to_have_text("360 requests")
+    assert page.locator(".routingMeasured").inner_text() != measured
+    assert page.locator(".routingDashboard.outdated,.routingFreshness.warning,.routingFreshness.pending").count() == 0
+    assert page.locator("#notice").inner_text() == ""
     expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
 
     state["expired"] = True

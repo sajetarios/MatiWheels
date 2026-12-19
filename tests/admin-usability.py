@@ -356,6 +356,61 @@ def exercise_width(browser, name, origin, width):
         assert sum(request["op"] == "finance" for request in requests) == finance_reads, "A background list result must not silently reload the Revenue report"
         assert not held_reads
 
+    # Service status is read-only: a report that began on Overview must update
+    # its displayed snapshot together with freshness, even after navigation.
+    # Otherwise new freshness metadata can label cached counters as current.
+    navigate(page, "Overview")
+    state["hold_list"] = True
+    page.evaluate("void run('list')")
+    fixtures.until(page, lambda: len(held_reads) == 1)
+    navigate(page, "Routing & usage", wait_for_read=False)
+    tomtom = page.locator('[data-routing-provider="tomtom"]')
+    expect(tomtom.locator(".routingToday b")).to_have_text("480 requests")
+    previous_measured = page.locator(".routingMeasured").inner_text()
+    page.get_by_label("Usage history service", exact=True).select_option("osrm")
+    page.get_by_label("Usage history range", exact=True).select_option("7")
+    expand_all(tomtom.locator(".routingBudgetDetail"))
+    expand_all(page.locator(".routingBreakdown"))
+    expect(page.locator(".routingFreshness")).to_contain_text("Updating usage")
+
+    # Keep the response safely within the real request timeout, while making
+    # its server timestamp visibly different from the previously shown one.
+    page.clock.fast_forward(2001)
+    assert page.evaluate("busy"), "The Overview read must still be pending"
+    snapshot = fixtures.usage(today=321, measured_at=page.evaluate("Date.now()"))
+    osrm = next(provider for provider in snapshot["providers"] if provider["provider"] == "osrm")
+    osrm.update(dailyUsed=17, dailyRemaining=583, monthlyUsed=17, rollingUsed=17,
+                monthlyRemaining=17983, success=17,
+                daily=[{"date": snapshot["day"], "used": 17, "success": 17, "failures": 0}])
+    state["hold_list"] = False
+    held_route, held_data = held_reads.pop()
+    held_data["routingUsage"] = snapshot
+    before_release = len(requests)
+    held_route.fulfill(json=held_data)
+    fixtures.idle(page)
+
+    expect(tomtom.locator(".routingToday b")).to_have_text("279 requests")
+    assert tomtom.locator(".routingToday progress").evaluate("el => [el.value, el.max]") == [321, 600]
+    expected_measured = page.evaluate("""at => 'Last measured · ' + new Date(at).toLocaleString('en-PH', {
+        timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric',
+        minute: '2-digit', second: '2-digit'
+    }) + ' PHT'""", snapshot["generatedAt"])
+    assert expected_measured != previous_measured
+    expect(page.locator(".routingMeasured")).to_have_text(expected_measured)
+    expect(page.locator(".routingFreshness")).to_contain_text("Usage is up to date")
+    expect(page.locator(".routingDashboard.outdated,.routingFreshness.warning,.routingFreshness.pending")).to_have_count(0)
+    expect(page.get_by_label("Usage history service", exact=True)).to_have_value("osrm")
+    expect(page.get_by_label("Usage history range", exact=True)).to_have_value("7")
+    expect(page.locator(".routingHistory h3")).to_have_text("OSRM daily requests")
+    expect(page.locator(".routingBreakdown")).to_have_attribute("open", "")
+    expect(tomtom.locator(".routingBudgetDetail")).to_have_attribute("open", "")
+    expect(page.locator(".routingBreakdown tbody tr")).to_have_count(7)
+    expect(page.locator(".routingBreakdown tbody tr").first.locator("td").nth(1)).to_have_text("17")
+    assert page.evaluate("latestData.routingUsage.generatedAt") == snapshot["generatedAt"]
+    assert len(requests) == before_release, "The completed report should update Service status without another fetch"
+    assert not held_reads
+    bounded_layout(page, width, "Service status after an Overview read")
+
     assert not errors, errors
     assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
     content = page.locator("body").inner_text()
