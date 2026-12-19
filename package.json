@@ -1,0 +1,22 @@
+{
+  "name": "matiwheels-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node cloud/build.js",
+    "test": "npm run build && node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "2.0.5",
+    "maplibre-gl": "5.24.2",
+    "pbf": "4.0.2",
+    "pmtiles": "4.5.0",
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261216.0",
+    "prettier": "3.10.3",
+    "wrangler": "4.176.0"
+  }
+}

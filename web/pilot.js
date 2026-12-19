@@ -1,52 +1,266 @@
-const $=id=>document.getElementById(id),places=["Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"],xy=[[40,67],[20,36],[37,49],[13,22],[90,76],[68,40]],vehicles=["Car","Motorcycle","Pedicab"],actions=["Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"],steps=["Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"],turn=[false,true,true,true,true,false,false]
+const $=id=>document.getElementById(id),places=globalThis.matiLocations?.map(row=>row[0])??["Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"],xy=[[40,67],[20,36],[37,49],[13,22],[90,76],[68,40]],vehicles=["Car","Motorcycle","Pedicab"],actions=["Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"],steps=["Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"],turn=[false,true,true,true,true,false,false]
 function quote(a,b,v,n){
+ if(!xy[a]||!xy[b])return customFare(stops[a],b,v,n)
  const [x,y]=xy[a],[u,w]=xy[b],km=Math.hypot(x-u,y-w)/12
- return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v]+(n-1)*5)/5)*5, minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
+ return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v])/5)*5*(v===2?n:v===0&&(n>4||carSeats===6)?1.2:1), minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
 }
 
 const appRole=document.documentElement.dataset.role||''
+// Space out initial tile bursts. A cancelled pan or a trip change discards
+// queued work before it reaches the Worker or consumes the shared allowance.
+const scheduleTile=(()=>{
+ const pending=[]
+ let active=0,timer=null
+ function pump(){
+  if(timer||active>=3)return
+  while(pending.length){
+   const job=pending.shift()
+   if(job.signal.aborted){job.reject(new DOMException('Cancelled','AbortError'));continue}
+   active++
+   timer=setTimeout(()=>{timer=null;pump()},125)
+   job.task().then(job.resolve,job.reject).finally(()=>{active--;pump()})
+   break
+  }
+ }
+ return (signal,task)=>new Promise((resolve,reject)=>{pending.push({signal,task,resolve,reject});pump()})
+})()
 const homePath=appRole?'/'+appRole+'/':'/pilot'
 const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
 const forApp=payload=>appRole?{...payload,role:appRole}:payload
 if(navigator.standalone&&$('install'))$('install').hidden=true
-let token=sessionStorage.getItem(sessionName)||'',t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
+const explicitLogin=new URLSearchParams(location.search).has('login')
+const launchRole=portalSessions.launchRole(appRole)
+const redirectingSession=!!launchRole&&launchRole!==appRole
+if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
+function forgetSession(){
+ portalSessions.remove(appRole,token)
+ portalSessions.tab.removeItem(sessionName)
+ portalSessions.tab.removeItem(proofKey)
+}
+function restoreSession(){
+ if(explicitLogin||!launchRole||redirectingSession)return ''
+ const shared=portalSessions.read(appRole)
+ const tab=portalSessions.tab.getItem(sessionName)||''
+ if(shared&&tab!==shared)portalSessions.tab.removeItem('mwModeProof')
+ return shared||tab
+}
+let gpsPin=null,gpsMeters=0,pickupAttempted=false,pickupNotice=''
+const pickupLabel=()=>draft&&draft===gpsPin?'Current location':'Custom pickup'
+function resetPickup(){
+ draft=gpsPin=null;pickupAttempted=false;pickupNotice='';stamp++
+}
+let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
+portalSessions.watch(appRole,()=>token,next=>{
+ if(!token&&explicitLogin)return
+ stopMatchingWatch();stopSharing()
+ portalSessions.tab.removeItem(sessionName)
+ portalSessions.tab.removeItem('mwModeProof')
+ token='';t=null
+ location.replace(next?location.pathname:location.pathname+'?login=1')
+})
+// Only the owner can start or publish GPS for a visible portal.
+function claimGPS(kind){
+ if(!navigator.locks)return Promise.resolve(()=>{})
+ return new Promise((resolve,reject)=>{
+  navigator.locks.request('mw.gps.'+kind,{ifAvailable:true},lock=>{
+   if(!lock){resolve(null);return}
+   return new Promise(release=>resolve(release))
+  }).catch(reject)
+ })
+}
+let matchingRelease=null,claiming=false
+let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGeneration=0,matchingReading=false,matchingStarting=false
+function matchingSampleFrom(p){
+ const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
+ const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+ if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<0||accuracy>100||!Number.isFinite(time)||Date.now()-time>30000||time-Date.now()>5000)return null
+ return {pos:rounded(pos),accuracy:Math.ceil(accuracy),time}
+}
+function stopMatchingWatch(){
+ matchingRelease?.();matchingRelease=null
+ matchingGeneration++;matchingSample=null;matchingReading=false;matchingStarting=false
+ if(matchingWatch!==null)navigator.geolocation?.clearWatch(matchingWatch)
+ matchingWatch=null
+}
+function shouldMatchGPS(){return !!(t?.role==='driver'&&t.online&&!t.trip&&t.matchingSource==='gps'&&!document.hidden)}
+function rememberMatching(p,g){
+ if(g!==matchingGeneration||!shouldMatchGPS())return
+ const fix=matchingSampleFrom(p)
+ if(fix&&(!matchingSample||fix.time>matchingSample.time))matchingSample=fix
+}
+function refreshMatchingSample(){
+ if(!shouldMatchGPS()||matchingReading||!navigator.geolocation?.getCurrentPosition)return
+ if(matchingSample&&Date.now()-matchingSample.time<20000)return
+ const g=matchingGeneration;matchingReading=true
+ navigator.geolocation.getCurrentPosition(p=>{if(g!==matchingGeneration)return;matchingReading=false;rememberMatching(p,g)},()=>{
+  if(g===matchingGeneration)matchingReading=false
+ },{enableHighAccuracy:true,maximumAge:0,timeout:10000})
+}
+function syncMatchingWatch(){
+ if(!shouldMatchGPS()){if(matchingWatch!==null||matchingRelease)stopMatchingWatch();return}
+ if(!matchingRelease){
+  if(claiming)return
+  claiming=true
+  claimGPS('matching').then(release=>{
+   claiming=false
+   if(!release)return
+   if(!shouldMatchGPS()){release();return}
+   matchingRelease=release
+   syncMatchingWatch()
+  }).catch(()=>{claiming=false})
+  return
+ }
+ if(matchingWatch===null&&navigator.geolocation?.watchPosition){
+  const g=matchingGeneration
+  matchingWatch=navigator.geolocation.watchPosition(p=>rememberMatching(p,g),()=>{}, {enableHighAccuracy:true,maximumAge:0,timeout:12000})
+ }
+ refreshMatchingSample()
+}
+function matchingFields(){
+ syncMatchingWatch()
+ return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=30000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
+}
+async function selectedMatching(){
+ if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
+ if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement.')){
+  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft})
+ }
+}
+async function goOnlineGPS(){
+ if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
+ if(manualMatching)return selectedMatching()
+ if(!confirm('Use your current GPS for nearby ride matching while this screen is open? Your exact idle location is not shown to passengers.'))return
+ const g=++matchingGeneration,session=token
+ matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
+ const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
+ const done=async fix=>{
+  if(!valid())return
+  matchingStarting=false;$('go').disabled=false
+  if(fix){manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,matchingFix:fix});return}
+  note('No accurate current GPS. Retry or explicitly use a fixed matching location.')
+  await selectedMatching()
+ }
+ if(!navigator.geolocation?.getCurrentPosition||document.hidden){await done(null);return}
+ navigator.geolocation.getCurrentPosition(p=>done(matchingSampleFrom(p)),()=>done(null),{enableHighAccuracy:true,maximumAge:0,timeout:10000})
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMatchingWatch();if(t?.role==='driver'&&!t.trip&&!t.online)$('go').disabled=false}else syncMatchingWatch()})
+window.addEventListener('pagehide',stopMatchingWatch)
 const note=s=>$('note').textContent=s
 for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
 $('b').value=1
-function capacity(){let old=+$('n').value||1;$('n').innerHTML='';for(let i=1;i<=[4,1,2][v];i++)$('n').add(new Option(i+' passenger'+(i>1?'s':''),i));$('n').value=Math.min(old,[4,1,2][v])}
-capacity();$('n').onchange=()=>paint()
-function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
-
+const seatLimit=[6,1,5]
+let carSeats=0,payMode='group',pedicab='shared'
+function capacity(){
+ const n=+$('n').value||1
+ if(n>seatLimit[v])v=0
+ if(n>4&&carSeats===4)carSeats=0
+ if(n===1||v!==2)payMode='group'
+}
+for(let i=1;i<=24;i++)$('n').add(new Option(i+' passenger'+(i>1?'s':'')+(i>6?' · Group Ride':''),i))
+$('n').setAttribute('aria-label','Passengers')
+$('n').onchange=()=>{capacity();paint(true)}
+function selection(type=v){
+ const n=+$('n').value
+ const options=type===0?(n>6?{}:{carSeats:n>4?6:carSeats||4}):type===2?{pedicab,payMode:n>1?payMode:'group'}:{}
+ return {a:+$('a').value,b:+$('b').value,n,v:type,...options}
+}
+function partySummary(ride,receipt=false){
+ const {v,n,fare,payMode}=ride
+ if(v===1||!n)return ''
+ if(v===2&&n<2)return ride.pedicab==='exclusive'?'Exclusive · All five seats reserved':ride.pedicab==='shared'?'Shared · Other riders may join':''
+ const cents=Math.round(fare*100),low=Math.floor(cents/n),extra=cents%n
+ const shares=extra?extra+' × '+money((low+1)/100)+' + '+(n-extra)+' × '+money(low/100):money(low/100)+' each'
+ if(v===0){
+  const seats=ride.carSeats||ride.vehicleCard?.seats||ride.receipt?.vehicle?.seats
+  const label='Exclusive car'+(seats?' · '+seats+'-seater':'')+' · One fare for '+n+(n===1?' passenger':' passengers')
+  return label+(n>1?' · If split: '+shares:'')
+ }
+ const mode=ride.pedicab==='exclusive'?'Exclusive · ':ride.pedicab==='shared'?'Shared · ':''
+ return mode+(payMode==='each'?'Pay each · '+shares+(receipt?'':' · Confirm once after everyone pays'):'Pay as group · One payment of '+money(fare))
+}
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);location.replace(homePath)}
+function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
 let method='Cash'
-const commission=h=>h.fare*h.rate/100
+const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
+const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
+function idemKey(){return 'mw_'+keyForGps()}
+function methodLabel(m){return m==='Cash'||m==='QRPh'?m:m+' QR'}
 function paymentPanel(edit,tr){
  const panel=$('pay');panel.replaceChildren();panel.hidden=!edit&&!tr
+ const prod=!!t?.productionMode
  if(edit){
-  panel.innerHTML='<div class=split><strong>Payment</strong><b>Test only</b></div><div id=methods></div><small>No real cash or transfers. QR codes contain sample text only.</small>'
-  for(const option of ['Cash','GCash','Maya']){
-   const choice=add($('methods'),option+(option==='Cash'?'':' QR'),()=>{method=option;paymentPanel(true,null)})
+  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Test only')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'Pilot test · No money is collected.')+'</small>'
+  const n=+$('n').value
+  if(n>6){
+   panel.replaceChildren()
+   part(panel,'strong','','Group Ride · '+n+' passengers')
+   part(panel,'p','', 'One pickup, one destination and one invoice. Pay each driver in cash.'+(prod?'':' Test only.'))
+   const pct=t.groupPercent??5
+   part(panel,'small','',pct?'MatiWheels covers '+pct+'% for two or more cars.':'Regular car rates apply.')
+   add(panel,'Check cars & total',groupQuote).className='primary'
+   return
+  }
+  if(v===2){
+   const label=document.createElement('label')
+   label.textContent='Pedicab ride'
+   const rideType=document.createElement('select')
+   rideType.id='pedicabMode'
+   rideType.add(new Option('Shared · Pay per rider','shared'))
+   rideType.add(new Option('Exclusive · Reserve 5 seats','exclusive'))
+   rideType.value=pedicab
+   rideType.onchange=()=>{pedicab=rideType.value;paint(true)}
+   label.append(rideType)
+   part(label,'small','',pedicab==='shared'?'Other riders may join. Choose a named pickup and destination.':'Private ride. Your group pays for all five seats.')
+   panel.insertBefore(label,$('methods'))
+  }
+  if(v===0||v===2&&n>1){
+   const label=document.createElement('label')
+   label.textContent=v===0?'Exclusive car · One fare':'Pedicab payment'
+   const select=document.createElement('select')
+   select.id='partyMode'
+   const options=v===0?(n>4?[[6,'6-seater · +20%']]:[[4,'4-seater'],[6,'6-seater · +20%']]):[['group','Pay as group'],['each','Pay each · Cash']]
+   for(const [value,text] of options)select.add(new Option(text,value))
+   select.value=v===0?selection(0).carSeats:payMode
+   select.onchange=()=>{
+    if(v===0)carSeats=+select.value
+    else {payMode=select.value;if(payMode==='each')method='Cash'}
+    paint(true)
+   }
+   label.append(select);panel.insertBefore(label,$('methods'))
+  }
+  for(const option of ['Cash','GCash','Maya','QRPh']){
+   const choice=add($('methods'),methodLabel(option),()=>{method=option;paymentPanel(true,null)})
+   choice.disabled=v===2&&payMode==='each'&&option!=='Cash'
    choice.className=option===method?'on':'';choice.setAttribute('aria-pressed',String(option===method))
   }
  }else if(tr){
   const due=tr.s===5
-  panel.innerHTML='<div class=split><strong>'+tr.method+(tr.method==='Cash'?'':' QR')+'</strong><b>Test only</b></div>'
+  panel.innerHTML='<div class=split><strong>'+methodLabel(tr.method)+'</strong><b>'+(prod?'Verified':'Test only')+'</b></div>'
+  if(partySummary(tr))add(panel,partySummary(tr))
   if(!due)return
-  add(panel,money(tr.fare)+' · Ride '+tr.id.slice(0,8))
+  add(panel,money(tr.fare)+' · Ride '+tr.id.slice(0,8)+(tr.receiptCode?' · Code '+tr.receiptCode:''))
+  if(tr.paymentRef)add(panel,'Payment ref · '+tr.paymentRef)
   if(tr.qr){
    const canvas=document.createElement('canvas'),size=tr.qr.length+8
-   canvas.width=canvas.height=size*8;canvas.setAttribute('aria-label',tr.method+' test receipt QR')
+   canvas.width=canvas.height=size*8;canvas.setAttribute('aria-label',tr.method+' receipt QR')
    const c=canvas.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,canvas.width,canvas.height);c.fillStyle='#000'
    tr.qr.forEach((row,y)=>[...row].forEach((cell,x)=>{if(cell==='1')c.fillRect((4+x)*8,(4+y)*8,8,8)}))
    panel.append(canvas)
-   add(panel,'Sample text only. Compare the ride reference with your trip partner. No wallet app or transfer is needed.')
-  }else add(panel,'Simulate the cash handoff. Do not exchange money.')
-  add(panel,tr.offered?driver?'Passenger marked this payment sent. Confirm only after checking the sample amount.':'Waiting for the driver to confirm receipt.':driver?'Waiting for the passenger to mark payment sent.':'Mark the sample payment sent to continue.')
+   add(panel,prod?'Scan or pay via '+methodLabel(tr.method)+'. Verify ride reference and receipt code with your trip partner.':'Sample text only. Compare the ride reference with your trip partner. No wallet app or transfer is needed.')
+  }else add(panel,prod?'Settle the cash fare directly with your driver.':'Simulate the cash handoff. Do not exchange money.')
+  if(!driver&&!tr.offered&&tr.method!=='Cash'){
+   const refInput=document.createElement('input')
+   refInput.id='paymentRefInput';refInput.type='text';refInput.maxLength=24
+   refInput.placeholder='Optional '+tr.method+' ref (4–24 chars)'
+   refInput.setAttribute('aria-label','Optional payment reference')
+   refInput.autocomplete='off'
+   panel.append(refInput)
+  }
+  add(panel,tr.offered?driver?'Passenger marked this payment sent. Confirm only after checking the '+(prod?'received':'sample')+' amount.':'Waiting for the driver to confirm receipt.':driver?'Waiting for the passenger to mark payment sent.':'Mark the '+(prod?'':'sample ')+'payment sent to continue.')
   $('go').disabled=driver?!tr.offered:!!tr.offered
-  $('go').hidden=false; $('go').textContent=driver?(tr.offered?'Confirm test receipt':'Waiting for passenger'):(tr.offered?'Waiting for driver':'Mark test payment sent')
+  $('go').hidden=false; $('go').textContent=driver?(tr.offered?(prod?'Confirm receipt':'Confirm test receipt'):'Waiting for passenger'):(tr.offered?'Waiting for driver':(prod?'Mark payment sent':'Mark test payment sent'))
  }
 }
 function cardName(c){return c.color+' '+c.model+' · '+c.year+' · '+c.seats+' seat'+(c.seats===1?'':'s')}
@@ -64,7 +278,7 @@ function appSpec(data){
   ['Vehicle details',[
    ['type','Vehicle type','Car',kind],['make','Manufacturer','Toyota'],['model','Model','Vios'],['year','Year','2023','year'],['color','Color','Silver'],
    ['number',ped?'Body number':'Plate number',ped?'MT-124':'ABC 1234','ref'],
-   ['seats','Passenger seats','',Array.from({length:[4,1,2][v]||4},(_,i)=>String(i+1))],
+   ['seats','Passenger seats','',[['4','6'],['1'],['1','2','3','4','5']][v]||['4','6']],
    ['ownership','Ownership','Owned',['Owned','Rented','Borrowed']]]],
   ['Supporting documents',[
    ['receipt','Official receipt (OR)','OR-2409','ref'],['registration','Registration (CR)','CR-3982','ref'],
@@ -82,7 +296,7 @@ function demoApplication(type,now=Date.now()){
  const result={type,ownership:'Owned'}
  for(const [,fields] of appSpec(result).groups)for(const [key,,hint] of fields)result[key]=hint
  const until=new Date(now+180*86400000).toISOString().slice(0,10)
- Object.assign(result,{type,make:['Toyota','Honda','Mati Works'][v],model:['Vios','Click','City'][v],color:['Silver','Orange','Green'][v],seats:['4','1','2'][v],expiry:until,insuredUntil:until})
+ Object.assign(result,{type,make:['Toyota','Honda','Mati Works'][v],model:['Vios','Click','City'][v],color:['Silver','Orange','Green'][v],seats:['4','1','5'][v],expiry:until,insuredUntil:until})
  if(v===2)result.permitUntil=until
  return result
 }
@@ -162,6 +376,7 @@ function startEnrollment(box,check,vehicle,save,exit){
  }
  function render(){
   box.replaceChildren()
+  if(t&&!t.approved)modeControl(box)
   const root=el(box,'div',null,'enroll'),spec=appSpec(values),groups=spec.groups
   const top=el(root,'div',null,'topline')
   el(top,'span','STEP '+(step+1)+' / 5')
@@ -170,6 +385,7 @@ function startEnrollment(box,check,vehicle,save,exit){
   for(let i=0;i<5;i++)el(bars,'i',null,i<=step?'lit':'')
   el(root,'h1',step===4?'Review application':groups[step][0])
   el(root,'p','Pilot only · Enter fictional details. Real IDs, photos and uploads are disabled.')
+  if(check.state==="suspended")el(root,"p","Driver access suspended. Review the feedback before applying again.","msg")
   if(check.note)el(root,'p','Reviewer feedback · '+check.note,'msg')
   if(check.state==='approved')el(root,'p','Your current approval stays active until you submit changes.')
   if(step!==4){
@@ -253,7 +469,7 @@ function verificationPanel(){
   add(box,'Super Admin approval is required before you can go online.')
   add(box,cardName(c.vehicle)+' · '+c.vehicle.number)
   for(const d of c.documents)add(box,d.label+' · '+d.code)
-  add(box,'Check status',()=>call('get'));return
+  add(box,'Check status',()=>call('get'));modeControl(box);return
  }
  editingApplication=true
  startEnrollment(box,c,t.vehicle,async payload=>{
@@ -268,8 +484,11 @@ function verificationPanel(){
  },t.approved?()=>{editingApplication=false;paint();window.scrollTo(0,0)}:null)
 }
 async function fleetAPI(op,fields={}){
- const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
+ const requestToken=token
+ const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
  const data=await res.json()
+ if(requestToken!==token)throw Error('Session changed. Please try again.')
+ if(res.status===401)expirePortalSession()
  if(!res.ok)throw Error(data.error||'Please refresh.')
  return data
 }
@@ -293,57 +512,105 @@ function vehiclePicture(parent,tag,job){
   draw(r.jpeg)
  }).catch(()=>holder.textContent='Photo unavailable')
 }
+// Conservative local cleanup of a plain edge-connected backdrop only.
+function studioBackdrop(canvas) {
+ const ctx=canvas.getContext('2d',{willReadFrequently:true}),w=canvas.width,h=canvas.height,n=w*h
+ const image=ctx.getImageData(0,0,w,h),a=image.data
+ const corners=[0,w-1,n-w,n-1].map(i=>Array.from(a.slice(i*4,i*4+4)))
+ if(corners.some(c=>c[3]<245))return false
+ const bg=corners[0],difference=i=>Math.max(Math.abs(a[i*4]-bg[0]),Math.abs(a[i*4+1]-bg[1]),Math.abs(a[i*4+2]-bg[2]))
+ if(corners.some(c=>Math.max(...c.slice(0,3).map((x,i)=>Math.abs(x-bg[i])))>18))return false
+ const seen=new Uint8Array(n),queue=new Int32Array(n);let head=0,tail=0
+ const addPixel=i=>{if(!seen[i]&&difference(i)<=22){seen[i]=1;queue[tail++]=i}}
+ for(let x=0;x<w;x++){addPixel(x);addPixel(n-w+x)}
+ for(let y=0;y<h;y++){addPixel(y*w);addPixel(y*w+w-1)}
+ while(head<tail){const i=queue[head++],x=i%w;if(x)addPixel(i-1);if(x<w-1)addPixel(i+1);if(i>=w)addPixel(i-w);if(i<n-w)addPixel(i+w)}
+ if(tail<n*.06||tail>n*.76||seen[Math.floor(h/2)*w+Math.floor(w/2)])return false
+ for(let i=0;i<tail;i++)a[queue[i]*4+3]=0
+ ctx.putImageData(image,0,0);return true
+}
+function studioJPEG(raw,cleanup){
+ for(const size of [840,720,540,400]){
+  const scale=Math.min(1,size/Math.max(raw.width,raw.height))
+  const source=document.createElement('canvas')
+  source.width=Math.round(raw.width*scale);source.height=Math.round(raw.height*scale)
+  if(Math.min(source.width,source.height)<64)break
+  const src=source.getContext('2d',{willReadFrequently:true});src.drawImage(raw,0,0,source.width,source.height)
+  const removed=cleanup&&studioBackdrop(source)
+  const c=document.createElement('canvas');c.width=size;c.height=Math.round(size*0.65)
+  const ctx=c.getContext('2d');ctx.fillStyle='#f2f3ef';ctx.fillRect(0,0,c.width,c.height)
+  // A subtle brand-colored studio platform is visible only through the
+  // removed or pre-existing transparent backdrop.
+  ctx.beginPath();ctx.ellipse(c.width*.5,c.height*.82,c.width*.38,c.height*.105,0,0,Math.PI*2)
+  ctx.fillStyle='#e8ebcd';ctx.fill()
+  const fit=Math.min(c.width*.92/source.width,c.height*.92/source.height)
+  const sw=source.width*fit,sh=source.height*fit
+  ctx.drawImage(source,(c.width-sw)/2,(c.height-sh)/2,sw,sh)
+  const uri=c.toDataURL('image/jpeg',.75);if(uri.length>87500)continue
+  const b=atob(uri.split(',')[1]);let i=2
+  while(b.charCodeAt(i)===255&&b.charCodeAt(i+1)>=224&&b.charCodeAt(i+1)<=239)i+=2+b.charCodeAt(i+2)*256+b.charCodeAt(i+3)
+  return {uri:'data:image/jpeg;base64,'+btoa(b.slice(0,2)+b.slice(i)),removed}
+ }
+ throw Error('Choose another exterior photo.')
+}
 function editExterior(){
  const rev=t.check.revision,box=sheet('Vehicle photo')
  add(box,cardName(t.check.vehicle))
- add(box,'Share only your vehicle exterior with signed-in passengers. Cover plates and avoid people, addresses, IDs and documents. The image is resized and location metadata removed.')
+ add(box,'Take a clear front three-quarter photo of your actual vehicle. Keep all wheels, mirrors, and bodywork visible against a plain backdrop. Cover plates; no faces, addresses or IDs. Your display copy is resized and location metadata removed.')
  const pick=document.createElement('input');pick.type='file';pick.accept='image/jpeg,image/png,image/webp';pick.setAttribute('aria-label','Choose exterior photo')
- const img=new Image();img.style.cssText='width:100%;max-height:220px;object-fit:contain';img.hidden=true
+ const img=new Image();img.style.cssText='width:100%;max-height:260px;object-fit:contain;background:#f2f3ef;border-radius:18px';img.hidden=true
  box.append(pick,img)
  const status=add(box,'')
+ const toggle=add(box,'Use original background',()=>{cleanup=!cleanup;renderPreview()})
+ toggle.hidden=true
+ let rawPhoto=null,cleanup=true,photoSeq=0
+ function renderPreview(){
+  if(!rawPhoto)return
+  try{
+   const result=studioJPEG(rawPhoto,cleanup);img.src=result.uri;img.hidden=false;share.disabled=false
+   toggle.hidden=false;toggle.textContent=cleanup?'Use original background':'Try plain-background cleanup'
+   status.textContent=result.removed?'Studio preview · Check every vehicle detail before sharing.':cleanup?'Original vehicle retained · Plain-background cleanup was not suitable.':'Original background retained.'
+  }catch{status.textContent='Choose another exterior photo.';share.disabled=true}
+ }
  async function save(extra){
-  pick.disabled=share.disabled=true
+  pick.disabled=share.disabled=toggle.disabled=true
   try{await fleetAPI('vehiclePhoto',{...extra,revision:rev});storedTag=storedJPEG='';$('sheet').close();await call('get')}
-  catch(e){status.textContent=e.message;pick.disabled=false;share.disabled=!img.src}
+  catch(e){status.textContent=e.message;pick.disabled=toggle.disabled=false;share.disabled=!img.src}
  }
  const share=add(box,'Share vehicle photo',()=>save({share:true,jpeg:img.src.split(',')[1]}))
  share.disabled=true
  if(t.photoTag)add(box,'Remove vehicle photo',()=>save({remove:true}))
  pick.onchange=async()=>{
-  share.disabled=true;img.hidden=true;img.removeAttribute('src');status.textContent=''
+  const seq=++photoSeq
+  share.disabled=true;toggle.hidden=true;rawPhoto=null;img.hidden=true;img.removeAttribute('src');status.textContent=''
   const file=pick.files[0];if(!file)return
   if(!/^image\/(jpeg|png|webp)$/.test(file.type)||file.size>12000000){status.textContent='Choose a JPEG, PNG or WebP under 12 MB.';return}
   const raw=new Image(),url=URL.createObjectURL(file)
   try{
    raw.src=url;await raw.decode()
-   const c=document.createElement('canvas')
-   for(const size of [840,720,540,400]){
-    const scale=Math.min(1,size/Math.max(raw.width,raw.height))
-    c.width=Math.round(raw.width*scale);c.height=Math.round(raw.height*scale)
-    if(Math.min(c.width,c.height)<64)break
-    c.getContext('2d').drawImage(raw,0,0,c.width,c.height)
-    const uri=c.toDataURL('image/jpeg',.75)
-    if(uri.length>87500)continue
-    const b=atob(uri.split(',')[1])
-    let i=2
-    while(b.charCodeAt(i)===255&&b.charCodeAt(i+1)>=224&&b.charCodeAt(i+1)<=239)i+=2+b.charCodeAt(i+2)*256+b.charCodeAt(i+3)
-    img.src='data:image/jpeg;base64,'+btoa(b.slice(0,2)+b.slice(i))
-    img.hidden=false;share.disabled=false;return
-   }
-   throw Error()
-  }catch{status.textContent='Choose another exterior photo.'}finally{URL.revokeObjectURL(url)}
+   if(seq!==photoSeq||!box.isConnected)return
+   if(raw.width*raw.height>40000000)throw Error()
+   rawPhoto=raw;cleanup=true;renderPreview()
+  }catch{if(seq===photoSeq)status.textContent='Choose another exterior photo.'}finally{URL.revokeObjectURL(url)}
  }
 }
 
+let previousPickup=0
 function paint(force){
  if(!t)return
  driver=t.role==='driver'
  const tr=t.trip,s=tr?.s||0,edit=!s&&!driver,station=driver&&!s&&!t.online
+ const navigation=!!t.approved&&s>=2&&s<=4
+ const layoutChanged=document.body.matches('.mw-driver-navigation,.mw-passenger-trip')!==navigation
+ document.body.classList.toggle('mw-driver-navigation',navigation&&driver)
+ document.body.classList.toggle('mw-passenger-trip',navigation&&!driver)
+ $('app').dataset.stage=String(s)
+ if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
- if(!t.approved){$('sheet').close();verificationPanel();return}
+ if(!t.approved){view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
  banner.replaceChildren();banner.hidden=!vehicle
@@ -359,64 +626,245 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;paint(false)},note)
+ if(!view&&window.L)view=streets($('map'),p=>{stamp++;pickupNotice='';draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+  if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
+  const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+   body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
+  if(!response.ok)throw Error('Map unavailable '+response.status)
+  return response
+ }),onStartNavigation:startLiveNavigation,startIncludesRoutingConsent:true,requestRoute:driver?requestRouting:undefined})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
  const pin=s?tr.pin:draft
- $('title').textContent=(!s?driver?t.online?'Ready for rides':'Go online':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
+ $('title').textContent=(!s?driver?t.online?(t.matchingReady===false?'Location paused':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
- const displayMap=!!view&&!pending&&!(driver&&!s&&t.online)
+ const waiting=driver&&!s&&t.online
+ const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
- if(displayMap)view.show(a,station?null:b,pin,station||edit,force)
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':driver&&!s?'Keep this page open for incoming requests.':edit?'Tap or drag A to set pickup. B is your destination.':'A · Pickup   B · Destination')
- $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
- Array.from($('a').options).forEach((o,i)=>{if(i!==+$('a').value)o.text=places[i]})
+ if($('mapStage'))show('mapStage',displayMap)
+ view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap))
+ if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force)
+ $('app').dataset.waiting=String(waiting)
+ if(driver&& !s){
+   $('base').before($('title'),$('card'),$('go'))
+   $('cancel').after($('verified'))
+ }else if(driver){
+   $('base').before($('verified'))
+   $('cars').before($('card'),$('title'))
+ }
+ if(driver){
+  $('app').dataset.stage=s
+  const next=s>=2&&s<=4?$('tracking'):$('cancel')
+  if(s&&$('go').nextElementSibling!==next)next.before($('go'))
+ }
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'GPS location paused · Not eligible for new offers until a fresh fix arrives.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
+ $('a').options[+$('a').value].text=draft?pickupLabel():places[+$('a').value]
+ if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
+ globalThis.refreshPlaceFields?.()
  $('swap').disabled=!!draft
  $('cars').innerHTML=vehicles.map((x,i)=>'<button aria-pressed="'+(v===i)+'" class="'+(v===i?'on':'')+'"><img alt="" src="'+artwork[i]+'">'+x+'</button>').join('')
- Array.from($('cars').children).forEach((el,i)=>el.onclick=()=>{v=i;capacity();paint()})
+ Array.from($('cars').children).forEach((el,i)=>{el.disabled=i!==0&&+$('n').value>seatLimit[i];el.onclick=()=>{v=i;capacity();paint(true)}})
 
  const q=s?tr:pin?customFare(pin,b,v,+$('n').value):quote(a,b,v,+$('n').value)
- $('quote').textContent=edit||s?'₱'+q.fare:''
- $('estimate').textContent=edit||s?q.minutes+' min · Test estimate':''
- $('detail').textContent=edit?'':station?'Share your selected position for matching within 5 km.':!s?'Matching nearby '+vehicles[t.vehicle].toLowerCase()+' requests.':(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?' · Request expires after 10 minutes.':'')
+ const official=edit&&t.tariffVehicles?.includes(v)
+ $('quote').textContent=official?'Check fare':edit||s?'₱'+q.fare:''
+ $('estimate').textContent=official?'Road distance · Approved tariff':edit||s?q.minutes+' min · '+(q.tariff?'Approved test fare':'Test estimate'):''
+ $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.matchingReady===false?'Waiting for fresh GPS before matching rides.':'Online · Waiting for ride requests. Passenger browsing is private.'):(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':' · Request expires after 10 minutes.'):'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
  $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
- $('go').disabled=driver?s===5:s===0?!pin&&a===b:s!==5
+ $('go').disabled=driver?s===5||matchingStarting:s===0?!pin&&a===b:s!==5
  show('cancel',s>0&&s<=3);$('cancel').textContent=pending?'Decline offer':'Cancel ride'
  paymentPanel(edit,tr)
  renderExtras(s,edit,tr)
  tripActions(s,tr)
- if(appRole==="passenger")passengerHome(edit,q,a,b,pin)
+ if(appRole==="passenger"){
+  passengerHome(edit,q,a,b,pin)
+  if(edit&&token&&view&&!pickupAttempted&&!draft){
+   pickupAttempted=true
+   locatePickup()
+  }
+ }
+ dispatchPanel(tr,edit)
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+' settled · ₱'+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
 }
+async function requestRouting(payload,{signal}={}){
+ const session=token,ride=t?.trip
+ if(!driver||!ride||ride.id!==payload.id||ride.s!==payload.s||document.hidden)throw Error('Trip changed')
+ // Guidance follows local GPS immediately, while ordinary passenger uploads
+ // are paced. Flush that fix first so rerouting cannot use the previous road.
+ const live=sharing
+ if(live?.started&&live.id===ride.id){
+  const sent=await stream(live,true)
+  if(sharing!==live||signal?.aborted||document.hidden||token!==session||t?.trip?.id!==payload.id||t?.trip?.s!==payload.s)throw Error('Trip changed')
+  // No provider has been called yet. Brief GPS upload failures need a short
+  // location retry, not the routing provider's exponential failure backoff.
+  if(!sent)return {routing:{status:'waiting',reason:'fresh-gps-required',retryAfterMs:2000}}
+ }
+ const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session},body:JSON.stringify({...payload,role:'driver'}),signal})
+ if(!response.ok||response.redirected||!response.headers.get('content-type')?.includes('application/json'))throw Error('Routing unavailable')
+ const result=await response.json()
+ if(token!==session||t?.trip?.id!==payload.id||t?.trip?.s!==payload.s)throw Error('Trip changed')
+ // The shared snapshot is returned to the map. Account polls remain the
+ // authority for ride state; a routing response must never replace it.
+ return result
+}
+let lastInteraction=Date.now(),lastSync=0,syncFailures=0
+for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true})
+function syncDelay(state,idle,failures){
+ if(state?.trip&&[2,3,4].includes(state.trip.s))return 3000
+ const active=state?.trip||state?.online||!state?.approved
+ if(active)return 5000
+ return Math.min(60000,(idle>=60000?30000:10000)*2**Math.min(3,failures))
+}
+let callInFlight=null,cancelPending=null
+function completeStartup(){
+ window.mwAppResourcesReady=true
+ $('mwBoot')?.remove()
+ window.mwBootComplete?.()
+}
+function expirePortalSession(){
+ stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
+ clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
+ token='';t=null;resetPickup();storedTag='';storedJPEG=''
+ show('app',false);show('login',true);show('bar',false);show('pending',false)
+ editingApplication=false;view?.guide(null);view?.track(null)
+ document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
+ if($('welcome'))$('welcome').hidden=true
+ setMode('signin');$('authError').textContent='Please sign in again.'
+ completeStartup()
+}
 async function call(op,extra={}){
+ if(op==='get')extra={...(driver?{locationCount:places.length}:{}),...(t?.trip?.invoice&&t.trip.s<5?{focus:t.trip.id}:{}),...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
+ lastSync=Date.now()
+ let finishCall
+ const requestToken=token
+ const currentCall={op,done:new Promise(resolve=>{finishCall=resolve})}
+ callInFlight=currentCall
  try{
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){$('sheet').close();saved=[];method='Cash';stopSharing();sessionStorage.removeItem(sessionName);token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(requestToken!==token)return
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t))expirePortalSession();throw Error(data.error||'Try again')}
+ // A restored portal may only render a state for its own authenticated role.
+ if(op==='get'&&appRole&&data?.role!==appRole){expirePortalSession();throw Error('Session could not be verified. Please sign in again.')}
+ if(op==='get')completeStartup()
+ syncFailures=0
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
+ if(appRole==='passenger')$('conn').hidden=true
  $('conn').textContent='Connected'
- sessionStorage.setItem(sessionName,token)
+ if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
+ portalSessions.tab.setItem(sessionName,token)
+ if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
+ if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
  if(JSON.stringify(t)!==JSON.stringify(data)){
-   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
-   $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':'No active ride.'):''
+   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
+   $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
    t=data;paint();refreshLive()
  }
- }catch(e){$('alert').textContent=e.message;$('conn').textContent='Retrying…'}finally{busy=false}
+ syncMatchingWatch()
+ return true
+ }catch(e){
+  if(op==='get')syncFailures++
+  if(token&&$('mwBoot'))$('mwBoot').querySelector('span').textContent=navigator.onLine===false
+   ?'You are offline. Reconnect to restore your sign-in.'
+   :'Reconnecting to your account… You can retry loading below.'
+  $('alert').textContent=e.message;$('conn').hidden=false;$('conn').textContent='Retrying…'
+  if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}
+ }finally{
+  if(callInFlight===currentCall){callInFlight=null;busy=false}
+  finishCall()
+ }
 }
+let passengerReady=appRole!=='passenger'
 let mode='signin'
-const roleChoice=()=>appRole||$('accountRole').value
+if(appRole)$('accountRole').value=appRole
+const roleChoice=()=>$('accountRole').value
+const proofKey='mwModeProof'
+function openMode(data){
+ const role=data.role
+ if(!['driver','passenger'].includes(role)||!data.token)throw Error('Please sign in again.')
+ for(const r of ['driver','passenger'])portalSessions.tab.removeItem('mwPilot:'+r)
+ portalSessions.tab.removeItem(proofKey)
+ if(data.proof)portalSessions.tab.setItem(proofKey,data.proof)
+ if(token)portalSessions.remove(appRole,token)
+ portalSessions.put(role,data.token)
+ portalSessions.activate(role)
+ portalSessions.tab.setItem('mwPilot:'+role,data.token)
+ if(role!==appRole){
+   stopMatchingWatch();stopSharing();token='';t=null
+   location.replace(role==='passenger'?'/':'/driver/')
+   return true
+ }
+ if(explicitLogin)history.replaceState(null,"",location.pathname)
+ token=data.token
+ return false
+}
+function chooseMode(){
+ return new Promise(resolve=>{
+  const box=document.createElement('dialog')
+  box.className='modePicker'
+  box.innerHTML='<h2>How are you travelling?</h2><p>Both profiles are available.</p><form method="dialog"><button value="passenger">I want to ride</button><button value="driver">I want to drive</button><button value="">Cancel</button></form>'
+  document.body.append(box)
+  box.onclose=()=>{box.remove();resolve(box.returnValue)}
+  box.showModal()
+ })
+}
+function modeControl(body){
+ const target=driver?'Passenger':'Driver'
+ const wrap=document.createElement('div')
+ wrap.className='modePicker'
+ body.append(wrap)
+ const otherRole=target.toLowerCase()
+ const separate=document.createElement('a')
+ separate.href=(driver?'/':'/driver/')+'?login=1&profile='+otherRole
+ separate.target='_blank'
+ separate.rel='noopener noreferrer'
+ separate.textContent='Sign in as '+target+' in a new tab'
+ if(t.trip){
+  const reason=t.trip.s===5?'Payment is pending.':t.trip.s===1?'A ride request is pending.':'A ride is in progress.'
+  add(wrap,reason+' Finish it before switching here. A separate sign-in keeps the ride open.'+(driver?' Leaving this tab pauses GPS sharing.':''))
+  wrap.append(separate)
+  return
+ }
+ const proof=portalSessions.tab.getItem(proofKey)
+ const button=add(wrap,'Switch to '+target,async()=>{
+  if(!t)return
+  if(busy){note.textContent='Syncing. Tap again in a moment.';return}
+  if(t.trip){note.textContent='Finish your ride before switching.';wrap.append(separate);return}
+  if(!proof&&input.hidden){
+   input.hidden=false;input.focus()
+   note.textContent='Verify the '+target.toLowerCase()+' profile on the same mobile number. You only need to do this once per session.'
+   button.textContent='Verify and switch'
+   return
+  }
+  busy=true;button.disabled=true
+  try{
+   const r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op:'switchMode',proof,password:input.value})),redirect:'error',signal:AbortSignal.timeout(18000)})
+   const data=await r.json()
+   if(!r.ok)throw Error(data.error||'Try again.')
+   openMode(data)
+  }catch(e){note.textContent=e.message;wrap.append(separate)}
+  finally{busy=false;button.disabled=false;input.value=''}
+ })
+ const input=document.createElement('input')
+ input.type='password';input.placeholder=target+' password';input.autocomplete='current-password';input.hidden=true;input.maxLength=128
+ input.setAttribute('aria-label',input.placeholder)
+ input.onkeydown=e=>{if(e.key==='Enter')button.click()}
+ wrap.prepend(input)
+ const note=add(wrap,driver&&t.online?'Switching takes you offline.':'')
+ note.setAttribute('role','status')
+}
 function setMode(next){
  const create=next!=='signin',link=next==='link',isDriver=roleChoice()==='driver'
  if(mode!==next){$('pass').value=$('repeat').value=$('previous').value='';$('pass').type='password';$('reveal').textContent='Show'}
  mode=next
- show('roleBox',!appRole);show('displayBox',create);show('carBox',create&&isDriver)
+ show('roleBox',create);show('displayBox',create);show('carBox',create&&isDriver)
  show('newFields',create);show('approval',create&&isDriver);show('oldBox',link);show('linkAccount',!link)
  $('display').required=create;$('previous').required=link;$('repeat').required=create
  $('pass').autocomplete=create?'new-password':'current-password'
@@ -432,70 +880,144 @@ $('reveal').onclick=()=>{const open=$('pass').type==='password';$('pass').type=o
 setMode('signin')
 $('auth').onsubmit=async event=>{
  event.preventDefault()
- if(busy)return
+ if(!passengerReady||busy)return
  const password=$('pass').value
  if(mode!=='signin'&&password!==$('repeat').value){$('authError').textContent='Passwords do not match.';return}
  busy=true
  $('authError').textContent='';$('alert').textContent=''
  for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=true
- const payload={op:mode,role:roleChoice(),phone:$('mobile').value,password}
+ const payload={op:mode,role:mode==='signin'?'auto':roleChoice(),phone:$('mobile').value,password}
+ if(location.protocol==='https:'){
+  payload.browserSession=true
+  payload.remember=mode==='signin'&&$('rememberDevice')?.checked===true
+ }
+ const preferred=$('signinProfile')?.querySelector('input:checked')?.value
+ if(mode==='signin'&&['passenger','driver'].includes(preferred))payload.choice=preferred
  if(mode!=='signin')Object.assign(payload,{name:$('display').value,v:$('carChoice').selectedIndex})
  if(mode==='link')payload.previous=$('previous').value.trim().toLowerCase()
  try{
-  const r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(18000)})
-  const data=await r.json().catch(()=>null)
+  const submit=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(18000)})
+  let r=await submit(),data=await r.json().catch(()=>null)
+  if(r.ok&&data?.chooseMode){
+    payload.choice=await chooseMode()
+    if(!payload.choice)return
+    r=await submit();data=await r.json().catch(()=>null)
+  }
   if(!r.ok||!data?.token)throw Error(data?.error||'Sign-in unavailable. Try again.')
-  token=data.token
-  sessionStorage.setItem(sessionName,token)
+  if(payload.choice&&data.role!==payload.choice)throw Error('Please check the selected profile and sign in again.')
+  if(openMode({...data,role:data.role||appRole}))return
   $('pass').value=$('repeat').value=$('previous').value=$('mobile').value=$('display').value=''
   setMode('signin');busy=false;await call('get')
   if(t)window.scrollTo(0,0)
  }catch(e){$('authError').textContent=e.message}
  finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
 }
-$('out').onclick=async()=>{if(busy)return;stopSharing();busy=true
- try{await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op:'logout'})),keepalive:true,signal:AbortSignal.timeout(5000)})}
- finally{logout()}}
+$('out').onclick=async()=>{if(busy)return;stopMatchingWatch();stopSharing();busy=true
+ try{await portalSessions.end(appRole,token);logout()}
+ catch{busy=false;alert('Could not confirm sign out. Check your connection and retry.')}}
+
 $('go').onclick=()=>{
  const r=t.trip
- if(!r&&driver){if(t.online)call('offline');else if(confirm('Use this location for matching while online?'))call('online',{zone:+$('zone').value,pin:draft});return}
- if(!r&&appRole==='passenger'){openChoice(v,homeList[0]?.ref);return}
+ if(!r&&driver){if(t.online){stopMatchingWatch();call('offline')}else goOnlineGPS();return}
+ if(!r&&appRole==='passenger'){if(+$('n').value>6)groupQuote();else openChoice(v);return}
  if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
  if(r.s===1&&r.direct&&r.extra)return
  if(r.s===5){
-  if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+r.method+' in test mode? No money will move.'))call(driver?'confirmPayment':'offerPayment',{id:r.id})
+  const prod=!!t?.productionMode
+  const refEl=$('paymentRefInput')
+  const paymentRef=refEl?refEl.value.trim():''
+  if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+methodLabel(r.method)+(prod?'?':' in test mode? No money will move.')))call(driver?'confirmPayment':'offerPayment',{id:r.id,idempotencyKey:idemKey(),...(paymentRef?{paymentRef}:{})})
   return
  }
  call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
 }
-$('cancel').onclick=()=>{if(confirm($('cancel').textContent+'?'))call(driver&&t.trip.s===1?'skip':'cancel',{id:t.trip.id,s:t.trip.s})}
-$('zone').onchange=$('a').onchange=$('clear').onclick=()=>{draft=null;stamp++;paint(true)}
-$('fit').onclick=()=>paint(true)
-$('swap').onclick=()=>{let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
-$('gps').onclick=()=>{
- const ticket=++stamp;note('Locating…')
- if(!navigator.geolocation)return note('Tap a location or use a landmark.')
- navigator.geolocation.getCurrentPosition(p=>{
- if(stamp!==ticket)return
- const pos=[p.coords.latitude,p.coords.longitude]
- if(view.choose(pos)){view.focus(pos);note('GPS ±'+Math.round(p.coords.accuracy)+' m · Check your pin.')}
- },()=>note('Location unavailable. Choose a landmark or tap the map.'),{maximumAge:10000,timeout:12000,enableHighAccuracy:true})
+$('cancel').onclick=async()=>{
+ const trip=t?.trip,session=token,role=t?.role
+ if(cancelPending||!trip||![1,2,3].includes(trip.s))return
+ const intent={id:trip.id,s:trip.s,op:driver&&trip.s===1?'skip':'cancel'}
+ if(!confirm($('cancel').textContent+'?'))return
+ cancelPending=intent;$('cancel').disabled=true
+ try{
+  // A background refresh must not consume a confirmed cancellation tap.
+  // Its existing request timeout bounds this wait; mutations are never queued.
+  const pending=callInFlight
+  if(busy&&pending?.op==='get')await pending.done
+  if(token!==session||t?.role!==role)return
+  if(t?.trip?.id!==intent.id||t.trip.s!==intent.s){
+   $('feedback').textContent='Your ride changed. Review its current status before cancelling.';return
+  }
+  await call(intent.op,{id:intent.id,s:intent.s})
+ }finally{if(cancelPending===intent){cancelPending=null;$('cancel').disabled=false}}
 }
-let sharing=null,liveTimer=0,lastPosition=null,liveMsg=''
+$('zone').onchange=()=>{draft=null;manualMatching=true;stamp++;paint(true)}
+$('a').onchange=$('clear').onclick=()=>{pickupNotice='';draft=null;manualMatching=false;stamp++;paint(true)}
+if($('manualOnline'))$('manualOnline').onclick=selectedMatching
+$('fit').onclick=()=>paint(true)
+$('swap').onclick=()=>{pickupNotice='';stamp++;let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
+$('gps').onclick=locatePickup
+function locatePickup(){
+ const ticket=++stamp
+ const message=text=>{
+  if(ticket!==stamp)return
+  if(!driver)pickupNotice=text
+  note(text)
+ }
+ const failed=()=>message('Location unavailable. Choose a pickup or tap the map.')
+ if(!navigator.geolocation)return failed()
+ message(driver?'Locating…':'Finding your pickup with GPS…')
+ try{
+  navigator.geolocation.getCurrentPosition(p=>{
+   if(stamp!==ticket||t?.trip)return
+   if(!driver&&document.querySelector('dialog[open]'))return message('Pickup unchanged. Tap Use GPS to retry.')
+   const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
+   if(!Number.isFinite(accuracy)||accuracy<=0||accuracy>100){
+    message('GPS accuracy is too low. Retry or choose a pickup manually.');return
+   }
+   if(!inside(pos))return message('Outside the Mati test area. Choose a nearby pickup manually.')
+   if(view.choose(pos,accuracy)){
+    if(driver)manualMatching=false
+    else {gpsPin=draft;gpsMeters=Math.round(accuracy);globalThis.refreshPlaceFields?.()}
+    view.focus(pos)
+   }
+  },failed,{maximumAge:0,timeout:12000,enableHighAccuracy:true})
+ }catch{failed()}
+}
+let sharing=null,liveTimer=0,lastPosition=null,liveMsg='',navigationWake=null
 const trackingTrip=()=>t?.trip&&[2,3,4].includes(t.trip.s)?t.trip:null
+function localNavigationFix(){
+ const p=sharing?.started&&sharing.fix
+ if(!p)return null
+ const age=Date.now()-p.time
+ if(!Number.isFinite(age)||age< -3000||age>24000)return null
+ return {pos:p.pos,accuracy:p.accuracy,at:p.time,remaining:Math.max(1,30000-Math.max(0,age)),heading:p.heading,speed:p.speed}
+}
+async function keepNavigationVisible(session){
+ if(!navigator.wakeLock||document.hidden)return
+ try{
+  const lock=await navigator.wakeLock.request('screen')
+  if(sharing!==session||document.hidden||trackingTrip()?.id!==session.id){await lock.release();return}
+  navigationWake=lock
+  lock.addEventListener('release',()=>{if(navigationWake===lock)navigationWake=null},{once:true})
+ }catch{}
+}
 function renderLive(){
  const r=trackingTrip()
  show('tracking',!!r)
  if(!r){view?.track(null);lastPosition=null;clearTimeout(liveTimer);return}
- show('startGps',driver);show('centerCar',!!r.live&&r.live.at===lastPosition)
+ const f=driver?(sharing?.started?localNavigationFix():null):r.live?.at===lastPosition?r.live:null
+ show('startGps',driver);show('centerCar',!!f)
  $('startGps').textContent=sharing?'Stop sharing':'Share live GPS'
- $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:r.live&&lastPosition===r.live.at?'● Live GPS · ±'+r.live.accuracy+' m':driver?'Share your position with your passenger.':'Waiting for driver GPS')
+ $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:f?'● Live GPS · ±'+Math.round(f.accuracy)+' m':driver?(liveMsg||'Start navigation to share live GPS.'):
+   r.gpsState==='weak'?'Driver location is too imprecise · Waiting for better GPS…':
+   r.gpsState==='acquiring'?'Driver started sharing · Getting a GPS fix…':
+   r.gpsState?'GPS update delayed · Waiting for a fresh location…':'No live location · Ask the driver to tap Share live GPS')
 }
 function refreshLive(){
  const r=trackingTrip()
  if(sharing&&r?.id!==sharing.id)stopSharing()
- if(r?.live){
-  const f=r.live
+ if(!r)liveMsg=''
+ const f=!r?null:driver?(sharing?.started?localNavigationFix():null):r.live
+ if(f){
   if(lastPosition!==f.at){
    lastPosition=f.at;view?.track(f,r.v)
    clearTimeout(liveTimer);liveTimer=setTimeout(()=>{lastPosition=null;view?.track(null);if(t?.trip?.live?.at===f.at)t.trip.live=null;renderLive()},f.remaining)
@@ -505,11 +1027,15 @@ function refreshLive(){
 }
 async function sendLive(session,op,details={}){
  const resp=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.token},body:JSON.stringify(forApp({op,id:session.id,sid:session.sid,...details})),keepalive:op==='liveStop',signal:AbortSignal.timeout(10000)})
- if(!resp.ok)throw Object.assign(Error('GPS unavailable'),{status:resp.status})
+ if(!resp.ok||resp.redirected||!resp.headers.get('content-type')?.includes('application/json'))
+  throw Object.assign(Error('GPS unavailable'),{status:resp.status})
+ await resp.json()
 }
 function stopSharing(message=''){
- const s=sharing;sharing=null;liveMsg=''
+ const s=sharing;sharing=null;liveMsg=message
+ if(navigationWake){navigationWake.release().catch(()=>{});navigationWake=null}
  if(s){
+  s.release?.()
   if(s.watch!=null)navigator.geolocation.clearWatch(s.watch)
   clearInterval(s.timer)
   sendLive(s,'liveStop').catch(()=>{})
@@ -519,42 +1045,141 @@ function stopSharing(message=''){
  renderLive()
  if(message)$('liveStatus').textContent=message
 }
-async function stream(s){
- if(s!==sharing||s.sending||!s.started)return
+// Some phones omit speed even in motion. Use displacement only for
+// upload scheduling, never as a replacement GPS position or speed reading.
+function movingFix(p,previous){
+ if(Number.isFinite(p.speed)&&p.speed>=1.5)return true
+ if(!previous||p.accuracy>35||previous.accuracy>35)return false
+ const metres=Math.hypot((p.pos[0]-previous.pos[0])*111000,(p.pos[1]-previous.pos[1])*110400)
+ return metres>=Math.max(6,p.accuracy,previous.accuracy)
+}
+function needsNavigationFix(s,now){
+ if(s.pending||now-s.requested<3000)return false
+ if(!s.fix||now-s.fix.time>=3000)return true
+ // A new timestamp alone does not establish that the coordinates changed.
+ return now-s.changedAt>=3000
+}
+function holdStationary(s,p,now){
+ if(!s.delivered||s.weakReported||now-s.sent>=15000||p.speed>1||p.accuracy<s.delivered.accuracy*.6)return false
+ const [lat,lon]=s.delivered.pos
+ return Math.hypot((p.pos[0]-lat)*111000,(p.pos[1]-lon)*110400)<5
+}
+async function stream(s,force=false){
+ if(s!==sharing||!s.started)return false
+ if(s.uploadPromise){
+  await s.uploadPromise
+  return force?stream(s,true):false
+ }
  const p=s.fix
- if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(!p||Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
- if(Date.now()-s.last<8000)return
+ if(!p||Date.now()-p.time>24000){if(p){liveMsg='Waiting for fresh GPS…';renderLive()}return false}
+ if(p.time<=s.sent)return true
+ const moving=movingFix(p,s.delivered)
+ const cadence=moving?3000:8000
+ if(!force&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
  s.sending=true;s.last=Date.now()
- try{
-  await sendLive(s,'liveFix',p)
+ s.uploadPromise=(async()=>{try{
+  await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
   if(sharing!==s)return
-  s.sent=p.time;liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m';renderLive()
+  s.delivered=p;s.sent=p.time;s.weakReported=false
+  if(s.fix)liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m'
+  renderLive()
+  return true
  }catch(e){
   if(s!==sharing)return
-  if([401,403,409].includes(e.status))stopSharing('Sharing ended.')
+  if(e.status===409){
+   // A ride-stage update can race a fix. Check ownership before retrying.
+   try{
+    await sendLive(s,'liveCheck')
+    if(sharing===s){liveMsg='GPS delayed · Retrying…';renderLive()}
+   }catch(check){
+    if(sharing===s&&[401,403,409].includes(check.status))stopSharing('Sharing ended. Tap Share live GPS to restart.')
+   }
+  }else if([401,403].includes(e.status))stopSharing('Sharing ended. Sign in again.')
   else{liveMsg='GPS update delayed. Retrying…';renderLive()}
- }finally{s.sending=false}
+  return false
+ }finally{s.sending=false;s.uploadPromise=null}})()
+ return s.uploadPromise
 }
-$('startGps').onclick=async()=>{
- if(sharing)return stopSharing()
+async function startLiveNavigation(){
+ if(sharing)return true
  const r=trackingTrip()
- if(!driver||!r||!navigator.geolocation)return
- if(!confirm('Share your live GPS position with your assigned passenger until the trip ends or you stop? Keep Safari open. Hiding this page stops sharing.'))return
- const s=sharing={id:r.id,sid:keyForGps(),token,last:0,sent:0}
+ if(!driver||!r||!navigator.geolocation){note('Live location is unavailable on this device.');return false}
+ if(!confirm('Start navigation and share your live GPS position with your assigned passenger? With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
+ const release=await claimGPS('trip').catch(()=>null)
+ if(!release){note('Navigation is active in another tab. Stop it there first.');return false}
+ if(document.hidden||trackingTrip()?.id!==r.id||sharing){release();return false}
+ const s=sharing={release,id:r.id,sid:keyForGps(),token,last:0,sent:0}
  liveMsg='Waiting for GPS permission…';renderLive()
  try{
   await sendLive(s,'liveStart')
-  if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return}
+  if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return false}
   s.started=true
-  s.watch=navigator.geolocation.watchPosition(p=>{
+  const gps=navigator.geolocation
+  const accept=p=>{
    if(sharing!==s)return
    const pos=[p.coords.latitude,p.coords.longitude]
-   if(!inside(pos)||p.coords.accuracy>100){s.fix=null;liveMsg=!inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…';renderLive();return}
-   s.fix={pos,time:p.timestamp,accuracy:p.coords.accuracy};stream(s)
-  },e=>{if(s!==sharing)return;if(e.code===1)stopSharing('Location permission denied.');else{liveMsg='Waiting for GPS…';renderLive()}},{enableHighAccuracy:true,maximumAge:0,timeout:14000})
-  s.timer=setInterval(()=>stream(s),1500)
- }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.')}
+   if(!inside(pos)||!Number.isFinite(p.coords.accuracy)||p.coords.accuracy<0||p.coords.accuracy>100){
+    s.fix=null
+    const weak=p.coords.accuracy>100
+    liveMsg=weak?'Location too imprecise (±'+Math.ceil(p.coords.accuracy)+' m). Use a phone with precise location enabled. Required: ±100 m or better.':
+      !inside(pos)?'Outside the Mati pilot area':'Waiting for better accuracy…'
+    if(weak&&!s.weakReported&&!s.sending){
+     s.weakReported=true
+     sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
+    }
+    refreshLive();return
+   }
+   // Some WebKit location providers return epoch microseconds. Keep the
+   // original fix time and let the API enforce its freshness window.
+   const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+   if(!Number.isFinite(time)||time>Date.now()+3000||Date.now()-time>24000){
+    s.fix=null;liveMsg='Waiting for fresh GPS…';refreshLive();return
+   }
+   if(s.fix&&time<=s.fix.time)return
+   if(!s.fix||pos[0]!==s.fix.pos[0]||pos[1]!==s.fix.pos[1])s.changedAt=time
+   s.fix={pos,time,accuracy:p.coords.accuracy}
+   if(Number.isFinite(p.coords.heading)&&p.coords.heading>=0&&p.coords.heading<360)s.fix.heading=p.coords.heading
+   if(Number.isFinite(p.coords.speed)&&p.coords.speed>=0)s.fix.speed=p.coords.speed
+   if(!s.sent||Date.now()-s.sent>24000)liveMsg='Sending GPS to passenger…'
+   refreshLive();stream(s)
+  }
+  const failed=e=>{
+   if(sharing!==s)return
+   if(e.code===1)stopSharing('Location permission denied.')
+   else if(!localNavigationFix()){s.fix=null;liveMsg='Waiting for GPS…';refreshLive()}
+  }
+  const options={enableHighAccuracy:true,maximumAge:0,timeout:10000}
+  s.watch=gps.watchPosition(accept,failed,options)
+  // Recover a stalled watch independently of network sharing. Keep only
+  // one short-lived high-accuracy request outstanding.
+  s.requested=Date.now()
+  s.tick=()=>{
+   if(sharing!==s||document.hidden||trackingTrip()?.id!==s.id)return
+   const now=Date.now()
+   if(s.fix&&now-s.fix.time>=5000&&now-s.fix.time<24000){
+    $('liveStatus').textContent='Waiting for GPS · Last fix '+Math.floor((now-s.fix.time)/1000)+' s ago'
+   }
+   if(gps.getCurrentPosition&&needsNavigationFix(s,now)){
+    s.pending=true;s.requested=now
+    const prior=s.fix
+    const finish=fn=>value=>{
+     s.pending=false
+     if(sharing===s&&!document.hidden&&trackingTrip()?.id===s.id&&(fn!==failed||s.fix===prior))fn(value)
+    }
+    try{gps.getCurrentPosition(finish(p=>{
+     const at=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+     if(Number.isFinite(at)&&at>=now-1000&&at>(s.fix?.time??prior?.time??0))accept(p)
+    }),finish(failed),{...options,timeout:2800})}
+    catch{finish(failed)({code:2})}
+   }
+   stream(s)
+  }
+  s.timer=setInterval(s.tick,1000)
+  keepNavigationVisible(s)
+  return true
+ }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.');return false}
 }
+$('startGps').onclick=()=>sharing?stopSharing():startLiveNavigation()
 function keyForGps(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')}
 $('centerCar').onclick=()=>view?.focusCar()
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&sharing)stopSharing('Sharing paused. Tap Share live GPS to restart.');else if(!document.hidden&&t&&!editingApplication)call('get')})
@@ -566,18 +1191,186 @@ const localDay=ms=>new Date(ms+28800000).toISOString().slice(0,10)
 let saved=[],lastTripId
 $('expand').onclick=()=>{$('expand').textContent=$('map').classList.toggle('big')?'Reduce':'Expand';view.resize();paint(true)}
 $('close').onclick=()=>$('sheet').close()
-function sheet(label){$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
+function sheet(label){$('sheet').scrollTop=0;$('sheet').removeAttribute('data-page');$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
+function serviceWallet(body){
+ const {cents,pass,until}=t.service
+ const panel=part(body,'section','mwWalletHero')
+ part(panel,'span','','Prepaid service credits')
+ part(panel,'strong','mwWalletBalance',money(cents/100))
+ part(panel,'p','','New rides · '+t.currentRate+'% commission. Service credits cannot be withdrawn.')
+ if(until>Date.now())part(panel,'p','','Zero commission until '+new Date(until).toLocaleString('en-PH',{timeZone:'Asia/Manila'})+' PHT')
+ else if(pass)add(body,'30 days without commission · '+money(pass/100),()=>{
+  if(confirm('Spend '+money(pass/100)+' in service credit for 30 days? New rides only. No auto-renewal.'))accountAction('subscribe',{cents:pass})
+ }).disabled=!!t.trip||cents<pass
+ for(const method of ['GCash','Maya']){
+  const btn=add(body,'Top up with '+method,async()=>{
+   const pesos=prompt('Top up ₱100–₱5,000 in whole pesos')
+   if(!pesos)return
+   if(!Number.isInteger(+pesos)||+pesos<100||+pesos>5000)return alert('Enter ₱100–₱5,000.')
+   btn.disabled=true
+   try{
+    const {url,session}=await fleetAPI('buyCredit',{method,cents:+pesos*100})
+    if(!body.isConnected)return
+    const link=part(body,'a','','Open '+method+' checkout · '+money(+pesos))
+    link.href=url;link.target='_blank';link.rel='noopener noreferrer'
+    add(body,'Verify this payment',()=>accountAction('verifyCredit',{session}))
+    link.scrollIntoView({block:'center'})
+   }catch(e){alert(e.message);btn.disabled=false}
+  })
+ }
+ add(body,'Redeem promo or referral code',()=>{
+  const code=prompt('Code · requires a paid top-up')
+  if(code)accountAction('redeem',{code})
+ })
+ add(body,'Payments are credited after verification. Refresh your balance before paying again.',null)
+ add(body,'Refresh balance',()=>{$('sheet').close();call('get')})
+}
 function add(parent,label,fn){
  const el=document.createElement(fn?'button':'p')
  el.textContent=label;if(fn)el.onclick=fn;parent.append(el);return el
 }
-function fees(rows){return rows.filter(x=>x.s===6).reduce((sum,h)=>sum+h.fare,0)}
+function fees(rows){return rows.filter(x=>x.s===6).reduce((sum,h)=>sum+(driver?driverGross(h):h.fare),0)}
 async function accountAction(op,fields){
  try{await fleetAPI(op,fields);$('sheet').close();await call('get')}
  catch(e){alert(e.message)}
 }
+let conversation,seenMessage,chatRideId
+const chatSync=(()=>{
+ try{return typeof BroadcastChannel==='function'?new BroadcastChannel('mw.chat.'+appRole):null}catch{return null}
+})()
+chatSync?.addEventListener('message',({data})=>{
+ if(!t?.trip||data?.id!==t.trip.id||!Number.isFinite(data.at))return
+ seenMessage=Math.max(seenMessage||0,data.at)
+ updateMessageBadge(t.trip)
+ const open=$('rideChat')
+ if(open&&incomingMessages(t.trip).at(-1)?.at===seenMessage)open.textContent='Chat with '+(driver?'passenger':'driver')
+})
+function incomingMessages(tr){return (tr?.messages||[]).filter(m=>m.from!==t?.role)}
+function updateMessageBadge(tr){
+ const id=tr&&tr.s>=2&&tr.s<=5?tr.id:null
+ if(chatRideId!==id){chatRideId=id;seenMessage=undefined}
+ const btn=$('dock').querySelector('[data-messages]')
+ if(!btn)return
+ const unread=id?incomingMessages(tr).filter(m=>seenMessage===undefined||m.at>seenMessage).length:0
+ btn.querySelector('[data-unread]').textContent=unread?String(Math.min(99,unread)):''
+ btn.querySelector('[data-unread]').hidden=!unread
+ btn.setAttribute('aria-label','Messages')
+ btn.title=unread?unread+' unread ride messages':'Messages'
+}
+function clearChat(){
+ if(conversation){
+   conversation=null
+   $('sheet').close()
+   $('body').replaceChildren()
+ }
+}
+$('sheet').addEventListener('close',()=>{
+ if(!$('sheet').open&&$('sheet').dataset.page==='chat')$('body').replaceChildren()
+ if(conversation&&!$('sheet').open){
+   clearChat()
+   if(t?.trip)tripActions(t.trip.s,t.trip)
+ }
+})
+function rideContact(box,tr){
+ if(conversation&&conversation.id!==tr?.id)clearChat()
+ updateMessageBadge(tr)
+ const enabled=tr&&tr.s>=2&&tr.s<=5
+ if(!enabled){clearChat();seenMessage=undefined;return}
+ const incoming=tr.messages?.findLast(m=>m.from!==t.role)
+ const open=add(box,'Chat',()=>openConversation(tr))
+ open.id='rideChat'
+ const links=document.createElement('div')
+ links.style.cssText='display:flex;gap:10px;align-items:center'
+ box.append(links)
+ links.append(open)
+ if(tr.contact){
+   for(const [label,scheme] of [['Call','tel:'],['SMS','sms:']]){
+     const link=document.createElement('a')
+     link.href=scheme+tr.contact
+     link.textContent=label
+     link.style.cssText='color:var(--l);padding:14px;font-weight:700'
+     links.append(link)
+   }
+ }
+ if(conversation){
+   const {log,share,hint,actions}=conversation
+   actions.replaceChildren(...Array.from(links.querySelectorAll('a'),a=>a.cloneNode(true)))
+   share.textContent=tr.sharingNumber?'Stop sharing my number':'Share my number for calls & SMS'
+   hint.textContent=tr.contact?'Carrier rates may apply. Calls and texts can reveal your number.':'Call and SMS appear when '+tr.partner+' shares a number.'
+   const items=tr.messages||[]
+   if(log.dataset.version!==JSON.stringify(items)){
+     const bottom=log.scrollHeight-log.scrollTop-log.clientHeight<48
+     log.dataset.version=JSON.stringify(items)
+     log.replaceChildren()
+     if(!items.length)add(log,'Send a message to coordinate pickup. Chat clears when this ride closes.')
+     for(const m of items){
+       const mine=m.from===t.role
+       const bubble=add(log,m.text)
+       bubble.style.cssText='width:fit-content;max-width:86%;padding:10px 14px;border-radius:18px;white-space:pre-wrap;margin:6px 0;'+(mine?'margin-left:auto;background:var(--l);color:#141416':'background:#38383e;color:white')
+       const time=document.createElement('small')
+       time.style.cssText='display:block;font-size:11px;opacity:.8;margin-top:4px;color:inherit'
+       time.textContent=new Date(m.at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
+       bubble.append(time)
+     }
+     if(bottom||items.at(-1)?.from===t.role)log.scrollTop=log.scrollHeight
+   }
+   if(!document.hidden&&incoming&&incoming.at!==seenMessage){
+    seenMessage=incoming.at
+    chatSync?.postMessage({id:tr.id,at:seenMessage})
+   }
+   updateMessageBadge(tr)
+ }
+ open.textContent=incoming&&incoming.at!==seenMessage?'New message · Open chat':'Chat with '+(driver?'passenger':'driver')
+}
+function openConversation(tr){
+ if(!tr||t?.trip?.id!==tr.id||tr.s<2||tr.s>5)return
+ const body=sheet(tr.partner)
+ $('sheet').dataset.page='chat'
+ const actions=part(body,'div','phoneActions')
+ const log=document.createElement('div')
+ log.setAttribute('role','log')
+ log.style.cssText='overflow:auto;max-height:30dvh;min-height:12dvh;margin:12px 0'
+ const form=document.createElement('form')
+ form.style.cssText='display:flex;align-items:center;gap:8px'
+ const input=document.createElement('input')
+ input.placeholder='Message…'
+ input.setAttribute('aria-label','Ride message')
+ input.maxLength=400
+ input.autocomplete='off'
+ input.style.cssText='min-width:0;flex:1;font-size:16px'
+ form.append(input)
+ const send=add(form,'Send',()=>{})
+ send.className='primary'
+ send.style.width='auto'
+ body.append(log,form)
+ const status=add(body,'')
+ status.setAttribute('role','status')
+ const share=add(body,'',()=>{
+   const text=t.trip.sharingNumber?'':prompt('Share your sign-in mobile number with '+tr.partner+' for this ride? They can save it. Calls and SMS may reveal your number and incur carrier charges.')
+   if(text===null||(!t.trip.sharingNumber&&!text.trim()))return
+   submit('shareNumber',text)
+ })
+ const hint=add(body,'')
+ hint.style.fontSize='13px'
+ conversation={id:tr.id,log,share,hint,actions}
+ async function submit(op,text){
+   if(send.disabled||conversation?.log!==log)return
+   send.disabled=share.disabled=true
+   status.textContent='Sending…'
+   const ok=await call(op,{id:tr.id,text})
+   send.disabled=share.disabled=false
+   status.textContent=ok?'':$('alert').textContent||'Check your connection and try again.'
+   if(ok&&op==='message'&&input.value.trim()===text)input.value=''
+ }
+ form.onsubmit=e=>{
+   e.preventDefault()
+   if(input.value.trim())submit('message',input.value.trim())
+ }
+ tripActions(tr.s,tr)
+}
 function tripActions(s,tr){
  const box=$('selectionActions');box.replaceChildren()
+ rideContact(box,tr)
  const offer=s===1&&tr.direct&&tr.extra?tr.id+'-'+tr.extra:''
  if(offer&&box.dataset.offer!==offer){
   requestAnimationFrame(()=>{if(box.dataset.offer===offer){
@@ -589,6 +1382,8 @@ function tripActions(s,tr){
  if(s===1&&tr.direct){
   $('title').textContent=tr.extra?(driver?'Awaiting approval':'Review pickup charge'):(driver?'Direct request':'Waiting for '+(tr.partner||'your driver'))
   if(tr.pendingCar)add(box,'Requested '+tr.partner+' · '+cardName(tr.pendingCar))
+  if(tr.favorite)add(box,driver?'Favorite driver request · No extra booking fee':'Waiting for your favorite driver. No extra booking fee.')
+  if(tr.tariff)add(box,'Approved test fare · '+(tr.tariff.meters/1000).toFixed(2)+' km by road · '+(tr.tariff.model==='road'?tr.tariff.minutes+' min':'Tier '+tr.tariff.tier)+' · Fare locked')
   if(tr.extra){
    const totals=document.createElement('section')
    totals.style.cssText='display:grid;gap:8px;padding:16px 18px'
@@ -615,8 +1410,11 @@ function tripActions(s,tr){
   })
  }else if(tr?.extra)add(box,'Includes approved pickup fee of '+money(tr.extra))
  if(!driver&&!s){
-  const last=t.history.find(h=>h.s===6&&!h.stars)
-  if(last)add(box,'Rate completed ride · '+last.ref,()=>rateRide(last))
+  const last=t.history.find(h=>h.s===6&&!h.stars&&!h.invoice)
+  if(last)add(box,'Rate your last ride',()=>rateRide(last)).className='lastRideRating'
+  $('go').after(box)
+ }else if(!driver){
+  $('go').before(box)
  }
 }
 function rateRide(h){
@@ -626,9 +1424,14 @@ function rateRide(h){
 }
 
 function renderExtras(s,edit,tr){
- if(tr?.id!==lastTripId||s!==renderExtras.prev||!!tr?.offered!==renderExtras.offered){$('sheet').close();lastTripId=tr?.id;renderExtras.prev=s;renderExtras.offered=!!tr?.offered}
+ if(tr?.id!==lastTripId||(!conversation&&(s!==renderExtras.prev||!!tr?.offered!==renderExtras.offered))){$('sheet').close();lastTripId=tr?.id;renderExtras.prev=s;renderExtras.offered=!!tr?.offered}
  const today=t.history.filter(x=>x.s===6&&localDay(x.updated)===localDay(Date.now()))
  $('card').innerHTML=driver?'<section><div class=split><div><small>Today’s test earnings</small><div class=amount>'+money(fees(today)-costs(today))+'</div><small>'+today.length+' settled · last 10 rides</small></div><img class=vehicle alt="" src="'+artwork[t.vehicle]+'"></div><hr><div class=split><strong></strong><b>'+vehicles[t.vehicle]+'</b></div></section>':tr?'<section class=split><img style="width:32%" alt="" src="'+artwork[tr.v]+'"><div><strong></strong><small>'+vehicles[tr.v]+' · '+steps[s]+'</small></div></section>':''
+ if(driver){
+  const balance=part($('card').querySelector('section'),'div','shift')
+  part(balance,'span','',s?'●  On assignment':t.online?'●  Online':'○  Offline')
+  part(balance,'span','',(t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
+ }
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
   const box=$('card').querySelector('section')
@@ -643,39 +1446,50 @@ function renderExtras(s,edit,tr){
    vehiclePicture(box,c.photoTag,tr.id)
   }
  }
- $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+'% test fee</small><b>'+money(tr.fare-commission(tr))+'</b></div>':'')+progress(s):''
+ $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!draft&&$('a').value!==$('b').value)
- const labels=driver?['Drive','Earnings','Wallet','Profile']:['Home','History','Saved','Profile']
- const keys=driver?['car','chart','wallet','user']:['home','clock','heart','user']
- $('dock').innerHTML=labels.map((x,i)=>'<button class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
+ const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
+ const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
+ symbols.chat='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z M8 9h8 M8 13h5"/></svg>'
+ $('dock').innerHTML=labels.map((x,i)=>'<button aria-label="'+x+'" class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
+ const msg=$('dock').children[2]
+ msg.id='messagesTab'
+ msg.dataset.messages='1'
+ const badge=part(msg,'span','unreadCount')
+ badge.dataset.unread=''
+ badge.hidden=true
  Array.from($('dock').children).forEach((btn,i)=>btn.onclick=()=>{
-  if(!i){window.scrollTo({top:0,behavior:'smooth'});return}
+  if(i===2){
+   if(t.trip?.s>=2&&t.trip.s<=5)return openConversation(t.trip)
+   const body=sheet('Messages')
+   $('sheet').dataset.page='messages'
+   const card=part(body,'div','identity')
+   part(card,'div','initials').innerHTML=symbols.chat
+   const copy=part(card,'div','')
+   part(copy,'h3','',t.trip?'Waiting for acceptance':'No active chat')
+   part(copy,'small','','Chat opens when a ride is accepted and clears when it ends.')
+   add(body,'Back to '+labels[0],()=>$('sheet').close()).className='primary'
+   return
+  }
+  if(!i){
+   const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'
+   $('app').closest('main').scrollTo({top:0,behavior})
+   window.scrollTo({top:0,behavior});return
+  }
   const body=sheet(labels[i])
-  if(i===3){add(body,$('chip').textContent);add(body,'Mati City · Test pilot');add(body,'Sign out',()=>{$('sheet').close();$('out').click()});return}
-  if(i===2&&!driver){
-   if(appRole==='passenger'&&!t.trip)add(body,'Previous & preferred drivers',previousDrivers)
+  $('sheet').dataset.page='menu'
+  if(i===4)return profilePage(body)
+  if(i===1&&!driver)return historyPage(body)
+  if(i===3&&!driver){
+   if(appRole==='passenger'&&!t.trip)add(body,'Favorite drivers & past rides',previousDrivers)
    if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
    saved.forEach((r,index)=>{
-    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;capacity();$('n').value=r.n;$('sheet').close();paint(true)}).disabled=!!t.trip
+    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;pickupNotice='';draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;$('n').value=r.n;carSeats=r.carSeats||0;pedicab=r.pedicab||'shared';payMode=method==='Cash'?r.payMode||'group':'group';capacity();$('sheet').close();paint(true)}).disabled=!!t.trip
     add(body,'Remove route',()=>{saved.splice(index,1);$('sheet').close();btn.click()})
    });return
   }
-  const gross=fees(t.history)
-  const cost=costs(t.history)
-  if(i===2){
-   if(t.ad?.state==='active')add(body,'Sponsored until '+new Date(t.ad.ends).toLocaleString())
-   else if(t.ad?.state==='pending')add(body,'Withdraw sponsorship request',()=>accountAction('withdrawAd',{}))
-   else add(body,'Request sponsored placement · ₱25 test',()=>{if(confirm('Spend ₱25 in test credits for 24 hours of labeled placement if Super Admin approves?'))accountAction('promote',{amount:25})})
-   add(body,'Commission credit · '+money(t.balance/100))
-   add(body,'Current rate for new requests · '+t.currentRate+'%')
-   add(body,'Last 10 rides · Test amounts')
-   for(const [k,m] of [['Gross fares',gross],['Commission',cost],['Net earnings',gross-cost]])add(body,k+'   '+money(m))
-   add(body,'Ask Super Admin for test credits. No withdrawals.');return
-  }
-  add(body,'Last 10 rides · '+(driver?'Test earnings ':'Test fares ')+money(driver?gross-cost:gross))
-  if(!driver)for(const h of t.history.filter(h=>h.s===6))add(body,h.ref+' · '+(h.stars?'★ '+h.stars:'Rate ride'),h.stars?null:()=>rateRide(h))
-  if(!t.history.length)add(body,'No rides yet.')
-  for(const h of t.history){add(body,(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?h.method+' · '+money(h.fare)+(driver?' · Fee '+h.rate+'% ('+money(commission(h))+') · Net '+money(h.fare-commission(h)):'')+' · '+h.ref:'Cancelled or expired'));if(h.s===6)body.insertAdjacentHTML('beforeend',progress(6))}
+  if(i===3){if(t.service)serviceWallet(body);return walletPage(body)}
+  return driverEarningsPage(body)
  })
 }
 $('saveRoute').onclick=()=>{
@@ -687,5 +1501,76 @@ $('saveRoute').onclick=()=>{
 if(token.length===32){
  setMode('link');$('previous').value=token;token=''
  $('authError').textContent='Set a mobile number and password to keep your previous profile.'
-}else if(token)call('get')
-setInterval(()=>{if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')},5000)
+}
+// Do not reveal a half-initialized login or restore a session until the
+// account stylesheet/script and all role-specific controls are ready.
+$('enter').disabled=true
+document.addEventListener('DOMContentLoaded',()=>{
+ if(redirectingSession||!window.mwAuthReady||!passengerReady)return
+ $('enter').disabled=false
+ window.mwAppResourcesReady=true
+ window.mwBootComplete?.()
+ if(token){
+  if($('mwBoot'))$('mwBoot').querySelector('span').textContent='Restoring your sign-in…'
+  call('get')
+ }else completeStartup()
+},{once:true})
+function refreshSession(){if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication))&&!document.hidden)call('get')}
+// Keep booking and live ride latency independent of the previous idle interval.
+setInterval(()=>{
+ const now=Date.now()
+ if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures))refreshSession()
+},1000)
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)return
+ if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
+ refreshSession()
+ if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
+})
+window.addEventListener('online',refreshSession)
+
+function dispatchPanel(tr,edit){
+ $('dispatchInfo')?.remove()
+ if(edit&&+$('n').value>6){
+  $('go').textContent='Check Group Ride fare'
+  $('quote').textContent='Group Ride'
+  $('estimate').textContent='One invoice · Cash per car'
+ }
+ if(!tr?.groupId&&!tr?.pool)return
+ const box=part($('ridebox'),'div','dispatchInfo')
+ box.id='dispatchInfo'
+ if(tr.groupId){
+  part(box,'strong','','Group Ride · Car '+(tr.carIndex+1)+' of '+tr.carCount)
+  if(tr.invoice){
+   const bill=tr.invoice
+   part(box,'p','',bill.n+' passengers · '+money(bill.total/100)+' total · Saved '+money(bill.discount/100))
+   for(const [i,line] of bill.lines.entries()){
+    const label='Car '+(i+1)+' · '+line.driver+' · '+line.n+' riders · '+money(line.cents/100)+' · '+(line.s===1?'Waiting':steps[line.s])
+    if(line.id!==tr.id&&line.s<6)add(box,label+' ›',()=>call('get',{focus:line.id}))
+    else part(box,'small','',label)
+   }
+   part(box,'p','',tr.s===5?'Confirm cash for this car only. The invoice is ready when all drivers confirm.':'The map and messages show the selected car above.')
+  }else{
+   part(box,'small','','Collect '+money(tr.fare)+' · MatiWheels credits '+money(tr.discountCents/100)+' at settlement.')
+  }
+  if(tr.waiting){
+   part(box,'p','',tr.waiting+' driver(s) still to accept. All must accept within two minutes.')
+   if(driver&&tr.s===2){$('go').disabled=true;$('go').textContent='Waiting for other drivers'}
+  }
+  if(tr.departed)$('cancel').hidden=true
+  else $('cancel').textContent='Cancel whole group'
+ }else{
+  part(box,'strong','','Shared pedicab · '+tr.occupied+' of '+tr.capacity+' seats reserved')
+  if(!driver)return
+  for(const line of tr.manifest)part(box,'small','',line.ref+' · '+line.n+' riders · '+money(line.fare)+' · '+(line.offered?'Payment sent':steps[line.s]))
+  if(tr.s===4){
+   const previous=tr.roadside||0
+   part(box,'p','',previous+' roadside · Same destination only. Collect directly outside the app.')
+   const row=part(box,'div','row')
+   for(const delta of [-1,1]){
+    const btn=add(row,delta===1?'+ Roadside rider':'− Rider off',()=>call('roadside',{id:tr.id,previous,delta}))
+    btn.disabled=delta===1?tr.occupied>=tr.capacity:!previous
+   }
+  }
+ }
+}

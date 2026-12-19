@@ -1,0 +1,242 @@
+# MatiWheels routing operations
+
+## Production selection
+
+For both road pricing and navigation the order is attested Valhalla, ORS, Geoapify, TomTom, then attested OSRM. Missing credentials, cooldowns and quotas still apply. Keep the existing TomTom release readiness checks until a verified replacement is available. Only a fresh TomTom route supplies traffic. Configure the Valhalla URL and both operator confirmations below only after testing Mati coverage and confirming entitlement. Store ORS as a Pages secret. A deployment does not provision either provider. See CLOUD.md for map delivery.
+
+## Navigation recovery (v0.49)
+
+The native 3D map uses MapLibre expression filters throughout. Leaflet remains
+visible until the renderer has both usable basemap content and valid route
+layers. Failed source loads, WebGL loss, and a sustained empty vector view
+restore the street map and expose a retry button. Retrying disposes the previous
+renderer before creating another one.
+
+Transient route failures retry after 60, 120, 240, then at most 300 seconds.
+Longer server cooldowns still take precedence. Reconnection and foregrounding
+can resume recovery only for an active, consented driver trip with fresh,
+precise GPS. A cached route retains its original expiry while carrying the
+latest refresh failure and retry deadline; it cannot turn a failed request into
+a successful refresh. Off-route updates are labelled separately from expired
+traffic reports. All configured routing providers are accepted by both clients.
+
+`npm test` covers renderer lifecycle, style validation, routing cooldowns and
+cached-route recovery. `python tests/navigation.py` runs mobile Chromium and
+WebKit checks with synthetic GPS, vector tiles and provider failures. These
+checks do not replace the final iPhone Safari and Android Chrome drive check.
+
+## Release scope
+
+Version 0.32 integrates routing into the existing Cloudflare Pages Worker and
+central D1 database. The deployment target remains
+`https://matiwheels-pilot.pages.dev`, with the existing Passenger, Driver and
+Super Admin interfaces and Android package IDs. Preparing this source does not
+mean the release is deployed or the provider accounts are configured.
+
+The traffic adapter uses TomTom Routing API v1 (TomTom Maps) for traffic
+routes and guidance instructions. The key is read only from the Worker's
+`TOMTOM_API_KEY` secret. It is absent from client assets, Android WebViews, API
+responses and application logs. The API URL in server memory includes the v1
+key parameter and must never be added to tracing or error output.
+
+The traffic vector-tile example under `/maps/orbis/traffic/flow/vector/tile/`
+is a separate map-overlay API. This release does not request those tiles or
+spend their allowance; traffic-aware arrival estimates come from Routing API.
+
+## Provider setup
+
+1. In the existing TomTom account, confirm **Freemium**, the actual Routing API
+   allowance and its reset date. Do not buy credits, enable automatic top-ups or
+   upgrade the plan. Create a dedicated MatiWheels server key with Routing API
+   / TomTom Maps access only. Where offered, reduce QPS to the application's
+   four-per-second ceiling. Cloudflare has no guaranteed static outbound IP,
+   so do not invent an IP allowlist or a browser referrer restriction for this
+   server key.
+2. In the existing Cloudflare Pages project's **Production → Variables and
+   secrets**, add **Secret** `TOMTOM_API_KEY`. Do not use a plaintext variable,
+   build-time public variable, repository file or APK resource.
+3. Keep the existing `DB` binding and the existing authentication/media secrets.
+   The checked-in Wrangler database identifier is for local tests only.
+4. Confirm the account is on Cloudflare Free. The application does not upgrade
+   plans or purchase allowances. Platform limits can pause service; they are
+   not a guarantee of unlimited availability.
+5. Verify a controlled route in Mati after the checked release is live. Confirm
+   both assigned devices receive the same route revision and provider, and
+   review the private usage counters. Do not use real passenger identities for
+   provider configuration tests.
+
+TomTom currently publishes 20,000 free Routing API requests monthly. The
+application defaults are deliberately below that published allowance, and
+must still be checked against the specific account. Freemium itself blocks
+requests after its allowance is exhausted. Other projects or keys sharing the
+account can consume the account allowance.
+
+## Budget controls
+
+| Setting | Default | Behavior |
+| --- | ---: | --- |
+| `TOMTOM_DAILY_LIMIT` | 600 | Daily UTC ceiling; configurable up to 2,250 |
+| `TOMTOM_MONTHLY_LIMIT` | 18,000 | Calendar-month and rolling 31-day ceiling; cannot exceed 18,000 |
+| `TOMTOM_EXTERNAL_RESERVE` | 0 | Deduct an allowance reserved for other apps or keys |
+| `ROUTING_DISABLED` | false | Set exactly `true` to pause provider calls |
+| `OSRM_DAILY_LIMIT` | 600 | Separate allowance for an eligible fallback |
+| `OSRM_MONTHLY_LIMIT` | 18,000 | Separate monthly and rolling fallback allowance |
+
+Use nonnegative whole numbers. Invalid numeric configuration stops that
+provider rather than raising its budget. Daily, monthly and rolling ceilings
+must all have capacity before an outbound request starts.
+
+Reservations use atomic D1 transactions, including a per-ride lease and global
+provider pacing. Failed requests and timeouts remain counted, because an
+uncertain response may already have consumed the upstream allowance. Usage
+storage failure prevents new provider requests. HTTP 429 honors a bounded
+`Retry-After` cooldown; authentication failures pause the provider for a day.
+No provider error body or secret is copied into the client response.
+
+Super Admin has **Routing & usage**, with provider readiness, daily and
+protected monthly budgets, alerts at 50%, 75% and 90%, and 7/14/31-day charts.
+It polls a small authenticated usage response every 15 seconds while visible.
+These are **MatiWheels-measured outbound reservations**, not account-wide live
+TomTom analytics. TomTom's dashboard aggregates once daily; requests made today
+appear there the next day.
+
+## Commercially permitted OSRM fallback
+
+OSRM is optional until an eligible server is verified. Configure all of:
+
+```text
+OSRM_BASE_URL=https://your-owned-or-licensed-routing-host.example
+OSRM_COMMERCIAL_USE_CONFIRMED=true
+OSRM_FREE_PLAN_CONFIRMED=true
+```
+
+These flags are an operator attestation, not a license grant. Establish the
+endpoint's commercial-use permission, geographic coverage, privacy terms,
+quotas and absence of paid overages before enabling it. The adapter requires
+HTTPS, disallows embedded credentials and redirects, and blocks known public
+demo hosts. TomTom failure or exhaustion can use this fallback only while its
+own request budget has capacity. OSRM does not provide live traffic in this
+integration, and the maps label its ETA accordingly.
+
+The OSRM project describes the shared FOSSGIS demo service at
+`router.project-osrm.org` and `routing.openstreetmap.de` as noncommercial.
+FOSSGIS's full terms allow limited commercial use only when its service is
+incidental to the online offering, such as a website's directions sketch.
+That exception does not establish permission for MatiWheels' navigation and
+ETA features, so these hosts remain blocked. A verified free commercial
+endpoint covering Mati has not been provisioned by this source change.
+Cloudflare Containers require a paid Workers plan, so deploying native OSRM
+there would violate the free-infrastructure requirement.
+
+If neither provider is available, the app reports routing unavailable or a
+protection notice. An unexpired route can remain visible with its freshness
+status; no synthetic traffic ETA is presented as a live provider result.
+
+## Shared route and navigation lifecycle
+
+- Only the assigned, authenticated driver can request routing for the current
+  pickup or destination leg. The Worker derives both endpoints from the
+  central ride and fresh shared GPS; arbitrary client coordinates are rejected.
+- Passenger and driver get the same route snapshot, revision, provider, traffic
+  delay and timestamps. Passengers do not create additional provider requests.
+- Moving, visible navigation refreshes traffic after 90 seconds. Stationary
+  navigation can refresh after 300 seconds. Both require consent and accurate,
+  fresh GPS. Hidden pages do not request these updates.
+- Confirmed deviation uses a minimum 6-second interval after a successful route and a threshold of
+  `max(32 metres, GPS accuracy × 1.6)`. Weak/stale observations cannot trigger
+  spending or spoken guidance.
+- Traffic is fresh for 90 seconds; the delay badge says it was measured at the
+  last update. GPS progress adjusts the remaining estimate without claiming a
+  new traffic observation. Routes expire after ten minutes.
+- Route data belongs only to the current trip. Stop-sharing, session and leg
+  changes, and trip completion clear snapshots. Expired records are physically
+  removed on subsequent reads or routing activity. No independent cleanup
+  scheduler or reusable route archive is introduced.
+- Voice remains opt-in through existing browser speech or Android native TTS.
+  Background, offline, weak-GPS and expired-route states stop spoken guidance.
+  Guidance never advances a ride or changes its fare automatically.
+
+TomTom lists Philippines routing and real-time traffic coverage; that does not
+promise live observations on every Mati street. Motorcycle routing uses the
+provider's motorcycle profile. Pedicabs use a road profile with motorways
+avoided; this does not certify local tricycle restrictions or replace road
+signs and driver judgment. No paid Navigation SDK is included.
+
+## Verification and deployment
+
+The existing `feature/central-pilot` push workflow remains the release gate:
+
+All verification checks run on branch pushes regardless of account readiness.
+Production deployment additionally requires both repository Actions variables
+`MW_AUTO_DEPLOY=true` and `MW_ROUTING_READY=true`. Keep `MW_ROUTING_READY` absent
+or false until the real TomTom Freemium entitlement and Routing API key are
+verified and production account configuration, including the encrypted
+`TOMTOM_API_KEY` secret, is complete. An absent or false readiness variable skips
+the deployment job; it does not turn an account setup blocker into a failed
+verification check. This explicit account readiness authorization gate does not
+override the protected environment, successful checks, branch freshness, secret
+type, existing binding or migration requirements below.
+
+1. Build, Node tests, dependency audit and browser navigation/discovery/admin
+   checks.
+2. Synthetic D1 restore and full ride exchange tests, including Android emulator
+   and mobile WebKit.
+3. The protected `matiwheels-production` environment verifies the current branch
+   commit, existing Pages project/production branch, original D1 UUID and secret
+   type. `cloud/prepare-production.js` only creates the reviewed routing tables
+   and indexes from `cloud/migrations/0002-routing.sql`. It rejects unrelated
+   SQL, schema conflicts and uncertain writes.
+4. Upload the checked bundle outside the checkout, retaining dashboard bindings
+   and secrets. Verify the public release metadata and both role pages match
+   the checked version and commit.
+
+The deployment token needs Pages and D1 access for verification and additive
+migration. A Pages-only token causes a safe stop before upload. Do not widen
+token permissions without the owner's authorization. The helper never falls
+back to the sample local database.
+
+The full local test suite uses synthetic provider responses and locations.
+Passing it does not prove a real TomTom key's entitlement, actual Mati route
+quality or physical-device GPS/speech behavior. Required GitHub checks and a
+controlled production smoke check remain release evidence.
+
+## Android and iOS release
+
+The production Android build uses `build-central.sh` with version 0.32/code 32,
+the existing production origin, `MW_PILOT_ACCESS=app`, and the original private
+keystore/password supplied through private environment values. Preserve
+`ph.matiwheels.pilot.passenger` and `ph.matiwheels.pilot.driver` and compare
+signer certificate digests with the previous delivered APKs. A disposable test
+key is not an update for installed production packages. No private key or
+password belongs in Git or build logs.
+
+The iOS deliverable remains the existing hosted PWA. It receives the versioned
+assets on refresh/reopen after publication. This source contains no service
+worker and does not claim offline cold-start navigation or background iOS GPS.
+
+## Primary references
+
+- [TomTom pricing](https://docs.tomtom.com/pricing)
+- [Freemium and top-ups](https://docs.tomtom.com/platform/documentation/my-tomtom/plans-balance-and-top-ups)
+- [Calculate Route v1](https://docs.tomtom.com/routing-api/documentation/tomtom-maps/v1/calculate-route)
+- [Guidance instructions](https://docs.tomtom.com/routing-api/documentation/tomtom-maps/v1/guidance-instructions)
+- [Philippines market coverage](https://docs.tomtom.com/routing-api/documentation/tomtom-maps/v1/product-information/market-coverage)
+- [TomTom Analytics freshness](https://docs.tomtom.com/platform/documentation/my-tomtom/dashboard-analytics-faqs)
+- [OSRM demo policy](https://github.com/Project-OSRM/osrm-backend/wiki/Demo-server)
+- [FOSSGIS full usage terms, official website source](https://github.com/fossgis/fossgis-webseite/blob/master/content/arbeitsgruppen/osm-server/nutzungsbedingungen.md)
+- [Cloudflare Containers pricing](https://developers.cloudflare.com/containers/platform/pricing/)
+- [D1 query API](https://developers.cloudflare.com/api/d1/methods/query/)
+
+## Option 1 multi-provider free routing (v0.48)
+
+When configured, MatiWheels prioritizes zero-credit-card, commercial-safe routing providers ahead of TomTom and OSRM. All keys remain Worker secrets and are never exposed to clients:
+
+| Provider | Secret / Env | Default Daily Cap | Default Monthly Cap | Notes |
+| --- | --- | ---: | ---: | --- |
+| OpenRouteService | `ORS_API_KEY` | 1,800 | 50,000 | Commercial-safe free tier; `cycling-regular` used for pedicabs |
+| Geoapify | `GEOAPIFY_API_KEY` | 2,500 | 70,000 | Commercial-safe free tier; native `drive`, `motorcycle`, `bicycle` modes |
+| Valhalla (self-hosted) | `VALHALLA_BASE_URL` + `VALHALLA_COMMERCIAL_USE_CONFIRMED=true` + `VALHALLA_FREE_PLAN_CONFIRMED=true` | 2,000 | 50,000 | Optional self-hosted OSM routing (`auto`, `motorcycle`, `bicycle`) |
+| TomTom | `TOMTOM_API_KEY` | 600 | 18,000 | Optional live-traffic fallback |
+| OSRM (attested) | `OSRM_BASE_URL` + attestation flags | 600 | 18,000 | Optional fallback |
+
+Usage for `ors`, `geoapify`, and `valhalla` is tracked atomically in `routing_v2_usage` and `routing_v2_state`. Repeated fare-distance checks for identical rounded `(origin, destination, vehicle)` tuples within 5 minutes are served from `fare_distance_cache`.

@@ -1,0 +1,13 @@
+{
+  "name": "matiwheels-pilot",
+  "pages_build_output_dir": "out/pages",
+  "compatibility_date": "2026-06-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "matiwheels-check",
+      "database_id": "matiwheels-check",
+      "migrations_dir": "cloud/migrations",
+    },
+  ],
+}

@@ -1,76 +1,344 @@
 const sedanPath='/passenger/cityride.webp'
 const wheelArrow='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
-$('login').insertAdjacentHTML('afterbegin',`<div id="welcome" hidden>
-<div><div class="badge">Passenger</div>
-<h1>Your next ride<br>in Mati City<span>.</span></h1></div>
-<div class="showcar"><img src="${sedanPath}" alt="Lime MatiWheels sedan"></div>
-<div class="start"><button id="begin">Get started <i>${wheelArrow}</i></button>
-<button id="existing">Already have an account? <strong>Sign in</strong></button></div></div>`)
-function openPassenger(next){
- sessionStorage.setItem('mwPassengerWelcome','seen')
- $('welcome').hidden=true
- document.body.classList.remove('intro')
- document.querySelector('meta[name="theme-color"]').content='#101112'
- setMode(next)
- window.scrollTo(0,0)
-}
-if(!token&&mode==='signin'&&!sessionStorage.getItem('mwPassengerWelcome')){
- document.body.classList.add('intro')
- $('welcome').hidden=false
- document.querySelector('meta[name="theme-color"]').content='#f4f5f1'
-}
-$('begin').onclick=()=>openPassenger('signup')
-$('existing').onclick=()=>openPassenger('signin')
-$('art').innerHTML='<img alt="" src="'+sedanPath+'">'
 v=0;capacity()
-$('map').insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
-<h1 id="hello"></h1>
-<button id="routeJump"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Where to?<small id="locations"></small></span>${wheelArrow}</button>
-<div id="feature"><small>Ride type · Illustration</small><div class="split"><strong id="carName"></strong><span id="seats"></span></div>
-<button id="openImage" aria-label="View vehicle details"><img id="rideImage" alt=""></button><div class="split"><div><small>Test estimate</small><div id="fareTime"></div></div><button id="rideJump">View details ${wheelArrow}</button></div></div>
-<h2>Pickup &amp; destination</h2></div>`)
+// Home content must sit outside the bounded, clipped map canvas.
+$('note').insertAdjacentHTML('afterend',`<div id="explore" hidden>
+<article id="feature" aria-labelledby="carName">
+<div class="homeFeatureTop"><span class="homeEyebrow">Suggested ride</span><span id="featureStatus" class="homeStatus"></span></div>
+<div class="homeVehicle"><button id="openImage" aria-label="View vehicle details"><img id="rideImage" alt=""></button>
+<div class="homeVehicleCopy"><strong id="carName"></strong><span id="seats"></span><small id="suggestion">Finding a driver</small><span id="featureRating"></span></div></div>
+<small id="featureBadge" hidden></small>
+<div class="homeFeatureFoot"><div><small>Estimated test fare</small><div id="fareTime"></div></div><button id="rideJump">View details ${wheelArrow}</button></div></article>
+</div>`)
 $('feature').before($('cars'))
-$('routeJump').onclick=$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
-let wanted=null,confirmedCar=null,homeSeq=0,homeList=[],homePhoto=null
+$('cars').setAttribute('role','group')
+$('cars').setAttribute('aria-label','Choose a ride type')
+$('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
+function installPlaceSearch(){
+ const index=globalThis.matiPlaceSearch.create(),box=document.createElement('details')
+ box.id='placeSearch'
+ box.innerHTML=`<summary>Close search</summary>
+ <div class="placeTabs" role="group" aria-label="Choose pickup or destination"><button type="button">Pickup</button><button type="button">Destination</button></div>
+ <input type="search" aria-label="Search Mati locations" placeholder="Place, street, area or landmark" autocomplete="off">
+ <div class="placeFilters" role="group" aria-label="Filter places"></div>
+ <small role="status" aria-live="polite"></small><div class="placeResults"></div>
+ <small class="placeSource">Check the pin before booking. Area and street pins are approximate. © OpenStreetMap contributors</small>`
+ $('form').prepend(box)
+ const input=box.querySelector('input'),status=box.querySelector('[role=status]'),results=box.querySelector('.placeResults')
+ const tabs=[...box.querySelectorAll('.placeTabs button')],filters=box.querySelector('.placeFilters'),fields={}
+ let field,category='all'
+ const origin=()=>field==='b'?(draft||globalThis.matiLocations[+$('a').value]?.slice(1,3)):null
+ function refresh(){
+  for(const id of ['a','b']){
+   const entry=index.get($(id).value),custom=id==='a'&&draft,button=fields[id]
+   button.querySelector('strong').textContent=custom?pickupLabel():entry?.name||places[+$(id).value]
+   button.querySelector('small').textContent=custom?draft===gpsPin?'GPS ±'+gpsMeters+' m':'Your selected map pin':[entry?.area,entry?.detail].filter(Boolean).join(' · ')
+   button.disabled=!!t?.trip||driver
+   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(custom?pickupLabel():entry?.label||places[+$(id).value])+'. Search to change')
+  }
+ }
+ for(const id of ['a','b']){
+  const select=$(id),button=document.createElement('button')
+  button.type='button';button.id='placeField'+id.toUpperCase();button.className='placeField'
+  button.innerHTML='<strong></strong><small></small>'
+  button.setAttribute('aria-expanded','false')
+  button.setAttribute('aria-controls','placeSearch')
+  button.onclick=()=>openField(id)
+  select.classList.add('placeNative');select.tabIndex=-1;select.setAttribute('aria-hidden','true')
+  select.after(button);select.closest('label').htmlFor=button.id
+  select.addEventListener('change',refresh)
+  fields[id]=button
+ }
+ globalThis.refreshPlaceFields=refresh
+ for(const option of index.categories){
+  const button=document.createElement('button')
+  button.type='button';button.textContent=option.label;button.dataset.category=option.id
+  button.onclick=()=>{category=option.id;render()}
+  filters.append(button)
+ }
+ function render(){
+  const from=origin(),{matches,similar}=index.search(input.value,{category,origin:from})
+  for(const button of filters.children)button.setAttribute('aria-pressed',String(button.dataset.category===category))
+  results.replaceChildren();results.scrollTop=0
+  let offset=0
+  function more(){
+   for(const entry of matches.slice(offset,offset+20)){
+    const button=document.createElement('button'),detail=document.createElement('small')
+    button.type='button';button.dataset.placeId=entry.id
+    button.textContent=entry.name
+    detail.textContent=index.subtitle(entry,from)
+    button.append(detail)
+    if(entry.ids.includes(+$(field).value))button.setAttribute('aria-current','true')
+    button.onclick=()=>{
+     if(t?.trip||driver)return
+     const selectedField=field
+     $(selectedField).value=entry.id
+     $(selectedField).dispatchEvent(new Event('change',{bubbles:true}))
+     refresh();box.open=false
+     fields[selectedField].focus({preventScroll:true})
+     $('form').scrollIntoView({block:'center'})
+    }
+    results.append(button)
+   }
+   offset=Math.min(offset+20,matches.length)
+   status.textContent=matches.length?(similar?'Similar names · ':'')+'Showing '+offset+' of '+matches.length+' '+(matches.length===1?'place':'places'):'No matching place in this catalog. Try another spelling, category or nearby landmark.'
+   if(offset<matches.length){
+    const next=document.createElement('button')
+    next.type='button';next.className='placeMore'
+    next.textContent='Show '+Math.min(20,matches.length-offset)+' more places'
+    next.onclick=()=>{next.remove();more()}
+    results.append(next)
+   }
+  }
+  more()
+ }
+ function openField(id){
+  if(t?.trip||driver)return
+  input.placeholder='Place, street, area or landmark'
+  field=id;category='all'
+  for(const key of ['a','b'])fields[key].setAttribute('aria-expanded',String(id===key))
+  tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===(id==='a'?0:1))))
+  box.open=true;input.value='';render()
+  input.focus({preventScroll:true});box.scrollIntoView({block:'start'})
+ }
+ tabs.forEach((tab,i)=>tab.onclick=()=>openField(i?'b':'a'))
+ input.oninput=render
+ input.onkeydown=e=>{if(e.key==='Escape'){const last=field;box.open=false;(fields[last]||box.querySelector('summary')).focus()}}
+ box.ontoggle=()=>{
+  for(const id of ['a','b'])fields[id].setAttribute('aria-expanded',String(box.open&&id===field))
+  if(!box.open)field=null;else if(!field)openField('b')}
+
+ refresh()
+}
+installPlaceSearch()
+let bookingPending=false
+let wanted=null,wantedPlacement='',favoriteMode=false,confirmedCar=null,homeSeq=0,previousSeq=0,homeList=[],homePhoto=null,homeRequest='',homeLoadedAt=0,homeSession=''
+function resetDiscovery(){
+ homeSeq++;previousSeq++;homeRequest='';homeLoadedAt=0;homeSession='';homeList=[];homePhoto=null;suggestions.route='';renderDiscovery.signature=''
+ confirmedCar=null;wanted=null;wantedPlacement='';favoriteMode=false
+ $('sponsoredDrivers')?.replaceChildren();$('monthlyDrivers')?.replaceChildren()
+ if($('rideDetails')?.open)$('rideDetails').close()
+}
+function ratingLabel(c){
+ const rating=Number(c.rating),votes=Number(c.votes)||0
+ return rating>0?'★ '+rating.toFixed(1)+' · '+votes+(votes===1?' rating':' ratings'):'No ratings yet'
+}
 function vehicleLine(c){
- const badge=c.sponsored || /sponsor/i.test(c.badge||'') ? 'Sponsored · Paid placement' :
-  c.badge || (c.votes>=3 && c.rating>=4.8 ? 'Top rated' : '')
- return [badge,c.driver,c.rating?'★ '+c.rating+' ('+c.votes+')':'New',c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
+ // An active campaign does not make an organic result an advertisement.
+ const badges=[c.monthlyTopRated===true?'Top rated for 30 days':'']
+ return [...badges,c.driver,ratingLabel(c),c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
 }
-$('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Previous & preferred drivers</button>')
+$('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Saved & recent drivers</button>')
+$('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" aria-labelledby="discoveryTitle">
+ <div class="discoveryHeading"><h2 id="discoveryTitle">Driver highlights</h2></div>
+ <p id="discoveryScope"></p>
+ <div id="discoveryNotice" role="status" hidden></div>
+ <section class="driverShelf" data-placement="monthly" aria-labelledby="monthlyTitle">
+  <div class="shelfHeading"><h3 id="monthlyTitle"><span aria-hidden="true">★</span> Top rated for 30 days</h3><span class="shelfLabel">Earned</span></div>
+  <p class="shelfExplanation">Recognition earned through verified rides. Sponsorship cannot buy this badge.</p>
+  <div id="monthlyDrivers" class="driverRail" aria-label="Drivers with consistently high ratings for 30 days"></div>
+ </section>
+ <section class="driverShelf" data-placement="sponsored" aria-labelledby="sponsoredTitle">
+  <div class="shelfHeading"><h3 id="sponsoredTitle"><span aria-hidden="true">✦</span> Sponsored</h3><span class="shelfLabel">Advertisement</span></div>
+  <p class="shelfExplanation">One shared advertising space. Paid exposure never changes automatic ride matching.</p>
+  <div id="sponsoredDrivers" class="driverRail" aria-label="Sponsored driver"></div>
+ </section>
+ <details id="discoveryRules"><summary>How drivers are shown</summary><p>Nearby ride suggestions and automatic matching are independent of payments and ratings. Suitable drivers at similar pickup distances take turns; your explicit driver choice is respected.</p><p id="monthlyRules">The top-rated badge is earned by maintaining a 4.8+ rolling rating with at least 10 verified completed-ride ratings for 30 consecutive days. New and undated ratings cannot prove a full month.</p><p id="sponsorshipRules">One sponsored card appears below earned recognition. Eligible advertisers rotate through this shared space. Sponsorship buys visibility, not ratings, guaranteed bookings or priority in automatic matching.</p><p>These drivers match your selected vehicle, passenger count and nearby pickup. Availability is checked again before a request.</p></details>
+ <small id="discoveryStatus" role="status" aria-live="polite"></small>
+</section>`)
+// Keep optional discovery below the route, payment and booking action.
+$('saveRoute').insertAdjacentHTML('afterend','<div id="homeMore" hidden></div>')
+const homeMoreActions=document.createElement('div')
+homeMoreActions.className='homeMoreActions'
+homeMoreActions.append($('pastDrivers'))
+homeMoreActions.insertAdjacentHTML('beforeend','<button id="refreshDiscovery" type="button" aria-label="Refresh nearby driver availability">↻</button>')
+$('homeMore').append(homeMoreActions,$('driverDiscovery'))
+const routeOptions=document.createElement('div')
+routeOptions.className='routeOptions'
+$('cars').after(routeOptions)
+routeOptions.append($('n'),$('saveRoute'))
+$('refreshDiscovery').onclick=()=>suggestions(true)
+function discoveryEmpty(host,title,description){
+ const empty=part(host,'div','discoveryEmpty')
+ part(empty,'strong','',title)
+ if(description)part(empty,'p','',description)
+ else empty.classList.add('noMatches')
+}
+function discoveryCard(host,car,kind){
+ const card=part(host,'article','featuredDriver')
+ card.dataset.driverRef=car.ref
+ const head=part(card,'div','featuredIdentity')
+ part(head,'span','driverInitials',(car.driver||'Driver').trim().split(/\s+/).slice(0,2).map(n=>n[0]).join('').toUpperCase())
+ const identity=part(head,'div','')
+ part(identity,'strong','',car.driver||'Driver')
+ part(identity,'small','onlineStatus','Online nearby')
+ part(card,'span','placementBadge',kind==='sponsored'?'Sponsored · Ad':'★ 30-day top rated')
+ const photo=part(card,'div','featuredPhoto')
+ if(car.tag&&car.tag===homePhoto?.tag&&homePhoto.jpeg){
+  const img=part(photo,'img','');img.src='data:image/jpeg;base64,'+homePhoto.jpeg;img.alt=[car.make,car.model,'vehicle exterior'].filter(Boolean).join(' ')
+ }else{
+  part(photo,'span','',car.tag?'View actual vehicle photo':'Vehicle photo not provided')
+ }
+ part(card,'h4','',[car.make,car.model].filter(Boolean).join(' ')||vehicles[car.v])
+ part(card,'p','featuredVehicle',[car.color,car.year,car.seats+' seats'].filter(Boolean).join(' · '))
+ const score=kind==='monthly'?car.monthlyRating:car.rating
+ const votes=kind==='monthly'?car.monthlyVotes:car.votes
+ part(card,'p','featuredRating',score?'★ '+Number(score).toFixed(1)+' · '+votes+' '+(kind==='monthly'?'recent verified ratings':'ride ratings'):'No ride ratings yet')
+ if(kind==='monthly')part(card,'small','featuredTrust','High rating maintained for a full month')
+ else if(car.monthlyTopRated===true)part(card,'small','featuredTrust','Also earned the 30-day top-rated badge')
+ const action=add(card,'View vehicle & driver',()=>openChoice(car.v,car.ref,kind))
+ action.className='featuredAction';action.type='button'
+ action.setAttribute('aria-label','View vehicle and driver '+car.driver)
+}
+function renderDiscovery(data,state='ready'){
+ const sponsored=$('sponsoredDrivers'),monthly=$('monthlyDrivers')
+ const notice=$('discoveryNotice'),heading=$('driverDiscovery').querySelector('.discoveryHeading')
+ $('driverDiscovery').dataset.state=state
+ $('discoveryScope').textContent=vehicles[v]+' · '+$('n').value+' '+(+$('n').value===1?'passenger':'passengers')+' · Near '+(draft?'your pickup pin':places[+$('a').value])
+ const policy=data?.discoveryPolicy
+ if(policy){
+  $('monthlyRules').textContent='Earned by maintaining a '+policy.minimumRating+'+ rolling rating with at least '+policy.minimumRatings+' verified completed-ride ratings for '+policy.periodDays+' consecutive days. New and undated ratings cannot prove a full month.'
+  if(policy.rotationPeriodSeconds)$('sponsorshipRules').textContent='One sponsored card appears below earned recognition. Eligible advertisers rotate through this shared space every '+(policy.rotationPeriodSeconds/60)+' minutes. Sponsorship buys visibility, not ratings, guaranteed bookings or priority in automatic matching.'
+ }
+ if(state!=='ready'){
+  renderDiscovery.signature='';sponsored.replaceChildren();monthly.replaceChildren()
+  sponsored.closest('.driverShelf').hidden=true;monthly.closest('.driverShelf').hidden=true
+  heading.hidden=true;$('discoveryScope').hidden=true
+  notice.replaceChildren();notice.hidden=false
+  const title=state==='loading'?'Checking drivers…':state==='invalid'?'Choose your trip first':'Could not update drivers'
+  const detail=state==='loading'?'Checking current availability for your pickup.':state==='invalid'?'Choose different pickup and destination locations.':'Check your connection, then tap refresh.'
+  discoveryEmpty(notice,title,detail)
+  $('discoveryStatus').textContent='';$('discoveryStatus').hidden=true
+  return
+ }
+ const cards=data.choices||[]
+ // The server selects the paid slot. Never reconstruct it from organic choices,
+ // and cap defensively when an older or malformed response includes many ads.
+ const paid=(Array.isArray(data.sponsored)?data.sponsored:[]).filter(c=>c.sponsored===true&&c.ref).slice(0,1)
+ const earned=(data.monthlyTopRated||cards.filter(c=>c.monthlyTopRated===true)).filter(c=>c.monthlyTopRated===true&&c.ref)
+ const hasHighlights=paid.length+earned.length>0
+ notice.hidden=true;notice.replaceChildren()
+ heading.hidden=!hasHighlights;$('discoveryScope').hidden=!hasHighlights
+ sponsored.closest('.driverShelf').hidden=!paid.length;monthly.closest('.driverShelf').hidden=!earned.length
+ $('discoveryStatus').hidden=!hasHighlights
+ const publicFields=car=>['ref','driver','make','model','year','color','seats','rating','votes','sponsored','monthlyTopRated','monthlyRating','monthlyVotes','tag'].map(key=>car[key])
+ const signature=JSON.stringify([paid.map(publicFields),earned.map(publicFields),$('discoveryScope').textContent,homePhoto?.tag])
+ $('discoveryStatus').textContent='Availability checked just now · Choose a card to see full details.'
+ if(renderDiscovery.signature===signature)return
+ renderDiscovery.signature=signature
+ const scroll=[sponsored.scrollLeft,monthly.scrollLeft]
+ const focusedCard=document.activeElement?.closest('.featuredDriver')
+ const focused=focusedCard?{ref:focusedCard.dataset.driverRef,placement:focusedCard.closest('[data-placement]')?.dataset.placement}:null
+ sponsored.replaceChildren();monthly.replaceChildren()
+ for(const [host,list,kind] of [[monthly,earned,'monthly'],[sponsored,paid,'sponsored']]){
+  for(const car of list)discoveryCard(host,car,kind)
+ }
+ sponsored.scrollLeft=scroll[0];monthly.scrollLeft=scroll[1]
+ if(focused){const card=Array.from($('driverDiscovery').querySelectorAll('.featuredDriver')).find(c=>c.dataset.driverRef===focused.ref&&c.closest('[data-placement]')?.dataset.placement===focused.placement);card?.querySelector('button')?.focus({preventScroll:true})}
+}
 $('rideImage').after(Object.assign(document.createElement('span'),{id:'noPic'}))
-$('feature').querySelector('small').id='suggestion'
-function bookChoice(car){
+$('rideImage').onerror=()=>{
+ $('rideImage').hidden=true;$('rideImage').removeAttribute('src')
+ $('noPic').hidden=false;$('noPic').textContent='Photo unavailable'
+}
+function homeDriver(car,state='available'){
+ $('feature').dataset.state=state
+ $('suggestion').textContent=car?car.driver:state==='loading'?'Finding a driver':state==='error'?'Check route or refresh':state==='invalid'?'Choose different stops':'No eligible drivers nearby'
+ $('featureRating').textContent=car?ratingLabel(car):''
+ $('featureStatus').textContent=car?(car.far?'Distant pickup':'Online'):state==='loading'?'Checking…':''
+ $('featureStatus').hidden=!$('featureStatus').textContent
+ $('featureBadge').textContent=car?[car.monthlyTopRated===true?'Top rated for 30 days':'',car.previous?'Previous driver':''].filter(Boolean).join(' · '):''
+ $('featureBadge').hidden=!$('featureBadge').textContent
+}
+async function bookChoice(car){
  if(!t?.approved){$('rideDetails').close();v=choice;capacity();openPassenger('signin');return}
- if(busy||t.trip)return
+ if(bookingPending||t.trip)return
+ if(busy&&callInFlight?.op!=='get'){alert('Another action is still processing. Please try again.');return}
  if(!draft&&$('a').value===$('b').value)return alert('Choose different stops first.')
- if(+$('n').value>[4,1,2][choice])return alert('Select a vehicle with enough seats.')
+ if(+$('n').value>seatLimit[choice])return alert('Select a vehicle with enough seats.')
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
- if(car&&!confirm('Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
- if(!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
+ const favorite=!!car&&favoriteMode, approvedFare=currentFare()
+ if((fareVersion||t.tariffVehicles?.includes(choice))&&!approvedFare){alert('Check the current road fare first.');return}
+ if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (driver may differ from preview)')+' for ₱'+approvedFare.fare.toFixed(2)+' total? '+partySummary({...selection(choice),fare:approvedFare.fare})))return
+ if(!approvedFare&&car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
+ if(!approvedFare&&!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
- $('rideDetails').close();v=choice;capacity()
- call('request',{...selection(),pin:draft,method,target:car?.ref||null})
+ const session=token,route=fareRoute(),vehicle=choice
+ const intent={...selection(vehicle),pin:draft?draft.slice():null,method,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
+ bookingPending=true
+ const status=$('rdBookingStatus')
+ status.textContent='Submitting your ride request…'
+ const controls=['rdBook','anyDriver','rdFareCheck','rdPrev','rdNext','rdRefresh','rdBack','rdHeart']
+ controls.forEach(id=>$(id).disabled=true)
+ try{
+  // A confirmed request must not be lost to an ordinary background poll.
+  const pending=callInFlight
+  if(busy&&pending?.op==='get')await pending.done
+  if(token!==session||!t?.approved||t.role!=='passenger'||!$('rideDetails').open)return
+  if(t.trip){$('rideDetails').close();return}
+  if(busy||route!==fareRoute()||method!==intent.method||choice!==vehicle||(car&&confirmedCar!==car)||(approvedFare&&currentFare()!==approvedFare)){
+   status.textContent='Trip or fare changed. Review the details and try again.';return
+  }
+  v=vehicle;capacity()
+  await call('request',intent)
+  if(token!==session||!$('rideDetails').open)return
+  if(t?.trip){$('rideDetails').close();return}
+  const message=$('alert').textContent
+  // A response can be lost after the server commits. Read state, never
+  // automatically resend a booking mutation or substitute a driver.
+  await call('get')
+  if(token!==session||!$('rideDetails').open)return
+  if(t?.trip){$('rideDetails').close();return}
+  status.textContent=message||'Request not confirmed. Refresh availability and try again.'
+ }finally{
+  bookingPending=false
+  controls.forEach(id=>$(id).disabled=false)
+  if($('rideDetails').open){
+   $('rdBook').disabled=!confirmedCar
+   paintFare()
+  }else{
+   $('rdBook').disabled=true
+  }
+ }
 }
-function openChoice(j,ref){
- wanted=ref||null;displayRide(j)
+function openChoice(j,ref,placement=''){
+ if(j===2&&pedicab==='shared'&&draft){
+  if($('sheet').open)$('sheet').close()
+  $('placeFieldA').click()
+  $('placeSearch').querySelector('input').placeholder='Choose a named pickup for shared rides'
+  return
+ }
+ if(bookingPending)return
+ if(+$('n').value>6)return groupQuote()
+ favoriteMode=!!ref&&placement==='favorite';wanted=ref||null;wantedPlacement=ref&&placement==='sponsored'?'sponsored':'';displayRide(j)
 }
-async function suggestions(){
- if(!t||t.trip||!t.approved||driver)return
- const seq=++homeSeq
+async function suggestions(force=false){
+ if(!t||t.trip||!t.approved||driver||+$('n').value>6)return
+ if(homeSession!==token){resetDiscovery();homeSession=token}
  const el=$('choices'),image=$('rideImage'),no=$('noPic')
  const route=JSON.stringify({...selection(),pin:draft})
- if(suggestions.route!==route){
+ if(homeRequest===route||(!force&&suggestions.route===route&&Date.now()-homeLoadedAt<20000))return
+ const seq=++homeSeq,requestToken=token,changed=suggestions.route!==route
+ homeRequest=route
+ $('refreshDiscovery').disabled=true
+ $('driverDiscovery').setAttribute('aria-busy','true')
+ if(changed){
   suggestions.route=route;image.hidden=true;no.hidden=false;no.textContent='Checking availability…'
-  $('carName').textContent=vehicles[v];$('seats').textContent='';$('suggestion').textContent='Suggested rides';el.replaceChildren();homeList=[]
+  $('carName').textContent=vehicles[v];$('seats').textContent='';homeDriver(null,'loading');el.replaceChildren();homeList=[]
+ }
+ if(changed||!renderDiscovery.signature)renderDiscovery(null,'loading')
+ else $('discoveryStatus').textContent='Updating availability…'
+ if(!draft&&$('a').value===$('b').value){
+  renderDiscovery(null,'invalid');homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')
+  image.hidden=true;no.hidden=false;no.textContent='Choose different stops to see available drivers.';homeDriver(null,'invalid');homeList=[];return
  }
  try{
   const data=await fleetAPI('preview',{...selection(),pin:draft,known:homePhoto?.tag})
-  if(seq!==homeSeq||!t||t.trip)return
+  if(seq!==homeSeq||requestToken!==token||!t?.approved||t.trip)return
   const c=data.available;homeList=c?[c,...(data.choices||[]).filter(x=>x.ref!==c.ref)]:[];el.replaceChildren()
-  $('suggestion').textContent=c?vehicleLine(c):'No eligible drivers online nearby'
+  homeDriver(c,c?'available':'empty')
   $('carName').textContent=c?c.model:vehicles[v]
-  $('seats').textContent=c?c.color+' · '+c.seats+' seats':''
+  $('seats').textContent=c?[c.color,c.seats+(c.seats===1?' seat':' seats')].filter(Boolean).join(' · '):''
   if(c?.jpeg)homePhoto=c
   if(!c?.tag)homePhoto=null
   image.hidden=!c?.tag||c.tag!==homePhoto?.tag
@@ -78,19 +346,28 @@ async function suggestions(){
   if(!image.hidden){image.src='data:image/jpeg;base64,'+homePhoto.jpeg;image.alt=c.model+' exterior'}
   no.hidden=!image.hidden;no.textContent=c?'No vehicle photo yet':'Check another ride type or request a nearby driver.'
   for(const other of homeList.slice(1))add(el,other.model+' · '+other.color+'\n'+vehicleLine(other),()=>openChoice(v,other.ref))
+  renderDiscovery(data)
  }catch(e){
-  if(seq!==homeSeq)return
-  homeList=[];el.replaceChildren();image.hidden=true;no.hidden=false;no.textContent=e.message;$('carName').textContent=vehicles[v];$('seats').textContent='';$('suggestion').textContent='Check route or refresh'
- }
+  if(seq!==homeSeq||requestToken!==token)return
+  homeList=[];el.replaceChildren();image.hidden=true;no.hidden=false;no.textContent=e.message;$('carName').textContent=vehicles[v];$('seats').textContent='';homeDriver(null,'error')
+  renderDiscovery(null,'error')
+ }finally{if(seq===homeSeq){homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')}}
 }
-setInterval(()=>{if(!document.hidden&&!$('rideDetails').open)suggestions()},20000)
+setInterval(()=>{if(!document.hidden&&!busy&&!$('rideDetails').open&&(Date.now()-lastInteraction<60000||Date.now()-homeLoadedAt>=60000))suggestions()},20000)
 async function previousDrivers(){
- const box=sheet('Previous drivers')
+ const seq=++previousSeq,requestToken=token
+ const box=sheet('Your drivers')
+ $('sheet').dataset.page='favorite-drivers'
+ const current=()=>seq===previousSeq&&requestToken===token&&$('sheet').open&&$('sheet').dataset.page==='favorite-drivers'
  add(box,'Checking availability…')
  try{
   const res=await fleetAPI('previous')
-  if($('heading').textContent!=='Previous drivers')return
+  if(!current())return
   box.replaceChildren()
+  const limit=res.favoritePolicy?.maxFavorites??10
+  const favorites=res.drivers.filter(c=>c.preferred).length
+  part(box,'p','favoriteIntro','Save drivers you trust after a completed trip. Request an available favorite at the standard test fare.')
+  part(box,'p','favoriteCount',favorites+' of '+limit+' favorites saved')
   if(!res.drivers.length)add(box,'Drivers appear here after your first settled trip.')
   const search=document.createElement('input')
   search.type='search';search.placeholder='Search name or vehicle';search.setAttribute('aria-label',search.placeholder)
@@ -99,29 +376,49 @@ async function previousDrivers(){
    list.replaceChildren()
    for(const c of res.drivers.slice().sort((a,b)=>Number(b.preferred)-Number(a.preferred))){
    if(![c.driver,c.color,c.model].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))continue
-   const box=document.createElement('section');list.append(box)
-   add(box,(c.preferred?'♥ ':'')+c.driver+' · '+c.status+' · '+c.color+' '+c.model)
-   add(box,c.preferred?'Remove preference':'Set as preferred',async()=>{
-    try{await fleetAPI('prefer',{id:c.link,on:!c.preferred});previousDrivers()}catch(e){alert(e.message)}
+   const box=part(list,'section','favoriteDriver')
+   const row=part(box,'div','favoriteIdentity')
+   part(row,'span','driverInitials',(c.driver||'Driver').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase())
+   const copy=part(row,'div','')
+   part(copy,'strong','',c.driver)
+   part(copy,'small','',[c.color,c.model,vehicles[c.v]].filter(Boolean).join(' · '))
+   part(box,'p','favoriteAvailability',c.status==='Online'?'Available to check':c.status==='Busy'?'On another ride':c.status==='Location paused'?'Location unavailable':'Offline')
+   const save=add(box,c.preferred?'Remove favorite':'Save as favorite',async()=>{
+    if(!current()||save.disabled)return
+    save.disabled=true
+    try{await fleetAPI('prefer',{id:c.link,on:!c.preferred});if(current())previousDrivers()}catch(e){if(current())alert(e.message)}finally{if(current())save.disabled=false}
    })
-   if(c.status==='Online')add(box,'Preview this driver',()=>{$('sheet').close();openChoice(c.v,c.ref)})
+   save.setAttribute('aria-pressed',String(c.preferred))
+   save.disabled=!c.preferred&&favorites>=limit
+   if(c.preferred&&c.status==='Online'&&c.favoriteRequests!==false){
+    const book=add(box,'Request favorite',()=>{$('sheet').close();openChoice(c.v,c.ref,'favorite')})
+    book.className='primary favoriteRequest'
+   }else if(c.preferred&&c.favoriteRequests===false)part(box,'small','favoriteHint','Not taking favorite requests right now.')
+   // The existing distant pickup path is a separate, consented, test-only flow.
+   if(c.status==='Online')add(box,'View driver & vehicle',()=>{$('sheet').close();openChoice(c.v,c.ref)})
    }
    if(res.drivers.length&&!list.childElementCount)add(list,'No matches.')
   }
   search.oninput=render;render()
   add(box,'Refresh availability',previousDrivers)
- }catch(e){box.textContent=e.message}
+  add(box,'Find a nearby ride',()=>{$('sheet').close();openChoice(v,null)})
+ }catch(e){if(current())box.textContent=e.message}
 }
 $('pastDrivers').onclick=previousDrivers
 
 function passengerHome(edit,q,a,b,pin){
+ show('hello',edit)
  show('explore',edit)
- if(edit&&$('rideDetails').open){wanted=confirmedCar?.ref||wanted;displayRide(choice)}
+ show('homeMore',edit)
+ if(edit&&$('rideDetails').open&&!fareBusy){wanted=confirmedCar?.ref||wanted;displayRide(choice)}
  show('title',!edit)
- if(!edit){homeSeq++;homeList=[];homePhoto=null;suggestions.route='';$('rideDetails').close();return}
+ if(!edit){homeSeq++;homeList=[];homePhoto=null;homeRequest='';homeLoadedAt=0;suggestions.route='';$('rideDetails').close();return}
  $('hello').textContent='Hello, '+(t.name||'rider').trim().split(/\s+/)[0]+'!'
- $('locations').textContent=(pin?'Custom pickup':places[a])+' → '+places[b]
- $('fareTime').textContent=!pin&&a===b?'Select stops':'₱'+q.fare+' · '+q.minutes+' min'
+ const multi=+$('n').value>6
+ show('feature',!multi)
+ show('homeMore',!multi)
+ if(multi){homeSeq++;homeList=[];homeRequest='';suggestions.route='';return}
+ $('fareTime').textContent=!pin&&a===b?'Select stops':t.tariffVehicles?.includes(v)?'Check road fare':'₱'+q.fare+' · '+q.minutes+' min'
  suggestions()
 }
 artwork[2]='/passenger/pedicab.webp'
@@ -129,78 +426,196 @@ artwork[0]=sedanPath
 document.body.insertAdjacentHTML('beforeend',`<dialog id="rideDetails" aria-labelledby="rideHeading">
 <div class="rdLayout">
 <div class="rdTop"><button id="rdBack" aria-label="Back">‹</button><strong id="rideHeading"></strong><button id="rdHeart" aria-label="Favorite this ride type">♡</button></div>
-<div class="rdStage"><img id="rdPhoto" alt=""><div><button id="rdPrev" aria-label="Previous vehicle">‹</button><span></span><button id="rdNext" aria-label="Next vehicle">›</button></div></div>
+<div class="rdStage"><small class="actualPhotoLabel" id="rdActual" hidden>Actual vehicle photo</small><img id="rdPhoto" alt=""><div><button id="rdPrev" aria-label="Previous ride type">‹</button><span></span><button id="rdNext" aria-label="Next ride type">›</button></div></div>
 <section class="rdInfo"><small>MatiWheels · Mati City</small><h2 id="rdName"></h2><p id="rdAbout"></p>
-<h3>Overview</h3>
+<div id="rdAlternatives" hidden></div><section id="rdVehicleDetails" hidden><h3>Vehicle details</h3><div class="rdFacts"><div>Manufacturer<strong id="rdMake"></strong></div><div>Model<strong id="rdModel"></strong></div><div>Model year<strong id="rdYear"></strong></div><div>Color<strong id="rdColor"></strong></div></div></section><h3>Trip overview</h3>
 <div class="rdStats"><div><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 7 0 0 1 16 0v2"/></svg>Capacity<strong id="rdSeats"></strong></div>
 <div><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>Trip time<strong id="rdTime"></strong></div>
 <div><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20M6 15h4"/></svg>Payment<strong id="rdPay"></strong></div></div>
 <p id="rdRoute"></p></section>
-<div class="rdBottom"><div class="split">Estimated test fare<strong id="rdCost"></strong></div><button id="rdBook"><span></span><i>${wheelArrow}</i></button></div>
+<div class="rdBottom"><div class="split"><span id="rdFareLabel">Estimated test fare</span><strong id="rdCost"></strong></div><p id="rdFareBreakdown" hidden></p><button id="rdFareCheck" hidden>Check road fare</button><button id="rdBook"><span></span><i>${wheelArrow}</i></button></div>
 </div></dialog>`)
 $('rdBook').after(Object.assign(document.createElement('button'),{id:'anyDriver',textContent:'Request any nearby driver'}))
 $('anyDriver').onclick=()=>bookChoice(null)
+const bookingStatus=document.createElement('p')
+bookingStatus.id='rdBookingStatus';bookingStatus.setAttribute('role','status')
+$('anyDriver').after(bookingStatus)
 let choice=0,previewIntent=new URLSearchParams(location.search).get('details')==='pedicab'
-const fav=()=>Number(sessionStorage.getItem('mwRideFavorite')??-1)
-let previewSeq=0,latestPhoto=null
+const fav=()=>Number(portalSessions.tab.getItem('mwRideFavorite')??-1)
+let fareNotice=null
+let previewSeq=0,latestPhoto=null,fareOffer=null,fareVersion=null,fareRevision=null,fareBusy=false
+const fareRoute=()=>JSON.stringify({...selection(choice),pin:draft})
+function currentFare(){return fareOffer&&fareOffer.session===token&&fareOffer.route===fareRoute()&&fareOffer.priceQuote.version===fareVersion&&fareOffer.priceQuote.rev===fareRevision&&fareOffer.priceQuote.expires>Date.now()?fareOffer:null}
+function paintFare(){
+ const active=!!fareVersion, offer=currentFare(), breakdown=$('rdFareBreakdown'), check=$('rdFareCheck')
+ $('rdFareLabel').textContent=active?'Approved test fare':'Estimated test fare'
+ check.hidden=!active||!!offer;check.disabled=fareBusy
+ check.textContent=fareBusy?'Checking road fare…':'Check road fare'
+ breakdown.hidden=!active;breakdown.textContent=offer?((offer.tariff.meters/1000).toFixed(2)+' km by road · Tier '+offer.tariff.tier+' · '+(offer.tariff.basis==='passenger'?'Per passenger':'Per trip')+' · No extra pickup fee'+(Number.isSafeInteger(offer.tariff.baseCents)?' · First 3 km ₱'+(offer.tariff.baseCents/100).toFixed(2)+' + extra ₱'+(offer.tariff.extraCents/100).toFixed(2):'')):'Check the road distance using TomTom to see your fare before booking.'
+ if(active&&!offer&&fareNotice?.session===token&&fareNotice.route===fareRoute())breakdown.textContent=fareNotice.message
+ if(offer?.tariff.tier&&offer.tariff.basis==='passenger'){
+  const r=offer.tariff
+  breakdown.textContent=(r.meters/1000).toFixed(3)+' km · Tier '+r.tier+' · '+money(r.baseCents/100)+' first 3 km + '+money(r.extraCents/100)+' extra per passenger × '+(selection(choice).pedicab==='exclusive'?'5 reserved seats':selection().n)
+ }
+ if(offer?.tariff.model==="road"){
+  const r=offer.tariff
+  breakdown.textContent=(r.meters/1000).toFixed(3)+' km by road · '+r.minutes+' min · Base '+money(r.baseCents/100)+' + distance '+money(r.extraCents/100)+' + time '+money(r.timeCents/100)
+  if(r.sizeCents)breakdown.textContent+=' + 6-seater ('+r.premiumPercent+'%) '+money(r.sizeCents/100)
+  breakdown.textContent+=' · Per ride'
+ }
+ if(offer||!active){
+  const ride=selection(choice)
+  const fare=offer?.fare??(draft?customFare(draft,ride.b,choice,ride.n):quote(ride.a,ride.b,choice,ride.n)).fare
+  const summary=partySummary({...ride,fare})
+  if(summary){
+   breakdown.hidden=false
+   breakdown.textContent=(offer?breakdown.textContent+' · ':'')+summary
+  }
+ }
+ if(active){$('rdCost').textContent=offer?'₱'+offer.fare.toFixed(2):'Check fare';$('rdTime').textContent=offer?offer.minutes+' min':'—'}
+ if(active){$('rdBook').disabled=bookingPending||!offer||!confirmedCar;$('anyDriver').disabled=bookingPending||!offer}else $('anyDriver').disabled=bookingPending
+}
+$('rdFareCheck').onclick=async()=>{
+ if(bookingPending||fareBusy||!fareVersion||!t?.approved)return
+ const route=fareRoute(),session=token,version=fareVersion,revision=fareRevision
+ fareNotice=null;fareBusy=true;paintFare()
+ try{
+  const result=await fleetAPI('fareQuote',{...selection(choice),pin:draft,consent:true})
+  if(session!==token||route!==fareRoute()||!$('rideDetails').open||version!==fareVersion||revision!==fareRevision)return
+  if(result.priceQuote?.version!==version||result.priceQuote.rev!==revision)throw Error('Fare changed. Refresh and check again.')
+  fareOffer={...result,route,session}
+  const checked=fareOffer
+  setTimeout(()=>{if(fareOffer===checked&&$('rideDetails').open){fareOffer=null;paintFare()}},Math.min(180000,Math.max(0,result.priceQuote.expires-Date.now())))
+  $('rdBook').disabled=!confirmedCar
+ }catch(e){if(session===token&&route===fareRoute()&&$('rideDetails').open)fareNotice={session,route,message:e.message}}
+ finally{fareBusy=false;if($('rideDetails').open)paintFare()}
+}
 $('rdPhoto').insertAdjacentHTML('afterend','<strong id="photoNotice"></strong>')
 $('rdAbout').insertAdjacentHTML('afterend','<div id="driverInfo" aria-live="polite"></div>')
-$('rideDetails').addEventListener('close',()=>{previewSeq++;latestPhoto=null;$('rdPhoto').removeAttribute('src')})
+const rdDialog=$('rideDetails')
+$('rdVehicleDetails').before(Object.assign(document.createElement('button'),{id:'rdRefresh',textContent:'Refresh available vehicles'}))
+$('rdRefresh').onclick=()=>favoriteMode?displayRide(choice):openChoice(choice)
+function renderAlternativeCars(cars,selected,j){
+ const list=$('rdAlternatives');list.replaceChildren()
+ const alternatives=cars.filter(c=>c.ref&&c.ref!==selected?.ref&&c.seats>=+$('n').value)
+ list.hidden=!alternatives.length
+ if(!alternatives.length)return
+ const heading=document.createElement('h3');heading.textContent='Other available vehicles';list.append(heading)
+ for(const c of alternatives){
+  const item=document.createElement('button');item.type='button';item.className='rdAlternative'
+  const name=document.createElement('strong');name.textContent=[c.make,c.model].filter(Boolean).join(' ')
+  const meta=document.createElement('small');meta.textContent=[c.color,c.year,c.seats+' seats',vehicleLine(c)].filter(Boolean).join(' · ')
+  item.append(name,meta);item.onclick=()=>openChoice(j,c.ref);list.append(item)
+ }
+}
+function setDetailState(state){
+ rdDialog.dataset.availability=state
+ $('rdActual').hidden=true
+ $('rdVehicleDetails').hidden=state!=='available'
+ $('rdRefresh').hidden=!['empty','error'].includes(state)
+ $('rdSeats').parentElement.hidden=state!=='available'&&state!=='illustration'
+ $('rdHeart').disabled=state!=='available'&&state!=='illustration'
+ if(state!=='available'){$('rdAlternatives').hidden=true;$('rdAlternatives').replaceChildren()}
+}
+$('rideDetails').addEventListener('cancel',e=>{if(bookingPending)e.preventDefault()})
+$('rideDetails').addEventListener('close',()=>{$('rdBookingStatus').textContent='';previewSeq++;latestPhoto=null;wantedPlacement='';favoriteMode=false;fareOffer=null;fareVersion=null;fareRevision=null;$('rdPhoto').removeAttribute('src')})
 async function updateAvailable(j,count){
  confirmedCar=null
+ setDetailState(t?.approved?'checking':'illustration')
  $('anyDriver').hidden=true
  $('rdBook').disabled=!!t?.approved
  if(t?.approved)$('rdBook').firstElementChild.textContent='Checking availability…'
- const seq=++previewSeq,info=$('driverInfo'),notice=$('photoNotice'),photo=$('rdPhoto')
+ const seq=++previewSeq,requestToken=token,requestedPlacement=wantedPlacement,requestedDriver=wanted,requestedFavorite=favoriteMode,info=$('driverInfo'),notice=$('photoNotice'),photo=$('rdPhoto')
+ const openedFromAd=requestedPlacement==='sponsored'&&!!requestedDriver
+ function originNote(){
+  if(openedFromAd)part(info,'small','detailAdExplanation','Opened from a sponsored placement. Driver ratings and automatic matching are independent of sponsorship.')
+ }
+ function statusInfo(text){
+  info.replaceChildren()
+  if(openedFromAd)part(info,'small','detailAdLabel','Sponsored · Ad')
+  part(info,'span','',text)
+  originNote()
+ }
  function empty(msg){
   photo.removeAttribute('src');photo.hidden=true;notice.hidden=false;notice.textContent=msg
  }
  if(t?.approved&&((!draft&&$('a').value===$('b').value)||+$('n').value>count)){
-  $('anyDriver').hidden=true;empty('Check trip details')
-  info.textContent=+$('n').value>count?'Not enough seats. Choose another vehicle.':'Choose different stops.'
+  setDetailState('invalid');$('anyDriver').hidden=true;empty('Check trip details')
+  statusInfo(+$('n').value>count?'Not enough seats. Choose another vehicle.':'Choose different stops.')
   $('rdBook').firstElementChild.textContent='Unavailable';return
  }
  if(!t?.approved){
-  info.textContent='Sign in to see available drivers. Illustration only.'
+  statusInfo('Sign in to see available drivers. Illustration only.')
   notice.hidden=true;photo.hidden=false;return
  }
  empty('Checking availability…')
- info.textContent='Looking for an approved driver near pickup…'
- $('rdName').textContent=vehicles[j]
- $('rdAbout').textContent='Availability can change until a driver accepts.'
+ statusInfo('Looking for an approved driver near pickup…')
+ $('rideHeading').textContent='Available vehicles'
+ $('rdName').textContent='Checking '+vehicles[j].toLowerCase()+' availability'
+ $('rdAbout').textContent='Searching for vehicles that can serve your trip.'
  try{
-  const result=await fleetAPI('preview',{...selection(),v:j,n:count,pin:draft,target:wanted,known:latestPhoto?.tag})
-  if(seq!==previewSeq||!$('rideDetails').open)return
-  $('anyDriver').hidden=false
+  const result=await fleetAPI('preview',{...selection(j),n:count,pin:draft,target:wanted,known:latestPhoto?.tag,...(requestedFavorite?{favorite:true}:{})})
+  if(seq!==previewSeq||requestToken!==token||!$('rideDetails').open)return
+  fareVersion=result.tariffVersion||null;fareRevision=result.tariffRev??null
+  if(!currentFare())fareOffer=null
+  paintFare()
   const car=result.available
-  if(!car||!car.ref||(wanted&&car.ref!==wanted)||car.seats<count){empty(wanted?'Driver unavailable':'No available '+vehicles[j].toLowerCase()+' nearby');info.textContent='Choose another driver or request any nearby driver.';$('rdBook').firstElementChild.textContent='Driver unavailable';return}
-  confirmedCar=car;$('rdBook').disabled=false;$('rdBook').firstElementChild.textContent='Request '+car.driver
-  $('rdName').textContent=car.model
-  $('rdSeats').textContent=car.seats+(car.seats===1?' seat':' seats')
-  $('rdAbout').textContent=car.color+' · '+car.year+' · '+vehicles[j]
-  info.textContent=vehicleLine(car)+' · Pilot approved'+(car.far?' · Over 5 km away. Any extra pickup fee requires your approval.':'')
+  if(!car||!car.ref||(wanted&&car.ref!==wanted)||car.seats<count){
+   setDetailState('empty');empty(wanted?'This driver is unavailable':'No available '+vehicles[j].toLowerCase()+' nearby')
+   $('rdName').textContent=wanted?'Selected driver unavailable':'No matching vehicles'
+   $('rdAbout').textContent='No vehicle is confirmed for this trip. Try another ride type or refresh availability.'
+   statusInfo(requestedFavorite?'Your favorite must be available, within 5 km of pickup and have enough seats. Try again or choose a nearby ride.':'Only eligible online drivers with enough seats near your pickup are shown.')
+   $('anyDriver').hidden=!requestedFavorite
+   $('rdBook').firstElementChild.textContent='Driver unavailable'
+   renderAlternativeCars(result.choices||[],null,j);return
+  }
+  setDetailState('available');$('anyDriver').hidden=false
+  confirmedCar=car;$('rdBook').disabled=!!fareVersion&&!currentFare();$('rdBook').firstElementChild.textContent='Request '+car.driver
+  $('rideHeading').textContent=requestedFavorite?'Request your favorite':'Vehicle details'
+  $('rdName').textContent=car.make&&car.model&&!car.model.toLowerCase().startsWith(car.make.toLowerCase())?car.make+' '+car.model:car.model
+  $('rdMake').textContent=car.make||'Not provided'
+  $('rdModel').textContent=car.model||'Not provided'
+  $('rdYear').textContent=car.year||'Not provided'
+  $('rdColor').textContent=car.color||'Not provided'
+  $('rdSeats').textContent=car.remaining!=null?car.remaining+' free':car.seats+(car.seats===1?' seat':' seats')
+  $('rdAbout').textContent=[car.color,car.year,vehicles[j]].filter(Boolean).join(' · ')
+  info.replaceChildren()
+  // Attribution describes how this detail view was opened. It remains true
+  // if the campaign expires during a refresh, without renewing its placement.
+  const paidPlacement=openedFromAd&&requestedDriver===car.ref
+  const driverLabel=document.createElement('small');driverLabel.textContent=paidPlacement?'Sponsored · Ad':requestedFavorite?'♥ Your favorite driver':'Available driver'
+  if(paidPlacement)driverLabel.className='detailAdLabel'
+  const driverName=document.createElement('strong');driverName.textContent=car.driver
+  const driverMeta=document.createElement('span');driverMeta.textContent=vehicleLine({...car,driver:null})+' · Pilot approved'+(car.far?' · Over 5 km away. Any extra pickup fee requires your approval.':'')
+  info.append(driverLabel,driverName,driverMeta)
+  if(requestedFavorite)part(info,'small','favoriteHint','No favorite fee. Your driver has 30 seconds to accept. No automatic reassignment.')
+  if(paidPlacement)originNote()
+  renderAlternativeCars(result.choices||[],car,j)
   if(car.jpeg)latestPhoto={tag:car.tag,jpeg:car.jpeg}
   if(!car.tag||car.tag!==latestPhoto?.tag){empty('No vehicle photo yet');return}
-  photo.src='data:image/jpeg;base64,'+latestPhoto.jpeg;photo.alt='Driver-shared '+car.model+' exterior';photo.hidden=false;notice.hidden=true
- }catch(e){if(seq===previewSeq){$('rdBook').firstElementChild.textContent='Check route';empty('Cannot check availability');info.textContent=e.message}}
+  photo.src='data:image/jpeg;base64,'+latestPhoto.jpeg;photo.alt='Driver-shared '+car.model+' exterior';photo.hidden=false;notice.hidden=true;$('rdActual').hidden=false
+ }catch(e){if(seq===previewSeq&&requestToken===token){setDetailState('error');$('rdName').textContent='Availability could not be checked';$('rdBook').firstElementChild.textContent='Check route';empty('Cannot check availability');statusInfo(e.message)}}
 }
-setInterval(()=>{if(!document.hidden&&$('rideDetails').open&&t?.approved){wanted=confirmedCar?.ref||wanted;displayRide(choice)}},15000)
+setInterval(()=>{if(!document.hidden&&$('rideDetails').open&&t?.approved&&!fareBusy&&!bookingPending){wanted=confirmedCar?.ref||wanted;displayRide(choice)}},15000)
 
 function displayRide(i){
+ if(bookingPending)return
+ $('rdBookingStatus').textContent=''
  choice=(i+3)%3
- const j=choice,cap=[4,1,2][j],count=Math.min(cap,+$('n').value||1),from=+$('a').value,to=+$('b').value
+ const j=choice,cap=seatLimit[j],count=Math.min(cap,+$('n').value||1),from=+$('a').value,to=+$('b').value
  const q=draft?customFare(draft,to,j,count):quote(from,to,j,count)
  const invalid=!draft&&from===to
  $('rideHeading').textContent=vehicles[j]+' details'
  $('rdName').textContent=['City car','Motorcycle','Pedicab'][j]
  if(!t?.approved)$('rdPhoto').src=artwork[j]
  $('rdPhoto').alt=vehicles[j]+' illustration'
- $('rdAbout').textContent=['A private ride for small groups, with space for up to four passengers.','A compact ride for one passenger on short trips around Mati.','A compact three-wheeler with a covered passenger bench for short trips around Mati.'][j]
+ $('rdAbout').textContent=['Exclusive 4- or 6-seater · One fare for your group.','A compact ride for one passenger on short trips around Mati.','A compact three-wheeler with a covered passenger bench for short trips around Mati.'][j]
  $('rdSeats').textContent=cap+(cap===1?' seat':' seats')
  $('rdTime').textContent=invalid?'—':q.minutes+' min'
  $('rdPay').textContent=method
- $('rdRoute').textContent=(draft?'Custom pickup':places[from])+' → '+places[to]+' · '+count+(count===1?' rider':' riders')
- $('rdCost').textContent=invalid?'Set route':'₱'+q.fare
+ $('rdRoute').textContent=(draft?pickupLabel():places[from])+' → '+places[to]+' · '+count+(count===1?' rider':' riders')
+ $('rdCost').textContent=invalid?'Set route':t?.tariffVehicles?.includes(j)?'Checking fare rules…':'₱'+q.fare
+ $('rdFareCheck').hidden=true;$('rdFareBreakdown').hidden=true;$('anyDriver').disabled=true;$('rdFareLabel').textContent=t?.tariffVehicles?.includes(j)?'Approved test fare':'Estimated test fare'
  $('rdHeart').textContent=fav()===j?'♥':'♡'
  $('rdHeart').setAttribute('aria-pressed',fav()===j)
  $('rdBook').firstElementChild.textContent=t?.approved?'Continue to booking':'Sign in to book'
@@ -211,51 +626,46 @@ $('rdPrev').onclick=()=>openChoice(choice-1)
 $('rdNext').onclick=()=>openChoice(choice+1)
 $('rdBack').onclick=()=>$('rideDetails').close()
 $('rdHeart').onclick=()=>{
- if(fav()===choice)sessionStorage.removeItem('mwRideFavorite')
- else sessionStorage.setItem('mwRideFavorite',choice)
+ if(fav()===choice)portalSessions.tab.removeItem('mwRideFavorite')
+ else portalSessions.tab.setItem('mwRideFavorite',choice)
  wanted=confirmedCar?.ref||wanted;displayRide(choice)
 }
 $('rdBook').onclick=()=>{if(!t?.approved||confirmedCar)bookChoice(confirmedCar)}
 $('rideJump').onclick=$('openImage').onclick=()=>openChoice(v,homeList[0]?.ref)
 if(fav()>=0&&fav()<3){v=fav();capacity()}
 if(previewIntent){previewIntent=false;displayRide(2)}
+passengerReady=true
 
-const accountForm=$('auth').querySelector('section')
-accountForm.insertAdjacentHTML('afterbegin','<h1 id="accountTitle"></h1>')
-$('repeat').placeholder='Repeat your password'
-const glyphs={
- mobile:'<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/>',
- display:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2Z"/>',
- pass:'<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>'
+async function groupQuote(){
+ if(!t?.approved||t.trip||bookingPending)return
+ const session=token,request={...selection(),pin:draft?draft.slice():null,method:'Cash'}
+ if(request.n<7||request.v!==0)return
+ if(!request.pin&&request.a===request.b)return alert('Choose different stops first.')
+ if(!confirm('Calculate one road fare for your group using the pickup and destination?'))return
+ const body=sheet('Group Ride')
+ const status=part(body,'p','','Checking available cars…')
+ const current=()=>token===session&&!t?.trip&&$('sheet').open&&status.isConnected&&
+   JSON.stringify(request)===JSON.stringify({...selection(),pin:draft,method:'Cash'})
+ try{
+  const {invoice,groupPlan,priceQuote}=await fleetAPI('fareQuote',{...request,consent:true})
+  if(!current())return
+  status.textContent=(draft?pickupLabel():places[request.a])+' → '+places[request.b]
+  const card=part(body,'article','journey')
+  part(card,'strong','',request.n+' passengers · '+invoice.cars.length+' private cars')
+  for(const [i,line] of invoice.cars.entries()){
+   const row=part(card,'div','between')
+   part(row,'span','','Car '+(i+1)+' · '+line.passengers+' of '+line.size+' seats')
+   part(row,'strong','',money(line.cents/100))
+  }
+  part(card,'p','','Subtotal '+money(invoice.gross/100)+' · MatiWheels discount '+invoice.percent+'% (−'+money(invoice.discount/100)+')')
+  part(card,'strong','','Group total '+money(invoice.total/100))
+  part(body,'p','','Pay each driver in cash. One invoice will appear in History. All drivers must accept or the entire request is released.'+(t.productionMode?'':' Test only. No money moves.'))
+  const button=add(body,'Book '+invoice.cars.length+' cars · '+money(invoice.total/100),async()=>{
+   if(!current()||priceQuote.expires<=Date.now()){status.textContent='Trip changed or quote expired. Check the fare again.';return}
+   button.disabled=true
+   const ok=await call('request',{...request,groupPlan,priceQuote,idempotencyKey:idemKey()})
+   if(!ok&&current()){status.textContent=$('alert').textContent;button.disabled=false}
+  })
+  button.className='primary'
+ }catch(e){if(status.isConnected)status.textContent=e.message}
 }
-for(const id of ['display','mobile','pass','repeat','previous']){
- const input=$(id),label=input.labels[0],wrap=document.createElement('div')
- const item=id==='pass'?input.parentElement:input
- wrap.className='mwField'
- label.before(wrap);wrap.append(label,item)
- label.htmlFor=id
- if(label.querySelector('small'))wrap.after(label.querySelector('small'))
- wrap.insertAdjacentHTML('afterbegin','<svg aria-hidden="true" viewBox="0 0 24 24">'+(glyphs[id]||glyphs.pass)+'</svg>')
-}
-$('switchAuth').before(Object.assign(document.createElement('span'),{id:'accountPrompt'}))
-const extra=document.createElement('details')
-extra.id='helpLogin'
-extra.innerHTML='<summary>Account help</summary>'
-$('auth').after(extra)
-extra.append($('linkAccount'),$('install'),document.querySelector('#login>small'))
-function syncAccount(){
- const create=mode!=='signin'
- $('accountTitle').textContent=mode==='link'?'Link your profile':create?'Create an account':'Welcome back'
- $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'
- $('switchAuth').textContent=create?'Sign in':'Create account'
- $('enter').textContent=mode==='link'?'Link profile':create?'Sign up':'Sign in'
- $('reveal').setAttribute('aria-label',$('pass').type==='password'?'Show password':'Hide password')
- extra.open=false
-}
-syncAccount()
-new MutationObserver(syncAccount).observe($('newFields'),{attributes:true,attributeFilter:['hidden']})
-$('auth').addEventListener('click',e=>{if(e.target.closest('#switchAuth,#reveal'))syncAccount()})
-$('linkAccount').addEventListener('click',syncAccount)
-$('begin').addEventListener('click',syncAccount)
-$('existing').addEventListener('click',syncAccount)
-if(!token&&location.search.includes('login=1')){openPassenger('signin');syncAccount()}

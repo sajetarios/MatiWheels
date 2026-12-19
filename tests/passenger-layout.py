@@ -1,0 +1,509 @@
+"""Passenger home layout regression using local files and synthetic accounts.
+
+Run: python tests/passenger-layout.py
+MW_CHROME / MW_WEBKIT may select a browser binary; MW_UI_BROWSERS selects
+engines (default chromium,webkit). No live map, account or payment is used.
+"""
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PHOTO = (
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/"
+    "2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAgADADASIAAhEBAxEB/"
+    "8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6"
+    "Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/"
+    "8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5"
+    "OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/"
+    "9oADAMBAAIRAxEAPwDlKKKKwMQooooAKKKKACiiigAooooAKKKKAP/Z"
+)
+RECEIPT = {"id": "layout-settled", "ref": "LAYOUT-SETTLED", "s": 6,
+           "a": 0, "b": 1, "v": 0, "n": 1, "fare": 100, "minutes": 7,
+           "method": "Cash", "rate": 10, "stars": 5, "partner": "Mika Test",
+           "updated": 1797616800000,
+           "receipt": {"passenger": "Pat Test", "driver": "Mika Test",
+                       "vehicle": {"make": "Suzuki", "model": "Everywagon",
+                                   "color": "Black", "year": 2024, "number": "TEST-001"}}}
+PASSENGER = {"role": "passenger", "name": "Pat Test", "approved": True,
+             "register": False, "history": [RECEIPT]}
+CAR = {"ref": "layout-driver", "driver": "Mika Test", "make": "Suzuki",
+       "model": "Everywagon", "year": 2024, "color": "Black", "seats": 4,
+       "v": 0, "rating": 5, "votes": 1, "previous": True,
+       "sponsored": False, "monthlyTopRated": False,
+       "tag": "synthetic-vehicle-photo", "jpeg": PHOTO}
+
+
+def reachable(page, selector):
+    """An action must scroll into view without a clipping ancestor or dock."""
+    node = page.locator(selector)
+    node.evaluate("e => e.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'})")
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    result = node.evaluate("""e => {
+        const box=e.getBoundingClientRect();
+        let left=Math.max(0,box.left),top=Math.max(0,box.top),
+            right=Math.min(innerWidth,box.right),bottom=Math.min(innerHeight,box.bottom);
+        for(let parent=e.parentElement;parent;parent=parent.parentElement){
+            const style=getComputedStyle(parent),clip=parent.getBoundingClientRect();
+            if(/^(hidden|clip|auto|scroll)$/.test(style.overflowX)){
+                left=Math.max(left,clip.left);right=Math.min(right,clip.right);
+            }
+            if(/^(hidden|clip|auto|scroll)$/.test(style.overflowY)){
+                top=Math.max(top,clip.top);bottom=Math.min(bottom,clip.bottom);
+            }
+        }
+        const width=right-left,height=bottom-top;
+        const hit=width>0&&height>0?document.elementFromPoint((left+right)/2,(top+bottom)/2):null;
+        return {width,height,boxHeight:box.height,boxWidth:box.width,
+            unobstructed:!!hit&&(e===hit||e.contains(hit)),hit:hit?.id||hit?.tagName};
+    }""")
+    assert result["width"] >= min(40, result["boxWidth"]) - 1, (selector, result)
+    assert result["height"] >= min(40, result["boxHeight"]) - 1, (selector, result)
+    assert result["unobstructed"], (selector, result)
+
+
+def run(engine, name, origin):
+    binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+    browser = engine.launch(**({"executable_path": binary} if binary else {}))
+    # Cold starts must never expose the raw account form, even without JS or CSS.
+    for role in ("passenger", "driver"):
+        page = browser.new_page(viewport={"width": 375, "height": 812})
+        page.set_default_timeout(5000)
+        url = origin + "/" + role + "/"
+        for asset in ("auth.js", "auth.css"):
+            pattern = "**/" + asset + "*"
+            page.route(pattern, lambda route: route.abort())
+            page.goto(url)
+            assert page.locator("#mwBoot a").is_visible()
+            assert not page.locator("#auth").is_visible()
+            assert not page.locator("#art, #identity").count()
+            page.unroute(pattern)
+        page.locator("#mwBoot a").click()
+        page.locator("#existing").click()
+        assert page.locator("#accountTitle").inner_text() == "Welcome back"
+        assert page.locator("#signinProfile").is_visible()
+        assert not page.locator("#carBox").is_visible()
+        page.goto(url + "?login=1")
+        assert page.locator("#mobile").is_visible()
+        assert not page.locator("#mwBoot").count()
+        page.close()
+
+        # First-time iOS/Chromium startup must recover without clearing site data.
+        retry = browser.new_page(viewport={"width": 375, "height": 812})
+        retry.set_default_timeout(18000)
+        failed = []
+        def fail_once(route):
+            if not failed:
+                failed.append(route.request.url)
+                route.abort()
+            else:
+                route.continue_()
+        retry.route("**/auth.js*", fail_once)
+        retry.goto(url + "?login=1&profile=" + role)
+        retry.locator("#mobile").wait_for(state="visible")
+        assert len(failed) == 1 and not retry.locator("#mwBoot").count()
+        retry.wait_for_function("() => !new URLSearchParams(location.search).has('mwretry')")
+        assert retry.evaluate("new URLSearchParams(location.search).get('profile')") == role
+        assert retry.locator("#enter").is_enabled()
+        retry.close()
+
+        # Restrictive browser storage must not stop either sign-in screen.
+        restricted = browser.new_page(viewport={"width": 375, "height": 812})
+        restricted.add_init_script("""() => {
+            for (const name of ['sessionStorage','localStorage']) {
+                Object.defineProperty(window,name,{get(){throw new DOMException('Blocked','SecurityError')}});
+            }
+            window.BroadcastChannel = function(){throw new DOMException('Blocked','SecurityError')};
+        }""")
+        restricted.goto(url + "?login=1")
+        restricted.locator("#mobile").wait_for(state="visible")
+        assert restricted.locator("#enter").is_enabled()
+        assert not restricted.locator("#mwBoot").count()
+        restricted.close()
+
+    # A persistent failure after the automatic reload must stay recoverable,
+    # without repeated navigation or exposing a partially wired account form.
+    stuck = browser.new_page(viewport={"width": 375, "height": 812})
+    stuck.set_default_timeout(15000)
+    stuck.route("**/auth.js*", lambda route: route.abort())
+    stuck.goto(origin + "/driver/?login=1&mwretry=1")
+    stuck.locator("#mwBoot span").wait_for(state="visible")
+    stuck.wait_for_function("() => document.querySelector('#mwBoot span').textContent.includes('could not start')")
+    assert stuck.url.endswith("mwretry=1")
+    assert not stuck.locator("#auth").is_visible()
+    stuck.unroute("**/auth.js*")
+    stuck.locator("#mwBoot a").click()
+    stuck.locator("#mobile").wait_for(state="visible")
+    assert stuck.locator("#enter").is_enabled()
+    stuck.close()
+    context = browser.new_context(viewport={"width": 390, "height": 844},
+                                  is_mobile=True, has_touch=True)
+    context.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-layout-session')")
+    # Fail closed for all non-local resources, including OSM tiles.
+    context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
+    mode = {"state": "available", "long": False, "hold_get": False}
+    account = {**PASSENGER}
+    errors, requests, held_gets = [], [], []
+
+    def api(route):
+        body = route.request.post_data_json
+        requests.append(body)
+        if body["op"] == "get" and mode["hold_get"]:
+            mode["hold_get"] = False
+            held_gets.append(route)
+        elif body["op"] == "preview":
+            if mode["state"] == "error":
+                route.fulfill(status=503, json={"error": "Synthetic availability outage"})
+                return
+            vehicle = body.get("v", 0)
+            car = {**CAR, "v": vehicle, "seats": [body.get("carSeats", 4), 1, 5][vehicle],
+                   "model": ["Everywagon", "Motorcycle", "Pedicab"][vehicle]}
+            if mode["state"] == "no-photo":
+                car.pop("tag")
+                car.pop("jpeg")
+            if mode["long"]:
+                car.update(driver="AlexandriaDeLaCruz" * 4,
+                           model="ExtendedFamilyVehicle" * 4,
+                           color="MidnightForestMetallic" * 4)
+            rows = [] if mode["state"] == "empty" else [car]
+            route.fulfill(json={"available": rows[0] if rows else None,
+                                "choices": rows, "sponsored": [], "monthlyTopRated": []})
+        elif body["op"] == "fareQuote" and body.get("n") == 8:
+            route.fulfill(json={"invoice": {"cars": [{"size": 4, "passengers": 4, "cents": 15200}]*2,
+                              "gross": 32000, "percent": 5, "discount": 1600, "total": 30400},
+                              "groupPlan": "demo", "priceQuote": {"expires": 9999999999999}})
+        elif body["op"] == "request":
+            route.fulfill(json={**account, "trip": {**body, "id": "layout-request", "s": 1,
+                                "fare": 100, "minutes": 7}})
+        elif body["op"] == "previous":
+            route.fulfill(json={"drivers": []})
+        elif body["op"] == "cancel":
+            trip = account.get("trip", {})
+            if body.get("id") != trip.get("id") or body.get("s") != trip.get("s"):
+                route.fulfill(status=409, json={"error": "Synthetic trip changed"})
+            else:
+                account.pop("trip", None)
+                route.fulfill(json=account)
+        else:
+            route.fulfill(json=account)
+
+    context.route(origin + "/api/pilot", api)
+    page = context.new_page()
+    page.add_init_script("""window.fixes=[];
+        Object.defineProperty(navigator,'geolocation',{value:{
+          getCurrentPosition(ok,error,options){fixes.push({ok,error,options})}
+        }})""")
+    page.set_default_timeout(5000)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(origin + "/passenger/")
+        page.wait_for_function("$('rideImage').complete && $('rideImage').naturalWidth > 0")
+        assert page.locator("#explore").is_visible()
+        assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
+        assert page.locator("#mapStage #feature").count() == 0
+        assert page.locator("#dock button").count() == 5
+        page.set_viewport_size({"width": 375, "height": 667})
+        assert page.locator('#form').count() == 1 and not page.locator('#routeJump').count()
+        assert page.evaluate("fixes.length===1 && fixes[0].options.maximumAge===0")
+        fix = "{coords:{latitude:6.95,longitude:126.21,accuracy:15}}"
+        page.evaluate("fixes[0].ok("+fix+")")
+        assert page.evaluate("draft[0]===6.95 && draft[1]===126.21")
+        assert "Current location" in page.locator('#placeFieldA').inner_text()
+        page.evaluate("paint(true);paint(false)")
+        assert page.evaluate("fixes.length===1")
+        page.click('#gps')
+        page.evaluate("view.choose([6.951,126.22]);fixes[1].ok("+fix+")")
+        assert page.evaluate("draft[0]===6.951 && draft[1]===126.22")
+        page.click('#clear')
+        page.click('#gps')
+        page.evaluate("fixes[2].error();paint(false)")
+        assert page.evaluate('draft===null') and "unavailable" in page.locator('#note').inner_text()
+        # Pickup and destination rows open one searchable, deduplicated picker.
+        page.locator("#placeFieldB").click()
+        search = page.locator("#placeSearch input")
+        search.fill("dopmc")
+        page.locator(".placeResults button").filter(has_text="Provincial Medical Center").click()
+        assert int(page.locator("#b").input_value()) == 110
+        assert "Medical Center" in page.locator("#placeFieldB").inner_text()
+        page.evaluate("draft=[6.95,126.22];paint(false)")
+        assert "Custom pickup" in page.locator("#placeFieldA").inner_text()
+        page.locator("#placeFieldA").click()
+        search.fill("notamatch")
+        assert page.locator(".placeResults button").count() == 0
+        search.fill("cafe dahican")
+        page.locator(".placeResults button").first.click()
+        assert int(page.locator("#a").input_value()) == 59
+        assert page.evaluate("draft===null"), "Choosing a place must replace the custom pickup pin"
+        assert "Café Dahican" in page.locator("#placeFieldA").inner_text()
+        page.locator("#placeFieldB").click()
+        search.fill("provincial museum")
+        assert page.locator(".placeResults button").count() == 1
+        assert "Subangan Museum" in page.locator(".placeResults").inner_text()
+        page.locator(".placeResults button").click()
+        assert int(page.locator("#b").input_value()) == 377
+        page.locator("#placeFieldB").click()
+        search.fill("Prk fairview, riverside, Mati")
+        assert page.locator(".placeResults button").count() == 1
+        assert "Purok Fairview" in page.locator(".placeResults button").inner_text()
+        page.locator(".placeResults button").click()
+        assert int(page.locator("#b").input_value()) == 423
+        page.locator("#placeFieldB").click()
+        search.fill("7Eleven")
+        assert page.locator(".placeResults button").count() == 8, "Different branches must stay distinct"
+        page.locator('.placeFilters button[data-category="schools"]').click()
+        assert page.locator(".placeResults button").count() == 0
+        page.locator('.placeFilters button[data-category="all"]').click()
+        search.fill("dahcan beach")
+        assert "Similar names" in page.locator("#placeSearch [role=status]").inner_text()
+        assert "Dahican Beach" in page.locator(".placeResults button").first.inner_text()
+        search.fill("")
+        assert "20 of 423" in page.locator("#placeSearch [role=status]").inner_text()
+        page.locator(".placeMore").click()
+        assert "40 of 423" in page.locator("#placeSearch [role=status]").inner_text()
+        search.press("Escape")
+        assert page.locator("#placeFieldB").evaluate("el => el===document.activeElement")
+        page.locator("#placeFieldA").click()
+        search.fill("Mati Baywalk")
+        page.locator('.placeResults button[data-place-id="0"]').click()
+        page.locator("#placeFieldB").click()
+        search.fill("Mati Public Market")
+        page.locator('.placeResults button[data-place-id="1"]').click()
+        assert page.locator("#a").input_value() == "0"
+        assert page.locator("#b").input_value() == "1"
+
+        for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
+                              (768, 1024), (1024, 768), (844, 390)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
+            assert page.locator("#map").bounding_box()["height"] >= min(500, max(255, height * .44)), (name, width, height, "Map collapsed")
+            for selector in ["#placeFieldB", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
+                reachable(page, selector)
+            for button in page.locator("#dock button").all():
+                box = button.bounding_box()
+                assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (name, box)
+            page.locator("#placeFieldB").click()
+            assert page.locator('#form #placeSearch[open] input').is_visible()
+            page.locator('#placeSearch summary').click()
+            assert not search.is_visible()
+            if height > 500:
+                assert page.locator('#go').bounding_box()['y'] < page.locator('#dock').bounding_box()['y']
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        # Home must reset the scroll container used by the booking screen.
+        page.locator("#homeMore").evaluate("e => e.scrollIntoView({block:'start', behavior:'instant'})")
+        page.wait_for_function("document.querySelector('main').scrollTop > 0")
+        page.locator('#dock [aria-label="Home"]').click()
+        page.wait_for_function("document.querySelector('main').scrollTop <= 1")
+        assert page.evaluate("scrollY <= 1")
+
+        # All three payment controls remain clickable above the persistent dock.
+        for label in ["GCash QR", "Maya QR", "Cash"]:
+            choice = page.locator("#methods").get_by_role("button", name=label, exact=True)
+            choice.click()
+            assert page.locator("#methods").get_by_role("button", name=label, exact=True).get_attribute("aria-pressed") == "true"
+        page.click('#dock [aria-label=History]')
+        page.get_by_role('button', name='View Receipt', exact=True).first.click()
+        assert page.locator("#sheet").get_attribute("data-page") == "receipt"
+        assert "₱100" in page.locator("#sheet .paper").inner_text()
+        # A fixed-height screen viewport must never truncate the printed receipt.
+        page.emulate_media(media="print")
+        print_layout = page.evaluate("""() => {
+            const main=document.querySelector('main'),sheet=$('sheet');
+            const box=sheet.getBoundingClientRect(),paper=sheet.querySelector('.paper').getBoundingClientRect();
+            const total=sheet.querySelector('.paper .line:last-child').getBoundingClientRect();
+            return {overflow:getComputedStyle(main).overflowY,
+                clientHeight:main.clientHeight,scrollHeight:main.scrollHeight,
+                sheetMaxHeight:getComputedStyle(sheet).maxHeight,
+                sheetHeight:sheet.clientHeight,sheetScrollHeight:sheet.scrollHeight,
+                complete:paper.height>0&&paper.top>=box.top-1&&paper.bottom<=box.bottom+1&&total.height>0&&total.bottom<=box.bottom+1};
+        }""")
+        assert print_layout["overflow"] == "visible", print_layout
+        assert print_layout["scrollHeight"] <= print_layout["clientHeight"] + 1, print_layout
+        # Open dialogs live in the browser's top layer, outside main's flow.
+        assert print_layout["sheetScrollHeight"] <= print_layout["sheetHeight"] + 1, print_layout
+        assert print_layout["sheetMaxHeight"] == "none" and print_layout["complete"], print_layout
+        page.emulate_media(media="screen")
+        page.locator("#close").click()
+
+        # Vehicle selection still changes the real preview request and capacity.
+        page.locator("#cars").get_by_role("button", name="Motorcycle", exact=True).click()
+        page.wait_for_function("$('carName').textContent === 'Motorcycle' && homeRequest === ''")
+        assert page.locator("#n option").count() == 24
+        assert any(r.get("op") == "preview" and r.get("v") == 1 for r in requests)
+        page.select_option("#n", "8")
+        page.get_by_role("button", name="Check cars & total").click()
+        page.get_by_role("button", name="Book 2 cars · ₱304").wait_for()
+        assert "₱16" in page.locator("#sheet").inner_text()
+        page.locator("#close").click()
+        page.select_option("#n", "6")
+        page.wait_for_function("v === 0 && homeRequest === '' && homeList[0]?.seats === 6")
+        assert page.locator("#partyMode").input_value() == "6"
+        assert page.locator("#cars button").nth(2).is_disabled()
+        page.locator("#rideJump").click()
+        page.wait_for_function("confirmedCar?.seats === 6")
+        assert "Exclusive car" in page.locator("#rdFareBreakdown").inner_text()
+        page.locator("#rdBack").click()
+        page.select_option("#n", "5")
+        page.locator("#cars").get_by_role("button", name="Pedicab", exact=True).click()
+        page.select_option("#pedicabMode", "exclusive")
+        page.wait_for_function("selection().pedicab === 'exclusive' && homeRequest === ''")
+        assert any(r.get("pedicab") == "exclusive" for r in requests)
+        page.select_option("#pedicabMode", "shared")
+        page.select_option("#partyMode", "each")
+        assert page.locator("#methods button:disabled").count() == 3
+        page.locator("#rideJump").click()
+        page.wait_for_function("confirmedCar?.seats === 5")
+        assert "Pay each" in page.locator("#rdFareBreakdown").inner_text()
+        page.locator("#rdBack").click()
+        page.select_option("#partyMode", "group")
+        assert page.locator("#methods button:disabled").count() == 0
+        page.select_option("#n", "1")
+        page.locator("#cars").get_by_role("button", name="Car", exact=True).click()
+        page.wait_for_function("$('carName').textContent === 'Everywagon' && homeRequest === ''")
+        page.locator("#rideJump").click()
+        page.wait_for_function("confirmedCar?.ref === 'layout-driver'")
+        assert page.locator("#rdBook").is_enabled()
+        assert "Mika Test" in page.locator("#driverInfo").inner_text()
+        page.locator("#rdBack").click()
+
+        # A server-confirmed active ride hides home-only content; returning to
+        # idle restores both booking and driver discovery outside the map.
+        account["trip"] = {"id": "layout-active-trip", "s": 2, "a": 0, "b": 1,
+                           "v": 0, "n": 1, "fare": 100, "minutes": 7, "rate": 10,
+                           "method": "Cash", "partner": "Mika Test", "origin": [6.95, 126.21]}
+        page.wait_for_function("!busy")
+        page.evaluate("call('get')")
+        page.wait_for_function("$('app').dataset.stage === '2'")
+        assert not page.locator("#explore").is_visible()
+        assert not page.locator("#homeMore").is_visible()
+        assert page.locator("#mapStage").is_visible()
+        account.pop("trip")
+        page.wait_for_function("!busy")
+        page.evaluate("call('get')")
+        page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
+        assert page.locator("#explore").is_visible()
+        assert page.locator("#homeMore").is_visible()
+        assert page.locator("#mapStage #explore,#mapStage #homeMore").count() == 0
+
+        # Cancellation must survive an in-flight background refresh without
+        # becoming a later cancellation of a different ride, stage or session.
+        def active_trip(ride_id):
+            account["trip"] = {"id": ride_id, "s": 2, "a": 0, "b": 1, "v": 0,
+                               "n": 1, "fare": 100, "minutes": 7, "rate": 10,
+                               "method": "Cash", "partner": "Mika Test", "origin": [6.95, 126.21]}
+            page.wait_for_function("!busy")
+            page.evaluate("call('get')")
+            page.wait_for_function("id => t.trip?.id === id && t.trip.s === 2", arg=ride_id)
+
+        def hold_refresh():
+            page.wait_for_function("!busy")
+            mode["hold_get"] = True
+            with page.expect_request(lambda request: request.url.endswith("/api/pilot") and request.post_data_json.get("op") == "get"):
+                page.evaluate("void call('get')")
+            page.wait_for_function("busy")
+            assert len(held_gets) == 1, "Expected one deliberately held background refresh"
+
+        def cancellations():
+            return [request for request in requests if request["op"] == "cancel"]
+
+        active_trip("queued-cancel")
+        hold_refresh()
+        before_cancel = len(cancellations())
+        page.locator("#cancel").click()
+        # A second tap while waiting must not create a second mutation.
+        page.locator("#cancel").evaluate("button => button.click()")
+        assert len(cancellations()) == before_cancel
+        held_gets.pop().fulfill(json=account)
+        page.wait_for_function("!t.trip")
+        assert cancellations()[before_cancel:] == [
+            {"op": "cancel", "id": "queued-cancel", "s": 2, "role": "passenger"}
+        ], cancellations()
+        assert page.locator("#homeMore").is_visible()
+
+        for change in ["trip", "stage", "session"]:
+            active_trip("stale-cancel-" + change)
+            hold_refresh()
+            before_cancel = len(cancellations())
+            page.locator("#cancel").click()
+            if change == "trip":
+                account["trip"] = {**account["trip"], "id": "replacement-trip"}
+            elif change == "stage":
+                account["trip"] = {**account["trip"], "s": 3}
+            else:
+                page.evaluate("token='synthetic-replacement-session'")
+            held_gets.pop().fulfill(json=account)
+            page.wait_for_function("!busy && !$('cancel').disabled")
+            assert len(cancellations()) == before_cancel, (change, cancellations()[before_cancel:])
+            assert page.locator("#cancel").is_enabled(), change
+            assert page.evaluate("!!t.trip"), change
+            if change == "session":
+                page.evaluate("token='synthetic-layout-session'")
+        account.pop("trip")
+        page.evaluate("call('get')")
+        page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
+
+        # Realistic error/empty/photo states must retain usable booking actions.
+        for state in ["no-photo", "empty", "error"]:
+            mode["state"] = state
+            page.evaluate("suggestions(true)")
+            page.wait_for_function("homeRequest === ''")
+            assert page.locator("#noPic").is_visible(), state
+            assert page.locator("#feature").bounding_box()["height"] >= 100, state
+            reachable(page, "#rideJump")
+            reachable(page, "#form")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), state
+
+        mode.update(state="available", long=True)
+        page.evaluate("""() => {
+            places[0]='BaywalkPublicPickupPoint' .repeat(4);
+            places[1]='PublicMarketTransportTerminal'.repeat(4);
+            t.name='AlexandriaDeLaCruz'.repeat(4);paint();
+        }""")
+        page.evaluate("suggestions(true)")
+        page.wait_for_function("homeRequest === ''")
+        for width in [320, 390, 768]:
+            page.set_viewport_size({"width": width, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, "Long content")
+            reachable(page, "#rideJump")
+
+        # A failed map library must not hide the home or payment form.
+        no_map = context.new_page()
+        no_map.set_default_timeout(5000)
+        no_map.route("**/leaf.js", lambda route: route.fulfill(content_type="application/javascript", body=""))
+        no_map.on("pageerror", lambda error: errors.append(str(error)))
+        no_map.goto(origin + "/passenger/")
+        no_map.locator("#explore").wait_for(state="visible")
+        assert not no_map.locator("#mapStage").is_visible()
+        reachable(no_map, "#placeFieldB")
+        no_map.locator("#placeFieldB").click()
+        assert no_map.locator("#form").is_visible()
+        reachable(no_map, "#methods button:last-child")
+        no_map.close()
+        assert not errors, errors
+        print(name + ": home/map isolation, 7 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
+    finally:
+        context.close()
+        browser.close()
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(ROOT / "web")))
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as playwright:
+            for name in os.environ.get("MW_UI_BROWSERS", "chromium,webkit").split(","):
+                run(getattr(playwright, name), name, origin)
+    finally:
+        server.shutdown()

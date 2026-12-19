@@ -1,8 +1,8 @@
-<!doctype html><html lang="en" data-role="passenger"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><meta name=theme-color content="#101112"><title>MatiWheels Passenger</title>
+<!doctype html><html lang="en" data-role="passenger"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name=theme-color content="#101112"><title>MatiWheels</title>
  <link rel="manifest" href="/passenger/manifest.webmanifest">
  <link rel="apple-touch-icon" sizes="180x180" href="/passenger/passenger-180.png">
  <link rel="icon" type="image/png" href="/passenger/passenger-192.png">
- <meta name="apple-mobile-web-app-title" content="Passenger">
+ <meta name="apple-mobile-web-app-title" content="MatiWheels">
  <meta name="apple-mobile-web-app-capable" content="yes">
  <meta name="mobile-web-app-capable" content="yes">
  <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -15,7 +15,7 @@
  #login input{font-size:16px}
  @media(display-mode:standalone){#install{display:none}}
  </style>
-<link rel=stylesheet href="/leaf.css"><link rel=stylesheet href="/map.css"><style>
+<link rel=stylesheet href="/leaf.css"><link rel=stylesheet href="/map.css?v=20"><style>
 *{box-sizing:border-box}body{margin:0;background:#101112;color:#f7f7f4;font:15px system-ui,sans-serif;--l:#ebff68;--p:#222326}
 main{max-width:540px;margin:auto;padding:20px 16px 48px}header,.row,summary{display:flex;align-items:center;justify-content:space-between;gap:8px}
 header strong{font:bold italic 23px Arial;letter-spacing:-1px}em,b{color:var(--l)}small,label{font-size:12px;color:#bcbfc3}h1{font-size:31px;letter-spacing:-1.2px;margin:15px 0 10px}button,select,input{appearance:none;min-height:44px;color:white;background:var(--p);border:none;border-radius:15px;font:bold 15px system-ui;padding:10px;width:100%;cursor:pointer}
@@ -87,33 +87,13 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 .enroll .agree input{width:22px;min-height:22px;height:22px;accent-color:var(--lime);appearance:auto;flex-shrink:0;margin:0;padding:0}
 .enroll .msg{color:#ffb897;margin:8px 0;font-size:14px}.enroll .msg.ok{color:var(--lime)}.enroll button:disabled{opacity:.5}
 #pending .enroll button{width:auto;margin:0}
-body.intro{background:#f4f5f1;color:#121412}
-.intro main{padding:0 6%;max-width:560px;padding-inline:clamp(20px,6vw,34px);overflow:hidden}
-.intro header{padding-top:max(26px,env(safe-area-inset-top));margin:0}
-.intro header strong{font-size:26px;color:#101112;letter-spacing:-1.4px}
-.intro header svg{background:#111;padding:5px 7px 5px 4px;width:56px;height:36px;border-radius:22px}
-.intro header small{color:#535650}.intro header small:before{color:#65770c}
-.intro #login>:not(#welcome),.intro footer{display:none}
-#welcome{min-height:calc(100svh - 63px);display:flex;flex-direction:column;justify-content:space-evenly;padding:5vh 0 max(10px,env(safe-area-inset-bottom));gap:14px}
-#welcome h1{font-size:clamp(37px,11.2vw,59px);letter-spacing:-.063em;line-height:1.06;margin:14px 0 0;font-weight:780}
-#welcome h1 span{color:#879906}
-.badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
-.showcar{position:relative;flex:1;display:flex;align-items:center;min-height:210px}
-.showcar img{position:relative;width:159%;max-width:none;flex:none;filter:drop-shadow(0 16px 10px #10111226)}
-.start{padding-top:12px}
-#begin,#rideJump,#routeJump{display:flex;align-items:center;border-radius:50px;gap:10px}
-#begin{position:relative;background:var(--l);color:#111;min-height:68px;justify-content:center;font-size:18px;border:1px solid #d2e751}
-#begin i{position:absolute;right:6px;display:grid;place-items:center;background:#101112;color:var(--l);width:54px;height:54px;border-radius:50%}
-#existing{margin-top:6px;background:none;color:#555953;font-size:14px;font-weight:450}
-#existing strong{color:#111;font-weight:750}
+ .badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
+#rideJump{display:flex;align-items:center;border-radius:50px;gap:10px}
 #login #art{background:linear-gradient(120deg,#f8f9f4,#c7ccc2);border-radius:26px;overflow:hidden;text-align:center}
 #art img{height:100%;width:100%;object-fit:contain}
 #login section,#form,#pay,#map{border-radius:25px}
 main:has(#app:not([hidden])) #bar{display:none}
 #hello{font-size:31px;overflow-wrap:anywhere;letter-spacing:-1.4px;margin:16px 0}
-#routeJump{background:white;color:#141515;text-align:left;padding:13px 17px;gap:14px;font-size:16px}
-#routeJump span{flex:1;min-width:0}
-#locations{color:#53565a;display:block;font-weight:450;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:2px}
 #explore #cars{margin:16px 0 12px}
 #explore #cars button{border-radius:26px;background:#26272a;font-size:14px}
 #explore #cars button.on{background:var(--l);color:#111}
@@ -163,40 +143,6 @@ body:has(#rideDetails[open]){overflow:hidden}
 #rdBook i{position:absolute;top:7px;right:7px;background:white;border-radius:50%;display:grid;place-items:center;width:46px;height:46px}
 @media(max-height:760px){#rdPhoto{height:175px}.rdInfo h3{margin:9px 0}.rdStats>div{padding:8px}.rdBottom{padding-top:10px}}
 #rideDetails .rdBottom .split{display:flex;align-items:center;justify-content:space-between}#rideDetails button{margin:0}#rideDetails #rdBook{margin-top:12px}
-body:not(.intro):has(#login:not([hidden])){background:#f2f3f1;color:#141615}
-body:not(.intro) main:has(#login:not([hidden])){padding:0;min-height:100svh;display:flex;flex-direction:column;max-width:480px}
-body:not(.intro) main:has(#login:not([hidden])) header{justify-content:center;margin:0;min-height:clamp(134px,26svh,250px);padding:20px 0}
-body:not(.intro) main:has(#newFields:not([hidden])):has(#login:not([hidden])) header{min-height:105px}
-main:has(#login:not([hidden])) header strong{font-size:28px;letter-spacing:-1.5px;color:#101112}
-main:has(#login:not([hidden])) header svg{background:#101112;width:56px;height:36px;border-radius:23px;padding:5px 7px 5px 4px}
-main:has(#login:not([hidden])) footer,main:has(#login:not([hidden])) header small,#login #identity,#login #art{display:none}
-body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padding:clamp(22px,4svh,40px) clamp(19px,6vw,30px) max(20px,env(safe-area-inset-bottom));text-align:center}
-#login #auth section{padding:0;margin:0;background:none;border:none;box-shadow:none}
-#login #accountTitle{margin:0 0 34px;font-size:27px;letter-spacing:-1px;line-height:1.25}
-#auth .mwField{position:relative;margin:0 0 21px;text-align:left}
-#auth .mwField:has(label[hidden]){display:none}
-#auth .mwField label{position:absolute;top:-9px;left:14px;z-index:1;background:white;padding:0 6px;color:#282c29;font-size:13px}
-#auth .mwField input{margin:0;color:#121412;background:white;border:1px solid #d3d6d3;border-radius:16px;padding:15px 13px 15px 46px;height:58px}
-#auth .mwField input:focus{outline:2px solid #839919;outline-offset:1px}
-.mwField>svg{position:absolute;top:18px;left:16px;width:21px;height:21px;stroke:#656b67;fill:none;stroke-width:1.65;pointer-events:none;z-index:1}
-#auth .mwField #pass{padding-right:60px}
-#auth .mwField #reveal{color:#414740;top:7px;right:4px;margin:0;font-size:13px}
-#auth input::placeholder{color:#757a76;opacity:1}
-#auth #enter{background:#e5fc54;color:#111;min-height:55px;border-radius:16px;margin:3px 0 12px;font-size:17px}
-#auth #switchAuth{width:auto;color:#151716;font-size:14px;padding:7px;margin:0}
-#accountPrompt,#helpLogin,#helpLogin #linkAccount,#login #helpLogin small,#login #newFields small{color:#575e59;font-size:14px}
-#helpLogin{border:none;background:none;padding:0;margin:8px 0}
-#helpLogin summary{cursor:pointer;justify-content:center;font-size:13px;min-height:42px}
-#helpLogin summary:after{content:'⌄'}
-#helpLogin[open] summary:after{content:'⌃'}
-#helpLogin #install,#helpLogin #install p{color:#454b46;background:#f4f5f3;border:none;border-radius:16px}
-#login #helpLogin small,#login #newFields small{display:block;text-align:left;font-size:13px;margin:0 0 20px}
-#login #newFields>small:first-child{margin-top:-14px}
-#authError{color:#a32b17;text-align:left}
-#authError:empty{display:none}
-@media(max-height:640px){body:not(.intro) main:has(#login:not([hidden])) header{min-height:90px}}
-#login #newFields .mwField:has(#oldBox[hidden])+small,main:has(#login:not([hidden])) header small:before{display:none}
-#login #newFields .mwField:has(#oldBox:not([hidden]))+small{margin-top:-12px}
 #photoNotice{position:relative;text-align:center;color:#485044;background:white;border-radius:26px;padding:12px 18px}
 #driverInfo{font-size:14px;background:#f1f6d7;padding:12px 14px;border-radius:15px;line-height:1.4}
 #card section>div>small{display:block;margin:4px 0}
@@ -218,19 +164,37 @@ body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padd
 #rideDetails .rdStage{padding-top:18px}
 #choices button{border:1px solid #363735}
 #pastDrivers{min-height:48px}
-</style><main><header><strong><svg viewBox="0 0 56 32" width="43" height="28" fill="none" stroke="#ebff68" stroke-width="2.4" aria-hidden="true"><circle cx="39" cy="16" r="13"/><path d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"/></svg>MatiWheels</strong><small>Test pilot</small></header>
+#rideDetails [hidden]{display:none!important}
+#rideDetails:not([data-availability=available]):not([data-availability=illustration]) .rdStage{flex:0;min-height:125px;padding:12px 16px 53px}
+#rideDetails:not([data-availability=available]):not([data-availability=illustration]) .rdStage:before{display:none}
+#rideDetails[data-availability=available] .rdStage:has(#rdPhoto[hidden]):before{display:none}
+#driverInfo small,#driverInfo strong,#driverInfo span{display:block}
+#driverInfo strong{font-size:18px;margin:4px 0}
+.rdFacts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rdFacts div{padding:10px 12px;background:#f1f2ef;border-radius:12px;color:#545852;font-size:12px}
+.rdFacts strong{display:block;color:#131513;font-size:15px;margin-top:5px;overflow-wrap:anywhere}
+#rideDetails #rdVehicleDetails{padding:0;border:0;margin:0;background:none;box-shadow:none}
+#rideDetails #rdRefresh,#rideDetails .rdAlternative{display:block;width:100%;margin:9px 0;background:#f1f6d7;color:#131513;border:1px solid #d8dfbd;border-radius:12px;padding:12px;text-align:left}
+#rideDetails .rdAlternative strong,#rideDetails .rdAlternative small{display:block;overflow-wrap:anywhere}
+#rdPhoto{border-radius:22px;object-fit:contain;background:#f2f3ef;filter:none;height:clamp(170px,32dvh,330px);max-width:100%}
+.rdStage:before{bottom:33px;background:linear-gradient(180deg,#e8edcf00,#dbe77b80);height:24%;width:80%;border-color:#cedc76}
+#rideImage:not([hidden]){background:#f2f3ef;border-radius:20px;filter:none}
+#rideDetails .actualPhotoLabel{position:absolute;top:13px;left:22px;border-radius:20px;background:#fff;color:#30382a;padding:6px 10px;font-size:11px;font-weight:700;z-index:2}
+ /* Keep partially initialized account controls out of view and keyboard focus. */
+ #mwBoot~main{display:none!important}
+ #mwBoot{position:fixed;inset:0;display:grid;align-content:center;justify-items:center;gap:14px;background:#f8f9f5;color:#121412;font:16px system-ui;text-align:center;padding:24px}
+ #mwBoot strong{font-size:24px;font-style:italic;letter-spacing:-1px;background:#101112;color:white;border-radius:32px;padding:8px 24px}
+ #mwBoot a{background:#e1fa19;color:#111;padding:12px 24px;border-radius:24px;font-weight:700;text-decoration:none}
+ </style><body>
+<div id="mwBoot" role="status">
+<strong>MatiWheels</strong>
+<span>Starting MatiWheels… If the app does not open, retry below.</span>
+<noscript>Enable JavaScript to continue.</noscript>
+<a href="">Retry loading</a>
+</div>
+<script async src="/boot.js?v=1"></script>
+<main><header><strong><svg viewBox="0 0 56 32" width="43" height="28" fill="none" stroke="#ebff68" stroke-width="2.4" aria-hidden="true"><circle cx="39" cy="16" r="13"/><path d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"/></svg><span class="mwMark">Mati<span>Wheels</span></span></strong><small>Test pilot</small></header>
 <div id=login>
-<div id=art><svg viewBox="0 0 400 182" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<defs><pattern id=roads width="86" height="56" patternUnits="userSpaceOnUse" patternTransform="rotate(-25)"><path d="M0 0H86V56H0ZM0 19H86M31 19V56M64 0V19" fill="none" stroke="#435751" stroke-width="1.5"/></pattern></defs>
-<rect width="400" height="182" fill="url(#roads)"/><path d="M0 122Q46 97 108 145T225 162L249 175L335 114L400 107V182H0Z" fill="#123445"/>
-<path d="M0 44L115 77L211 32L400 91M158 0L239 166" stroke="#72847c" stroke-width="5" fill="none"/>
-<path d="M81 108L126 87L115 77L211 32L250 44L278 101L319 82" stroke="#111" stroke-width="13" stroke-linejoin="round" fill="none"/>
-<path d="M81 108L126 87L115 77L211 32L250 44L278 101L319 82" stroke="#ebff68" stroke-width="5" stroke-linejoin="round" fill="none"/>
-<circle cx="81" cy="108" r="18" fill="#ebff68" opacity=".2"/><circle cx="81" cy="108" r="8" fill="#111" stroke="#ebff68" stroke-width="4"/>
-<g transform="translate(179 47) rotate(-25)"><rect x="-21" y="-12" width="42" height="24" rx="8" fill="#ebff68" stroke="#101112" stroke-width="3"/><path fill="#111" d="M-12 -7H9L13 0L9 7H-12Z"/><path stroke="#ebff68" stroke-width="2" d="M-7 -8V8M5 -8V8"/></g>
-<path d="M319 82Q287 46 319 43Q351 46 319 82" fill="#ff957c"/><circle cx="319" cy="56" r="6" fill="#131415"/>
-<text x="21" y="159" fill="#94c8d7" font-size="12" letter-spacing="2">PUJADA BAY</text></svg></div>
-<div id="identity"><img src="/passenger/passenger-180.png" width="56" height="56" alt=""><div><small>Mati City · Davao Oriental</small><h1>Passenger</h1></div></div>
 <form id=auth method=post>
 <section>
 <label id=roleBox>Account type<select id=accountRole><option value=passenger>Passenger</option><option value=driver>Driver</option></select></label>
@@ -250,21 +214,21 @@ body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padd
 </section>
 <button type=button id=linkAccount>Link existing profile</button>
 </form>
-<details id="install"><summary>Add Passenger to your iPhone</summary><p>Open this page in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App and tap Add.</p></details>
+<details id="install"><summary>Add MatiWheels to your iPhone</summary><p>Open this page in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App and tap Add.</p></details>
 <small>Test rides only · Mobile numbers are not verified by SMS. Use your own number and a unique test password.</small></div>
 <div class=row id=bar hidden><span id=chip></span><button id=out>Sign out</button></div>
 <div id=pending hidden></div>
 <div id=alert role=alert></div><div id=feedback role=status></div>
-<div id=app hidden><div class=row><small>◉ Mati City · Davao Oriental</small><span id=conn>Connected</span></div>
+<div id=app hidden><div class=row><h1 id=hello hidden></h1><span id=conn hidden role=status>Connected</span></div>
 <div id=verified hidden></div><div id=base hidden><label>Driver location<select id=zone></select></label></div>
-<div id=map><div class=credit><a href="https://www.openstreetmap.org/copyright" target=_blank rel=noopener>© OpenStreetMap contributors</a></div></div>
-<div id=tools class=row><button id=gps>Use GPS</button><button id=fit>Fit pins</button><button id=expand>Expand</button><button id=clear>Reset pin</button></div>
+<section id=form aria-label="Your trip"><div class="row routeFields"><div style="flex:1;min-width:0"><label>Pickup<select id=a></select></label><hr><label>Destination<select id=b></select></label></div><button id=swap aria-label="Swap pickup and destination">⇅</button></div><select id=n aria-label="Passengers"></select></section>
+<div id="mapStage" class="mw-mapstage" role="region" aria-label="Trip map"><div id=map><div class=credit><a href="https://www.openstreetmap.org/copyright" target=_blank rel=noopener>OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</a></div></div></div>
+<div id=tools class=row role=group aria-label="Map controls"><button id=gps aria-label="Use my GPS location for pickup">Use GPS</button><button id=fit aria-label="Show both pickup and destination pins">Fit pins</button><button id=expand aria-label="Expand or reduce the map">Expand</button><button id=clear aria-label="Reset the custom pickup pin">Reset pin</button></div>
 <div id=note aria-live=polite></div><div id=card></div><h1 id=title></h1><div id=cars class=row></div>
-<section id=form><div class=row><div style="flex:1"><label>Pickup<select id=a></select></label><hr><label>Destination<select id=b></select></label></div><button id=swap aria-label="Swap locations">⇅</button></div><hr><select id=n aria-label="Passengers"></select></section>
 
-<section id=tracking hidden style="margin:8px 0;padding:12px"><b id=liveStatus aria-live=polite></b><div class=row style="margin-top:6px"><button id=startGps class=primary>Share live GPS</button><button id=centerCar style="background:#38393b">Find vehicle</button></div><small>Only during your matched ride · Keep this screen open.</small></section>
+<div id="tripControls" class="mw-trip-controls"><section id=tracking hidden style="margin:8px 0;padding:12px"><b id=liveStatus aria-live=polite></b><div class=row style="margin-top:6px"><button id=startGps class=primary>Share live GPS</button><button id=centerCar style="background:#38393b">Find vehicle</button></div><small>Only during your matched ride · Keep this screen open.</small></section>
 <section id=pay hidden></section><div id=ridebox><div id=detail></div><div class=row><span id=estimate></span><b id=quote></b></div>
-<div id=stage></div></div><div id=selectionActions></div><button id=go></button><button id=cancel hidden>Cancel request</button>
-<button id=saveRoute>♡ Save route</button><div class=dock id=dock></div><dialog id=sheet><div class=split><h2 id=heading></h2><button id=close>Done</button></div><div id=body></div></dialog><details id=historyBlock><summary>Trip history <b id=total></b></summary><div id=history></div></details></div>
-<footer>Controlled booking test only · No paid rides. Fares and times are estimates. The dotted line shows direction. <a href="/">Open original demo</a></footer></main>
-<script src="/leaf.js"></script><script src="/streets.js?v=4"></script><script src="/pilot.js"></script><script src="/rides.js"></script></html>
+<div id=stage></div></div><div id=selectionActions></div><button id=go></button><button id=cancel hidden>Cancel request</button></div>
+<button id=saveRoute>♡ Save route</button><div class=dock id=dock></div><dialog aria-labelledby=heading id=sheet><div class=split><h2 id=heading></h2><button id=close>Done</button></div><div id=body></div></dialog><details id=historyBlock><summary>Trip history <b id=total></b></summary><div id=history></div></details></div>
+<footer>Controlled booking test only · No paid rides. Fares and times are estimates. The dotted line shows direction. </footer></main>
+<link rel="stylesheet" href="/discovery.css?v=20"><link rel="stylesheet" href="/journey.css?v=19"><link rel="stylesheet" href="/auth.css?v=18"><link rel="stylesheet" href="/passenger-home.css?v=35"><script src="/leaf.js"></script><script src="/vector-map.js?v=41"></script><script src="/locations.js?v=1"></script><script src="/streets.js?v=5"></script><script src="/journey.js?v=19"></script><script src="/sessions.js?v=1"></script><script src="/pilot.js?v=19"></script><script src="/auth.js?v=18"></script><script src="/rides.js?v=35"></script></html>

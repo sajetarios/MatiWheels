@@ -1,70 +1,1117 @@
-const stops=[[6.95012,126.21707],[6.9568,126.20755],[6.95196,126.21626],[6.95744,126.20773],[6.92443,126.28302],[6.93227,126.25522]]
+const stops=globalThis.matiLocations?.map(([,lat,lon])=>[lat,lon])??[[6.95012,126.21707],[6.9568,126.20755],[6.95196,126.21626],[6.95744,126.20773],[6.92443,126.28302],[6.93227,126.25522]]
 function inside(p){return Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&p[0]>=6.9&&p[0]<=6.99&&p[1]>=126.17&&p[1]<=126.31}
 function rounded(p){return p.map(z=>Math.round(z*10000)/10000)}
 function customFare(pin,b,v,n){
  const km=Math.hypot((pin[0]-stops[b][0])*111,(pin[1]-stops[b][1])*110.4)*1.25
- return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v]+(n-1)*5)/5)*5,minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
+ return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v])/5)*5*(v===2?n:v===0&&(n>4||typeof carSeats!=="undefined"&&carSeats===6)?1.2:1),minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
 }
-function streets(node,onPin,onNote){
- const m=L.map(node,{boxZoom:false,preferCanvas:true,maxBounds:[[6.84,126.09],[7.05,126.39]],minZoom:11,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
- const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,keepBuffer:1,updateWhenIdle:true}).addTo(m)
 
- tiles.on('tileerror',()=>{onNote('Street tiles unavailable. You can still choose a landmark.')})
- let pickup,dest,link,last='',edit=false
- function choose(p){
-   if(!inside(p)){onNote('Outside the Mati test area. Choose a nearby pickup manually.');return false}
-   onPin(rounded(p));return true
+// Pure route calculations are shared by the PWA and native WebView.
+const mwNavigation=(()=>{
+ const providerNames={tomtom:'TomTom',ors:'OpenRouteService',geoapify:'Geoapify',valhalla:'Valhalla',osrm:'OSRM'}
+ const valid=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<=90&&Math.abs(p[1])<=180
+ const rad=n=>n*Math.PI/180
+ function distance(a,b){
+  const dy=rad(b[0]-a[0]),dx=rad(b[1]-a[1])
+  const h=Math.sin(dy/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(dx/2)**2
+  return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)))
  }
- const icon=(text,color)=>L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
+ function metric(meters){
+  return meters<1000?Math.round(Math.max(0,meters)/10)*10+' m':(meters/1000).toFixed(1)+' km'
+ }
+ function parse(data){
+  const row=data?.routes?.[0]
+  if(data?.code!=='Ok'||!row||!Number.isFinite(row.distance)||row.distance<0||!Number.isFinite(row.duration)||row.duration<0)throw Error('No road route')
+  let points=row.geometry?.coordinates?.map(p=>Array.isArray(p)?[p[1],p[0]]:null)
+  if(!points||points.length<2||!points.every(valid))throw Error('Invalid road geometry')
+  // Prefer the full connected street geometry when the overview omits bends.
+  const parts=row.legs?.flatMap?.(l=>l?.steps||[]).map(s=>s?.geometry?.coordinates)
+  let stepGeometry=null
+  if(parts?.length&&parts.every(part=>Array.isArray(part)&&part.length)){
+   const street=[],starts=[]
+   for(const part of parts){
+    starts.push(Math.max(0,street.length-1))
+    for(const [i,p] of part.entries()){
+     const point=[p?.[1],p?.[0]]
+     if(!valid(point)||(!i&&street.length&&distance(street.at(-1),point)>3))throw Error('Disconnected road geometry')
+     if(!street.length||distance(street.at(-1),point)>.01)street.push(point)
+    }
+   }
+   if(street.length>=2&&distance(points[0],street[0])<3&&distance(points.at(-1),street.at(-1))<3){points=street;stepGeometry=starts}
+  }
+  const cumulative=[0]
+  for(let i=1;i<points.length;i++)cumulative.push(cumulative[i-1]+distance(points[i-1],points[i]))
+  if(!cumulative.at(-1)&&row.distance>1)throw Error('Empty road geometry')
+  if(!Array.isArray(row.legs)||!row.legs.length)throw Error('Missing route legs')
+  let stepDistance=0
+  const steps=[]
+  for(const leg of row.legs){
+   if(!Array.isArray(leg.steps)||!leg.steps.length)throw Error('Missing route instructions')
+   for(const step of leg.steps){
+    const turn=step.maneuver,position=turn?.location
+    if(!turn||typeof turn.type!=='string'||!Array.isArray(position)||!valid([position[1],position[0]])||!Number.isFinite(step.distance)||step.distance<0||!Number.isFinite(step.duration)||step.duration<0)throw Error('Invalid route instructions')
+    steps.push({at:stepDistance,geometryAt:stepGeometry?cumulative[stepGeometry[steps.length]]:null,distance:step.distance,duration:step.duration,name:String(step.name||step.ref||'').slice(0,140),instruction:typeof step.instruction==='string'?step.instruction.trim().slice(0,400):'',position:[position[1],position[0]],type:turn.type,modifier:turn.modifier||'',exit:turn.exit})
+    stepDistance+=step.distance
+   }
+  }
+  return {points,cumulative,length:cumulative.at(-1),distance:row.distance,duration:row.duration,steps,progress:0,offRoute:0}
+ }
+ function project(route,pos,minimum=0,maximum=route.length){
+  let best=null
+  const scale=Math.cos(rad(pos[0]))
+  for(let i=1;i<route.points.length;i++){
+   const start=route.cumulative[i-1],length=route.cumulative[i]-start
+   if(!length||route.cumulative[i]<minimum||start>maximum)continue
+   const a=route.points[i-1],b=route.points[i],dy=b[0]-a[0],dx=(b[1]-a[1])*scale
+   let fraction=((pos[0]-a[0])*dy+(pos[1]-a[1])*scale*dx)/(dy*dy+dx*dx)
+   fraction=Math.max(0,(minimum-start)/length,Math.min(1,(maximum-start)/length,fraction))
+   fraction=Math.min(1,fraction)
+   const point=[a[0]+(b[0]-a[0])*fraction,a[1]+(b[1]-a[1])*fraction]
+   const away=distance(pos,point),along=start+fraction*length
+   // Keep the earlier segment at a crossing; a later GPS fix can advance it.
+   if(!best||away<best.away-1)best={away,along,point,index:i}
+  }
+  return best
+ }
+ function maneuverInstruction(step){
+  if(!step)return {text:'Continue to your stop',kind:'straight'}
+  const name=step.name?' onto '+step.name:'',modifier=String(step.modifier||'')
+  const side=modifier.includes('left')?'left':modifier.includes('right')?'right':'straight'
+  if(step.type==='arrive')return {text:'Your stop is ahead',kind:'arrive'}
+  if(step.type==='depart'||step.type==='new name'||step.type==='notification')return {text:step.name?'Continue on '+step.name:'Continue on the road',kind:'straight'}
+  if(modifier==='uturn')return {text:'Make a U-turn'+name,kind:'uturn'}
+  if(step.type==='roundabout'||step.type==='rotary')return {text:'At the roundabout'+(Number.isInteger(step.exit)?', take exit '+step.exit:'')+name,kind:'roundabout'}
+  if(step.type==='exit roundabout'||step.type==='exit rotary')return {text:'Exit the roundabout'+name,kind:'right'}
+  if(step.type==='merge')return {text:'Merge'+(side==='straight'?'':' '+side)+name,kind:side}
+  if(step.type==='fork')return {text:'Keep '+side+name,kind:side}
+  if(step.type==='on ramp'||step.type==='off ramp')return {text:'Take the '+(step.type==='on ramp'?'ramp':'exit')+(side==='straight'?'':' on the '+side)+name,kind:side}
+  if(side==='straight')return {text:step.name?'Continue on '+step.name:'Continue straight',kind:'straight'}
+  const action=modifier.startsWith('slight')?'Keep ':modifier.startsWith('sharp')?'Turn sharply ':'Turn '
+  return {text:action+side+name,kind:side}
+ }
+ function instruction(step){
+  const result=maneuverInstruction(step)
+  return step?.instruction?{...result,text:step.instruction}:result
+ }
+ // Traffic indices use the exact provider geometry rather than the
+ // deduplicated step geometry. Never infer unreported free-flow conditions.
+ function trafficData(value){
+  if(value.provider!=='tomtom'||!Array.isArray(value.trafficSections)||value.trafficSections.length>200)return null
+  const raw=value.route.routes[0].geometry.coordinates,points=raw.map(p=>[p[1],p[0]]),offsets=[0]
+  for(let i=1;i<points.length;i++)offsets.push(offsets[i-1]+distance(points[i-1],points[i]))
+  let covered=0
+  const sections=[]
+  for(const item of value.trafficSections){
+   const start=item?.startPointIndex,end=item?.endPointIndex,magnitude=item?.magnitudeOfDelay
+   if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<start||end>=points.length||!Number.isInteger(magnitude)||magnitude<0||magnitude>4||(covered+=end-start+1)>48000)return null
+   sections.push({start,end,magnitude})
+  }
+  return {points,offsets,sections}
+ }
+ function remainingTraffic(route){
+  if(!route?.traffic?.sections?.length)return []
+  const {points,offsets,sections}=route.traffic
+  const progress=route.length>0?Math.max(0,Math.min(1,route.progress/route.length))*offsets.at(-1):0
+  const result=[]
+  for(const section of sections){
+   if(offsets[section.end]<progress||section.start!==section.end&&offsets[section.end]===progress)continue
+   let start=section.start
+   while(start<section.end&&offsets[start+1]<=progress)start++
+   const geometry=points.slice(start,section.end+1)
+   if(start<section.end&&progress>offsets[start]){
+    const fraction=(progress-offsets[start])/(offsets[start+1]-offsets[start])
+    geometry[0]=[points[start][0]+(points[start+1][0]-points[start][0])*fraction,points[start][1]+(points[start+1][1]-points[start][1])*fraction]
+   }
+   result.push({magnitude:section.magnitude,points:geometry})
+  }
+  return result.sort((a,b)=>a.magnitude-b.magnitude)
+ }
+ function trafficIndicator(road,now,offline,passenger,loading=false){
+  if(!road)return {state:'pending',fresh:false,text:offline?'Traffic unavailable offline':loading?'Checking route traffic':passenger?'Waiting for driver route · Traffic pending':'Start navigation for route traffic'}
+  if(offline)return {state:'stale',fresh:false,label:'Offline',text:'Traffic unavailable offline'}
+  // Leaving the loaded road invalidates its traffic estimate for this position;
+  // it does not establish that the provider's traffic feed is stale.
+  if(road.offRoute>=2)return {state:'pending',label:loading?'Updating route':'Route update pending',fresh:false,text:loading?'Finding a road route from your location':'Off route · Waiting for an updated road route'}
+  if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:(providerNames[road.provider]||'Road')+' road estimate · No live traffic'}
+  if(!road.trafficAware||now>=road.freshUntil)return {state:'stale',fresh:false,text:'TomTom estimate · Traffic update pending'}
+  const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
+  // Report an explicit zero even if no street sections were returned.
+  // Keep the map neutral because street-level coverage is unknown.
+  if(delay===0&&!road.traffic)return {state:'unknown',label:'No reported delay',fresh:true,text:'TomTom traffic ETA · Street data unavailable'}
+  // The trip delay is a route-wide estimate. Never assign it to a street.
+  const delayLevel=delay>=300||delay>=120&&delay>=road.duration*.3?3:delay>=120?2:delay>0?1:0
+  const level=Math.max(severity,delayLevel)
+  const state=level>=3?'major':level===2?'moderate':level===1?'minor':sections.length||delay===null||!road.traffic?'unknown':'clear'
+  const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0&&road.traffic?'No reported delay':'Delay data unavailable'
+  const label=severity===4?'Closure / indefinite delay':({major:'Heavy traffic',moderate:'Moderate traffic',minor:'Minor delay',clear:'No reported delay',unknown:'Traffic unavailable'})[state]
+  return {state,label,fresh:true,text:'TomTom traffic ETA · '+note}
+ }
+ function snapshot(value,now,trip){
+  if(value?.status!=='ready'||!Object.keys(providerNames).includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
+  if(!Number.isFinite(now)||![value.generatedAt,value.freshUntil,value.expiresAt].every(Number.isFinite)||value.generatedAt>now+5000||value.generatedAt<=0||value.freshUntil<value.generatedAt||value.expiresAt<=now||value.expiresAt<value.freshUntil||value.expiresAt-value.generatedAt>600000)return null
+  if(trip&&(value.tripId&&value.tripId!==trip.id||value.stage!=null&&value.stage!==trip.s))return null
+  const route=parse(value.route)
+  return {...route,geometryOnly:value.geometryOnly===true,provider:value.provider,trafficAware:value.provider==='tomtom'&&value.trafficAware===true,trafficDelaySeconds:Number.isFinite(value.trafficDelaySeconds)&&value.trafficDelaySeconds>=0?value.trafficDelaySeconds:null,traffic:trafficData(value),generatedAt:value.generatedAt,freshUntil:value.freshUntil,expiresAt:value.expiresAt,revision:String(value.revision),attribution:typeof value.attribution==='string'?value.attribution.slice(0,240):''}
+ }
+ function guidance(route){
+  let passed=route.distance*(route.length?Math.min(1,route.progress/route.length):1)
+  const geometryIndex=route.steps[0].geometryAt==null||!route.length?-1:route.steps.findIndex((step,i)=>
+   i===route.steps.length-1||route.steps[i+1].geometryAt>route.progress)
+  if(geometryIndex>=0){
+   const step=route.steps[geometryIndex],end=route.steps[geometryIndex+1]?.geometryAt??route.length
+   const length=end-step.geometryAt
+   passed=step.at+(length>0?step.distance*(route.progress-step.geometryAt)/length:0)
+   passed=Math.min(route.distance,passed)
+  }
+  const index=Math.max(0,route.steps.findIndex((s,i)=>i===route.steps.length-1||route.steps[i+1].at>passed+2))
+  const current=route.steps[index],next=route.steps[index+1]
+  const remaining=Math.max(0,route.distance-passed)
+  const continuation=next?.type==='arrive'&&remaining>45
+  const turn=continuation?{text:current.name?'Continue on '+current.name:'Continue to your stop',kind:'straight'}:instruction(next||current)
+  const currentFraction=current.distance?Math.max(0,Math.min(1,1-(passed-current.at)/current.distance)):0
+  const duration=current.duration*currentFraction+route.steps.slice(index+1).reduce((sum,step)=>sum+step.duration,0)
+  return {...turn,index,maneuverPosition:(next||current).position,nextDistance:Math.max(0,(next?.at??route.distance)-passed),remaining,duration,continuation}
+ }
+ function bearing(a,b){
+  if(!valid(a)||!valid(b)||distance(a,b)<3)return null
+  const y=Math.sin(rad(b[1]-a[1]))*Math.cos(rad(b[0]))
+  const x=Math.cos(rad(a[0]))*Math.sin(rad(b[0]))-Math.sin(rad(a[0]))*Math.cos(rad(b[0]))*Math.cos(rad(b[1]-a[1]))
+  return (Math.atan2(y,x)*180/Math.PI+360)%360
+ }
+ // Prefer measured heading. At rest, use the road ahead as a camera
+ // reference only. This is never reported as the vehicle's direction.
+ function roadBearing(route,pos){
+  if(!route||!pos||route.offRoute||route.length-route.progress<5)return null
+  const here=project(route,pos,route.progress,route.progress)
+  if(!here||here.away>35)return null
+  const at=Math.min(route.length,route.progress+22)
+  const ahead=project(route,pos,at,at)
+  return ahead?bearing(here.point,ahead.point):null
+ }
+ function voiceEligible(s){
+  return s?.enabled===true&&[2,4].includes(s.stage)&&s.hasGps===true&&Number.isFinite(s.accuracy)&&s.accuracy<=35&&s.accuracy>=0&&Number.isFinite(s.fixExpiresAt)&&Number.isFinite(s.now)&&s.fixExpiresAt>s.now&&s.routeReady===true&&s.offRoute===0&&!s.routing&&!s.hidden&&!s.offline
+ }
+ function voiceCue(display){
+  if(!display||typeof display.text!=='string'||!display.text.trim()||!Number.isFinite(display.nextDistance)||display.nextDistance<0)return null
+  const distance=display.nextDistance
+  const band=distance<=25?'now':distance<=70?'near':distance<=250?'approach':distance<=600?'prepare':'far'
+  const kilometres=Number((distance/1000).toFixed(1))
+  const amount=distance<1000?Math.max(10,Math.round(distance/10)*10)+' metres':kilometres+(kilometres===1?' kilometre':' kilometres')
+  const action=display.text.replace(/[.!?]+$/,'')
+  const text=display.continuation?action+' for '+amount+'.':display.kind==='arrive'&&distance<=35?'Your stop is ahead.':band==='now'?action+'.':'In '+amount+', '+action.charAt(0).toLowerCase()+action.slice(1)+'.'
+  return {key:String(display.index)+':'+band,band,text}
+ }
+ function waze(point){
+  if(!valid(point))return ''
+  return 'https://waze.com/ul?ll='+encodeURIComponent(point.join(','))+'&navigate=yes&utm_source=matiwheels'
+ }
+ const deviationGap=3000
+ const deviationThreshold=accuracy=>Math.max(22,accuracy*1.6)
+ function retryDelay({now,lastRequest,nextRequestAt,reason,failures=0,waiting=false}){
+  const gap=reason==='refresh'?90000:reason==='off-route'||waiting?deviationGap:30000
+  // Recover after transient failures throughout an active trip, with a capped
+  // backoff rather than a permanent stop after the third failed request.
+  const backoff=failures&&!waiting?Math.min(300000,30000*2**Math.min(failures,4)):0
+  return Math.max(0,nextRequestAt-now,lastRequest+Math.max(gap,backoff)-now)
+ }
+ function requestOutcome(state,ready){
+  const reason=state?.reason
+  if(state?.status==='waiting'||['route-pending','request-throttled'].includes(reason))return 'waiting'
+  // A retained route is drawable even when the latest provider request failed.
+  if(ready&&(!reason||['traffic-aware','fallback-no-live-traffic'].includes(reason)))return 'ready'
+  return ['provider-retry-compact','provider-timeout','provider-unavailable','provider-cooldown'].includes(reason)?'retry':'unavailable'
+ }
+ // Smooth small drift at rest without averaging a moving vehicle back
+ // toward a stale fix. Speed is in m/s, accuracy and displacement in m.
+ function filterPosition(previous,oldAccuracy,fix,accuracy,elapsed){
+  const pos=fix.pos
+  if(!previous||elapsed<=0||elapsed>4000||accuracy>35||oldAccuracy>35)return pos
+  const step=distance(previous,pos)
+  if(step>=Math.max(6,accuracy)||fix.speed>=1.5&&accuracy<=15)return pos
+  const weight=(oldAccuracy**2+1)/(oldAccuracy**2+accuracy**2+2)
+  const alpha=Math.max(.25,Math.min(.85,weight))
+  return [previous[0]+(pos[0]-previous[0])*alpha,previous[1]+(pos[1]-previous[1])*alpha]
+ }
+ function course(anchor,pos,accuracy,fix,current){
+  const moved=anchor&&distance(anchor,pos)>=Math.max(7,accuracy*1.25)
+  const stopped=Number.isFinite(fix.speed)&&fix.speed<1.5
+  const measured=Number.isFinite(fix.heading)&&fix.heading>=0&&fix.heading<360
+  const reliable=fix.speed>=1.5||moved||current===null
+  const angle=stopped?null:measured&&reliable?fix.heading:moved?bearing(anchor,pos):null
+  return {anchor:!anchor||moved||stopped?pos:anchor,angle}
+ }
+ function canSnap(accuracy,away){
+  return accuracy<=20&&away<=Math.min(15,Math.max(5,accuracy*1.2))
+ }
+ return {deviationGap,deviationThreshold,filterPosition,course,canSnap,distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
+})()
+
+function streets(node,onPin,onNote,options={}){
+ const stage=node.parentElement,creditNode=node.querySelector('.credit')
+ // SVG keeps these few route paths crisp and avoids a queued canvas redraw
+ // touching a destroyed context when a mobile WebView changes trip screens.
+ const m=L.map(node,{boxZoom:false,preferCanvas:false,maxBounds:[[6.84,126.09],[7.05,126.39]],minZoom:11,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
+ const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ const passenger=options.passenger===true
+ const canRoute=passenger||typeof options.requestRoute==='function'
+ const names=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
+ let pickup,dest,link,last='',edit=false,car=null,frame=0,expiry=0,fixAt=0,fixExpiresAt=0,accuracyRing,carHeading=null
+ let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
+ let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,retryReason=null,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
+ let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
+ let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
+ let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
+ let vector=null,lastVectorProvider=''
+ function syncVector(r){
+  const provider=r.mapProvider||options.mapProvider||'openfreemap'
+  if(!r.vectorMap||offline||navigator.onLine===false){vector?.remove();vector=null;lastVectorProvider='';return}
+  if(vector&&lastVectorProvider!==provider){vector.remove();vector=null}
+  if(!vector&&window.mwVectorMap&&(provider==='openfreemap'||options.mapResource)){
+   lastVectorProvider=provider
+   vector=window.mwVectorMap(stage,m,tiles,options.mapResource?(resource,signal)=>options.mapResource(r.id,resource,signal):null,{provider,archive:options.mapArchive||"local",styleUrl:r.mapStyleUrl||options.mapStyleUrl})
+  }
+ }
+ const spokenCues=new Set()
+ tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
+
+ const stopNames=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
+ let pinRing=null,pinAccuracy=0
+ function nearestLandmark(p){
+  let best=0,bestD=Infinity
+  for(let i=0;i<stops.length;i++){const d=mwNavigation.distance(p,stops[i]);if(d<bestD){bestD=d;best=i}}
+  return {name:stopNames[best],meters:Math.round(bestD)}
+ }
+ function choose(p,acc){
+  if(!inside(p)){onNote('Outside the Mati test area. Choose a nearby pickup manually.');return false}
+  pinAccuracy=Number.isFinite(acc)&&acc>0?Math.min(500,acc):0
+  const near=nearestLandmark(p)
+  onNote((pinAccuracy?'GPS ±'+Math.round(pinAccuracy)+' m · ':'')+'Near '+near.name+' (~'+mwNavigation.metric(near.meters)+')')
+  onPin(rounded(p));return true
+ }
+ const icon=(text,color)=>tripInfo?L.divIcon({
+  className:'mw-dot mw-stop',iconSize:[34,34],iconAnchor:[17,17],
+  html:'<div style="background:'+color+'"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true">'+
+   (text==='A'?'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/>':'<path d="M6 22V3h14l-4 5 4 5H6"/>')+'</svg></div>'
+ }):L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
  function show(a,b,pin,editable,force){
-   edit=editable
-   const start=pin||stops[a],end=b===null?start:stops[b],k=JSON.stringify([start,end,edit])
-   m.invalidateSize()
-   if(k===last&&!force)return
-   last=k
-   if(pickup){pickup.remove();dest.remove();link.remove()}
-   link=L.polyline([start,end],{color:'#edff64',weight:4,dashArray:'5 8',interactive:false,opacity:b===null?0:1}).addTo(m)
-   dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:false,opacity:b===null?0:1}).addTo(m)
-   pickup=L.marker(start,{title:'Pickup',icon:icon('A','#edff64'),draggable:edit,zIndexOffset:200}).addTo(m)
-   pickup.on('dragend',()=>{const q=pickup.getLatLng();if(!choose([q.lat,q.lng]))pickup.setLatLng(start)})
-   if(force!==false)m.fitBounds([start,end],{padding:[40,40],maxZoom:17,animate:false})
+  edit=editable
+  const start=pin||stops[a],end=b===null?start:stops[b],k=JSON.stringify([start,end,edit,pin?pinAccuracy:0])
+  if(!inside(start)||!inside(end))return
+  m.invalidateSize()
+  if(k===last&&!force)return
+  last=k
+  pickup?.remove();dest?.remove();link?.remove();pinRing?.remove();pinRing=null
+  link=L.polyline([start,end],{color:'#edff64',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
+  if(pin&&edit&&pinAccuracy>0){
+   pinRing=L.circle(start,{radius:pinAccuracy,color:'#ebff68',weight:1.5,fillColor:'#ebff68',fillOpacity:.14,interactive:false}).addTo(m)
+  }
+  dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:false,opacity:b===null?0:1}).addTo(m)
+  pickup=L.marker(start,{title:'Pickup',icon:icon('A','#edff64'),draggable:edit,zIndexOffset:200}).addTo(m)
+  if(tripInfo){
+   pickup.getElement()?.classList.add('mw-pickup-pin')
+   pickup.bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14],className:'mw-label mw-pickup-label'})
+   dest.bindTooltip('Drop-off',{permanent:true,direction:'top',offset:[0,-14],className:'mw-label'})
+  }
+  pickup.on('dragend',()=>{const q=pickup.getLatLng();if(!choose([q.lat,q.lng]))pickup.setLatLng(start)})
+  if(force&&gps&&!tripInfo)setFollowing(false)
+  if(tripInfo)updateGuide(force!==false)
+  else if(force!==false)m.fitBounds([start,end],{padding:[40,40],maxZoom:17,animate:false})
  }
  m.on('click',e=>{if(edit)choose([e.latlng.lat,e.latlng.lng])})
- let car=null,frame=0,expiry=0,fixAt=0
+ m.on('dragstart',()=>setFollowing(false))
+ m.on('dragend',()=>{
+  if(!gps)return
+  panTimer=setTimeout(()=>{if(gps&&fixExpiresAt>Date.now())focusCar()},10000)
+ })
+ // The driving camera rotates a clipped square large enough to fill the
+ // original viewport. Leave screen-space controls and attribution upright.
+ function syncDriveCamera(){
+  if(!cameraViewport)return
+  const ready=following&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()&&Number.isFinite(carHeading)&&Date.now()-headingAt<=30000
+  const along=!ready&&following&&canCenterDrive()?mwNavigation.roadBearing(road,gps):null
+  const angle=ready?Math.round(carHeading*10)/10:along===null?0:Math.round(along*10)/10
+  const h=cameraViewport.clientHeight,w=cameraViewport.clientWidth
+  const tilt=(ready||along!==null)&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const size=Math.ceil(Math.hypot(w,h)*(tilt?1.32:1))+8
+  cameraViewport.dataset.driveView=ready?'heading':along!==null?'route':'waiting'
+  cameraViewport.dataset.pitch=tilt?'on':'off'
+  cameraViewport.style.setProperty('--mw-depth',Math.max(800,3*h)+'px')
+  cameraViewport.style.setProperty('--mw-turn-ms',tilt&&Math.abs(cameraAngle-angle)<80?'260ms':'0ms')
+  cameraAngle=angle
+  cameraViewport.style.setProperty('--mw-drive-size',size+'px')
+  cameraViewport.style.setProperty('--mw-drive-angle',(-angle)+'deg')
+  cameraViewport.style.setProperty('--mw-counter-angle',angle+'deg')
+  const label=panel?.querySelector('.mw-drive-status')
+  if(label)label.textContent=ready?'Heading up':along!==null?'Route up · GPS heading pending':'North up · Heading pending'
+  if(size!==cameraSize){cameraSize=size;m.invalidateSize({pan:false,animate:false})}
+ }
+ // Expanding Leaflet into the rotation square changes the visible bounds.
+ // Keep the fitted overview until there is a reliable point to center it on.
+ function canCenterDrive(){
+  return !!gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()
+ }
+ function setDriveView(value){
+  const next=!!value&&canCenterDrive()&&!passenger&&[2,4].includes(tripInfo?.s)
+  if(next&&!cameraViewport){
+   cameraViewport=document.createElement('div')
+   cameraViewport.className='mw-drive-window'
+   node.before(cameraViewport);cameraViewport.append(node)
+   if(creditNode)cameraViewport.append(creditNode)
+   cameraHandlers=['dragging','touchZoom','doubleClickZoom','boxZoom','keyboard','scrollWheelZoom']
+     .map(name=>m[name]).filter(handler=>handler?.enabled())
+   for(const handler of cameraHandlers)handler.disable()
+   node.inert=true
+   setFollowing(true)
+   resizeObserver.observe(cameraViewport)
+  }else if(!next&&cameraViewport){
+   const previous=cameraViewport
+   resizeObserver.unobserve(previous)
+   cameraViewport=null;cameraSize=0;node.inert=false
+   if(creditNode)node.append(creditNode)
+   previous.replaceWith(node)
+   for(const handler of cameraHandlers)handler.enable()
+   cameraHandlers=[]
+   m.invalidateSize({pan:false,animate:false})
+  }
+  const button=panel?.querySelector('.mw-drive')
+  if(button){
+   button.setAttribute('aria-pressed',String(!!cameraViewport))
+   button.querySelector('span').textContent=cameraViewport?'Map view':'Drive view'
+   button.setAttribute('aria-label',cameraViewport?'Map view':'Drive view')
+   panel.querySelector('.mw-drive-status').hidden=!cameraViewport
+  }
+  syncDriveCamera()
+ }
+ function followPosition(){
+  syncDriveCamera()
+  if(!following||!gps||gpsAccuracy>60||fixExpiresAt<=Date.now())return
+  const zoom=tripInfo&&gpsAccuracy<=35?18:17
+  const center=m.project(gps,zoom)
+  // Look ahead for the driver; keep the shared vehicle centered for passengers.
+  if(panel&&!passenger&&(cameraViewport||carHeading!==null)){
+   const cameraReady=cameraViewport&&cameraViewport.dataset.driveView!=='waiting'
+   const angle=(cameraViewport?cameraAngle:carHeading)*Math.PI/180,offset=cameraViewport?(cameraReady?Math.min(122,cameraViewport.clientHeight*.19):0):Math.min(44,node.clientHeight*.12)
+   center.x+=offset*Math.sin(angle);center.y-=offset*Math.cos(angle)
+  }
+  m.setView(m.unproject(center,zoom),zoom,{animate:false})
+ }
+ function setFollowing(value){
+  clearTimeout(panTimer);manualView=!value
+  following=!!value
+  if(!following){drivePreference=false;if(cameraViewport)setDriveView(false)}
+  if(panel){
+   const button=panel.querySelector('.mw-recenter')
+   const label=following?'Following':'Recenter'
+   button.querySelector('span').textContent=label
+   button.setAttribute('aria-label',label)
+   button.setAttribute('aria-pressed',String(following))
+  }
+ }
  function clearCar(){
-  clearTimeout(expiry);cancelAnimationFrame(frame)
-  if(car)car.remove()
-  car=null;fixAt=0
+  clearTimeout(expiry);cancelAnimationFrame(frame);accuracyRing?.remove();accuracyRing=null
+  clearTimeout(panTimer);headingAnchor=null;carHeading=null;headingAt=0
+  if(!tripInfo){following=false;manualView=false}
+  const hadFix=!!gps
+  localSpeed=null;gps=null;gpsAccuracy=Infinity;fixAt=0;fixExpiresAt=0
+  stopSpeech();spokenCues.clear()
+  // Driver guidance retains a clearly labelled last-known marker and loaded route.
+  if(car&&tripInfo&&!passenger){car.setOpacity(.4);car.getElement()?.setAttribute('title','Last known driver position · GPS paused')}
+  else{car?.remove();car=null}
+  if(hadFix&&tripInfo){
+   if(cameraViewport){
+    setDriveView(false)
+    following=false
+    updateGuide(true)
+   }
+   request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0
+   message=passenger?'Waiting for a fresh driver location.':'GPS paused. Share live GPS to resume guidance.'
+   updateGuide()
+  }
  }
  function focusCar(){
-  if(car)m.setView(car.getLatLng(),Math.max(16,m.getZoom()),{animate:false})
+  if(!car||!gps||fixExpiresAt<=Date.now()){onNote('Share live GPS to follow your current position.');return}
+  setFollowing(true)
+  followPosition()
  }
  function track(f,v){
-  if(!f||!inside(f.pos)||!(f.remaining>0)){clearCar();return}
+  if(f&&Number.isFinite(f.at)&&fixAt&&f.at<fixAt)return
+  if(!f||!inside(f.pos)||!Number.isFinite(f.at)||f.at<=0||!Number.isFinite(f.remaining)||!(f.remaining>0)){clearCar();return}
   if(fixAt===f.at)return
+  const prevAt=fixAt
+  const previous=gps||lastGps
+  const rawAcc=Number.isFinite(f.accuracy)&&f.accuracy>=0?f.accuracy:100
+  const pos=mwNavigation.filterPosition(gps,gpsAccuracy,f,rawAcc,f.at-prevAt)
   fixAt=f.at
+  fixExpiresAt=Date.now()+Math.min(30000,f.remaining)
   clearTimeout(expiry);expiry=setTimeout(clearCar,Math.min(30000,f.remaining))
-  const goal=L.latLng(f.pos),first=!car
+  gps=pos;lastGps=pos;gpsAccuracy=rawAcc
+  localSpeed=!passenger&&gpsAccuracy<=35&&Number.isFinite(f.speed)&&f.speed>=0&&f.speed<=85?Math.round(f.speed*3.6):null
+  if(drivePreference&&tripInfo&&tripInfo.s!==3){
+   if(canCenterDrive()){
+    if(!cameraViewport)setDriveView(true)
+   }else if(cameraViewport){
+    setDriveView(false)
+    following=false
+    updateGuide(true)
+   }
+  }else if(!manualView&&tripInfo?.s!==3&&!following&&gpsAccuracy<=60)setFollowing(true)
+  if(gpsAccuracy<=35){
+   const result=mwNavigation.course(headingAnchor,gps,gpsAccuracy,f,carHeading)
+   headingAnchor=result.anchor
+   const heading=result.angle
+   if(heading===null&&Date.now()-headingAt>30000)carHeading=null
+   if(heading!==null){carHeading=carHeading===null?heading:carHeading+((heading-carHeading+540)%360+360)%360-180;headingAt=Date.now()}
+  }else{carHeading=headingAnchor=null;headingAt=0}
+  const goal=L.latLng(gps),first=!car
   if(first){
    const name=['Car','Motorcycle','Pedicab'][v]||'Driver'
-   const body=['<path d="M6 17l3-8h14l3 8v8h-3v-3H9v3H6zM9 16h14l-2-5H11z" fill-rule="evenodd"/><path stroke="#ebff68" d="M9 19h3m8 0h3"/>','<g stroke="currentColor" fill="none" stroke-width="2.5"><circle cx="8" cy="21" r="4"/><circle cx="24" cy="21" r="4"/><path d="M8 21l5-8 5 8H8m10 0 3-9 3 9m-5-12h3l-1 5H10"/></g>','<g stroke="currentColor" stroke-width="2" fill="none"><path d="M4 8h14v12H4zM4 12h14M11 9v11m7-1 4-6 3 8m-5-9h3"/><circle cx="9" cy="22" r="3"/><circle cx="25" cy="22" r="3"/></g>'][v]
-   const svg='<svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor">'+body+'</svg>'
-   const icon=L.divIcon({className:'vehicle-dot',iconSize:[38,38],iconAnchor:[19,19],html:'<div style="display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:#ebff68;color:#111;border:2px solid #101112;box-shadow:0 0 0 6px #ebff6833,0 3px 12px #0009">'+svg+'</div>'})
-   car=L.marker(goal,{title:name+' · GPS',icon,zIndexOffset:900,interactive:false}).addTo(m)
-   if(pickup&&dest)m.fitBounds([goal,pickup.getLatLng(),dest.getLatLng()],{padding:[38,38],maxZoom:17,animate:false})
+   const body=['<path d="M6 17l3-8h14l3 8v8h-3v-3H9v3H6zM9 16h14l-2-5H11z" fill-rule="evenodd"/><path stroke="#ebff68" d="M9 19h3m8 0h3"/>','<g stroke="currentColor" fill="none" stroke-width="2.5"><circle cx="8" cy="21" r="4"/><circle cx="24" cy="21" r="4"/><path d="M8 21l5-8 5 8H8m10 0 3-9 3 9m-5-12h3l-1 5H10"/></g>','<g stroke="currentColor" stroke-width="2" fill="none"><path d="M4 8h14v12H4zM4 12h14M11 9v11m7-1 4-6 3 8m-5-9h3"/><circle cx="9" cy="22" r="3"/><circle cx="25" cy="22" r="3"/></g>'][v]||''
+   const svg=tripInfo?'<svg class="mw-heading-arrow" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 28 16 22 3 28Z" fill="currentColor" stroke="white" stroke-width="2.5" stroke-linejoin="round"/><circle cx="16" cy="16" r="9" fill="currentColor" stroke="white" stroke-width="3"/></svg>':'<svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor">'+body+'</svg>'
+   const size=tripInfo?48:40
+   const carIcon=L.divIcon({className:'vehicle-dot',iconSize:[size,size],iconAnchor:[size/2,size/2],html:'<div class="mw-vehicle'+(tripInfo?' mw-position-arrow':'')+'">'+svg+'</div>'})
+   car=L.marker(goal,{title:name+' · GPS',icon:carIcon,zIndexOffset:900,interactive:false}).addTo(m)
+   if(!following&&!manualView&&!tripInfo&&pickup&&dest)m.fitBounds([goal,pickup.getLatLng(),dest.getLatLng()],{padding:[38,38],maxZoom:17,animate:false})
+  }else{
+   car.setOpacity(1);car.getElement()?.setAttribute('title','Driver · Live GPS')
+   const origin=car.getLatLng(),dist=origin.distanceTo(goal)
+   cancelAnimationFrame(frame)
+   if(dist>150||dist<2||(following&&tripInfo)||window.matchMedia('(prefers-reduced-motion: reduce)').matches)car.setLatLng(goal)
+   else{
+    const start=performance.now()
+    function tick(ts){
+     if(!car)return
+     const a=Math.max(0,Math.min(1,(ts-start)/1200))
+     car.setLatLng([origin.lat+(goal.lat-origin.lat)*a,origin.lng+(goal.lng-origin.lng)*a])
+     if(a<1)frame=requestAnimationFrame(tick)
+    }
+    frame=requestAnimationFrame(tick)
+   }
+  }
+  if(!tripInfo){
+   link?.setStyle({opacity:0})
+   followPosition()
+  }
+  const arrow=car?.getElement()?.querySelector('.mw-heading-arrow')
+  if(arrow){
+   arrow.style.transform='rotate('+(carHeading??0)+'deg)'
+   arrow.querySelector('path').style.display=carHeading===null?'none':''
+   arrow.querySelector('circle').style.display=carHeading===null?'':'none'
+  }
+  if(tripInfo){
+   accuracyRing?.remove()
+   accuracyRing=L.circle(gps,{radius:Math.min(120,Math.max(5,gpsAccuracy)),color:'#84c6ff',weight:1,fillOpacity:.06,interactive:false}).addTo(m)
+   if(road&&tripInfo.s!==3&&gpsAccuracy<=35){
+    progressRoad(previous)
+    if(trafficRefreshDue())scheduleReroute('refresh')
+   }else if(!road&&tripInfo.s!==3&&gpsAccuracy<=35)scheduleReroute()
+   if(gpsAccuracy<=60&&message.startsWith('GPS'))message=''
+   updateGuide()
+   if(following)followPosition()
+  }
+ }
+ function endpoints(){
+  const r=tripInfo,start=r.pin||stops[r.a],end=stops[r.b]
+  const fresh=gpsAccuracy<=35&&fixExpiresAt>Date.now()?gps:null
+  const from=r.s===2?fresh||(passenger?null:r.origin):r.s===4?fresh||start:start
+  return [from,r.s===2?start:end,start,end]
+ }
+ function turnIcon(kind){
+  const paths={straight:'M16 27V6m-7 7 7-7 7 7',left:'M23 27V15H7m7-7-7 7 7 7',right:'M9 27V15h16m-7-7 7 7-7 7',uturn:'M24 27V12a8 8 0 0 0-16 0v11m-5-6 5 6 5-6',roundabout:'M16 28v-7a8 8 0 1 1 8-8m-5-5 5 5 5-5',arrive:'M9 28V5h15l-3 5 3 5H9'}
+  return '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[kind]||paths.straight)+'"/></svg>'
+ }
+ function nativeVoice(){
+  return typeof window.Mati?.speak==='function'&&typeof window.Mati?.stopSpeaking==='function'
+ }
+ function voiceAvailable(){
+  if(nativeVoice()){
+   try{return typeof window.Mati.voiceAvailable!=='function'||window.Mati.voiceAvailable()===true}catch{return false}
+  }
+  return typeof window.SpeechSynthesisUtterance==='function'&&typeof window.speechSynthesis?.speak==='function'
+ }
+ function stopSpeech(){
+  clearTimeout(cueTimer);clearTimeout(speechTimer)
+  speechVersion++
+  currentUtterance=null;speechDirection=false;activeSpeechCue=''
+  try{if(nativeVoice())window.Mati.stopSpeaking();else window.speechSynthesis?.cancel()}catch{}
+ }
+ function canSpeak(){
+  return mwNavigation.voiceEligible({enabled:voiceEnabled,stage:tripInfo?.s,hasGps:!!gps,accuracy:gpsAccuracy,fixExpiresAt,now:Date.now(),routeReady:!!road&&!road.geometryOnly&&road.leg===leg&&road.expiresAt>Date.now(),offRoute:road?.offRoute,routing:!!request,hidden:document.hidden,offline:offline||navigator.onLine===false})
+ }
+ function say(text,direction=false){
+  if(!voiceAvailable())return false
+  stopSpeech()
+  const version=speechVersion
+  speechDirection=direction
+  try{
+   if(nativeVoice())return window.Mati.speak(text,tripInfo?.id||'',tripInfo?.s||0)!==false
+   const utterance=new window.SpeechSynthesisUtterance(text)
+   currentUtterance=utterance
+   utterance.lang='en-PH';utterance.rate=.96;utterance.pitch=1;utterance.volume=1
+   const voices=window.speechSynthesis.getVoices?.()||[]
+   const english=voices.filter(voice=>/^en(?:-|_)/i.test(voice.lang||''))
+   const chosen=english.find(voice=>voice.localService&&/^en[-_]PH$/i.test(voice.lang))||english.find(voice=>voice.localService)||english.find(voice=>/^en[-_]PH$/i.test(voice.lang))||english[0]
+   if(chosen){utterance.voice=chosen;utterance.lang=chosen.lang||'en-PH'}
+   utterance.onend=()=>{if(speechVersion===version){currentUtterance=null;speechDirection=false;activeSpeechCue=''}}
+   utterance.onerror=event=>{
+    if(speechVersion!==version||['canceled','interrupted'].includes(event.error))return
+    currentUtterance=null;speechDirection=false;activeSpeechCue='';voiceEnabled=false;voiceFault='Voice could not play. Check sound, then tap Voice to retry.'
+    updateGuide()
+   }
+   // Some mobile engines accept the request but never start audio.
+   utterance.onstart=()=>{if(version===speechVersion)clearTimeout(speechTimer)}
+   speechTimer=setTimeout(()=>{
+    if(version!==speechVersion||currentUtterance!==utterance)return
+    stopSpeech();voiceEnabled=false
+    voiceFault='Voice did not start. Check sound, then tap Voice to retry.'
+    updateGuide()
+   },5000)
+   window.speechSynthesis.resume?.()
+   window.speechSynthesis.speak(utterance)
+   return true
+  }catch{stopSpeech();return false}
+ }
+ function speakDirection(repeat=false){
+  if(!canSpeak()){if(speechDirection)stopSpeech();return false}
+  const cue=mwNavigation.voiceCue(mwNavigation.guidance(road))
+  if(!cue)return false
+  const key=leg+':'+road.loadedAt+':'+cue.key
+  if(speechDirection&&activeSpeechCue&&activeSpeechCue!==key)stopSpeech()
+  clearTimeout(cueTimer)
+  if(!repeat&&spokenCues.has(key))return false
+  const wait=2000-(Date.now()-lastSpeechAt)
+  if(!repeat&&wait>0){
+   // Recheck eligibility and distance when the cooldown ends, even between fixes.
+   cueTimer=setTimeout(()=>{if(panel&&canSpeak())updateGuide()},wait+10)
+   return false
+  }
+  if(!say(cue.text,true)){
+   stopSpeech()
+   voiceEnabled=false;voiceFault='Voice is unavailable. Tap Voice to try again.'
+   return false
+  }
+  spokenCues.add(key);activeSpeechCue=key;lastSpeechAt=Date.now()
+  return true
+ }
+ function enableVoice(){
+  voiceFault=''
+  if(!voiceAvailable()){voiceEnabled=false;voiceFault='Voice is not ready on this device. Tap Voice to retry.';return}
+  voiceEnabled=true
+  // A short confirmation is spoken during this explicit user gesture. Turn
+  // instructions are still gated on a fresh fix and the current loaded route.
+  if(!speakDirection(true)&&!say('Voice guidance on.')){
+   voiceEnabled=false;voiceFault='Voice could not start. Check device sound and try again.'
+  }
+ }
+ function showConsent(){
+  if(!panel)return
+  panel.querySelector('.mw-options').open=false
+  panel.querySelector('.mw-consent').hidden=false
+  panel.querySelector('.mw-load').focus({preventScroll:true})
+ }
+ async function startNavigation(){
+  if(starting||!tripInfo||!canRoute||passenger)return false
+  if(tripInfo.s===3)return false
+  const startLeg=leg,operation=++startVersion
+  if(!voiceEnabled)enableVoice()
+  starting=true;updateGuide()
+  try{
+   if(options.startIncludesRoutingConsent===true||!gps||fixExpiresAt<=Date.now()){
+    const start=options.onStartNavigation||options.onStartGps
+    const accepted=typeof start==='function'?await start():typeof window.Mati?.startNavigation==='function'?window.Mati.startNavigation():false
+    if(leg!==startLeg||operation!==startVersion||!tripInfo||tripInfo.s===3)return false
+    if(accepted!==true){message='Enable live GPS to begin turn-by-turn guidance.';return false}
+    // The PWA start prompt already explains sharing with the passenger and
+    // routing provider. Its acceptance covers both legs of this ride.
+    if(options.startIncludesRoutingConsent===true){consentLeg=leg;consentRide=tripInfo.id}
+   }
+   drivePreference=true
+   manualView=false
+   if(canCenterDrive()){
+    setDriveView(true)
+    focusCar()
+   }else{
+    following=false
+    updateGuide(true)
+   }
+   if(canRoute&&consentLeg!==leg)showConsent()
+   else if(canRoute&&!road)loadRoad(false)
+   return true
+  }catch{if(leg===startLeg&&operation===startVersion)message='Could not start location sharing. Try again.';return false}
+  finally{if(operation===startVersion){starting=false;if(leg===startLeg)updateGuide()}}
+ }
+ function clearGuidance(){
+  vector?.remove();vector=null
+  stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
+  clearTimeout(panTimer);manualView=false
+  startVersion++;starting=false
+  request?.abort();request=null
+  clearTimeout(retryTimer);clearTimeout(cooldownTimer);retryTimer=0;cooldownTimer=0
+  clearTimeout(trafficTimer);trafficTimer=0;setDriveView(false);drivePreference=false
+  panel?.remove();routeLayer?.remove();departure?.remove()
+  delete stage.dataset.flow
+  delete stage.dataset.tracking
+  delete stage.dataset.navigation
+  panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
+  stage.querySelector('.mw-route-credit')?.remove()
+ }
+ let preview=null
+ function guide(r,showPreview=false){
+  if(!showPreview){preview?.remove();preview=null}
+  if(!r||typeof r.id!=='string'||!r.id||![2,3,4].includes(r.s)||!inside(r.pin||stops[r.a])||!inside(stops[r.b])){
+   if(tripInfo){clearGuidance();tripInfo=null;leg='';lastGps=null;last='';voiceEnabled=false;voiceFault='';clearCar()}
+   if(showPreview&&!preview&&options.mapResource&&window.mwStreetPreview){
+    preview=window.mwStreetPreview(stage,m,tiles,(raw,signal)=>options.mapResource(null,raw,signal),{provider:options.mapProvider,archive:options.mapArchive||"local",styleUrl:options.mapStyleUrl})
+   }
    return
   }
-  const origin=car.getLatLng(),dist=origin.distanceTo(goal)
-  cancelAnimationFrame(frame)
-  if(dist>350||dist<2){car.setLatLng(goal);return}
-  const start=performance.now()
-  function tick(ts){
-   if(!car)return
-   const a=Math.max(0,Math.min(1,(ts-start)/1700))
-   car.setLatLng([origin.lat+(goal.lat-origin.lat)*a,origin.lng+(goal.lng-origin.lng)*a])
-   if(a<1)frame=requestAnimationFrame(tick)
+  const key=r.id+':'+r.s+':'+JSON.stringify([r.pin||stops[r.a],stops[r.b]])
+  if(key===leg){
+   const stageChanged=r.s!==tripInfo.s
+   tripInfo=r
+   syncVector(r)
+   acceptRouting(r.routing)
+   if(stageChanged&&r.s===4&&road&&gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35)progressRoad(gps)
+   if(stageChanged&&r.s===4&&gps)setFollowing(true)
+   updateGuide();if(stageChanged)followPosition();return
   }
-  frame=requestAnimationFrame(tick)
+  const changedRide=r.id!==tripInfo?.id,keepDrive=!changedRide&&drivePreference
+  clearGuidance();drivePreference=keepDrive
+  if(changedRide){tripInfo=null;lastGps=null;voiceEnabled=false;voiceFault='';carHeading=null;consentRide='';clearCar()}
+  tripInfo=r;leg=key;last=''
+  if(consentRide===r.id)consentLeg=leg
+  panel=document.createElement('section')
+  panel.className='mw-guide mw-navigation'
+  panel.setAttribute('aria-label',passenger?'Passenger trip tracking':'Driver navigation')
+  panel.innerHTML=`<div class="mw-navhead">
+   <div class="mw-maneuver"><span class="mw-turn" aria-hidden="true"></span><div>
+    <span class="mw-stage"></span><span class="mw-turn-distance"></span>
+    <strong class="mw-instruction"></strong><span class="mw-target"></span>
+   </div><button class="mw-repeat" type="button" aria-label="Repeat direction" title="Repeat direction"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg></button></div>
+   <div class="mw-speed" hidden><b></b>km/h</div>
+  </div>
+  <div class="mw-map-actions">
+   <button class="mw-recenter" type="button" aria-label="Recenter" aria-pressed="false" title="Recenter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span>Recenter</span></button>
+   <button class="mw-overview" type="button" aria-label="Overview" title="Overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg><span>Overview</span></button>
+  </div>
+  ${passenger?'':'<div class="mw-camera-control"><span class="mw-drive-status" hidden></span><button class="mw-drive" type="button" aria-pressed="false" aria-label="Drive view"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 22 21 12 16 2 21z"/></svg><span>Drive view</span></button></div>'}
+  <div class="mw-navfooter">
+   <div class="mw-trip-summary"><strong class="mw-distance"></strong><span class="mw-navstatus"></span></div>
+   <div class="mw-traffic-status" role="status" aria-label="Route traffic" aria-atomic="true"><span class="mw-signal" hidden></span><span class="mw-flow-detail"></span></div>
+   <div class="mw-primary-actions"><button class="mw-start" type="button"></button></div>
+   ${passenger?'':'<button class="mw-voice" type="button" aria-pressed="false">Voice off</button>'}
+   <details class="mw-options"><summary>Route details</summary><div class="mw-options-content">
+    <button class="mw-road" type="button">Road route</button><p class="mw-navnotice" role="status"></p>
+    <div class="mw-traffic-legend" hidden><strong>Reported incidents on this route</strong><span data-level="1">Minor</span><span data-level="2">Moderate</span><span data-level="3">Major</span><span data-level="4">Closure / indefinite</span><span data-level="0">Unknown</span></div>
+    <details class="mw-steps" hidden><summary>Route steps</summary><ol></ol></details>
+   </div></details>
+   <p class="mw-voice-status" role="status" hidden></p>
+   <div class="mw-consent" hidden><strong>Show route, traffic and ETA?</strong><p></p>
+    <button class="mw-load" type="button">Load route</button> <button class="mw-dismiss" type="button">Not now</button>
+   </div>
+  </div>`
+  panel.querySelector('.mw-consent p').textContent='Share your location and stop with TomTom or the configured routing service. Your current position is sent again for traffic and rerouting. Your passenger sees the route and ETA.'
+  panel.querySelector('.mw-repeat').hidden=passenger
+  stage.dataset.navigation=passenger?'passenger':'driver'
+  node.after(panel)
+  panel.querySelector('.mw-road').hidden=!canRoute||passenger
+  panel.querySelector('.mw-road').onclick=()=>{
+   if(consentLeg===leg)loadRoad(false)
+   else showConsent()
+   m.invalidateSize()
+  }
+  panel.querySelector('.mw-dismiss').onclick=()=>{
+   panel.querySelector('.mw-consent').hidden=true
+   const start=panel.querySelector('.mw-start')
+   const control=start.closest('[hidden]')?panel.querySelector('.mw-options>summary'):start
+   control.focus({preventScroll:true})
+  }
+  panel.querySelector('.mw-load').onclick=()=>{consentLeg=leg;consentRide=tripInfo.id;panel.querySelector('.mw-consent').hidden=true;loadRoad(false);updateGuide()}
+  panel.querySelector('.mw-recenter').onclick=focusCar
+  panel.querySelector('.mw-overview').onclick=()=>{setFollowing(false);updateGuide(true)}
+  if(!passenger){
+   const camera=panel.querySelector('.mw-camera-control')
+   camera.hidden=r.s===3
+   camera.querySelector('.mw-drive').onclick=()=>{
+    if(!cameraViewport&&!canCenterDrive()){
+     if(!offline&&navigator.onLine!==false)startNavigation()
+     return
+    }
+    drivePreference=!cameraViewport;setDriveView(drivePreference)
+    if(!cameraViewport)setFollowing(true)
+    followPosition();updateGuide()
+   }
+  }
+  panel.querySelector('.mw-start').onclick=startNavigation
+  if(!passenger)panel.querySelector('.mw-voice').onclick=()=>{if(voiceEnabled){voiceEnabled=false;voiceFault='';stopSpeech()}else enableVoice();updateGuide()}
+  panel.querySelector('.mw-repeat').onclick=()=>{speakDirection(true);updateGuide()}
+  panel.addEventListener('keydown',event=>{
+   if(event.key!=='Escape')return
+   const details=panel.querySelector('.mw-options')
+   if(!panel.querySelector('.mw-consent').hidden)panel.querySelector('.mw-dismiss').click()
+   else if(details.open){details.open=false;details.querySelector('summary').focus()}
+  })
+  if(m.getZoom()==null)m.setView(r.pin||stops[r.a],15,{animate:false})
+  syncVector(r)
+  routeLayer=L.layerGroup().addTo(m)
+  acceptRouting(r.routing)
+  // A consented pickup session continues into the drop-off leg without a
+  // second start gesture. The route still waits for a precise, fresh fix.
+  if(consentLeg===leg&&r.s!==3&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()&&!road)scheduleReroute('start')
+  if(r.s!==3&&gps)setFollowing(true)
+  if(drivePreference&&r.s!==3)setDriveView(true)
+  updateGuide(true);followPosition()
  }
- return {show,choose,track,focusCar,focus:p=>m.setView(p,17,{animate:false}),resize:()=>m.invalidateSize()}
+ function updateGuide(fit=false){
+  if(!tripInfo||!panel)return
+  syncDriveCamera()
+  clearTimeout(trafficTimer);trafficTimer=0
+  if(road&&road.expiresAt<=Date.now()){
+   stopSpeech();road=null;spokenCues.clear();stage.querySelector('.mw-route-credit')?.remove()
+   message=passenger?'Waiting for your driver to update the route.':'The previous route expired. Share precise GPS to load a new route.'
+  }
+  const r=tripInfo,[from,to,start,end]=endpoints(),hasGps=!!gps&&fixExpiresAt>Date.now(),goodGps=hasGps&&gpsAccuracy<=35
+  const display=road?mwNavigation.guidance(road):null
+  const direct=inside(from)?m.distance(from,to):null
+  const offlineNow=offline||navigator.onLine===false
+  if(offlineNow&&vector){vector.remove();vector=null}
+  const offRoute=road?.offRoute>=2
+  const liveEta=!!display&&goodGps&&!offlineNow&&r.s!==3&&!request&&road.offRoute===0
+  const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':road.geometryOnly?'Road ETA only':'Guidance ready'):passenger&&!road?(hasGps?'GPS only':'No live GPS'):'Route preview'
+  const target=r.s===2?(r.pin?'Custom pickup pin':names[r.a]):names[r.b]
+  panel.dataset.state=status.toLowerCase().replaceAll(' ','-')
+  panel.querySelector('.mw-stage').textContent=r.s===2?'To pickup':r.s===3?'At pickup · Next stop':'On trip · Drop-off'
+  panel.querySelector('.mw-navstatus').textContent=status
+  let instruction=target,turnDistance='',kind='arrive'
+  if(!passenger){
+   if(r.s===3)instruction='Start trip when your passenger is ready'
+   else if(offlineNow)instruction='Reconnect to resume guidance'
+   else if(offRoute)instruction=request?'Finding an updated road route':'You are off the loaded route'
+   else if(road&&!hasGps)instruction='Resume live GPS'
+   else if(road&&!goodGps)instruction='Waiting for precise GPS'
+   else if(display&&liveEta&&display.remaining<35&&m.distance(gps,to)<50)instruction=r.s===2?'You are near the pickup':'You are near the drop-off'
+   else if(road?.geometryOnly)instruction='Turn directions unavailable'
+   else if(display&&liveEta){instruction=display.text;turnDistance=mwNavigation.metric(display.nextDistance);kind=display.kind}
+  }
+  panel.dataset.turn=turnDistance?'next':'overview'
+  const speed=panel.querySelector('.mw-speed')
+  speed.hidden=passenger||!goodGps||localSpeed===null||r.s===3
+  speed.querySelector('b').textContent=speed.hidden?'':String(localSpeed)
+  stage.dataset.tracking=hasGps&&following&&r.s===4?'yes':'no'
+  panel.querySelector('.mw-turn').innerHTML=turnIcon(kind)
+  panel.querySelector('.mw-turn-distance').textContent=turnDistance
+  panel.querySelector('.mw-instruction').textContent=instruction
+  panel.querySelector('.mw-target').textContent=passenger||instruction===target?'':target
+  const stats=panel.querySelector('.mw-distance')
+  if(display){
+   const minutes=Math.max(1,Math.ceil(Math.round(display.duration)/60))
+   const arrival=new Date((road.progressAt??Date.now())+display.duration*1000).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})
+   const timing=liveEta?'ETA '+arrival:r.s===3?'Road estimate':'Last route estimate'
+   stats.textContent=(liveEta&&display.remaining<20?'Nearby':minutes+' min')+' · '+mwNavigation.metric(display.remaining)+' · '+timing
+  }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' straight-line · No road ETA'
+  const traffic=mwNavigation.trafficIndicator(road,Date.now(),offlineNow,passenger,!!request)
+  const indicator=panel.querySelector('.mw-traffic-status')
+  // Keep setup prompts by the turn card. Once routed, put traffic next
+  // to the ETA even if the top of the map has scrolled out of sight.
+  const container=panel.querySelector(road?'.mw-navfooter':'.mw-navhead')
+  if(indicator.parentElement!==container){
+   if(road)container.querySelector('.mw-trip-summary').after(indicator)
+   else container.append(indicator)
+  }
+  indicator.dataset.traffic=traffic.state
+  let detail=traffic.text
+  if(!road&&!offlineNow&&!request){
+   const reason=routingState?.reason||''
+   if(/disabled|configuration|not-configured/.test(reason))detail='Road routing is unavailable · Setup required'
+   else if(/budget|quota|limit/.test(reason))detail='Route updates paused · Free limit reached'
+   else if(!hasGps&&drivePreference)detail='Waiting for precise GPS · Check location access'
+   else if(!hasGps)detail=passenger?'Waiting for a fresh driver location':'Start navigation to share GPS and get directions'
+   else if(!goodGps)detail='Precise GPS needed · Accuracy within 35 m'
+   else if(reason==='route-pending'||reason==='request-throttled')detail='Waiting for a road route update'
+   else if(['provider-retry-compact','provider-invalid-route','provider-timeout','provider-unavailable','provider-request-rejected','provider-cooldown','usage-storage-unavailable','fresh-gps-required','ride-changed'].includes(reason))detail=routingMessage(routingState)
+   else if(failures&&message)detail=message
+   else if(passenger)detail='Driver location live · Road route unavailable'
+   else detail=consentLeg!==leg?'Enable road guidance for turns and ETA':'Waiting for road directions'
+  }
+  if(!road&&goodGps&&!offlineNow&&!request&&failures&&consentLeg===leg){
+   panel.querySelector('.mw-navstatus').textContent='Route unavailable'
+  }
+  if(!road&&!request&&goodGps&&consentLeg===leg&&nextRequestAt>Date.now()){
+   const seconds=Math.ceil((nextRequestAt-Date.now())/1000)
+   detail+=seconds>=120?' · Retry in '+Math.ceil(seconds/60)+' min':' · Retry in '+seconds+' s'
+   cooldownTimer ||= setTimeout(()=>{cooldownTimer=0;updateGuide()},seconds>=120?30000:1000)
+  }
+  stage.dataset.flow=traffic.state
+  const signal=indicator.querySelector('.mw-signal'),caption=indicator.querySelector('.mw-flow-detail')
+  // Always show an honest traffic status, including when there is no road route.
+  signal.hidden=false
+  const label=traffic.label||(traffic.state==='stale'?'Traffic stale':traffic.state==='pending'?(request?'Checking traffic':'Traffic pending'):'Traffic unavailable')
+  if(signal.textContent!==label)signal.textContent=label
+  if(caption.textContent!==detail)caption.textContent=detail
+  const trafficSections=traffic.fresh?mwNavigation.remainingTraffic(road):[]
+  panel.querySelector('.mw-traffic-legend').hidden=!trafficSections.length
+  // Invalidate the visual report even without a new poll or GPS sample.
+  if(road){
+   const now=Date.now(),deadline=road.freshUntil>now?road.freshUntil:road.expiresAt
+   trafficTimer=setTimeout(()=>{trafficTimer=0;updateGuide()},Math.max(20,deadline-now+5))
+  }
+  let notice=message||(road?(passenger?'The route is shared with your driver.':'Route updates every 90 seconds while moving, or 5 minutes when stopped. Rerouting starts after confirmed deviation.'):(passenger?'Waiting for your driver to start navigation.':'Start navigation for an arrival estimate.'))
+  if(!canRoute)notice='Road guidance is unavailable in this build.'
+  if(offlineNow)notice=road?'Offline · Loaded route kept. Road tiles and rerouting need a connection.':'Offline · Road guidance needs a connection.'
+  panel.querySelector('.mw-navnotice').textContent=notice
+  const open=panel.querySelector('.mw-road')
+  open.textContent=request?'Routing…':road?'Refresh route':'Road route'
+  const cooldown=Math.max(nextRequestAt,road?lastRequest+90000:0)-Date.now()
+  const canLoad=inside(from)&&goodGps&&r.s!==3&&!passenger&&!document.hidden
+  open.disabled=!!request||!canLoad||offlineNow||cooldown>0
+  if(cooldown>0&&!cooldownTimer)cooldownTimer=setTimeout(()=>{cooldownTimer=0;updateGuide()},Math.min(3600000,cooldown+50))
+  panel.querySelector('.mw-recenter').disabled=!hasGps
+  const driveButton=panel.querySelector('.mw-drive')
+  if(driveButton)driveButton.disabled=!cameraViewport&&!goodGps&&(starting||offlineNow||!canRoute)
+  const startButton=panel.querySelector('.mw-start')
+  startButton.textContent=request?'Routing…':starting?'Starting…':road&&!hasGps?'Resume GPS':!road?(r.s===2?'Navigate to pickup':'Navigate to destination'):'Resume navigation'
+  if(!request&&!starting&&!road&&goodGps&&consentLeg===leg)startButton.textContent='Retry route'
+  startButton.disabled=!!request||starting||offlineNow||(!road&&goodGps&&consentLeg===leg&&cooldown>0)
+  panel.querySelector('.mw-primary-actions').hidden=!canRoute||passenger||r.s===3||!!road&&hasGps&&!voiceFault
+  if(!passenger){
+   speakDirection()
+   const voiceButton=panel.querySelector('.mw-voice')
+   voiceButton.textContent=voiceEnabled?'Voice on':'Voice off'
+   voiceButton.setAttribute('aria-pressed',String(voiceEnabled))
+   voiceButton.setAttribute('aria-label',voiceEnabled?'Mute voice guidance':'Enable voice guidance')
+   voiceButton.title=voiceEnabled?'Spoken directions use the device voice':'Turn on spoken turn-by-turn directions'
+   const repeat=panel.querySelector('.mw-repeat')
+   repeat.hidden=!road||road.geometryOnly
+   repeat.disabled=!canSpeak()
+   panel.querySelector('.mw-voice-status').hidden=!voiceFault
+   panel.querySelector('.mw-voice-status').textContent=voiceFault
+  }
+  panel.querySelector('.mw-steps').hidden=!road||road.geometryOnly
+  if(road){
+   const list=panel.querySelector('.mw-steps ol')
+   if(list.dataset.route!==road.loadedAt){
+    list.replaceChildren()
+    road.steps.slice(0,60).forEach(step=>{
+     const item=document.createElement('li')
+     item.textContent=mwNavigation.instruction(step).text+(step.distance?' · '+mwNavigation.metric(step.distance):'')
+     list.append(item)
+    })
+    list.dataset.route=road.loadedAt
+   }
+   Array.from(list.children).forEach((item,i)=>{if(i===display.index)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current')})
+  }
+  routeLayer.clearLayers();departure?.remove();departure=null
+  const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
+  const snapped=road&&goodGps&&road.offRoute===0&&projection&&mwNavigation.canSnap(gpsAccuracy,projection.away)
+  const displayPos=snapped?projection.point:(hasGps?gps:null)
+  let displayHeading=carHeading
+  if(snapped&&displayHeading==null&&road.points[projection.index]&&road.points[projection.index-1]){
+   const pa=road.points[projection.index-1],pb=road.points[projection.index]
+   displayHeading=(Math.atan2((pb[1]-pa[1])*Math.cos(pa[0]*Math.PI/180),pb[0]-pa[0])*180/Math.PI+360)%360
+  }
+  const passedPoints=road&&projection&&road.progress>0?[...road.points.slice(0,projection.index),projection.point]:[]
+  const renderVector=points=>vector?.update({start,end,points,passedPoints,trafficSections,state:traffic.state,
+   weak:!!road?.offRoute,position:displayPos,heading:displayHeading,offline:offlineNow,
+   drive:!!cameraViewport&&goodGps&&cameraViewport.dataset.driveView!=='waiting',
+   angle:cameraAngle,speed:localSpeed,distance:display?.nextDistance})
+  if(!inside(from)&&!road){renderVector([]);if(fit&&!following)m.fitBounds([start,end],{padding:[48,50],maxZoom:17,animate:false});return}
+  const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
+  renderVector(road?points:[])
+  if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
+  // Only verified zero delay gets a lime route. Blue is the neutral route.
+  if(road)for(const [color,weight] of [['#132b47',14],[traffic.state==='clear'?'#c0f635':'#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
+  for(const section of trafficSections){
+   const color=['#64748b','#ffce32','#ff8529','#ff3048','#ba102b'][section.magnitude]
+   const opts={color,weight:10,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
+   if(section.points.length===1)L.circleMarker(section.points[0],{...opts,radius:5,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(routeLayer)
+   else L.polyline(section.points,opts).addTo(routeLayer)
+  }
+  if(!passenger&&liveEta&&!road.geometryOnly&&display.nextDistance>35&&display.nextDistance<350&&['left','right','uturn','roundabout'].includes(display.kind)){
+   const icon=L.divIcon({className:'mw-road-turn',iconSize:[32,32],iconAnchor:[16,16],html:'<span>'+turnIcon(display.kind)+'</span>'})
+   L.marker(display.maneuverPosition,{icon,interactive:false,keyboard:false,zIndexOffset:250}).addTo(routeLayer)
+  }
+  // Mark one actual reported location, never manufacture a traffic queue.
+  const worst=trafficSections.at(-1)
+  if(worst?.magnitude>=2){
+   const point=worst.points[Math.floor((worst.points.length-1)/2)]
+   const icon=L.divIcon({className:'mw-incident',iconSize:[30,30],iconAnchor:[15,15],
+    html:'<span data-level="'+worst.magnitude+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16v-5l3-6h12l3 6v5H3Zm2 0v3m14-3v3M4 11h16m-13 2h1m8 0h1" stroke="white" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg></span>'})
+   L.marker(point,{icon,interactive:false,keyboard:false,zIndexOffset:-500,title:'Reported traffic incident'}).addTo(routeLayer)
+  }
+  if(fit&&!following){
+   const clearance=Math.min(Math.round(node.clientHeight*.31),panel.querySelector('.mw-navhead').offsetHeight+58)
+   m.fitBounds([...points,start,end],{paddingTopLeft:[48,clearance],paddingBottomRight:[68,70],maxZoom:17,animate:false})
+  }
+ }
+ function routingMessage(state){
+  const reason=state?.reason
+  if(reason==='provider-retry-compact')return 'Request rejected · Trying coded guidance next'
+  if(reason==='provider-unavailable')return 'Routing service unavailable'
+  if(reason==='provider-request-rejected')return 'Provider could not route this trip'
+  if(reason==='provider-timeout')return 'Road request timed out'
+  if(reason==='provider-invalid-route')return 'Provider returned an unusable route'
+  if(reason==='usage-storage-unavailable')return 'Route storage unavailable'
+  if(reason==='provider-cooldown')return 'Routing service paused'
+  if(reason==='ride-changed')return 'Ride changed · Syncing the current trip'
+  if(state?.reason==='fresh-gps-required')return 'Waiting for a fresh, precise driver location to update the route.'
+  if(['route-pending','request-throttled'].includes(state?.reason))return 'A route update is waiting. Loaded directions remain available until they expire.'
+  if(['routing-disabled','provider-not-configured','provider-configuration-required'].includes(state?.reason))return 'Routing setup is not ready yet.'
+  if(['start-navigation','waiting-for-driver'].includes(state?.reason))return passenger?'Waiting for your driver to start navigation.':'Start navigation to share precise GPS and load a route.'
+  if(state?.reason?.includes('budget')||state?.reason?.includes('limit')||state?.reason?.includes('quota'))return 'Routing allowance protected.'+(road?' The last route remains available until it expires.':' Route updates are paused at the free-plan safety limit.')
+  return road?'Could not refresh the route. Loaded directions are kept until they expire.':'Road route is unavailable. Try again when connected.'
+ }
+ function acceptRouting(state){
+  if(!state||!tripInfo||state.tripId&&state.tripId!==tripInfo.id||state.stage!=null&&state.stage!==tripInfo.s)return false
+  if(state.status!=='ready'){
+   routingState=state
+   if(!request)message=routingMessage(state)
+   return false
+  }
+  if(road&&state.generatedAt<road.generatedAt)return true
+  if(road&&String(state.revision)===road.revision){
+   routingState=state
+   if(state.reason&&!['traffic-aware','fallback-no-live-traffic'].includes(state.reason)){
+    message=routingMessage(state)
+    if(Number.isFinite(state.retryAfterMs))nextRequestAt=Math.max(nextRequestAt,Date.now()+Math.min(86400000,Math.max(0,state.retryAfterMs)))
+   }
+   return true
+  }
+  try{
+   const parsed=mwNavigation.snapshot(state,Date.now(),tripInfo)
+   if(!parsed)return false
+   const previous=road?.offRoute===0?mwNavigation.guidance(road):null,previousCue=mwNavigation.voiceCue(previous)
+   const alreadySpoken=previousCue&&spokenCues.has(leg+':'+road.loadedAt+':'+previousCue.key),previousSpeechAt=lastSpeechAt
+   parsed.loadedAt=String(state.revision)+':'+(++routeSerial);parsed.start=parsed.points[0];parsed.leg=leg
+   stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
+   road=parsed;routingState=state;failures=0;message=''
+   lastRequest=Math.max(lastRequest,parsed.generatedAt)
+   nextRequestAt=Math.max(nextRequestAt,parsed.generatedAt+mwNavigation.deviationGap)
+   let credit=stage.querySelector('.mw-route-credit')
+   if(!credit){credit=document.createElement('span');credit.className='mw-route-credit';stage.querySelector('.credit')?.append(credit)}
+   credit.textContent=parsed.provider==='tomtom'?' · © TomTom':parsed.provider==='ors'?' · OpenRouteService':parsed.provider==='geoapify'?' · Geoapify':parsed.provider==='valhalla'?' · Valhalla':' · OSRM'
+   if(gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35&&tripInfo.s!==3)progressRoad(parsed.start)
+   if(alreadySpoken&&road.offRoute===0){
+    const current=mwNavigation.guidance(road),cue=mwNavigation.voiceCue(current)
+    // A traffic-only revision must not repeat the same upcoming turn. A new
+    // maneuver, distance band or confirmed reroute still gets a fresh cue.
+    if(cue&&cue.band===previousCue.band&&current.text===previous.text&&current.kind===previous.kind&&mwNavigation.distance(current.maneuverPosition,previous.maneuverPosition)<10){
+     spokenCues.add(leg+':'+road.loadedAt+':'+cue.key);lastSpeechAt=previousSpeechAt
+    }
+   }
+   if(cameraViewport&&following)followPosition()
+   return true
+  }catch{message='The route could not be displayed. Waiting for a valid update.';return false}
+ }
+ async function loadRoad(automatic=false,reason=road?'refresh':'start'){
+  if(!tripInfo||!canRoute||passenger||typeof options.requestRoute!=='function'||consentLeg!==leg||request||offline||navigator.onLine===false||document.hidden)return
+  const goodGps=!!gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()
+  if(!goodGps||tripInfo.s===3){message='Share a fresh, precise GPS location to load the road route.';updateGuide();return}
+  const now=Date.now(),minNext=Math.max(nextRequestAt,reason==='refresh'?lastRequest+90000:0)
+  if(now<minNext){if(automatic)scheduleReroute(reason);return}
+  clearTimeout(retryTimer);retryTimer=0
+  if(!automatic)failures=0
+  lastRequest=now;nextRequestAt=now+mwNavigation.deviationGap
+  const current=request=new AbortController(),requestLeg=leg,requestStage=tripInfo.s,from=gps.slice()
+  const timer=setTimeout(()=>current.abort(),14000)
+  message='';updateGuide()
+  try{
+   const result=await options.requestRoute({op:'route',role:'driver',id:tripInfo.id,s:requestStage,consent:true,reason},{signal:current.signal})
+   if(current.signal.aborted||request!==current||leg!==requestLeg||tripInfo?.s!==requestStage)return
+   request=null
+   const state=result?.routing??result
+   const ready=acceptRouting(state)
+   const outcome=mwNavigation.requestOutcome(state,ready)
+   if(outcome!=='ready'){
+    routingState=state
+    if(outcome!=='waiting')failures=Math.min(failures+1,4)
+    const delay=Number.isFinite(state?.retryAfterMs)?Math.max(2000,state.retryAfterMs):30000
+    nextRequestAt=Math.max(nextRequestAt,Date.now()+Math.min(86400000,delay))
+    if(state?.reason==='provider-retry-compact')nextRequestAt=Math.max(nextRequestAt,lastRequest+60000)
+    message=routingMessage(state)
+    if(outcome==='waiting'||outcome==='retry')scheduleReroute(reason)
+   }else{
+    // The server may still see the previous shared fix. Retry a retained
+    // route only while the local deviation remains confirmed.
+    if(automatic&&road&&gps&&road.offRoute){
+     if(mwNavigation.distance(from,gps)>mwNavigation.deviationThreshold(gpsAccuracy))road.offRoute=2
+     if(road.offRoute>=2)scheduleReroute('off-route')
+    }
+   }
+   if(!automatic&&ready&&gps)setFollowing(true)
+   updateGuide(!automatic&&ready)
+   if(following)followPosition()
+  }catch{
+   if(request!==current||leg!==requestLeg||tripInfo?.s!==requestStage)return
+   request=null;routingState=null;failures=Math.min(failures+1,4)
+   scheduleReroute(reason)
+   message=road?'Could not refresh the route. Loaded directions are kept until they expire.':'Road route unavailable. Check your connection and try again.'
+   updateGuide()
+  }finally{
+   clearTimeout(timer)
+   if(request===current){request=null;updateGuide()}
+  }
+ }
+ function trafficRefreshDue(){
+  return !!road&&road.offRoute===0&&Date.now()>=road.freshUntil&&(mwNavigation.distance(road.start,gps||road.start)>=25||Date.now()-road.generatedAt>=300000)
+ }
+ function scheduleReroute(reason=road?'off-route':'start'){
+  // A scheduled traffic refresh must never hold up a confirmed turn.
+  if(retryTimer&&retryReason==='refresh'&&reason==='off-route'){
+   clearTimeout(retryTimer);retryTimer=0
+  }
+  if(retryTimer||request||!canRoute||passenger||consentLeg!==leg||![2,4].includes(tripInfo?.s)||offline||navigator.onLine===false||document.hidden)return
+  if(!road&&['provider-configuration-required','provider-not-configured','routing-disabled','free-limit-protected','provider-request-rejected','provider-invalid-route','provider-cooldown','usage-storage-unavailable'].includes(routingState?.reason))return
+  const now=Date.now()
+  const wait=mwNavigation.retryDelay({now,lastRequest,nextRequestAt,reason,failures,waiting:mwNavigation.requestOutcome(routingState,false)==='waiting'})
+  retryReason=reason
+  retryTimer=setTimeout(()=>{
+   retryTimer=0
+   const eligible=!road||reason==='refresh'&&trafficRefreshDue()||road.offRoute>=2
+   if(eligible&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now())loadRoad(true,reason)
+  },Math.min(3600000,wait))
+ }
+ function progressRoad(previous){
+  if(!road.length){
+   road.offRoute=mwNavigation.distance(gps,endpoints()[1])>mwNavigation.deviationThreshold(gpsAccuracy)?road.offRoute+1:0
+   if(!road.offRoute)road.progressAt=Math.min(fixAt,Date.now())
+   if(road.offRoute>=2)scheduleReroute()
+   return
+  }
+  const movement=previous?mwNavigation.distance(previous,gps):0
+  const limit=Math.min(road.length,road.progress+Math.max(250,movement*2+gpsAccuracy*2))
+  const projected=mwNavigation.project(road,gps,Math.max(0,road.progress-30),limit)
+  if(!projected)return
+  if(projected.away>mwNavigation.deviationThreshold(gpsAccuracy)){
+   road.offRoute++
+   if(road.offRoute>=2)scheduleReroute()
+   return
+  }
+  road.offRoute=0
+  clearTimeout(retryTimer);retryTimer=0
+  road.progress=Math.max(road.progress,projected.along)
+  road.progressAt=Math.min(fixAt,Date.now())
+ }
+ function resumeRouting(){
+  if(!gps||gpsAccuracy>35||fixExpiresAt<=Date.now())return
+  if(!road||road.offRoute>=2)scheduleReroute()
+  else if(trafficRefreshDue())scheduleReroute('refresh')
+ }
+ function connectivity(){
+  offline=navigator.onLine===false
+  if(offline){stopSpeech();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0}
+  else resumeRouting()
+  updateGuide()
+ }
+ function visibility(){
+  if(document.hidden){stopSpeech();spokenCues.clear();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0}
+  else resumeRouting()
+  updateGuide()
+ }
+ m.on('resize',followPosition)
+ const resizeObserver=new ResizeObserver(()=>{if(!cameraViewport)m.invalidateSize({pan:false});followPosition()})
+ resizeObserver.observe(node);resizeObserver.observe(stage)
+ window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
+ document.addEventListener('visibilitychange',visibility)
+ return {guide,show,choose,track,focusCar,startNavigation,focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
+  preview?.remove();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
+ }}
 }

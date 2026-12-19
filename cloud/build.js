@@ -1,0 +1,116 @@
+import { createHash } from "node:crypto";
+import { build } from "esbuild";
+import { cp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+const release = JSON.parse(await readFile("release.json", "utf8"));
+if (!/^\d+\.\d+$/.test(release.version) || !Number.isSafeInteger(release.androidVersionCode))
+  throw Error("Invalid shared release version");
+let revision = "local";
+try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
+const output = "out/pages";
+await rm(output, { force: true, recursive: true });
+await cp("web", output, { recursive: true });
+const {buildMap}=await import('./build-map.js')
+await buildMap(output)
+// Load the pinned renderer and CSP worker locally only for eligible active rides.
+const renderer = "/maplibre-5.24.2/";
+await mkdir(output + renderer);
+for (const asset of ["maplibre-gl-csp.js","maplibre-gl-csp-worker.js","maplibre-gl.css","LICENSE.txt"])
+  await cp("node_modules/maplibre-gl/dist/" + asset, output + renderer + asset);
+await mkdir(output + "/admin");
+await cp("cloud/admin.html", output + "/admin/index.html");
+await writeFile(output + "/release.json", JSON.stringify({ ...release, revision }) + "\n");
+for (const path of ["passenger/index.html", "driver/index.html", "join/index.html", "admin/index.html"]) {
+  const file = output + "/" + path;
+  let html = (await readFile(file, "utf8"))
+    .replace(/\?v=\d+/g, "?v=" + release.androidVersionCode)
+    .replace("</title>", '</title><meta name="matiwheels-release" content="' + release.version + '">')
+    .replace("<footer>", '<footer><p class="releaseVersion">MatiWheels v' + release.version + '</p>');
+  // Only immutable, content-addressed public assets get a long lifetime.
+  for (const [url, name] of html.matchAll(/"\/([a-z-]+\.(?:js|css))\?v=\d+"/g)) {
+    const bytes = await readFile(output + "/" + name);
+    const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 24);
+    const dir = "/static/" + hash;
+    await mkdir(output + dir, { recursive: true });
+    await writeFile(output + dir + "/" + name, bytes);
+    html = html.replaceAll(url, '"' + dir + '/' + name + '"');
+  }
+  await writeFile(file, html);
+}
+await writeFile(
+  output + "/_routes.json",
+  JSON.stringify({
+    version: 1,
+    include: ["/api/*", "/admin/placements"],
+    exclude: [],
+  }),
+);
+// Serve the unified entry at the root. Keep the old URL and installed app ID valid.
+await cp(output + "/passenger/index.html", output + "/index.html");
+await writeFile(output + "/_redirects", "/passenger/ / 302\n");
+for (const role of ["passenger", "driver"]) {
+  const file = output + "/" + role + "/manifest.webmanifest";
+  const manifest = JSON.parse(await readFile(file, "utf8"));
+  manifest.start_url = "/";
+  await writeFile(file, JSON.stringify(manifest) + "\n");
+}
+await writeFile(
+  output + "/_headers",
+  `/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(self)
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org; font-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+/admin/*
+  Cache-Control: no-store
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+/static/*
+  Cache-Control: public, max-age=31536000, immutable
+/driver/manifest.webmanifest
+  Cache-Control: no-cache
+/passenger/manifest.webmanifest
+  Cache-Control: no-cache
+/join/
+  Cache-Control: no-cache
+/release.json
+  Cache-Control: no-store
+/
+  Cache-Control: no-cache
+/passenger/
+  Cache-Control: no-cache
+/driver/
+  Cache-Control: no-cache
+`,
+);
+await cp("cloud/admin.js", output + "/admin/admin.js");
+await cp("cloud/revenue-ui.js", output + "/admin/revenue-ui.js");
+// Share the pilot's exact application field validation without shipping DOM code.
+const source = await readFile("web/pilot.js", "utf8");
+const start = source.indexOf("function appSpec("),
+  end = source.indexOf("function startEnrollment(");
+if (start < 0 || end <= start)
+  throw Error("Verify v0.14 validation boundaries");
+await build({
+  entryPoints: ["cloud/worker.js"],
+  outfile: output + "/_worker.js",
+  bundle: true,
+  format: "esm",
+  plugins: [
+    {
+      name: "application-validator",
+      setup(b) {
+        b.onResolve({ filter: /^mw-validator$/ }, () => ({
+          path: "validator",
+          namespace: "mw",
+        }));
+        b.onLoad({ filter: /.*/, namespace: "mw" }, () => ({
+          contents: source.slice(start, end) + "\nexport {checkApplication}",
+        }));
+      },
+    },
+  ],
+});
+
+// Lazy-loaded by the admin console only. No pilot API client in this bundle.
+await build({entryPoints:["cloud/simulation-ui.js"],outfile:output+"/admin/simulation.js",bundle:true,format:"esm"});
