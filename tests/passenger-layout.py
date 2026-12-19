@@ -92,6 +92,55 @@ def run(engine, name, origin):
         assert page.locator("#mobile").is_visible()
         assert not page.locator("#mwBoot").count()
         page.close()
+
+        # First-time iOS/Chromium startup must recover without clearing site data.
+        retry = browser.new_page(viewport={"width": 375, "height": 812})
+        retry.set_default_timeout(18000)
+        failed = []
+        def fail_once(route):
+            if not failed:
+                failed.append(route.request.url)
+                route.abort()
+            else:
+                route.continue_()
+        retry.route("**/auth.js*", fail_once)
+        retry.goto(url + "?login=1&profile=" + role)
+        retry.locator("#mobile").wait_for(state="visible")
+        assert len(failed) == 1 and not retry.locator("#mwBoot").count()
+        retry.wait_for_function("() => !new URLSearchParams(location.search).has('mwretry')")
+        assert retry.evaluate("new URLSearchParams(location.search).get('profile')") == role
+        assert retry.locator("#enter").is_enabled()
+        retry.close()
+
+        # Restrictive browser storage must not stop either sign-in screen.
+        restricted = browser.new_page(viewport={"width": 375, "height": 812})
+        restricted.add_init_script("""() => {
+            for (const name of ['sessionStorage','localStorage']) {
+                Object.defineProperty(window,name,{get(){throw new DOMException('Blocked','SecurityError')}});
+            }
+            window.BroadcastChannel = function(){throw new DOMException('Blocked','SecurityError')};
+        }""")
+        restricted.goto(url + "?login=1")
+        restricted.locator("#mobile").wait_for(state="visible")
+        assert restricted.locator("#enter").is_enabled()
+        assert not restricted.locator("#mwBoot").count()
+        restricted.close()
+
+    # A persistent failure after the automatic reload must stay recoverable,
+    # without repeated navigation or exposing a partially wired account form.
+    stuck = browser.new_page(viewport={"width": 375, "height": 812})
+    stuck.set_default_timeout(15000)
+    stuck.route("**/auth.js*", lambda route: route.abort())
+    stuck.goto(origin + "/driver/?login=1&mwretry=1")
+    stuck.locator("#mwBoot span").wait_for(state="visible")
+    stuck.wait_for_function("() => document.querySelector('#mwBoot span').textContent.includes('could not start')")
+    assert stuck.url.endswith("mwretry=1")
+    assert not stuck.locator("#auth").is_visible()
+    stuck.unroute("**/auth.js*")
+    stuck.locator("#mwBoot a").click()
+    stuck.locator("#mobile").wait_for(state="visible")
+    assert stuck.locator("#enter").is_enabled()
+    stuck.close()
     context = browser.new_context(viewport={"width": 390, "height": 844},
                                   is_mobile=True, has_touch=True)
     context.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-layout-session')")
