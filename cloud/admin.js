@@ -162,7 +162,7 @@ function refreshVisible() {
   updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
-  if (tab === "Fares & tariffs") return;
+  if (tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
@@ -467,10 +467,19 @@ function draw(data) {
     "Routing & usage",
     "Fares & tariffs",
     "Activity",
+    "Simulation",
   ]) {
     const item = button(nav, title, () => selectTab(title), tab === title);
     if (tab === title) item.setAttribute("aria-current", "page");
     if (title === "Overview") item.id = "overview-tab";
+  }
+  if (tab === "Simulation") {
+    refresh.hidden = true;
+    const host = el(main, "div", "Loading simulation…");
+    import("./simulation.js").then(({mount}) => {
+      if (host.isConnected && key) mount(host, data.rate, data.tariffPolicies?.active || []);
+    }).catch(() => {host.textContent = "Simulation could not load. Reopen this tab to retry.";});
+    return;
   }
   const stats = el(main, "div", "", "stats");
   stats.classList.toggle("routingFleetStats", tab === "Routing & usage");

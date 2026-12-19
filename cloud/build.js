@@ -108,3 +108,6 @@ await build({
     },
   ],
 });
+
+// Lazy-loaded by the admin console only. No pilot API client in this bundle.
+await build({entryPoints:["cloud/simulation-ui.js"],outfile:output+"/admin/simulation.js",bundle:true,format:"esm"});

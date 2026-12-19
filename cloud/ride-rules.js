@@ -1,0 +1,228 @@
+import { check, integer } from "./security.js";
+import { monthlyPerformance, organicChoices } from "./discovery.js";
+export {
+  approved,
+  online,
+  matchingReady,
+  points,
+  pin,
+  ad,
+  FAVORITE_POLICY,
+  unpack,
+};
+const FAVORITE_POLICY = Object.freeze({
+  maxFavorites: 10,
+  pickupRadiusKm: 5,
+  responseSeconds: 30,
+});
+const points = [
+  [6.95012, 126.21707],
+  [6.9568, 126.20755],
+  [6.95196, 126.21626],
+  [6.95744, 126.20773],
+  [6.92443, 126.28302],
+  [6.93227, 126.25522],
+];
+export const distance = ([a, b], [x, y]) =>
+  Math.hypot((a - x) * 111, (b - y) * 110.4);
+const pin = (p) =>
+  Array.isArray(p) &&
+  p.length === 2 &&
+  p.every(Number.isFinite) &&
+  p[0] >= 6.9 &&
+  p[0] <= 6.99 &&
+  p[1] >= 126.17 &&
+  p[1] <= 126.31;
+const unpack = (row) => ({
+  ...JSON.parse(row.profile),
+  id: row.id,
+  rev: row.rev,
+  role: row.role,
+});
+const approved = (d) =>
+  !d.disabled && d.check.state === "approved" && d.check.expires > Date.now();
+const online = (d) => approved(d) && d.online && d.seen > Date.now() - 90000;
+const MATCH_FRESH = 60000;
+// Heartbeats alone must never refresh a GPS location. Explicit fixed pins
+// and legacy clients remain supported for controlled pilot tests.
+const matchingReady = (d, now = Date.now()) =>
+  online(d) &&
+  (d.matchingSource !== "gps" ||
+    (Number.isFinite(d.matchingAt) &&
+      d.matchingAt > now - MATCH_FRESH &&
+      pin(d.pin) &&
+      Number.isFinite(d.matchingAccuracy) &&
+      d.matchingAccuracy <= 100));
+const ad = (d) =>
+  d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
+
+export function matchDrivers(rows, q, fee, price) {
+  const choices = [];
+  for (const r of rows) {
+    const d = unpack(r);
+    if (
+      !matchingReady(d) ||
+      d.vehicle !== q.v ||
+      d.check.vehicle.seats < q.n ||
+      d.balance < fee
+    )
+      continue;
+    const km = distance(q.pin || points[q.a], d.pin || points[d.zone]);
+    // Favorite requests never silently become an ordinary or distant pickup.
+    if (
+      q.favorite === true &&
+      (!r.preferred ||
+        q.target !== d.ref ||
+        d.favoriteRequests === false ||
+        km > FAVORITE_POLICY.pickupRadiusKm)
+    )
+      continue;
+    if (
+      km > 5 &&
+      (price.tariff || price.tariffPending || !(r.link && q.target === d.ref))
+    )
+      continue;
+    const { ref, votes, vehicle: v, name: driver, photoTag: tag } = d,
+      { make, model, year, color, seats } = d.check.vehicle;
+    const rating = votes ? Math.round((d.sum * 100) / votes) / 100 : 0,
+      sponsored = ad(d)?.state === "active",
+      performance = monthlyPerformance(d);
+    const badge = performance.monthlyTopRated ? "Top rated · 30 days" : "";
+    choices.push({
+      d,
+      km,
+      card: {
+        ref,
+        votes,
+        v,
+        driver,
+        tag,
+        make,
+        model,
+        year,
+        color,
+        seats,
+        rating,
+        sponsored,
+        badge,
+        ...performance,
+        status: "Online",
+        previous: !!r.link,
+        preferred: !!r.preferred,
+        far: km > 5,
+      },
+    });
+  }
+  return organicChoices(choices);
+}
+export function sendMessage(t, u, q, now = Date.now()) {
+  check(integer(t.s, 2, 5) && typeof q.text === "string");
+  const text = q.text.trim(),
+    at = now;
+  check(
+    text.length && text.length <= 400 && !/[\x00-\x08\x0b-\x1f\x7f]/.test(text),
+    "Enter a message up to 400 characters.",
+  );
+  const messages = t.messages || [];
+  const last = messages.findLast((m) => m.from === u.role);
+  check(
+    !last || at - last.at >= 1000,
+    "Please wait a moment before sending again.",
+  );
+  t.messages = [...messages.slice(-39), { from: u.role, text, at }];
+}
+export function transition(t, d, driver, q, now = Date.now()) {
+  const { s } = t,
+    { op } = q;
+  if (op === "confirmPayment" && driver && s === 5 && t.offered)
+    return "settle";
+  else if (op === "cancel" && s <= 3 && (!driver || s >= 2) && q.s === s)
+    return "cancel";
+  else if (op === "skip" && s === 1 && driver) return "skip";
+  else {
+    if (
+      op === "proposePickup" &&
+      driver &&
+      s === 1 &&
+      t.direct &&
+      !t.favorite &&
+      !t.tariff &&
+      t.km > 5 &&
+      !t.extra
+    ) {
+      check(
+        integer(q.amount, 1, 100) && d.balance >= (t.fare + q.amount) * t.rate,
+      );
+      t.extra = q.amount;
+    } else if (
+      op === "approvePickup" &&
+      !driver &&
+      s === 1 &&
+      t.extra &&
+      t.extra === q.amount
+    ) {
+      t.fare += t.extra;
+      t.s = 2;
+    } else if (op === "accept" && driver && s === 1 && !t.extra) t.s = 2;
+    else if (op === "advance" && driver && integer(s, 2, 4) && s === q.s) {
+      t.s++;
+      if (t.s === 5) {
+        delete t.live;
+        delete t.weakGps;
+        delete t.sid;
+        delete t.lastFix;
+      }
+    } else if (op === "offerPayment" && !driver && s === 5 && !t.offered)
+      t.offered = now;
+    else check(false);
+
+    return "store";
+  }
+}
+export function closedRide(t, d, paid, passenger) {
+  const {
+    id: ride,
+    p,
+    d: driver,
+    rev,
+    a,
+    b,
+    v,
+    n,
+    method,
+    fare,
+    rate,
+    custom,
+    offered,
+    favorite,
+    tariff,
+    feeCents,
+  } = t;
+  return {
+    id: ride,
+    p,
+    d: driver,
+    rev,
+    a,
+    b,
+    v,
+    n,
+    method,
+    fare,
+    rate,
+    custom,
+    offered,
+    ...(favorite === true ? { favorite: true } : {}),
+    ...(tariff ? { tariff, feeCents } : {}),
+    // Freeze display fields at settlement. Never retain pins, GPS or documents.
+    receipt: paid
+      ? {
+          passenger,
+          driver: d.name,
+          vehicle: d.check.vehicle,
+        }
+      : undefined,
+    s: paid ? 6 : 7,
+    extra: paid ? t.extra || 0 : 0,
+  };
+}
