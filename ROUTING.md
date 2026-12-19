@@ -142,7 +142,7 @@ status; no synthetic traffic ETA is presented as a live provider result.
 - Moving, visible navigation refreshes traffic after 90 seconds. Stationary
   navigation can refresh after 300 seconds. Both require consent and accurate,
   fresh GPS. Hidden pages do not request these updates.
-- Confirmed deviation uses a minimum 30-second interval and a threshold of
+- Confirmed deviation uses a minimum 6-second interval after a successful route and a threshold of
   `max(32 metres, GPS accuracy × 1.6)`. Weak/stale observations cannot trigger
   spending or spoken guidance.
 - Traffic is fresh for 90 seconds; the delay badge says it was measured at the

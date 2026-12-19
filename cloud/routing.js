@@ -6,6 +6,7 @@ const DAY = 86400000;
 export const ROUTE_FRESH_MS = 90000;
 export const ROUTE_RETENTION_MS = 600000;
 const REQUEST_GAP_MS = 30000;
+const DEVIATION_GAP_MS = 6000;
 const LEASE_MS = 20000;
 const MAX_POINTS = 12000;
 const MAX_BODY = 1500000;
@@ -90,7 +91,7 @@ export function routingConfig(env) {
       externalReserve: cap(env.TOMTOM_EXTERNAL_RESERVE, 0, 18000), minGapMs: 250 },
     osrm: { monthlyLimit: cap(env.OSRM_MONTHLY_LIMIT, 18000, 18000),
       dailyLimit: cap(env.OSRM_DAILY_LIMIT, 600, 2250), externalReserve: 0, minGapMs: 1000 },
-    refreshMs: ROUTE_FRESH_MS, rerouteMs: REQUEST_GAP_MS, retentionMs: ROUTE_RETENTION_MS,
+    refreshMs: ROUTE_FRESH_MS, rerouteMs: DEVIATION_GAP_MS, retentionMs: ROUTE_RETENTION_MS,
   };
 }
 
@@ -622,11 +623,11 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
   if (cached?.reason === "usage-storage-unavailable") return { routing: cached };
   // Match the shared navigator's deviation threshold. A different parallel
   // road must not leave guidance paused while a stricter server returns the
-  // unchanged route. Accuracy-aware distance plus the 30s interval still bounds
+  // unchanged route. Accuracy-aware distance plus the 6s interval still bounds
   // noise; the client requires successive off-route fixes before requesting.
   const offRoute = cached?.route && distanceFromRoute(cached.route, trip.live.pos) >
     Math.max(32, trip.live.accuracy * 1.6);
-  if (cached?.route && cached.freshUntil > now && !(reason === "off-route" && offRoute && now - cached.generatedAt >= REQUEST_GAP_MS))
+  if (cached?.route && cached.freshUntil > now && !(reason === "off-route" && offRoute && now - cached.generatedAt >= DEVIATION_GAP_MS))
     return { routing: cached };
   const lease = id();
   try {
@@ -682,7 +683,10 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
           ON CONFLICT(ride) DO UPDATE SET stage=excluded.stage,sharing=excluded.sharing,
           generated_at=excluded.generated_at,expires_at=excluded.expires_at,data=excluded.data`,
         trip.id, trip.s, trip.sid, generatedAt, value.expiresAt, serialized),
-        sql(db, "UPDATE routing_jobs SET until_ms=0,reason=? WHERE ride=? AND lease=?", value.reason, trip.id, lease),
+        // Only a successful route shortens the lease cooldown. The fresh
+        // cache still blocks ordinary refreshes and on-route requests.
+        sql(db, "UPDATE routing_jobs SET until_ms=0,reason=?,next_at=? WHERE ride=? AND lease=?",
+          value.reason, generatedAt + DEVIATION_GAP_MS, trip.id, lease),
       ]);
       return { routing: value };
     } catch (error) {

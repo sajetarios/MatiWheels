@@ -359,3 +359,13 @@ for(const archive of ['local','r2'])test(archive+' Mati source validates and fai
  assert.equal(h.maps.length,2)
  assert.equal(h.leaflet.hasLayer(h.tiles),true)
 })
+
+test('camera-only redraw skips marker work and the next driver fix moves promptly',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
+ const marker=h.markers[2],initial=marker.position
+ h.observers[0].callback();h.draw()
+ assert.equal(marker.position,initial)
+ h.mount.update({...trip,position:[6.951,126.211]});h.draw()
+ assert.deepEqual(Array.from(marker.position),[126.211,6.951])
+ assert.equal(h.maps[0].cameras.at(-1).duration,180)
+})
