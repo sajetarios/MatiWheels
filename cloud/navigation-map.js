@@ -24,11 +24,11 @@ export function navigationResource(raw){
   }
   let kind,type;
   const p=url.pathname;
-  const tile=p.match(/^\/maps\/orbis\/(?:display\/vector\/tile|traffic\/flow\/vector\/tile|traffic\/tile\/flow)\/(\d{1,2})\/(\d{1,8})\/(\d{1,8})(?:\.pbf)?$/);
+  const tile=p.match(/^\/maps\/orbis\/(?:display\/(?:vector|raster)\/tile|traffic\/flow\/(?:vector|raster)\/tile|traffic\/tile\/flow)\/(\d{1,2})\/(\d{1,8})\/(\d{1,8})(?:\.pbf)?$/);
   if(tile){
     const [z,x,y]=tile.slice(1).map(Number),n=2**z;
     check(z>=8&&z<=22&&x<n&&y<n&&x>=tileX(126.09,z)&&x<=tileX(126.39,z)&&y>=tileY(7.05,z)&&y<=tileY(6.84,z),"Map tile outside the Mati service area.",403);
-    kind=p.includes("/traffic/")?"flow":"map"; type="tile";
+    kind=p.includes("/traffic/")?"flow":"map"; type=p.includes("/raster/")?"png":"tile";
   }else if(/^\/maps\/orbis\/assets\/styles\/[0-9.*-]{1,40}\/style$/.test(p)){
     check(url.searchParams.get("map")==="basic_street-light-driving"&&url.searchParams.get("trafficFlow")==="flow_relative-light"&&url.searchParams.get("apiVersion")==="1"&&[...url.searchParams.keys()].length===3,"Map style denied.",403);
     kind="asset";type="style";
@@ -87,10 +87,10 @@ function scrubStyle(text,key){
 export async function navigationMapResource(db,env,context,raw,fetcher=fetch,now=Date.now()){
   const resource=navigationResource(raw);
   const key=typeof env.TOMTOM_API_KEY==="string"?env.TOMTOM_API_KEY.trim():"";
-  check(key.length>=16&&env.MW_NAVIGATION_DISABLED!=="true","TomTom map is not configured.",503);
+  check(key.length>=16&&env.MW_NAVIGATION_MAP_READY==="true"&&env.MW_NAVIGATION_DISABLED!=="true","TomTom map is not configured.",503);
   await reserve(db,resource.kind,context.owner,context.session,context.ride,now);
   let response;
-  try{response=await fetcher(resource.url.href,{method:"GET",headers:{"TomTom-Api-Key":key},redirect:"error",signal:AbortSignal.timeout(8000)})}
+  try{response=await fetcher(resource.url.href,{method:"GET",headers:{"TomTom-Api-Key":key,"Accept-Language":"en-PH"},redirect:"error",signal:AbortSignal.timeout(8000)})}
   catch{check(false,"Map provider unavailable.",502)}
   check(response.ok,"TomTom map resource unavailable.",response.status===429?429:502);
   const mime=response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()||"";
