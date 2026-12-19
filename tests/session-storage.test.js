@@ -53,13 +53,29 @@ test("last-role selection preserves raw sessions held only in tab storage", () =
     const first = page();
     const token = "a".repeat(64);
     first.sessions.tab.setItem("mwPilot:" + role, token);
-    first.sessions.activate(role);
+    first.localStorage.setItem("mw.lastRole", role);
     assert.equal(first.localStorage.getItem("mw.remember." + role), null);
 
     const reloaded = page(first);
     assert.equal(reloaded.sessions.launchRole("passenger"), role);
     assert.equal(reloaded.sessions.tab.getItem("mwPilot:" + role), token);
   }
+});
+
+test("a raw session in another tab does not override the current tab's role", () => {
+  const path = "http://matiwheels.test/";
+  const localStorage = storage();
+  const passengerTab = page({ path, localStorage });
+  const driverTab = page({ path, localStorage });
+  passengerTab.sessions.tab.setItem("mwPilot:passenger", "a".repeat(64));
+  passengerTab.sessions.activate("passenger");
+  driverTab.sessions.tab.setItem("mwPilot:driver", "b".repeat(64));
+  driverTab.sessions.activate("driver");
+  assert.equal(localStorage.getItem("mw.remember.passenger"), null);
+  assert.equal(localStorage.getItem("mw.remember.driver"), null);
+
+  const reloaded = page({ path, localStorage, sessionStorage: passengerTab.sessionStorage });
+  assert.equal(reloaded.sessions.launchRole("passenger"), "passenger");
 });
 
 test("foreground storage errors preserve the active remembered selector", () => {

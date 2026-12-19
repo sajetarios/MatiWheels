@@ -42,7 +42,8 @@ const portalSessions = (() => {
     } catch { return '' }
   }
   function activate(role) {
-    if (!['passenger','driver'].includes(role)) return
+    // Tab-only legacy sessions cannot be selected by a different browser tab.
+    if (!['passenger','driver'].includes(role) || !read(role)) return
     try { localStorage.setItem(lastRoleKey, role) } catch {}
   }
   function launchRole(role) {
