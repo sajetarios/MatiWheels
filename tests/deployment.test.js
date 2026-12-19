@@ -24,7 +24,10 @@ function fixture(options = {}) {
     name: env.CF_PROJECT, production_branch: env.CF_BRANCH,
     deployment_configs: { production: {
       d1_databases: { DB: { id: options.database || env.CF_DB_ID } },
-      env_vars: { TOMTOM_API_KEY: { type: options.secretType || "secret_text" } },
+      env_vars: {
+        TOMTOM_API_KEY: { type: options.secretType || "secret_text" },
+        ...(options.navigationVars || {}),
+      },
     } },
   };
   async function fetchImpl(url, init) {
@@ -140,4 +143,26 @@ test("Stale release metadata or stale role HTML cannot report publication succes
         ? JSON.stringify({ ...release, revision: staleMetadata ? "c".repeat(40) : release.revision })
         : '<meta name="matiwheels-release" content="0.31">', { status: 200 }) }));
   }
+});
+
+test("Navigation publication requires explicit production map readiness and enabled routing", async () => {
+  const ready = { MW_NAVIGATION_MAP_READY: { type: "plain_text", value: "true" } };
+  for (const navigationVars of [
+    {}, { MW_NAVIGATION_MAP_READY: { type: "plain_text", value: "false" } },
+    { MW_NAVIGATION_MAP_READY: { type: "secret_text" } },
+    { ...ready, MW_NAVIGATION_DISABLED: { type: "plain_text", value: "true" } },
+    { ...ready, ROUTING_DISABLED: { type: "plain_text", value: "true" } },
+    { ...ready, ROUTING_DISABLED: { type: "secret_text" } },
+  ]) {
+    const f = fixture({ navigationVars });
+    try {
+      await assert.rejects(prepareProduction({ env, migration, ...f, requireNavigation: true }), /Navigation release blocked/);
+      assert.equal(f.calls.length, 1);
+    } finally { f.db.close(); }
+  }
+  const f = fixture({ navigationVars: ready });
+  try {
+    const result = await prepareProduction({ env, migration, ...f, requireNavigation: true });
+    assert.equal(result.createdObjects, 7);
+  } finally { f.db.close(); }
 });
