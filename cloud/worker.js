@@ -1,4 +1,5 @@
 import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
+import { refreshFuel } from "./mati-fuel.js";
 import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
@@ -635,7 +636,9 @@ class Pilot {
   async book(u, q) {
     check(q.favorite == null || typeof q.favorite === "boolean");
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
-    const legacy = quote(q), saved = await activeTariff(this.db,q.v);
+    const legacy = quote(q);
+    if(this.roadFares && q.v===2 && ["preview","discover","fareQuote"].includes(q.op)) await refreshFuel(this.db);
+    const saved = await activeTariff(this.db,q.v);
     const policy=this.roadFares?pilotPolicy(q.v,saved):saved;
     if (q.op === "fareQuote") {
       check(policy,"No approved tariff is active for this vehicle.");
@@ -1231,6 +1234,7 @@ class Pilot {
     return this.state(await this.user(u.id));
   }
   async report() {
+    if(this.roadFares) await refreshFuel(this.db);
     const rows = await this.all(
       "SELECT id,rev,role,profile FROM accounts WHERE role='driver'",
     );

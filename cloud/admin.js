@@ -1119,6 +1119,13 @@ function drawTariffManagement(workspace, data) {
       el(item, "small", (active.basis === "passenger" ? "Per passenger" : "Per ride") + " · " + distanceRule[active.rounding]);
       el(item, "small", active.authority);
       el(item,"small",active.fuelSource);
+      if(vehicle===2 && policies.usePilot){
+        const q=globalThis.MWTariffPreview.quote(active.fuelCents,3000);
+        if(q)el(item,"small","Tier "+q.tier+" · "+money(q.baseCents/100)+" first 3 km · "+money(q.perKmCents/100)+"/km after");
+        el(item,"small",active.automatic?"Automatic · DOE weekly reports":active.sourceWeek?"Initial reference · Automatic updates enabled":"Manual correction · Automatic updates resume with a newer report");
+        if(active.sourceWeek && Date.now()-Date.parse(active.sourceWeek+"T00:00:00+08:00")>=14*86400000)
+          el(item,"small","Reference is at least two weeks old. Keeping the last verified price.");
+      }
     }
   }
   const panel = el(workspace, "section", "", "tariffManagement");
