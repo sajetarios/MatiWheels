@@ -20,5 +20,44 @@ jobs:
         with:
           persist-credentials: false
       - run: command -v pdftotext || (sudo apt-get update -qq && sudo apt-get install -y poppler-utils)
+      - run: python3 fuel/check.py
       - id: price
         run: python3 fuel/read.py "$GITHUB_OUTPUT"
+  publish:
+    needs: read
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    concurrency: mati-ron91-publish
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Publish only a newer validated weekly observation
+        env:
+          WEEK: ${{ needs.read.outputs.week }}
+          CENTS: ${{ needs.read.outputs.cents }}
+        run: |
+          python3 -I - <<'PY'
+          import datetime as dt, json, os, pathlib
+          day=dt.date.fromisoformat(os.environ['WEEK'])
+          cents=int(os.environ['CENTS'])
+          today=dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
+          if not (0 <= (today-day).days <= 35 and 5000 <= cents <= 20000):
+              raise ValueError('Observation outside limits')
+          path=pathlib.Path('fuel/mati-ron91.json')
+          if path.is_symlink(): raise ValueError('Unsafe target')
+          data={'city':'Mati City','province':'Davao Oriental','grade':'RON 91','metric':'common','week':day.isoformat(),'cents':cents}
+          if path.exists():
+              old=json.loads(path.read_text())
+              if old['week'] >= data['week']:
+                  if old['week']==data['week'] and old['cents']!=cents:raise ValueError('Conflicting revision')
+                  raise SystemExit(0)
+          path.write_text(json.dumps(data,sort_keys=True)+'\n')
+          PY
+          git add -- fuel/mati-ron91.json
+          git diff --cached --quiet && exit 0
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Update DOE Mati City common RON 91 price for $WEEK" -- fuel/mati-ron91.json
+          git push origin HEAD:main
