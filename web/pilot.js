@@ -1034,6 +1034,39 @@ let saved=[],lastTripId
 $('expand').onclick=()=>{$('expand').textContent=$('map').classList.toggle('big')?'Reduce':'Expand';view.resize();paint(true)}
 $('close').onclick=()=>$('sheet').close()
 function sheet(label){$('sheet').scrollTop=0;$('sheet').removeAttribute('data-page');$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
+function serviceWallet(body){
+ const {cents,pass,until}=t.service
+ const panel=part(body,'section','mwWalletHero')
+ part(panel,'span','','Prepaid service credits')
+ part(panel,'strong','mwWalletBalance',money(cents/100))
+ part(panel,'p','','New rides · '+t.currentRate+'% commission. Service credits cannot be withdrawn.')
+ if(until>Date.now())part(panel,'p','','Zero commission until '+new Date(until).toLocaleString('en-PH',{timeZone:'Asia/Manila'})+' PHT')
+ else if(pass)add(body,'30 days without commission · '+money(pass/100),()=>{
+  if(confirm('Spend '+money(pass/100)+' in service credit for 30 days? New rides only. No auto-renewal.'))accountAction('subscribe',{cents:pass})
+ }).disabled=!!t.trip||cents<pass
+ for(const method of ['GCash','Maya']){
+  const btn=add(body,'Top up with '+method,async()=>{
+   const pesos=prompt('Top up ₱100–₱5,000 in whole pesos')
+   if(!pesos)return
+   if(!Number.isInteger(+pesos)||+pesos<100||+pesos>5000)return alert('Enter ₱100–₱5,000.')
+   btn.disabled=true
+   try{
+    const {url,session}=await fleetAPI('buyCredit',{method,cents:+pesos*100})
+    if(!body.isConnected)return
+    const link=part(body,'a','','Open '+method+' checkout · '+money(+pesos))
+    link.href=url;link.target='_blank';link.rel='noopener noreferrer'
+    add(body,'Verify this payment',()=>accountAction('verifyCredit',{session}))
+    link.scrollIntoView({block:'center'})
+   }catch(e){alert(e.message);btn.disabled=false}
+  })
+ }
+ add(body,'Redeem promo or referral code',()=>{
+  const code=prompt('Code · requires a paid top-up')
+  if(code)accountAction('redeem',{code})
+ })
+ add(body,'Payments are credited after verification. Refresh your balance before paying again.',null)
+ add(body,'Refresh balance',()=>{$('sheet').close();call('get')})
+}
 function add(parent,label,fn){
  const el=document.createElement(fn?'button':'p')
  el.textContent=label;if(fn)el.onclick=fn;parent.append(el);return el
@@ -1236,7 +1269,7 @@ function renderExtras(s,edit,tr){
  if(driver){
   const balance=part($('card').querySelector('section'),'div','shift')
   part(balance,'span','',s?'●  On assignment':t.online?'●  Online':'○  Offline')
-  part(balance,'span','','Credit  '+money(t.balance/100))
+  part(balance,'span','',(t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
  }
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
@@ -1252,7 +1285,7 @@ function renderExtras(s,edit,tr){
    vehiclePicture(box,c.photoTag,tr.id)
   }
  }
- $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+'% test fee</small><b>'+money(tr.fare-commission(tr))+'</b></div>':'')+progress(s):''
+ $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(tr.fare-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!draft&&$('a').value!==$('b').value)
  const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
  const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
@@ -1294,7 +1327,7 @@ function renderExtras(s,edit,tr){
     add(body,'Remove route',()=>{saved.splice(index,1);$('sheet').close();btn.click()})
    });return
   }
-  if(i===3)return walletPage(body)
+  if(i===3){if(t.service)serviceWallet(body);return walletPage(body)}
   return driverEarningsPage(body)
  })
 }

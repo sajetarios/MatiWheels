@@ -6,6 +6,18 @@
   />
   <title>MatiWheels · Pilot operations</title>
   <style>
+.revPanel{overflow-wrap:anywhere;min-width:0}
+.revPanel p{color:#c5cdc3;font-size:14px;line-height:1.5;margin:7px 0}
+.revPanel [role=status]:empty{display:none}.revPanel [role=status]{color:#ebff68}
+.revGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:12px}
+.revBox{padding:16px;border:1px solid #393f37;border-radius:16px;background:#191d19;margin-top:12px;min-width:0}
+.revBox h3,.revPanel h2{margin:0}.revValue{display:block;font-size:24px;color:#ebff68;margin-top:10px}
+.revFlag{color:#ebff68;background:#303825;border-radius:30px;padding:6px 12px;font-size:13px}
+.revBar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.revBox .revBar{align-items:end}.revPanel label{min-width:0;max-width:100%;font-size:13px;flex:1 1 165px}
+.revPanel label[hidden]{display:none}
+.revPanel input,.revPanel select{display:block;width:100%;min-width:0;background:#101410;color:white;border:1px solid #444a42;padding:10px;border-radius:9px;margin-top:5px;font:inherit;font-size:16px}
+.revPanel button{min-height:42px;max-width:100%;white-space:normal;margin:0}.revRow{border-top:1px solid #373c36;margin-top:12px;padding-top:12px}
     * {
       box-sizing: border-box;
     }

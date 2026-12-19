@@ -162,7 +162,7 @@ function refreshVisible() {
   updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
-  if (tab === "Fares & tariffs" || tab === "Simulation") return;
+  if (tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
@@ -384,8 +384,9 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
     el(item, "dt", label);
     el(item, "dd", value);
   }
-  el(fares, "p", "All-time test fares. Existing rides keep their booked rate. No money moves.", "overviewNote");
+  el(fares, "p", data.monetization ? "Real commissions are active. See Revenue for paid transactions." : "All-time test fares. Existing rides keep their booked rate. No money moves.", "overviewNote");
   button(fares, "Change commission rate", () => {
+    if(data.monetization)return selectTab("Revenue");
     const x = prompt("Commission for new rides (0–100%)", data.rate);
     if (x !== null && /^\d{1,3}$/.test(x) && +x <= 100)
       run("rate", { rate: +x, rev: data.rev });
@@ -463,6 +464,7 @@ function draw(data) {
     "Drivers",
     "Rides",
     "Wallet",
+    "Revenue",
     "Sponsored",
     "Routing & usage",
     "Fares & tariffs",
@@ -472,6 +474,21 @@ function draw(data) {
     const item = button(nav, title, () => selectTab(title), tab === title);
     if (tab === title) item.setAttribute("aria-current", "page");
     if (title === "Overview") item.id = "overview-tab";
+  }
+  if (tab === "Revenue") {
+    const host=el(main,"div","","revPanel"), session=key;
+    async function request(fields){
+      if (!session || session!==key || !host.isConnected) throw Error("Session changed.");
+      const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session,"X-MW-Browser":"1"},body:JSON.stringify({op:"finance",...fields})});
+      const result=await res.json();
+      if (key!==session || !host.isConnected) throw Error("Session changed.");
+      if(res.status===403)closeConsole();
+      if(!res.ok)throw Error(result.error||"Refresh and try again.");
+      if(fields.action==="settings") await run("list",{},true);
+      return result;
+    }
+    import("./revenue-ui.js").then(({mount})=>mount(host,request,el,button)).catch(()=>host.textContent="Could not open revenue. Refresh to retry.");
+    return;
   }
   if (tab === "Simulation") {
     refresh.hidden = true;

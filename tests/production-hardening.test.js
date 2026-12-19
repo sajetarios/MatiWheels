@@ -18,7 +18,7 @@ import {
 } from "../cloud/routing.js";
 import { verifyProduction } from "../cloud/verify-production.js";
 
-function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql"]) {
+function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql", "0004-revenue.sql"]) {
   const sqlite = new DatabaseSync(":memory:");
   for (const file of migrations) sqlite.exec(readFileSync("cloud/migrations/" + file, "utf8"));
   const make = (query, args = []) => ({
@@ -409,4 +409,236 @@ test("verifyProduction rejects Cloudflare Access redirects on /static/* assets",
       return new Response(`<meta name="matiwheels-release" content="0.48"><script src="/static/abcdef0123456789abcdef01/pilot.js"></script>`, { status: 200 });
     },
   }), /not directly reachable/);
+});
+
+test("Service credits, PayMongo verification, incentives, ride charges and reconciliation", async (t) => {
+  const db = createDB();
+  t.after(() => db.sqlite.close());
+  const env = makeEnv(db, {
+    MW_PRODUCTION_MODE: "true",
+    PAYMONGO_WEBHOOK_SECRET: "synthetic-webhook-value",
+  });
+  const path = "/admin/placements";
+  const token = (
+    await api(env, { op: "unlock" }, { path, token: env.MW_ADMIN_KEY })
+  ).data.token;
+  const admin = (action, fields = {}) =>
+    api(env, { op: "finance", action, ...fields }, { path, token });
+  const report = () =>
+    admin("report", {
+      start: Date.now() - 86400000,
+      end: Date.now() + 86400000,
+      page: 0,
+    });
+  const settings = { rev: 0, rate: 10, pass: 5000, enabled: true };
+  assert.equal((await report()).data.enabled, false);
+  assert.equal((await admin("settings", settings)).status, 409);
+  const signup = async (role, phone) =>
+    (
+      await api(env, {
+        op: "signup",
+        name: "Dana Smith",
+        role,
+        phone,
+        password: "safe synthetic passphrase",
+        v: 0,
+      })
+    ).data.token;
+  const driver = await signup("driver", "09170000002"),
+    passenger = await signup("passenger", "09170000003");
+  const d = (op, q = {}) =>
+    api(env, { role: "driver", op, ...q }, { token: driver });
+  const p = (op, q = {}) =>
+    api(env, { role: "passenger", op, ...q }, { token: passenger });
+  const order = { method: "GCash", cents: 20000 };
+  assert.equal((await d("buyCredit", order)).status, 409);
+  assert.equal(
+    (
+      await api(
+        env,
+        { op: "finance", action: "report" },
+        { path, token: driver },
+      )
+    ).status,
+    403,
+  );
+  env.PAYMONGO_SECRET_KEY = "sk_live_mock_only";
+  assert.equal((await admin("settings", settings)).status, 200);
+  assert.equal((await admin("settings", settings)).status, 409);
+  const row = db.sqlite
+    .prepare("SELECT id,profile FROM accounts WHERE role='driver'")
+    .get();
+  const profile = JSON.parse(row.profile);
+  const future = new Date(Date.now() + 30 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  profile.check = {
+    state: "approved",
+    revision: 2,
+    expires: Date.now() + 30 * 86400000,
+    fields: { expiry: future, insuredUntil: future },
+    vehicle: {
+      type: "Car",
+      make: "Toyota",
+      model: "Vios",
+      year: 2024,
+      color: "Silver",
+      seats: 4,
+      number: "ABC 1234",
+    },
+    documents: [],
+  };
+  db.sqlite
+    .prepare("UPDATE accounts SET profile=? WHERE id=?")
+    .run(JSON.stringify(profile), row.id);
+  assert.equal((await d("online", { zone: 0 })).status, 200);
+  const ride = { a: 0, b: 1, v: 0, n: 1, method: "Cash" };
+  assert.equal((await p("request", ride)).status, 409);
+  let amount = 21000;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const channel =
+      init.method === "POST"
+        ? JSON.parse(init.body).data.attributes.payment_method_types[0]
+        : url.split("_").at(-1);
+    assert.ok(["gcash", "paymaya"].includes(channel));
+    return Response.json({
+      data: {
+        id: "cs_" + channel,
+        attributes: {
+          livemode: true,
+          checkout_url: "https://checkout.paymongo.com/cs_" + channel,
+          payments: [
+            {
+              id: "pay_" + channel,
+              attributes: {
+                status: "paid",
+                currency: "PHP",
+                amount,
+                fee: 200,
+                livemode: true,
+                source: { type: channel },
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+  const { session } = (await d("buyCredit", order)).data;
+  assert.equal(session, "cs_gcash");
+  assert.equal((await d("verifyCredit", { session })).status, 409);
+  amount = 20000;
+  assert.equal((await d("verifyCredit", { session })).data.paid, true);
+  assert.equal((await d("verifyCredit", { session })).data.duplicate, true);
+  const maya = await d("buyCredit", { ...order, method: "Maya" });
+  assert.equal(maya.data.session, "cs_paymaya");
+  const body = JSON.stringify({
+    data: {
+      id: "evt_mock",
+      attributes: {
+        type: "checkout_session.payment.paid",
+        data: { id: maya.data.session },
+      },
+    },
+  });
+  const ts = Math.floor(Date.now() / 1000);
+  const signature = await sign(env.PAYMONGO_WEBHOOK_SECRET, ts + "." + body);
+  const notify = () =>
+    worker.fetch(
+      new Request(
+        "https://matiwheels-pilot.pages.dev/api/v2/webhooks/payment",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Paymongo-Signature": "t=" + ts + ",li=" + signature,
+          },
+          body,
+        },
+      ),
+      env,
+      {},
+    );
+  assert.equal((await (await notify()).json()).paid, true);
+  assert.equal((await (await notify()).json()).duplicate, true);
+  const settle = async () => {
+    const trip = (await p("request", ride)).data.trip;
+    const id = trip.id;
+    assert.equal((await d("accept", { id, s: 1 })).status, 200);
+    for (const s of [2, 3, 4])
+      assert.equal((await d("advance", { id, s })).status, 200);
+    assert.equal((await p("offerPayment", { id })).status, 200);
+    assert.equal((await d("confirmPayment", { id })).status, 200);
+    assert.notEqual((await d("confirmPayment", { id })).status, 200);
+    return trip;
+  };
+  const first = await settle();
+  assert.equal(first.rate, 10);
+  assert.equal((await d("subscribe", { cents: 5000 })).status, 200);
+  assert.equal((await d("subscribe", { cents: 5000 })).status, 409);
+  assert.equal((await settle()).rate, 0);
+  const promo = {
+    code: "FIRST",
+    label: "First ride",
+    kind: "Promo",
+    ends: Date.now() + 86400000,
+    quota: 2,
+    cents: 500,
+  };
+  assert.equal((await admin("offer", promo)).status, 200);
+  assert.equal((await d("redeem", { code: promo.code })).status, 200);
+  assert.equal((await d("redeem", { code: promo.code })).status, 409);
+  await signup("driver", "09170000004");
+  const owner = db.sqlite
+    .prepare("SELECT id FROM accounts WHERE role='driver' AND id<>?")
+    .get(row.id).id;
+  assert.equal(
+    (
+      await admin("offer", {
+        ...promo,
+        code: "FRIEND",
+        kind: "Referral",
+        owner,
+      })
+    ).status,
+    200,
+  );
+  assert.equal((await d("redeem", { code: "FRIEND" })).status, 200);
+  assert.equal(
+    (await admin("offer", { ...promo, code: "STORE", kind: "Partner" })).status,
+    200,
+  );
+  const receipt = { code: "STORE", cents: 500, ref: "AD-1234" };
+  assert.equal((await admin("ad", receipt)).status, 200);
+  assert.equal((await admin("ad", receipt)).status, 409);
+  assert.equal(
+    (await admin("expense", { code: "Fuel", ref: "INV-123", cents: 100 }))
+      .status,
+    200,
+  );
+  const match = { event: session, ref: "BANK-123", cents: 19800 };
+  assert.equal((await admin("match", { ...match, cents: 20000 })).status, 409);
+  assert.equal((await admin("match", match)).status, 200);
+  assert.equal((await admin("match", match)).status, 409);
+  const data = (await report()).data;
+  assert.deepEqual(data.discrepancies, []);
+  assert.equal(
+    data.summary.reduce((sum, x) => sum + x.income, 0),
+    5500 + first.fare * 10,
+  );
+  assert.equal(
+    data.summary.reduce((sum, x) => sum + x.cost, 0),
+    2000,
+  );
+  assert.equal(
+    data.drivers.find((x) => x.id === row.id).balance,
+    36000 - first.fare * 10,
+  );
+  assert.equal(data.offers.find((x) => x.code === "FIRST").used, 1);
+  assert.equal(
+    (await admin("settings", { ...settings, rev: data.rev, enabled: false }))
+      .status,
+    200,
+  );
+  assert.equal((await d("buyCredit", order)).status, 409);
 });

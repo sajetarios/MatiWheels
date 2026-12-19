@@ -84,6 +84,7 @@ await writeFile(
 `,
 );
 await cp("cloud/admin.js", output + "/admin/admin.js");
+await cp("cloud/revenue-ui.js", output + "/admin/revenue-ui.js");
 // Share the pilot's exact application field validation without shipping DOM code.
 const source = await readFile("web/pilot.js", "utf8");
 const start = source.indexOf("function appSpec("),
