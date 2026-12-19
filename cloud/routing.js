@@ -312,6 +312,11 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       url.searchParams.delete("language");
       url.searchParams.set("instructionsType", "coded");
     }
+    // Fare quotes need only validated road length and travel time.
+    if (context.quote) {
+      for (const name of ["instructionsType","sectionType","computeTravelTimeFor","language"]) url.searchParams.delete(name);
+      url.searchParams.set("routeRepresentation","summaryOnly");
+    }
     // Small vehicles should not be guided onto motorways by default.
     if (trip.v !== 0) url.searchParams.set("avoid", "motorways");
   } else {
@@ -319,7 +324,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       [start, target].map(p => [p[1], p[0]].join(",")).join(";"));
     url.search = new URLSearchParams({ overview: "full", geometries: "geojson", steps: "true" }).toString();
   }
-  const response = await fetcher(url.href, { method: "GET", redirect: "error",
+  const response = await fetcher(url.href, { method: "GET", redirect: "manual",
     headers: { Accept: "application/json" }, signal: AbortSignal.timeout(6500) });
   if (!response.ok) {
     const error = Error("Provider unavailable");
@@ -341,6 +346,11 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
     text += decoder.decode(value, { stream: true });
   }
   const data = JSON.parse(text + decoder.decode());
+  if (context.quote) {
+    const summary=data?.routes?.[0]?.summary;
+    if (!nonnegative(summary?.lengthInMeters) || !nonnegative(summary?.travelTimeInSeconds)) throw Error("Invalid route");
+    return {route:{routes:[{distance:summary.lengthInMeters,duration:summary.travelTimeInSeconds}]}};
+  }
   try { return provider === "tomtom" ? normalizeTomTom(data, true) : normalizeOSRM(data); }
   catch (error) {
     if (provider === "tomtom" && /guidance/i.test(error.message)) {
@@ -516,7 +526,13 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle}
   const context={quote:true,owner,session,bucket,trip:{s:4,v:vehicle,live:{pos:from},b:stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1])}};
   check(context.trip.b>=0,"Choose a valid destination.");
   const blocked=await reserveProvider(db,"tomtom",config,context,null,now);
-  check(!blocked,"Road fare check is temporarily limited. Please try again shortly.",429);
+  if(blocked==="provider-cooldown"){
+    const usage=await providerUsage(db,"tomtom",config.tomtom,now);
+    check(false,"Road fare paused. Try again in "+Math.max(1,Math.ceil((usage.cooldownUntil-now)/1000))+" seconds.",429);
+  }
+  check(blocked!=="free-limit-protected","The free routing allowance has been reached. Fares are paused.",429);
+  check(blocked!=="usage-storage-unavailable","Cannot verify road fare usage right now. Try again later.",503);
+  check(!blocked,"Please wait a minute before checking this fare again.",429);
   let result;
   try {
     result=await providerRequest("tomtom",env,context,fetcher);
@@ -524,7 +540,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle}
     if (!(road.distance>0 && road.distance<=200000 && road.duration>=0 && road.duration<=86400)) throw Error("Invalid road length");
   } catch(error) {
     const cooldown=error?.status===429?now+(error.retryMs||300000):[401,403].includes(error?.status)?now+DAY:now+30000;
-    await outcome(db,"tomtom",false,now,cooldown,"fare-provider-unavailable");
+    await outcome(db,"tomtom",false,now,cooldown,failureCategory(error));
     check(false,"Could not calculate the road fare. No booking was made.",503);
   }
   await outcome(db,"tomtom",true,now);
