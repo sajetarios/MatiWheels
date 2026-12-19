@@ -200,6 +200,22 @@ def run(engine, name, origin):
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
+        page.set_viewport_size({"width": 375, "height": 667})
+        page.locator("#routeJump").click()
+        search = page.locator("#placeSearch input")
+        search.fill("dopmc")
+        page.locator(".placeResults button").filter(has_text="Provincial Medical Center").click()
+        assert int(page.locator("#b").input_value()) > 5
+        page.locator("#placeSearch summary").click()
+        page.locator(".placeTabs button").first.click()
+        search.fill("notamatch")
+        assert page.locator(".placeResults button").count() == 0
+        search.fill("cafe dahican")
+        page.locator(".placeResults button").first.click()
+        assert int(page.locator("#a").input_value()) > 5
+        assert "Café Dahican" in page.locator("#locations").inner_text()
+        page.select_option("#a", "0")
+        page.select_option("#b", "1")
 
         for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (844, 390)]:

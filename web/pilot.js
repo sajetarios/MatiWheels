@@ -1,5 +1,6 @@
-const $=id=>document.getElementById(id),places=["Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"],xy=[[40,67],[20,36],[37,49],[13,22],[90,76],[68,40]],vehicles=["Car","Motorcycle","Pedicab"],actions=["Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"],steps=["Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"],turn=[false,true,true,true,true,false,false]
+const $=id=>document.getElementById(id),places=globalThis.matiLocations?.map(row=>row[0])??["Mati Baywalk","Mati Public Market","City Hall","Bus Terminal","Dahican Beach","DOrSU"],xy=[[40,67],[20,36],[37,49],[13,22],[90,76],[68,40]],vehicles=["Car","Motorcycle","Pedicab"],actions=["Find a ride","Accept ride","Arrive at pickup","Start trip","Finish trip","Confirm cash","New trip"],steps=["Ready","Requested","Accepted","At pickup","On trip","Payment","Settled"],turn=[false,true,true,true,true,false,false]
 function quote(a,b,v,n){
+ if(!xy[a]||!xy[b])return customFare(stops[a],b,v,n)
  const [x,y]=xy[a],[u,w]=xy[b],km=Math.hypot(x-u,y-w)/12
  return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v]+(n-1)*5)/5)*5, minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
 }
@@ -114,7 +115,7 @@ function matchingFields(){
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
  if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement.')){
-  manualMatching=false;await call('online',{zone:+$('zone').value,pin:draft})
+  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft})
  }
 }
 async function goOnlineGPS(){
@@ -127,7 +128,7 @@ async function goOnlineGPS(){
  const done=async fix=>{
   if(!valid())return
   matchingStarting=false;$('go').disabled=false
-  if(fix){manualMatching=false;await call('online',{zone:+$('zone').value,matchingFix:fix});return}
+  if(fix){manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,matchingFix:fix});return}
   note('No accurate current GPS. Retry or explicitly use a fixed matching location.')
   await selectedMatching()
  }
@@ -519,6 +520,7 @@ function editExterior(){
  }
 }
 
+let previousPickup=0
 function paint(force){
  if(!t)return
  driver=t.role==='driver'
@@ -583,7 +585,7 @@ function paint(force){
  }
  note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'GPS location paused · Not eligible for new offers until a fresh fix arrives.'):'A · Fixed matching location · Does not follow movement.'):edit?'A · Selected pickup (not necessarily your current location). B · Destination.':'A · Pickup   B · Destination')
  $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
- Array.from($('a').options).forEach((o,i)=>{if(i!==+$('a').value)o.text=places[i]})
+ if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
  $('swap').disabled=!!draft
  $('cars').innerHTML=vehicles.map((x,i)=>'<button aria-pressed="'+(v===i)+'" class="'+(v===i?'on':'')+'"><img alt="" src="'+artwork[i]+'">'+x+'</button>').join('')
  Array.from($('cars').children).forEach((el,i)=>el.onclick=()=>{v=i;capacity();paint()})

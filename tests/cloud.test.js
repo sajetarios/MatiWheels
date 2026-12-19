@@ -263,6 +263,20 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.deepEqual((await d("get")).matchingPoint, [6.95012,126.21707]);
     assert.equal((await api(pk, passenger, "get", {})).matchingPoint, undefined);
   });
+  await t.test("Expanded locations use stable indices and compatible drivers", async () => {
+    const {points,pin} = await import("../cloud/ride-rules.js");
+    const count = points.length;
+    assert.ok(count > 400 && points.every(pin));
+    assert.equal(new Set(globalThis.matiLocations.map(row=>row[0])).size,count);
+    assert.equal(await readFile("assets/locations.js","utf8"),await readFile("web/locations.js","utf8"));
+    const trip = {...route, a:count-2, b:count-1};
+    assert.equal((await api(pk,passenger,"preview",trip)).available,null);
+    await d("online",{zone:trip.a,locationCount:count});
+    assert.deepEqual((await d("get")).matchingPoint,points[trip.a]);
+    assert.ok((await api(pk,passenger,"preview",trip)).available);
+    await api(pk,passenger,"preview",{...trip,b:count},409);
+    await d("online",{zone:0});
+  });
   await t.test("Sponsorship diagnostics explain blockers and preserve pending credits", async () => {
     const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
     const base = JSON.parse(original);

@@ -30,14 +30,14 @@ const xy = [
 ];
 function quote({ a, b, v, n, pin: loc }) {
   check(
-    integer(a, 0, 5) &&
-      integer(b, 0, 5) &&
+    integer(a, 0, points.length - 1) &&
+      integer(b, 0, points.length - 1) &&
       integer(v, 0, 2) &&
       integer(n, 1, [4, 1, 2][v]) &&
       (loc == null ? a !== b : pin(loc)),
   );
-  const km = loc
-    ? distance(loc, points[b]) * 1.25
+  const km = loc || !xy[a] || !xy[b]
+    ? distance(loc || points[a], points[b]) * 1.25
     : Math.hypot(xy[a][0] - xy[b][0], xy[a][1] - xy[b][1]) / 12;
   return {
     fare:
@@ -1023,12 +1023,12 @@ class Pilot {
           u.id,
         );
         if (op === "online") {
-          check(integer(q.zone, 0, 5) && (q.pin == null || pin(q.pin)));
+          check(integer(q.zone, 0, points.length - 1) && (q.pin == null || pin(q.pin)));
           const now = Date.now();
           const fix = q.matchingFix == null ? null : matchingFix(q.matchingFix, now);
           check(q.matchingFix == null || fix, "Fresh, accurate GPS is required. Retry or explicitly use a selected landmark.");
           clearMatching(u);
-          Object.assign(u, { online: true, zone: q.zone, pin: q.pin || null,
+          Object.assign(u, { online: true, locationCount: integer(q.locationCount, 6, points.length) ? q.locationCount : 6, zone: q.zone, pin: q.pin || null,
             matchingSource: "manual", seen: now });
           if (fix) storeMatching(u, fix, now);
         } else if (op === "offline") {
