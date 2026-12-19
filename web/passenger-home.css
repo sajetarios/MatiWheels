@@ -7,7 +7,7 @@ html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) {
   overflow: hidden;
 }
 html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main {
-  --home-dock-space: calc(82px + env(safe-area-inset-bottom));
+  --home-dock-space: calc(144px + env(safe-area-inset-bottom));
   height: calc(100dvh - var(--home-dock-space));
   max-width: 720px;
   overflow-y: auto;
@@ -19,7 +19,7 @@ html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main {
 }
 }
 html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > header {
-  margin: 0 0 18px;
+  margin: 0 0 8px;
 }
 html[data-role=passenger] #app[data-stage="0"] > .row:first-child {
   gap: 12px;
@@ -32,15 +32,6 @@ html[data-role=passenger] #app[data-stage="0"] #conn {
   color: #aeb6b6;
 }
 #explore { min-width: 0; }
-.homeHeading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin: 10px 0;
-}
-.homeHeading > div { min-width: 0; flex: 1 1 180px; }
 #explore .homeEyebrow {
   margin: 0;
   font-size: 10px;
@@ -48,52 +39,6 @@ html[data-role=passenger] #app[data-stage="0"] #conn {
   letter-spacing: .12em;
   line-height: 1.5;
   color: #bbc69f;
-}
-#explore #hello {
-  color: #f7f8f4;
-  font-size: clamp(26px, 7vw, 34px);
-  font-weight: 750;
-  line-height: 1.16;
-  letter-spacing: -.045em;
-  margin: 6px 0 0;
-}
-#explore #lastReceipt {
-  display: grid;
-  gap: 2px;
-  text-align: left;
-  width: auto;
-  max-width: 100%;
-  margin: 0;
-  padding: 10px 12px;
-  min-height: 44px;
-  border-radius: 14px;
-  border: 1px solid #414938;
-  background: #22281e;
-  color: #e7f5b5;
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-#lastReceipt span { font-size: 10px; font-weight: 500; color: #c0ccab; }
-#lastReceipt strong { font-size: 14px; font-variant-numeric: tabular-nums; }
-#explore #routeJump {
-  min-height: 60px;
-  padding: 9px 13px;
-  border-radius: 20px;
-  border: 1px solid #f8faf1;
-  background: #f4f6ed;
-  color: #171c17;
-  gap: 14px;
-  font-size: 19px;
-  line-height: 1.3;
-  box-shadow: 0 4px 20px #0002;
-}
-#routeJump > svg { flex: 0 0 22px; width: 22px; height: 22px; }
-#explore #locations {
-  font-size: 13px;
-  line-height: 1.5;
-  margin-top: 4px;
-  color: #535c54;
 }
 #explore #cars {
   display: grid;
@@ -202,9 +147,8 @@ html[data-role=passenger] #app[data-stage="0"] #conn {
 #explore #choices:empty { display: none; }
 #explore #choices { margin-top: 10px; scroll-snap-type: x proximity; padding-bottom: 5px; }
 #explore #choices button { flex-basis: 82%; min-width: 0; border-radius: 16px; padding: 12px; margin: 0; font-size: 12px; background: #202522; border: 1px solid #343b31; scroll-snap-align: start; overflow-wrap: anywhere; }
-#explore .homeRouteHeading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 10px; color: #f3f6ed; font-size: 18px; letter-spacing: -.4px; margin: 14px 0 8px; }
-#form .routeOptions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-#form .routeOptions #n { flex: 1 1 130px; min-width: 0; margin: 0; }
+#explore .routeOptions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#explore .routeOptions #n { flex: 1 1 130px; min-width: 0; margin: 0; }
 #homeMore #discoveryScope { margin: 0 0 8px; }
 #homeMore #driverDiscovery .driverShelf { margin: 0; padding: 10px 0; border-top: 1px solid #30372f; }
 #homeMore .shelfHeading { align-items: center; margin-bottom: 5px; }
@@ -213,7 +157,7 @@ html[data-role=passenger] #app[data-stage="0"] #conn {
 #homeMore .driverRail:has(.noMatches) { padding: 0; }
 #homeMore .noMatches { padding: 0; border: none; background: transparent; }
 #homeMore .noMatches strong { color: #b5bfad; font-size: 13px; font-weight: 400; }
-html[data-role=passenger] #app[data-stage="0"] #mapStage { height: clamp(220px, 31dvh, 290px); margin: 0 0 10px; border-radius: 20px; }
+html[data-role=passenger] #app[data-stage="0"] #mapStage { height: clamp(260px, 46dvh, 510px); margin: 0 0 10px; border-radius: 20px; }
 html[data-role=passenger] #app[data-stage="0"] #mapStage:has(#map.big) { height: 70dvh; min-height: 260px; }
 html[data-role=passenger] #app[data-stage="0"] #tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 html[data-role=passenger] #app[data-stage="0"] #tools button { border: 1px solid #363d35; border-radius: 12px; background: #212722; font-size: 12px; min-height: 44px; margin: 0; }
@@ -245,7 +189,7 @@ html[data-role=passenger] #app[data-stage="0"] #dock { width: min(calc(100% - 24
 html[data-role=passenger] #app[data-stage="0"] #dock button { height: 54px; min-height: 54px; font-size: clamp(10px, 2.8vw, 12px); border-radius: 17px; gap: 4px; color: #c9d2c1; }
 html[data-role=passenger] #app[data-stage="0"] #dock button.sel { background: #e8fb6e; color: #18200f; }
 html[data-role=passenger] #app[data-stage="0"] :is(button, select):focus-visible { outline: 2px solid #e8fb6e; outline-offset: 3px; }
-html[data-role=passenger] #app[data-stage="0"] :is(#routeJump, #openImage):focus-visible { outline-offset: 4px; }
+html[data-role=passenger] #app[data-stage="0"] #openImage:focus-visible { outline-offset: 4px; }
 html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer { margin: 22px 2px 0; color: #9eaa96; font-size: 11px; line-height: 1.6; }
 @media (max-width: 350px) {
   html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main { padding-inline: 12px; }
@@ -257,7 +201,7 @@ html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer 
   #feature #fareTime { font-size: 16px; }
 }
 @media (min-width: 600px) {
-  .homeHeading { margin-top: 26px; }
+
   #explore #cars { gap: 12px; }
   #explore #cars button { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 15px; }
   #explore #cars img { margin: 0; }
@@ -319,3 +263,26 @@ html[data-role=passenger] #app[data-stage="0"] #selectionActions .lastRideRating
 #homeMore #discoveryRules p { margin: 0 0 10px; }
 #homeMore #discoveryNotice .discoveryEmpty { padding: 11px 13px; border: 1px solid #3b4635; border-radius: 14px; background: #1d241c; }
 #homeMore #discoveryStatus { margin-top: 5px; }
+
+/* One compact itinerary expands in place. Keep the map and ride controls independent. */
+#app[data-stage="0"] #hello { margin: 0; font-size: 17px; line-height: 1.4; overflow-wrap: anywhere; }
+#placeSearch:not([open]) { display: none; }
+html[data-role=passenger] #app[data-stage="0"] #form { margin: 4px 0 10px; padding: 6px 12px; }
+html[data-role=passenger] #app[data-stage="0"] #form label { display: grid; grid-template-columns: 74px minmax(0,1fr); align-items: center; }
+html[data-role=passenger] #app[data-stage="0"] #form label:before { top: 17px; }
+html[data-role=passenger] #app[data-stage="0"] #form label:first-child:after { top: 32px; height: 34px; }
+html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3px; }
+#form .placeField strong { font-size: 14px; }
+#form .placeField small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#explore .routeOptions { margin: 6px 0 10px; }
+#explore .routeOptions #n { width: auto; min-height: 44px; background: #202522; border-radius: 14px; padding: 8px 12px; }
+@media screen {
+ html[data-role=passenger] #app[data-stage="0"] #go {
+  position: fixed; inset-inline: 0; bottom: calc(80px + env(safe-area-inset-bottom));
+  width: min(calc(100% - 28px), 520px); margin: auto; z-index: 1050;
+ }
+}
+@media screen and (max-height: 500px) {
+ html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main { --home-dock-space: calc(82px + env(safe-area-inset-bottom)); }
+ html[data-role=passenger] #app[data-stage="0"] #go { position: static; width: 100%; }
+}

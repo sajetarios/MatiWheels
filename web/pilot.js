@@ -44,6 +44,11 @@ function restoreSession(){
  if(shared&&tab!==shared)portalSessions.tab.removeItem('mwModeProof')
  return shared||tab
 }
+let gpsPin=null,gpsMeters=0,pickupAttempted=false,pickupNotice=''
+const pickupLabel=()=>draft&&draft===gpsPin?'Current location':'Custom pickup'
+function resetPickup(){
+ draft=gpsPin=null;pickupAttempted=false;pickupNotice='';stamp++
+}
 let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
 portalSessions.watch(appRole,()=>token,next=>{
  if(!token&&explicitLogin)return
@@ -621,7 +626,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+ if(!view&&window.L)view=streets($('map'),p=>{stamp++;pickupNotice='';draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
   if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
@@ -653,8 +658,8 @@ function paint(force){
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
   if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'GPS location paused · Not eligible for new offers until a fresh fix arrives.'):'A · Fixed matching location · Does not follow movement.'):edit?'A · Selected pickup (not necessarily your current location). B · Destination.':'A · Pickup   B · Destination')
- $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'GPS location paused · Not eligible for new offers until a fresh fix arrives.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
+ $('a').options[+$('a').value].text=draft?pickupLabel():places[+$('a').value]
  if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
  globalThis.refreshPlaceFields?.()
  $('swap').disabled=!!draft
@@ -673,7 +678,13 @@ function paint(force){
  paymentPanel(edit,tr)
  renderExtras(s,edit,tr)
  tripActions(s,tr)
- if(appRole==="passenger")passengerHome(edit,q,a,b,pin)
+ if(appRole==="passenger"){
+  passengerHome(edit,q,a,b,pin)
+  if(edit&&token&&view&&!pickupAttempted&&!draft){
+   pickupAttempted=true
+   locatePickup()
+  }
+ }
  dispatchPanel(tr,edit)
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+' settled · ₱'+completed.reduce((sum,h)=>sum+h.fare,0)
@@ -717,7 +728,7 @@ function completeStartup(){
 function expirePortalSession(){
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
  clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
- token='';t=null;draft=null;stamp++;storedTag='';storedJPEG=''
+ token='';t=null;resetPickup();storedTag='';storedJPEG=''
  show('app',false);show('login',true);show('bar',false);show('pending',false)
  editingApplication=false;view?.guide(null);view?.track(null)
  document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
@@ -745,13 +756,14 @@ async function call(op,extra={}){
  syncFailures=0
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
+ if(appRole==='passenger')$('conn').hidden=true
  $('conn').textContent='Connected'
  if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
  portalSessions.tab.setItem(sessionName,token)
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
  if(JSON.stringify(t)!==JSON.stringify(data)){
-   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
+   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
    t=data;paint();refreshLive()
  }
@@ -762,7 +774,7 @@ async function call(op,extra={}){
   if(token&&$('mwBoot'))$('mwBoot').querySelector('span').textContent=navigator.onLine===false
    ?'You are offline. Reconnect to restore your sign-in.'
    :'Reconnecting to your account… You can retry loading below.'
-  $('alert').textContent=e.message;$('conn').textContent='Retrying…'
+  $('alert').textContent=e.message;$('conn').hidden=false;$('conn').textContent='Retrying…'
   if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}
  }finally{
   if(callInFlight===currentCall){callInFlight=null;busy=false}
@@ -938,19 +950,37 @@ $('cancel').onclick=async()=>{
  }finally{if(cancelPending===intent){cancelPending=null;$('cancel').disabled=false}}
 }
 $('zone').onchange=()=>{draft=null;manualMatching=true;stamp++;paint(true)}
-$('a').onchange=$('clear').onclick=()=>{draft=null;manualMatching=false;stamp++;paint(true)}
+$('a').onchange=$('clear').onclick=()=>{pickupNotice='';draft=null;manualMatching=false;stamp++;paint(true)}
 if($('manualOnline'))$('manualOnline').onclick=selectedMatching
 $('fit').onclick=()=>paint(true)
-$('swap').onclick=()=>{let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
-$('gps').onclick=()=>{
- const ticket=++stamp;note('Locating…')
- if(!navigator.geolocation)return note('Tap a location or use a landmark.')
- navigator.geolocation.getCurrentPosition(p=>{
- if(stamp!==ticket)return
- const pos=[p.coords.latitude,p.coords.longitude]
- if(!Number.isFinite(p.coords.accuracy)||p.coords.accuracy>100){note('GPS accuracy is too low. Retry or choose a pickup manually.');return}
- if(view.choose(pos,p.coords.accuracy)){if(driver)manualMatching=false;view.focus(pos)}
- },()=>note('Location unavailable. Choose a landmark or tap the map.'),{maximumAge:0,timeout:12000,enableHighAccuracy:true})
+$('swap').onclick=()=>{pickupNotice='';stamp++;let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
+$('gps').onclick=locatePickup
+function locatePickup(){
+ const ticket=++stamp
+ const message=text=>{
+  if(ticket!==stamp)return
+  if(!driver)pickupNotice=text
+  note(text)
+ }
+ const failed=()=>message('Location unavailable. Choose a pickup or tap the map.')
+ if(!navigator.geolocation)return failed()
+ message(driver?'Locating…':'Finding your pickup with GPS…')
+ try{
+  navigator.geolocation.getCurrentPosition(p=>{
+   if(stamp!==ticket||t?.trip)return
+   if(!driver&&document.querySelector('dialog[open]'))return message('Pickup unchanged. Tap Use GPS to retry.')
+   const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
+   if(!Number.isFinite(accuracy)||accuracy<=0||accuracy>100){
+    message('GPS accuracy is too low. Retry or choose a pickup manually.');return
+   }
+   if(!inside(pos))return message('Outside the Mati test area. Choose a nearby pickup manually.')
+   if(view.choose(pos,accuracy)){
+    if(driver)manualMatching=false
+    else {gpsPin=draft;gpsMeters=Math.round(accuracy);globalThis.refreshPlaceFields?.()}
+    view.focus(pos)
+   }
+  },failed,{maximumAge:0,timeout:12000,enableHighAccuracy:true})
+ }catch{failed()}
 }
 let sharing=null,liveTimer=0,lastPosition=null,liveMsg='',navigationWake=null
 const trackingTrip=()=>t?.trip&&[2,3,4].includes(t.trip.s)?t.trip:null
@@ -1454,7 +1484,7 @@ function renderExtras(s,edit,tr){
    if(appRole==='passenger'&&!t.trip)add(body,'Favorite drivers & past rides',previousDrivers)
    if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
    saved.forEach((r,index)=>{
-    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;$('n').value=r.n;carSeats=r.carSeats||0;pedicab=r.pedicab||'shared';payMode=method==='Cash'?r.payMode||'group':'group';capacity();$('sheet').close();paint(true)}).disabled=!!t.trip
+    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;pickupNotice='';draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;$('n').value=r.n;carSeats=r.carSeats||0;pedicab=r.pedicab||'shared';payMode=method==='Cash'?r.payMode||'group':'group';capacity();$('sheet').close();paint(true)}).disabled=!!t.trip
     add(body,'Remove route',()=>{saved.splice(index,1);$('sheet').close();btn.click()})
    });return
   }
