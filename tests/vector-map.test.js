@@ -16,7 +16,7 @@ const streetStyle={version:8,sources:{basemap:{type:'vector',tiles:['https://exa
 // Exercise the public MapLibre event lifecycle without a network provider or a
 // GPU. In 5.24.2 successful tile events have tile.state='loaded'; source metadata
 // and sourceDataType='content' alone do not prove that any tile was decoded.
-function harness({autoLoad=true,update=true,provider='openfreemap',request,missingRenderer=false}={}){
+function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false}={}){
  const maps=[],observers=[],markers=[],timeouts=new Map(),intervals=new Map(),frames=new Map(),protocols=new Map(),visibilityListeners=new Set()
  let serial=0
  class Element{
@@ -72,7 +72,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',request,missi
  }
  const library={Map:FakeMap,Marker,setWorkerUrl(url){this.workerUrl=url},
   addProtocol(name,handler){protocols.set(name,handler)},removeProtocol(name){protocols.delete(name)}}
- const window={maplibregl:missingRenderer?undefined:library}
+ const window={location:{origin:'https://mati.example'},maplibregl:missingRenderer?undefined:library}
  const layers=new Set(),leafletListeners=new Set()
  const leaflet={getCenter:()=>({lng:126.21,lat:6.95}),getZoom:()=>17,hasLayer:layer=>layers.has(layer),
   removeLayer(layer){layers.delete(layer);this.removals++},removals:0,
@@ -85,7 +85,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',request,missi
   setTimeout(callback,delay){const id=++serial;timeouts.set(id,{callback,delay});return id},clearTimeout:id=>timeouts.delete(id),
   setInterval(callback,delay){const id=++serial;intervals.set(id,{callback,delay});return id},clearInterval:id=>intervals.delete(id),
   requestAnimationFrame(callback){const id=++serial;frames.set(id,callback);return id},cancelAnimationFrame:id=>frames.delete(id)})
- const mount=window.mwVectorMap(stage,leaflet,tiles,request,{provider})
+ const mount=window.mwVectorMap(stage,leaflet,tiles,request,{provider,archive})
  if(update)mount.update(trip)
  return {mount,maps,observers,markers,timeouts,intervals,frames,protocols,head,stage,leaflet,tiles,window,library,leafletListeners,visibilityListeners,
   status:()=>stage.children.find(node=>node.className==='mw-map-health'),
@@ -342,4 +342,20 @@ test('TomTom flow tiles cannot promote a blank basemap, and flow failure preserv
  assert.equal(h.protocols.size,0)
  assert.equal(h.intervals.size,0)
  assert.equal(map.listenerCount(),0)
+})
+
+for(const archive of ['local','r2'])test(archive+' Mati source validates and fails over once to OpenFreeMap',async t=>{
+ const h=harness({archive});t.after(()=>h.mount.remove());await flush()
+ const first=h.maps[0]
+ assert.deepEqual(validateStyleMin(first.getStyle()).map(e=>e.message),[])
+ assert.equal(first.getStyle().sources.mati.tiles[0],'https://mati.example'+(archive==='r2'?'/api':'')+'/mati/{z}/{x}/{y}.pbf')
+ first.emit('error',{sourceId:'mati',error:Error('archive unavailable')})
+ await flush()
+ assert.equal(first.removeCalls,1)
+ assert.equal(h.maps[1].options.style,'https://tiles.openfreemap.org/styles/liberty')
+ h.ready()
+ assert.equal(h.stage.dataset.provider,'openfreemap')
+ h.maps[1].emit('error',{sourceId:'basemap',error:Error('offline')})
+ assert.equal(h.maps.length,2)
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
 })

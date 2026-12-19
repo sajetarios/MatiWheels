@@ -1160,9 +1160,11 @@ public class Main extends Activity {
     public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      android.net.Uri uri=r.getUrl();
-     if("https".equals(uri.getScheme())&&("tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png")||"tiles.openfreemap.org".equals(uri.getHost())))return null;
+     if("https".equals(uri.getScheme())&&"tiles.openfreemap.org".equals(uri.getHost()))return null;
      if("https".equals(uri.getScheme())&&"local.mati.invalid".equals(uri.getHost())){
       if("/navigation".equals(uri.getPath()))return access.navigation(uri,key,"passenger");
+      if(uri.getPath()!=null&&uri.getPath().matches("/mati/1[0-4]/[0-9]{1,5}/[0-9]{1,5}[.](svg|pbf)"))
+       try{return new WebResourceResponse(uri.getPath().endsWith(".svg")?"image/svg+xml":"application/vnd.mapbox-vector-tile",null,getAssets().open(uri.getPath().substring(1)));}catch(IOException e){}
       String file=uri.getLastPathSegment();
       if(Arrays.asList("maplibre-gl.css","maplibre-gl-csp.js","maplibre-gl-csp-worker.js").contains(file))
        try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":"text/css","UTF-8",getAssets().open("maplibre-5.24.2/"+file));}catch(IOException e){}

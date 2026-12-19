@@ -1,5 +1,9 @@
 # MatiWheels routing operations
 
+## Production selection
+
+For both road pricing and navigation the order is attested Valhalla, ORS, Geoapify, TomTom, then attested OSRM. Missing credentials, cooldowns and quotas still apply. Keep the existing TomTom release readiness checks until a verified replacement is available. Only a fresh TomTom route supplies traffic. Configure the Valhalla URL and both operator confirmations below only after testing Mati coverage and confirming entitlement. Store ORS as a Pages secret. A deployment does not provision either provider. See CLOUD.md for map delivery.
+
 ## Navigation recovery (v0.49)
 
 The native 3D map uses MapLibre expression filters throughout. Leaflet remains
@@ -29,7 +33,7 @@ central D1 database. The deployment target remains
 Super Admin interfaces and Android package IDs. Preparing this source does not
 mean the release is deployed or the provider accounts are configured.
 
-The current implementation uses TomTom Routing API v1 (TomTom Maps) for traffic
+The traffic adapter uses TomTom Routing API v1 (TomTom Maps) for traffic
 routes and guidance instructions. The key is read only from the Worker's
 `TOMTOM_API_KEY` secret. It is absent from client assets, Android WebViews, API
 responses and application logs. The API URL in server memory includes the v1

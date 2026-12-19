@@ -297,3 +297,5 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 }
 .mw-mapstage .mw-dim-toggle[aria-pressed=false]{color:#d2d6dc;background:#1e2228e8}
 .mw-mapstage:not([data-vector=on]) .mw-dim-toggle{display:none}
+
+#map .mw-booking-map{position:absolute;inset:0;pointer-events:none;visibility:hidden;z-index:0}

@@ -224,7 +224,7 @@ function streets(node,onPin,onNote,options={}){
  // SVG keeps these few route paths crisp and avoids a queued canvas redraw
  // touching a destroyed context when a mobile WebView changes trip screens.
  const m=L.map(node,{boxZoom:false,preferCanvas:false,maxBounds:[[6.84,126.09],[7.05,126.39]],minZoom:11,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
- const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
  const passenger=options.passenger===true
  const canRoute=passenger||typeof options.requestRoute==='function'
  const names=['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
@@ -241,7 +241,7 @@ function streets(node,onPin,onNote,options={}){
   if(vector&&lastVectorProvider!==provider){vector.remove();vector=null}
   if(!vector&&window.mwVectorMap&&(provider==='openfreemap'||options.mapResource)){
    lastVectorProvider=provider
-   vector=window.mwVectorMap(stage,m,tiles,options.mapResource?(resource,signal)=>options.mapResource(r.id,resource,signal):null,{provider,styleUrl:r.mapStyleUrl||options.mapStyleUrl})
+   vector=window.mwVectorMap(stage,m,tiles,options.mapResource?(resource,signal)=>options.mapResource(r.id,resource,signal):null,{provider,archive:options.mapArchive||"local",styleUrl:r.mapStyleUrl||options.mapStyleUrl})
   }
  }
  const spokenCues=new Set()
@@ -641,7 +641,7 @@ function streets(node,onPin,onNote,options={}){
   if(!r||typeof r.id!=='string'||!r.id||![2,3,4].includes(r.s)||!inside(r.pin||stops[r.a])||!inside(stops[r.b])){
    if(tripInfo){clearGuidance();tripInfo=null;leg='';lastGps=null;last='';voiceEnabled=false;voiceFault='';clearCar()}
    if(showPreview&&!preview&&options.mapResource&&window.mwStreetPreview){
-    preview=window.mwStreetPreview(stage,m,tiles,(raw,signal)=>options.mapResource(null,raw,signal))
+    preview=window.mwStreetPreview(stage,m,tiles,(raw,signal)=>options.mapResource(null,raw,signal),{provider:options.mapProvider,archive:options.mapArchive||"local",styleUrl:options.mapStyleUrl})
    }
    return
   }

@@ -1,6 +1,6 @@
 // Leaflet keeps gestures and offline fallback. MapLibre owns the native 3D WebGL
 // camera, extruded buildings, road geometry and directional marker while healthy.
-// Default provider: OpenFreeMap (free, open-source, commercial-safe, zero Worker/D1 tile hits).
+// Mati PMTiles (R2 or static extract), then OpenFreeMap Liberty, then local SVG streets.
 // Optional provider: TomTom proxy when explicitly enabled via server config.
 window.mwVectorMap = (() => {
  const base='/maplibre-5.24.2/'
@@ -75,6 +75,27 @@ window.mwVectorMap = (() => {
    },labelLayer)
   }catch{}
  }
+ function matiStyle(archive){
+  const root=window.location.origin+(archive==='r2'?'/api/mati':'/mati')
+  const layer=(id,type,sourceLayer,paint,layout={})=>({id,type,source:'mati','source-layer':sourceLayer,paint,layout})
+  const labels={'text-color':'#233a52','text-halo-color':'#fff','text-halo-width':1.5}
+  const name={'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':12}
+  const width=['interpolate',['linear'],['zoom'],10,1,14,3,18,18]
+  return {version:8,
+   sources:{mati:{type:'vector',tiles:[root+'/{z}/{x}/{y}.pbf'],bounds:[126.09,6.84,126.39,7.05],minzoom:10,maxzoom:14}},
+   layers:[
+    {id:'land',type:'background',paint:{'background-color':'#f7f6f1'}},
+    layer('green','fill','landcover',{'fill-color':'#d5e8cd'}),
+    layer('water','fill','water',{'fill-color':'#a5d8ee'}),
+    layer('river','line','waterway',{'line-color':'#91cbe4','line-width':2}),
+    layer('buildings','fill','building',{'fill-color':'#e0dcd4'}),
+    layer('casing','line','transportation',{'line-color':'#a1aebb','line-width':width,'line-gap-width':1}),
+    layer('roads','line','transportation',{'line-width':width,'line-color':['match',['get','class'],
+     ['primary','secondary','trunk','motorway'],'#ffcc76',['path','track'],'#c8bfa8','#ffffff']}),
+    layer('streets','symbol','transportation_name',labels,{...name,'symbol-placement':'line'}),
+    layer('places','symbol','place',labels,{...name,'text-size':14})
+   ]}
+ }
  function allowedDirectStyle(raw){
   if(typeof raw!=='string')return defaultStyle
   try{
@@ -94,7 +115,7 @@ window.mwVectorMap = (() => {
   dimToggle.textContent='3D';dimToggle.setAttribute('aria-pressed','true')
   dimToggle.title='Toggle 3D driving tilt / 2D overview'
   let prefer3D=true
-  stage.append(status,dimToggle)
+  if(!options.preview)stage.append(status,dimToggle)
   let attempt,state,disposed=false
   dimToggle.onclick=()=>{
    prefer3D=!prefer3D
@@ -102,13 +123,14 @@ window.mwVectorMap = (() => {
    dimToggle.setAttribute('aria-pressed',String(prefer3D))
    attempt?.set3D?.(prefer3D)
   }
-  function start(raster){
+  function start(raster,archive=isTomTom?null:options.archive){
    if(disposed)return
    attempt?.remove()
    status.disabled=true;status.hidden=false
    status.textContent=isTomTom?(raster?'Loading TomTom streets…':'Loading TomTom…'):'Loading 3D map…'
-   attempt=render(stage,leaflet,tiles,request,isTomTom,styleUrl,raster,prefer3D,()=>{status.hidden=true},reason=>{
+   attempt=render(stage,leaflet,tiles,request,isTomTom,archive?matiStyle(archive):styleUrl,raster,prefer3D,options.preview,()=>{status.hidden=true},reason=>{
     if(disposed)return
+    if(archive&&reason!=='device')return start(false,null)
     if(isTomTom&&!raster&&reason!=='limit'&&reason!=='device')return start(true)
     status.hidden=false;status.disabled=reason==='limit'
     status.textContent=reason==='limit'?'Street map · Limit reached':reason==='device'?'Street map · 3D unavailable · Retry':isTomTom?'Street map · Retry TomTom':'Street map · Retry 3D'
@@ -122,11 +144,15 @@ window.mwVectorMap = (() => {
    remove(){disposed=true;attempt.remove();status.remove();dimToggle.remove()}
   }
  }
- function render(stage,leaflet,tiles,request,isTomTom,styleUrl,raster,initial3D,onReady,onFailure){
+ function render(stage,leaflet,tiles,request,isTomTom,styleUrl,raster,initial3D,preview,onReady,onFailure){
   const host=document.createElement('div'),credit=document.createElement('span')
   host.className='mw-vector';host.setAttribute('aria-hidden','true')
   credit.className='mw-vector-credit'
-  stage.append(host,credit)
+  if(preview){
+   // Stay below Leaflet's interactive marker panes during pickup selection.
+   host.className='mw-booking-map'
+   preview.prepend(host)
+  }else stage.append(host,credit)
   const protocol='mwtrip'+(++serial),controller=new AbortController(),flow=[]
   const recent=new Map(),baseTiles=new Set()
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false
@@ -168,7 +194,7 @@ window.mwVectorMap = (() => {
    const driveZoom=near||speedKmh<15?17.6:speedKmh>50?16.1:16.95
    const pitch=drive&&use3D&&!reduced?(near?44:60):0
    const camera={center:drive?lngLat(s.position):[c.lng,c.lat],
-    zoom:drive?driveZoom:Math.max(11,leaflet.getZoom()-1),
+    zoom:drive?driveZoom:Math.max(10,leaflet.getZoom()-1),
     pitch,bearing:drive?smoothBearing:0,
     padding:{top:drive?Math.round(host.clientHeight*.36):0,bottom:0,left:0,right:0}}
    const key=JSON.stringify(camera)
@@ -177,7 +203,7 @@ window.mwVectorMap = (() => {
     else map.jumpTo(camera)
     lastCamera=key
    }
-   if(!ready)return
+   if(!ready||preview)return
    const data=geometry(s),signature=JSON.stringify(data)
    if(signature!==lastGeometry){map.getSource('mw-path').setData(data);lastGeometry=signature}
    ;[s.start,s.end,s.position].forEach((p,i)=>{
@@ -236,7 +262,7 @@ window.mwVectorMap = (() => {
       if(removed)return
      }
     }
-   credit.textContent=isTomTom?('© TomTom · '+(visible?'Traffic flow':'Flow unavailable')):'© OpenFreeMap · © OpenStreetMap contributors'
+   credit.textContent=isTomTom?('© TomTom · '+(visible?'Traffic flow':'Flow unavailable')):'OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors'
   }
   async function init(){
    const lib=await renderer()
@@ -288,11 +314,11 @@ window.mwVectorMap = (() => {
      }
     })
     mapOptions={container:host,style,interactive:false,attributionControl:false,fadeDuration:0,
-     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(11,leaflet.getZoom()-1),
+     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(10,leaflet.getZoom()-1),
      renderWorldCopies:false,transformRequest:url=>({url:protocol+'://'+encodeURIComponent(url)})}
    }else{
     mapOptions={container:host,style:styleUrl,interactive:false,attributionControl:false,fadeDuration:0,
-     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(11,leaflet.getZoom()-1),
+     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(10,leaflet.getZoom()-1),
      maxBounds:[[126.09,6.84],[126.39,7.05]],renderWorldCopies:false}
    }
    map=new gl.Map(mapOptions)
@@ -306,6 +332,12 @@ window.mwVectorMap = (() => {
     try{
      if(!baseContent()||removed)return
      const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+     if(preview){
+      ready=true;host.style.visibility='visible'
+      leaflet.removeLayer(tiles)
+      clearTimeout(timeout);onReady();schedule()
+      return
+     }
      if(!isTomTom)add3DBuildings(map,reduced)
      if(removed)return
      map.addSource('mw-path',{type:'geojson',data:geometry(s||{})})
@@ -340,10 +372,10 @@ window.mwVectorMap = (() => {
        map.off('idle',finishFlow);map.once('idle',finishFlow)
       },60000)
      }else{
-      credit.textContent='© OpenFreeMap · © OpenStreetMap contributors'
+      credit.textContent='OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors'
      }
      if(removed)return
-     ready=true;stage.dataset.vector='on';stage.dataset.provider=isTomTom?'tomtom':'openfreemap'
+     ready=true;stage.dataset.vector='on';stage.dataset.provider=isTomTom?'tomtom':typeof styleUrl==='object'?'pmtiles':'openfreemap'
      leaflet.removeLayer(tiles)
      if(removed)return
      clearTimeout(timeout);onReady();schedule()
@@ -380,7 +412,11 @@ window.mwVectorMap = (() => {
 // Use Leaflet's own grid for pickup selection. The map and all draggable
 // markers share one projection, including during pinch zoom on iOS.
 window.mwStreetPreview=function(stage,map,original,request,options={}){
- if(options?.provider!=='tomtom')return {remove(){}}
+ if(options?.provider!=='tomtom'){
+  const preview=window.mwVectorMap(stage,map,original,null,{...options,preview:map.getContainer()})
+  preview.update({})
+  return preview
+ }
  const badge=document.createElement('button')
  badge.className='mw-preview-health';badge.type='button'
  stage.append(badge)

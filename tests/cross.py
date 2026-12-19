@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(f, root)
     for f in ["assets", "driver", "res"]:
         shutil.copytree(f, root / f)
+    shutil.copytree("out/pages/mati", root / "assets/mati")
     build = root / "build.sh"
     build.write_text(
         build.read_text()

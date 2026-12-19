@@ -1,3 +1,4 @@
+import { matiTile } from "./mati-tiles.js";
 import {approved,online,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
 import {sampleCapacity,capacity} from "./capacity.js";
 import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
@@ -544,6 +545,7 @@ class Pilot {
       name: u.name, role: u.role, approved: 1, discoveryPolicy,
       mapProvider: configuredMapProvider(this.env),
       mapStyleUrl: configuredMapStyle(this.env),
+      mapArchive: this.env.MATI_MAPS ? "r2" : "local",
       productionMode: this.env.MW_PRODUCTION_MODE === "true",
     };
     if (out.mapProvider === "openfreemap" || navigationReady(this.env)) out.previewMap = true;
@@ -1820,6 +1822,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url),
       path = url.pathname;
+    if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
     if (!["/api/pilot", "/api/pilot/photo", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {

@@ -4,7 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import unquote, urlsplit
-import os, struct, subprocess, sys, time, zlib
+import os, subprocess, sys, time
 
 from playwright.sync_api import sync_playwright
 from navigation_recovery import exercise_cached_route_retry
@@ -423,17 +423,6 @@ def run(engine, name, base):
 
 def exercise_basemap_recovery(browser, name, base):
     """Real Leaflet/MapLibre assets; synthetic tiles never contact a provider."""
-    def chunk(kind, body):
-        return struct.pack("!I", len(body)) + kind + body + struct.pack("!I", zlib.crc32(kind + body))
-
-    rows = []
-    for y in range(256):
-        row = bytearray([0])
-        for x in range(256):
-            row.extend((250, 250, 250) if abs(x - 128) < 12 or abs(y - 128) < 12 else (185, 211, 190))
-        rows.append(bytes(row))
-    tile = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!2I5B", 256, 256, 8, 2, 0, 0, 0))
-    tile += chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
     vector_tile = subprocess.check_output(["node", "--input-type=module", "-e", """
         import {fromGeojsonVt} from '@maplibre/vt-pbf';
         const features=[
@@ -446,7 +435,13 @@ def exercise_basemap_recovery(browser, name, base):
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     errors, provider_requests = [], []
     mode = {"style": "fail"}
-    ctx.route("https://tile.openstreetmap.org/**", lambda route: route.fulfill(content_type="image/png", body=tile))
+    def archive_resource(route):
+        path = urlsplit(route.request.url).path
+        if mode.get("archive") != "live" and path.endswith(".pbf"):
+            route.fulfill(status=503, body="Synthetic archive outage")
+        else:
+            route.fulfill(path=ROOT / "out/pages" / path.lstrip("/"))
+    ctx.route(base + "/mati/**", archive_resource)
 
     def renderer_asset(route):
         filename = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
@@ -538,7 +533,12 @@ def exercise_basemap_recovery(browser, name, base):
         page.evaluate("testVector.fire('webglcontextlost')")
         page.locator(".mw-map-health").filter(has_text="3D unavailable").wait_for()
         assert page.locator(".mw-vector").count() == 0
-        print(name, "3D basemap handoff, source/context-loss fallback and retry PASS")
+        mode["archive"] = "live"
+        page.locator(".mw-map-health").click()
+        page.wait_for_function("() => document.querySelector('#mapStage').dataset.provider==='pmtiles'", timeout=20000)
+        page.wait_for_function("() => testVector.queryRenderedFeatures({layers:['roads']}).length>0")
+        assert not page.evaluate("testMapErrors"), page.evaluate("testMapErrors")
+        print(name, "Mati streets, 3D basemap handoff, source/context-loss fallback and retry PASS")
     else:
         assert "3D unavailable" in page.locator(".mw-map-health").text_content(), "A supported renderer must load synthetic tiles"
         assert page.locator(".leaflet-tile-loaded").first.is_visible()
