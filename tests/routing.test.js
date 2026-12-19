@@ -504,3 +504,16 @@ test("only a verified deviation can replace a fresh route after six seconds", as
   await query("off-route", at+1000);
   assert.equal(calls, 2);
 });
+
+test("explicit live and baseline times recover a missing route delay without inventing incidents", () => {
+  const data = tomtom(), summary = data.routes[0].summary;
+  summary.liveTrafficIncidentsTravelTimeInSeconds = 245;
+  assert.equal(normalizeTomTom(data).trafficDelaySeconds, 20);
+  delete summary.trafficDelayInSeconds;
+  assert.equal(normalizeTomTom(data).trafficDelaySeconds, 85);
+  assert.equal(normalizeTomTom(data).trafficSections, null);
+  summary.liveTrafficIncidentsTravelTimeInSeconds = 160;
+  assert.equal(normalizeTomTom(data).trafficDelaySeconds, 0);
+  delete summary.noTrafficTravelTimeInSeconds;
+  assert.equal(normalizeTomTom(data).trafficDelaySeconds, null);
+});

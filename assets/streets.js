@@ -128,19 +128,22 @@ const mwNavigation=(()=>{
  }
  function trafficIndicator(road,now,offline,passenger,loading=false){
   if(!road)return {state:'pending',fresh:false,text:offline?'Traffic unavailable offline':loading?'Checking route traffic':passenger?'Waiting for driver route · Traffic pending':'Start navigation for route traffic'}
-  if(offline)return {state:'stale',fresh:false,text:'Traffic unavailable offline'}
+  if(offline)return {state:'stale',fresh:false,label:'Offline',text:'Traffic unavailable offline'}
   // Leaving the loaded road invalidates its traffic estimate for this position;
   // it does not establish that the provider's traffic feed is stale.
   if(road.offRoute>=2)return {state:'pending',label:loading?'Updating route':'Route update pending',fresh:false,text:loading?'Finding a road route from your location':'Off route · Waiting for an updated road route'}
   if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:(providerNames[road.provider]||'Road')+' road estimate · No live traffic'}
   if(!road.trafficAware||now>=road.freshUntil)return {state:'stale',fresh:false,text:'TomTom estimate · Traffic update pending'}
   const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
+  // Report an explicit zero even if no street sections were returned.
+  // Keep the map neutral because street-level coverage is unknown.
+  if(delay===0&&!road.traffic)return {state:'unknown',label:'No reported delay',fresh:true,text:'TomTom traffic ETA · Street data unavailable'}
   // The trip delay is a route-wide estimate. Never assign it to a street.
   const delayLevel=delay>=300||delay>=120&&delay>=road.duration*.3?3:delay>=120?2:delay>0?1:0
   const level=Math.max(severity,delayLevel)
   const state=level>=3?'major':level===2?'moderate':level===1?'minor':sections.length||delay===null||!road.traffic?'unknown':'clear'
   const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0&&road.traffic?'No reported delay':'Delay data unavailable'
-  const label=severity===4?'Closure / indefinite delay':({major:'Heavy traffic',moderate:'Moderate traffic',minor:'Minor delay',clear:'No reported delay',unknown:'Traffic unknown'})[state]
+  const label=severity===4?'Closure / indefinite delay':({major:'Heavy traffic',moderate:'Moderate traffic',minor:'Minor delay',clear:'No reported delay',unknown:'Traffic unavailable'})[state]
   return {state,label,fresh:true,text:'TomTom traffic ETA · '+note}
  }
  function snapshot(value,now,trip){
@@ -680,7 +683,6 @@ function streets(node,onPin,onNote,options={}){
     <span class="mw-stage"></span><span class="mw-turn-distance"></span>
     <strong class="mw-instruction"></strong><span class="mw-target"></span>
    </div><button class="mw-repeat" type="button" aria-label="Repeat direction" title="Repeat direction"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg></button></div>
-   <div class="mw-traffic-status" role="status"><span class="mw-signal" hidden></span><span class="mw-flow-detail"></span></div>
    <div class="mw-speed" hidden><b></b>km/h</div>
   </div>
   <div class="mw-map-actions">
@@ -690,6 +692,7 @@ function streets(node,onPin,onNote,options={}){
   ${passenger?'':'<div class="mw-camera-control"><span class="mw-drive-status" hidden></span><button class="mw-drive" type="button" aria-pressed="false" aria-label="Drive view"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 22 21 12 16 2 21z"/></svg><span>Drive view</span></button></div>'}
   <div class="mw-navfooter">
    <div class="mw-trip-summary"><strong class="mw-distance"></strong><span class="mw-navstatus"></span></div>
+   <div class="mw-traffic-status" role="status" aria-label="Route traffic" aria-atomic="true"><span class="mw-signal" hidden></span><span class="mw-flow-detail"></span></div>
    <div class="mw-primary-actions"><button class="mw-start" type="button"></button></div>
    ${passenger?'':'<button class="mw-voice" type="button" aria-pressed="false">Voice off</button>'}
    <details class="mw-options"><summary>Route details</summary><div class="mw-options-content">
@@ -800,6 +803,13 @@ function streets(node,onPin,onNote,options={}){
   }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' straight-line · No road ETA'
   const traffic=mwNavigation.trafficIndicator(road,Date.now(),offlineNow,passenger,!!request)
   const indicator=panel.querySelector('.mw-traffic-status')
+  // Keep setup prompts by the turn card. Once routed, put traffic next
+  // to the ETA even if the top of the map has scrolled out of sight.
+  const container=panel.querySelector(road?'.mw-navfooter':'.mw-navhead')
+  if(indicator.parentElement!==container){
+   if(road)container.querySelector('.mw-trip-summary').after(indicator)
+   else container.append(indicator)
+  }
   indicator.dataset.traffic=traffic.state
   let detail=traffic.text
   if(!road&&!offlineNow&&!request){
