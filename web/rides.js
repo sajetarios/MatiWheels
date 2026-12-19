@@ -2,18 +2,14 @@ const sedanPath='/passenger/cityride.webp'
 const wheelArrow='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
 v=0;capacity()
 // Home content must sit outside the bounded, clipped map canvas.
-const homeAnchor=$('mapStage')||$('map')
-homeAnchor.insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
-<div class="homeHeading"><div><p class="homeEyebrow">LET'S GET YOU THERE</p><h1 id="hello"></h1></div>
-<button id="lastReceipt" hidden></button></div>
-<button id="routeJump"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Where to?<small id="locations"></small></span>${wheelArrow}</button>
+$('note').insertAdjacentHTML('afterend',`<div id="explore" hidden>
 <article id="feature" aria-labelledby="carName">
 <div class="homeFeatureTop"><span class="homeEyebrow">Suggested ride</span><span id="featureStatus" class="homeStatus"></span></div>
 <div class="homeVehicle"><button id="openImage" aria-label="View vehicle details"><img id="rideImage" alt=""></button>
 <div class="homeVehicleCopy"><strong id="carName"></strong><span id="seats"></span><small id="suggestion">Finding a driver</small><span id="featureRating"></span></div></div>
 <small id="featureBadge" hidden></small>
 <div class="homeFeatureFoot"><div><small>Estimated test fare</small><div id="fareTime"></div></div><button id="rideJump">View details ${wheelArrow}</button></div></article>
-<h2 class="homeRouteHeading">Your route</h2></div>`)
+</div>`)
 $('feature').before($('cars'))
 $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
@@ -21,7 +17,7 @@ $('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({b
 function installPlaceSearch(){
  const index=globalThis.matiPlaceSearch.create(),box=document.createElement('details')
  box.id='placeSearch'
- box.innerHTML=`<summary>Search places</summary>
+ box.innerHTML=`<summary>Close search</summary>
  <div class="placeTabs" role="group" aria-label="Choose pickup or destination"><button type="button">Pickup</button><button type="button">Destination</button></div>
  <input type="search" aria-label="Search Mati locations" placeholder="Place, street, area or landmark" autocomplete="off">
  <div class="placeFilters" role="group" aria-label="Filter places"></div>
@@ -35,16 +31,17 @@ function installPlaceSearch(){
  function refresh(){
   for(const id of ['a','b']){
    const entry=index.get($(id).value),custom=id==='a'&&draft,button=fields[id]
-   button.querySelector('strong').textContent=custom?'Custom pickup':entry?.name||places[+$(id).value]
-   button.querySelector('small').textContent=custom?'Your selected map pin':[entry?.area,entry?.detail].filter(Boolean).join(' · ')
+   button.querySelector('strong').textContent=custom?pickupLabel():entry?.name||places[+$(id).value]
+   button.querySelector('small').textContent=custom?draft===gpsPin?'GPS ±'+gpsMeters+' m':'Your selected map pin':[entry?.area,entry?.detail].filter(Boolean).join(' · ')
    button.disabled=!!t?.trip||driver
-   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(custom?'Custom pickup':entry?.label||places[+$(id).value])+'. Search to change')
+   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(custom?pickupLabel():entry?.label||places[+$(id).value])+'. Search to change')
   }
  }
  for(const id of ['a','b']){
   const select=$(id),button=document.createElement('button')
   button.type='button';button.id='placeField'+id.toUpperCase();button.className='placeField'
   button.innerHTML='<strong></strong><small></small>'
+  button.setAttribute('aria-expanded','false')
   button.setAttribute('aria-controls','placeSearch')
   button.onclick=()=>openField(id)
   select.classList.add('placeNative');select.tabIndex=-1;select.setAttribute('aria-hidden','true')
@@ -97,7 +94,9 @@ function installPlaceSearch(){
  }
  function openField(id){
   if(t?.trip||driver)return
+  input.placeholder='Place, street, area or landmark'
   field=id;category='all'
+  for(const key of ['a','b'])fields[key].setAttribute('aria-expanded',String(id===key))
   tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===(id==='a'?0:1))))
   box.open=true;input.value='';render()
   input.focus({preventScroll:true});box.scrollIntoView({block:'start'})
@@ -105,8 +104,10 @@ function installPlaceSearch(){
  tabs.forEach((tab,i)=>tab.onclick=()=>openField(i?'b':'a'))
  input.oninput=render
  input.onkeydown=e=>{if(e.key==='Escape'){const last=field;box.open=false;(fields[last]||box.querySelector('summary')).focus()}}
- box.ontoggle=()=>{if(!box.open)field=null;else if(!field)openField('b')}
- $('routeJump').onclick=()=>openField('b')
+ box.ontoggle=()=>{
+  for(const id of ['a','b'])fields[id].setAttribute('aria-expanded',String(box.open&&id===field))
+  if(!box.open)field=null;else if(!field)openField('b')}
+
  refresh()
 }
 installPlaceSearch()
@@ -154,7 +155,7 @@ homeMoreActions.insertAdjacentHTML('beforeend','<button id="refreshDiscovery" ty
 $('homeMore').append(homeMoreActions,$('driverDiscovery'))
 const routeOptions=document.createElement('div')
 routeOptions.className='routeOptions'
-$('n').before(routeOptions)
+$('cars').after(routeOptions)
 routeOptions.append($('n'),$('saveRoute'))
 $('refreshDiscovery').onclick=()=>suggestions(true)
 function discoveryEmpty(host,title,description){
@@ -301,6 +302,12 @@ async function bookChoice(car){
  }
 }
 function openChoice(j,ref,placement=''){
+ if(j===2&&pedicab==='shared'&&draft){
+  if($('sheet').open)$('sheet').close()
+  $('placeFieldA').click()
+  $('placeSearch').querySelector('input').placeholder='Choose a named pickup for shared rides'
+  return
+ }
  if(bookingPending)return
  if(+$('n').value>6)return groupQuote()
  favoriteMode=!!ref&&placement==='favorite';wanted=ref||null;wantedPlacement=ref&&placement==='sponsored'?'sponsored':'';displayRide(j)
@@ -400,25 +407,16 @@ async function previousDrivers(){
 $('pastDrivers').onclick=previousDrivers
 
 function passengerHome(edit,q,a,b,pin){
+ show('hello',edit)
  show('explore',edit)
  show('homeMore',edit)
  if(edit&&$('rideDetails').open&&!fareBusy){wanted=confirmedCar?.ref||wanted;displayRide(choice)}
  show('title',!edit)
  if(!edit){homeSeq++;homeList=[];homePhoto=null;homeRequest='';homeLoadedAt=0;suggestions.route='';$('rideDetails').close();return}
  $('hello').textContent='Hello, '+(t.name||'rider').trim().split(/\s+/)[0]+'!'
- const last=t.history.find(h=>h.s===6)
- show('lastReceipt',!!last)
- if(last){
-  $('lastReceipt').replaceChildren()
-  part($('lastReceipt'),'span','','Latest receipt')
-  part($('lastReceipt'),'strong','',money(last.fare)+' ›')
-  $('lastReceipt').setAttribute('aria-label','View latest receipt for '+money(last.fare))
-  $('lastReceipt').onclick=()=>receiptPage(last)
- }
  const multi=+$('n').value>6
  show('feature',!multi)
  show('homeMore',!multi)
- $('locations').textContent=(pin?'Custom pickup':places[a])+' → '+places[b]
  if(multi){homeSeq++;homeList=[];homeRequest='';suggestions.route='';return}
  $('fareTime').textContent=!pin&&a===b?'Select stops':t.tariffVehicles?.includes(v)?'Check road fare':'₱'+q.fare+' · '+q.minutes+' min'
  suggestions()
@@ -615,7 +613,7 @@ function displayRide(i){
  $('rdSeats').textContent=cap+(cap===1?' seat':' seats')
  $('rdTime').textContent=invalid?'—':q.minutes+' min'
  $('rdPay').textContent=method
- $('rdRoute').textContent=(draft?'Custom pickup':places[from])+' → '+places[to]+' · '+count+(count===1?' rider':' riders')
+ $('rdRoute').textContent=(draft?pickupLabel():places[from])+' → '+places[to]+' · '+count+(count===1?' rider':' riders')
  $('rdCost').textContent=invalid?'Set route':t?.tariffVehicles?.includes(j)?'Checking fare rules…':'₱'+q.fare
  $('rdFareCheck').hidden=true;$('rdFareBreakdown').hidden=true;$('anyDriver').disabled=true;$('rdFareLabel').textContent=t?.tariffVehicles?.includes(j)?'Approved test fare':'Estimated test fare'
  $('rdHeart').textContent=fav()===j?'♥':'♡'
@@ -651,7 +649,7 @@ async function groupQuote(){
  try{
   const {invoice,groupPlan,priceQuote}=await fleetAPI('fareQuote',{...request,consent:true})
   if(!current())return
-  status.textContent=(draft?'Custom pickup':places[request.a])+' → '+places[request.b]
+  status.textContent=(draft?pickupLabel():places[request.a])+' → '+places[request.b]
   const card=part(body,'article','journey')
   part(card,'strong','',request.n+' passengers · '+invoice.cars.length+' private cars')
   for(const [i,line] of invoice.cars.entries()){

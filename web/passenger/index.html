@@ -88,15 +88,12 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 .enroll .msg{color:#ffb897;margin:8px 0;font-size:14px}.enroll .msg.ok{color:var(--lime)}.enroll button:disabled{opacity:.5}
 #pending .enroll button{width:auto;margin:0}
  .badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
-#rideJump,#routeJump{display:flex;align-items:center;border-radius:50px;gap:10px}
+#rideJump{display:flex;align-items:center;border-radius:50px;gap:10px}
 #login #art{background:linear-gradient(120deg,#f8f9f4,#c7ccc2);border-radius:26px;overflow:hidden;text-align:center}
 #art img{height:100%;width:100%;object-fit:contain}
 #login section,#form,#pay,#map{border-radius:25px}
 main:has(#app:not([hidden])) #bar{display:none}
 #hello{font-size:31px;overflow-wrap:anywhere;letter-spacing:-1.4px;margin:16px 0}
-#routeJump{background:white;color:#141515;text-align:left;padding:13px 17px;gap:14px;font-size:16px}
-#routeJump span{flex:1;min-width:0}
-#locations{color:#53565a;display:block;font-weight:450;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:2px}
 #explore #cars{margin:16px 0 12px}
 #explore #cars button{border-radius:26px;background:#26272a;font-size:14px}
 #explore #cars button.on{background:var(--l);color:#111}
@@ -222,12 +219,12 @@ body:has(#rideDetails[open]){overflow:hidden}
 <div class=row id=bar hidden><span id=chip></span><button id=out>Sign out</button></div>
 <div id=pending hidden></div>
 <div id=alert role=alert></div><div id=feedback role=status></div>
-<div id=app hidden><div class=row><small>◉ Mati City · Davao Oriental</small><span id=conn>Connected</span></div>
+<div id=app hidden><div class=row><h1 id=hello hidden></h1><span id=conn hidden role=status>Connected</span></div>
 <div id=verified hidden></div><div id=base hidden><label>Driver location<select id=zone></select></label></div>
+<section id=form aria-label="Your trip"><div class="row routeFields"><div style="flex:1;min-width:0"><label>Pickup<select id=a></select></label><hr><label>Destination<select id=b></select></label></div><button id=swap aria-label="Swap pickup and destination">⇅</button></div><select id=n aria-label="Passengers"></select></section>
 <div id="mapStage" class="mw-mapstage" role="region" aria-label="Trip map"><div id=map><div class=credit><a href="https://www.openstreetmap.org/copyright" target=_blank rel=noopener>OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</a></div></div></div>
 <div id=tools class=row role=group aria-label="Map controls"><button id=gps aria-label="Use my GPS location for pickup">Use GPS</button><button id=fit aria-label="Show both pickup and destination pins">Fit pins</button><button id=expand aria-label="Expand or reduce the map">Expand</button><button id=clear aria-label="Reset the custom pickup pin">Reset pin</button></div>
 <div id=note aria-live=polite></div><div id=card></div><h1 id=title></h1><div id=cars class=row></div>
-<section id=form aria-label="Your trip"><div class="row routeFields"><div style="flex:1;min-width:0"><label>Pickup<select id=a></select></label><hr><label>Destination<select id=b></select></label></div><button id=swap aria-label="Swap pickup and destination">⇅</button></div><hr><select id=n aria-label="Passengers"></select></section>
 
 <div id="tripControls" class="mw-trip-controls"><section id=tracking hidden style="margin:8px 0;padding:12px"><b id=liveStatus aria-live=polite></b><div class=row style="margin-top:6px"><button id=startGps class=primary>Share live GPS</button><button id=centerCar style="background:#38393b">Find vehicle</button></div><small>Only during your matched ride · Keep this screen open.</small></section>
 <section id=pay hidden></section><div id=ridebox><div id=detail></div><div class=row><span id=estimate></span><b id=quote></b></div>
