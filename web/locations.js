@@ -417,5 +417,156 @@ globalThis.matiLocations = [
 ["Zamora Street", 6.951801, 126.220213, "Street · approximate"],
 ["Zep Oil", 6.945997, 126.254743, "Fuel"],
 ["road 2", 6.963724, 126.272644, "Street · approximate"],
-["walking path", 6.963372, 126.273181, "Street · approximate"]
+["walking path", 6.963372, 126.273181, "Street · approximate"],
+["Mati Airport", 6.949565, 126.2731, "Airport · approximate"],
+["Guang-Guang Mangrove Park", 6.915467, 126.261771, "Park · approximate"],
+["Rizal Extension", 6.957493, 126.213014, "Street · approximate"],
+["Rizal Street", 6.952914, 126.217166, "Street · approximate"],
+["Limatoc Street", 6.950422, 126.223254, "Street · approximate"],
+["Purok Fairview · Riverside, Barangay Central", 6.9649875, 126.199140625, "Neighbourhood · approximate"]
 ];
+
+// Presentation/search only. Never reorder or remove persisted location IDs.
+globalThis.matiPlaceSearch = (() => {
+  const normalize = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    .replace(/\b(prk|brgy|rd|ave)\b/g, word => ({ prk: 'purok', brgy: 'barangay', rd: 'road', ave: 'avenue' })[word]);
+  const metres = (a, b) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 110400);
+  const valid = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+  const groups = [
+    ['all', 'All places', /./],
+    ['transport', 'Transport', /^(Airport|Transport|Taxi|Fuel)/],
+    ['schools', 'Schools', /^(School|University|College|Kindergarten|Educational institution|Library)/],
+    ['health', 'Health', /^(Hospital|Clinic|Doctors|Physician|Pharmacy|Chemist)/],
+    ['food', 'Food', /^(Cafe|Restaurant|Fast food|Bar$|Bakery|Food court|Ice cream|Confectionery)/],
+    ['shops', 'Shops', /^(Convenience|General|Supermarket|Market|Mall|Hardware|Doityourself|Clothes|Electronics|Stationery|Greengrocer|Car$|Motorcycle)/],
+    ['areas', 'Streets & areas', /^(Street|Neighbourhood|Village|Suburb|Quarter|Hamlet|City)/],
+    ['sights', 'Landmarks', /^(Museum|Park|Beach|Attraction|Viewpoint|Government|Townhall|Courthouse|Christian|Place of worship|Sports centre|Golf course|Theatre)/],
+  ];
+  const aliases = {
+    'City Hall': ['Mati City Hall'],
+    'Bus Terminal': ['Mati Bus Terminal', 'Bus station'],
+    'DOrSU': ['Davao Oriental State University', 'DOSCST'],
+    'Davao Oriental Provincial Medical Center': ['DOPMC', 'Provincial hospital'],
+    'Davao Oriental Regional Science High School': ['DORSHS'],
+    'Technical Education Skills Development Authority': ['TESDA'],
+    'Social Security System': ['SSS'],
+    'Subangan': ['Subangan Museum', 'Davao Oriental Provincial Museum'],
+    "D' Eternal Dormitel": ["D' Eternal"],
+    '7-Eleven': ['711', '7Eleven', '7-11', 'Seven Eleven'],
+    "McDonald's": ['McDo'],
+    'Mati Airport': ['MXI', 'RPMQ'],
+  };
+  const display = { 'City Hall': 'Mati City Hall', 'Bus Terminal': 'Mati Bus Terminal', 'Subangan': 'Subangan Museum' };
+  // These two source records describe the same museum. Keep both IDs readable
+  // for history, but use one pin when choosing a new booking (maps/README.md).
+  const duplicateNames = { 'Davao Oriental Provincial Museum': 'Subangan' };
+  const categoryWords = category => {
+    if (/^Street/.test(category)) return 'street road avenue st rd ave kalsada';
+    if (/^(Neighbourhood|Village|Suburb|Quarter|Hamlet)/.test(category)) return 'area neighborhood neighbourhood village barangay brgy purok';
+    if (/^(School|University|College|Kindergarten|Educational institution)/.test(category)) return 'school education campus';
+    if (/^Hospital/.test(category)) return 'hospital medical center';
+    if (/^(Clinic|Doctors|Physician)/.test(category)) return 'clinic doctor medical';
+    if (/^(Pharmacy|Chemist)/.test(category)) return 'pharmacy drugstore medicine botika';
+    if (/^(Cafe)/.test(category)) return 'cafe coffee';
+    if (/^(Restaurant|Fast food|Food court)/.test(category)) return 'food restaurant eatery';
+    if (/^(Convenience|General|Supermarket|Market|Mall|Hardware|Doityourself|Clothes|Electronics|Stationery|Greengrocer)/.test(category)) return 'shop store retail';
+    if (/^(Christian|Place of worship)/.test(category)) return 'church worship';
+    if (/^Fuel/.test(category)) return 'gas fuel petrol station';
+    if (/^(Government|Townhall|Office)/.test(category)) return 'government office';
+    if (/^(Atm|Bank)/.test(category)) return 'bank atm';
+    if (/^(Hotel|Guest house|Chalet|Hostel)/.test(category)) return 'hotel lodging accommodation';
+    return '';
+  };
+  function oneEdit(a, b) {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    if (a === b) return true;
+    if (a.length === b.length) {
+      const different = [];
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) different.push(i);
+      return different.length === 1 || different.length === 2 && different[1] === different[0] + 1 &&
+        a[different[0]] === b[different[1]] && a[different[1]] === b[different[0]];
+    }
+    if (a.length > b.length) [a, b] = [b, a];
+    let i = 0, j = 0, skipped = false;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; }
+      else if (skipped) return false;
+      else { skipped = true; j++; }
+    }
+    return true;
+  }
+  function create(rows = globalThis.matiLocations || []) {
+    const entries = rows.map(([raw, lat, lon, category = 'Landmark'], id) => {
+      const parts = raw.split(' · '), base = parts[0];
+      const area = parts.slice(1).join(' · ').replace(/\s*\(-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?\)/g, '').trim();
+      const name = display[raw] || base;
+      return { id, ids: [id], raw, name, category, point: [lat, lon],
+        area: normalize(area) === normalize(base) ? '' : area,
+        aliases: [...(aliases[raw] || []), ...(raw === base ? [] : aliases[base] || [])],
+        group: groups.slice(1).find(g => g[2].test(category))?.[0] || 'all',
+        approximate: /approximate|Neighbourhood|Village|Suburb|Quarter|Hamlet|City/.test(category) };
+    });
+    const byId = new Map(entries.map(e => [e.id, e]));
+    const kept = [];
+    for (const entry of entries) {
+      const official = duplicateNames[entry.raw] && entries.find(e => e.raw === duplicateNames[entry.raw]);
+      const same = kept.find(e => normalize(e.raw) === normalize(entry.raw) && e.category === entry.category && metres(e.point, entry.point) < 15);
+      const target = official || same;
+      if (target && target !== entry) {
+        target.ids.push(entry.id); target.aliases.push(entry.raw, ...entry.aliases);
+        byId.set(entry.id, target);
+      } else kept.push(entry);
+    }
+    const areas = kept.filter(e => /^(Neighbourhood|Village|Suburb|Quarter|Hamlet)/.test(e.category));
+    const roads = kept.filter(e => /^Street/.test(e.category));
+    function nearest(entry, candidates, limit) {
+      return candidates.filter(e => e.id !== entry.id && normalize(e.name) !== normalize(entry.name))
+        .map(e => ({ name: e.name, distance: metres(e.point, entry.point) }))
+        .filter(e => e.distance < limit).sort((a, b) => a.distance - b.distance)[0]?.name;
+    }
+    for (const entry of kept) {
+      if (!entry.area) {
+        const nearby = nearest(entry, areas, 900);
+        entry.area = nearby ? 'Near ' + nearby : 'Mati';
+      }
+    }
+    for (const entry of kept) {
+      // Keep real branches apart, including two branches in the same area.
+      const sameLabel = kept.filter(e => e.name === entry.name && e.area === entry.area);
+      if (sameLabel.length > 1) {
+        const road = nearest(entry, roads, 500);
+        entry.detail = road ? 'Near ' + road : entry.point.map(n => n.toFixed(4)).join(', ');
+      } else entry.detail = '';
+      entry.label = entry.name + (entry.area && entry.area !== 'Mati' ? ' · ' + entry.area : '') +
+        (entry.detail ? ' · ' + entry.detail : '');
+      entry.key = normalize([entry.raw, entry.name, entry.area, entry.detail, entry.category,
+        categoryWords(entry.category), ...entry.aliases, 'Mati City Davao Oriental'].join(' '));
+      entry.tokens = entry.key.split(' ');
+      entry.nameKeys = [entry.name, entry.raw, ...entry.aliases].map(normalize);
+    }
+    function search(value = '', { category = 'all', origin } = {}) {
+      const query = normalize(value), words = query.split(' ').filter(Boolean);
+      const pool = kept.filter(e => category === 'all' || e.group === category);
+      let matches = pool.filter(e => words.every(word => e.tokens.some(token => token.startsWith(word))));
+      let similar = false;
+      if (!matches.length && words.some(word => word.length >= 4)) {
+        matches = pool.filter(e => words.every(word => e.tokens.some(token => token.startsWith(word) ||
+          word.length >= 4 && token.length >= 4 && oneEdit(word, token))));
+        similar = matches.length > 0;
+      }
+      const score = e => query ? Math.max(...e.nameKeys.map(name => name === query ? 100 : name.startsWith(query) ? 75 : name.includes(query) ? 50 : 0)) : 0;
+      matches.sort((a, b) => score(b) - score(a) || (valid(origin) ? metres(a.point, origin) - metres(b.point, origin) :
+        (a.id < 6 ? 0 : 1) - (b.id < 6 ? 0 : 1)) || a.name.localeCompare(b.name) || a.id - b.id);
+      return { matches, similar };
+    }
+    return { entries: kept, get: id => byId.get(Number(id)), search,
+      categories: groups.map(([id, label]) => ({ id, label })),
+      subtitle(entry, origin) {
+        const distance = valid(origin) ? metres(entry.point, origin) : null;
+        const suffix = distance == null ? '' : distance < 1000 ? Math.round(distance / 10) * 10 + ' m from pickup' : (distance / 1000).toFixed(1) + ' km from pickup';
+        return [entry.category, entry.area, entry.detail, suffix].filter(Boolean).join(' · ');
+      } };
+  }
+  return { create, normalize };
+})();

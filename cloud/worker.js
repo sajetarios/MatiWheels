@@ -9,7 +9,7 @@ import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
 import { discoveryPolicy, recordCompletedRating, sponsoredSelection } from "./discovery.js";
-import { requestRoute, routingSnapshot, routingUsage, requestFareDistance } from "./routing.js";
+import { requestRoute, routingSnapshot, routingUsage, requestFareDistance, routeProgressForFix } from "./routing.js";
 import { carClassPolicy, pilotPolicy, validatePilotPolicy, activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
 
 const DAY = 86400000;
@@ -658,7 +658,8 @@ class Pilot {
       // Keep the existing response fields; clients already honor remaining.
       const remaining = liveDeadline(live) - Date.now();
       if (remaining > 0 && t.s >= 2 && t.s <= 4) {
-        view.live = { ...live, remaining };
+        const {routeProgress, ...position} = live;
+        view.live = { ...position, remaining };
         if (!driver) view.gpsState = "live";
       }
       if (t.s === 5) {
@@ -1078,6 +1079,13 @@ class Pilot {
           clearMatching(u);
           changed = true;
         } else {
+          // A refreshed driver client can recognize appended destinations
+          // without toggling their online shift. Legacy clients keep their
+          // declared catalog limit so they never receive an unknown stop ID.
+          if (!t && integer(q.locationCount, 6, points.length) && q.locationCount !== u.locationCount) {
+            u.locationCount = q.locationCount;
+            changed = true;
+          }
           if (now - u.seen >= 30000) {
             u.seen = now;
             changed = true;
@@ -1337,6 +1345,8 @@ class Pilot {
               nextFix.heading = Math.round(q.heading * 10) / 10;
             if (Number.isFinite(q.speed) && q.speed >= 0 && q.speed <= 45)
               nextFix.speed = Math.round(q.speed * 10) / 10;
+            const routeProgress = await routeProgressForFix(this.db,t,nextFix,now);
+            if (routeProgress) nextFix.routeProgress = routeProgress;
             t.live = nextFix;
             delete t.weakGps;
             t.lastFix = q.time;

@@ -1,0 +1,134 @@
+{
+  "snapshot": "20261214_190122_pt",
+  "archive": "maps/mati.pmtiles",
+  "license": "ODbL 1.0",
+  "added": [
+    {
+      "id": 418,
+      "name": "Mati Airport",
+      "layer": "aerodrome_label",
+      "featureId": 9172637702,
+      "zoom": 14,
+      "coordinate": [
+        6.949565,
+        126.2731
+      ],
+      "sourceLabel": "Mati Airport",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 419,
+      "name": "Guang-Guang Mangrove Park",
+      "layer": "park",
+      "featureId": 12030734912,
+      "zoom": 14,
+      "coordinate": [
+        6.915467,
+        126.261771
+      ],
+      "sourceLabel": "Guang-Guang Mangrove Park",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 420,
+      "name": "Rizal Extension",
+      "layer": "transportation_name",
+      "featureId": 8102015950,
+      "zoom": 14,
+      "coordinate": [
+        6.957493,
+        126.213014
+      ],
+      "sourceLabel": "Rizal Extension",
+      "routeReference": "74",
+      "routeName": "President Diosdado P. Macapagal Highway",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 421,
+      "name": "Rizal Street",
+      "layer": "transportation_name",
+      "featureId": 2975241680,
+      "zoom": 14,
+      "coordinate": [
+        6.952914,
+        126.217166
+      ],
+      "sourceLabel": "Rizal Street",
+      "routeReference": "74",
+      "routeName": "President Diosdado P. Macapagal Highway",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 422,
+      "name": "Limatoc Street",
+      "layer": "transportation_name",
+      "featureId": 8102016150,
+      "zoom": 14,
+      "coordinate": [
+        6.950422,
+        126.223254
+      ],
+      "sourceLabel": "Limatoc Street",
+      "routeReference": "74",
+      "routeName": "President Diosdado P. Macapagal Highway",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    }
+  ],
+  "aliases": [
+    {
+      "names": [
+        "City Hall",
+        "Mati City Hall"
+      ],
+      "basis": "Matching source POI within 6 m of the preserved legacy pin"
+    },
+    {
+      "names": [
+        "Bus Terminal",
+        "Mati Bus Terminal"
+      ],
+      "basis": "Matching source POI at the preserved legacy pin"
+    },
+    {
+      "names": [
+        "Subangan",
+        "Davao Oriental Provincial Museum"
+      ],
+      "canonicalId": 377,
+      "retainedAliasId": 111,
+      "basis": "One provincial museum appears under two names within 90 m in the source map. Provincial government museum identity confirmed by the Philippine Information Agency.",
+      "source": "https://pia.gov.ph/news/museums-in-davao-region-reopen/"
+    }
+  ],
+  "external": [
+    {
+      "id": 423,
+      "name": "Purok Fairview · Riverside, Barangay Central",
+      "coordinate": [
+        6.9649875,
+        126.199140625
+      ],
+      "sourceType": "Public place listing, not an OpenStreetMap-derived location",
+      "listingName": "PUROK FAIRVIEW",
+      "placeId": "ChIJ78dnAxrJ-zIRxRQsAvqUkyI",
+      "listingAddress": "X57X+XMR, Prk. Fairview Riverside, City of Mati, Davao Oriental, Philippines",
+      "fullPlusCode": "6QR8X57X+XMR",
+      "coordinateMethod": "Center of the listing Plus Code, recovered with Mati as the reference locality; the source pin is not moved",
+      "localitySources": [
+        "https://rmn.ph/babaeng-pusher-gibiyaan-sa-kapuyo-atol-sa-buy-bust/",
+        "https://www.jecpp.org/regions/mindanao/southern-mindanao/efc-mati/"
+      ],
+      "nearbyMapRoad": {
+        "archive": "maps/mati.pmtiles",
+        "layer": "transportation",
+        "zoom": 14,
+        "featureId": 2672092530,
+        "class": "minor",
+        "distanceMetres": 3,
+        "note": "Map proximity only; does not verify a named street or vehicle entrance"
+      },
+      "pin": "Representative neighborhood map point, confirm the exact stop with the passenger"
+    }
+  ]
+}

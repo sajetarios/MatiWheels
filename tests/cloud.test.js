@@ -275,9 +275,15 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.equal(await readFile("assets/locations.js","utf8"),await readFile("web/locations.js","utf8"));
     const trip = {...route, a:count-2, b:count-1};
     assert.equal((await api(pk,passenger,"preview",trip)).available,null);
-    await d("online",{zone:trip.a,locationCount:count});
+    await d("online",{zone:trip.a,locationCount:count-1});
+    assert.equal((await api(pk,passenger,"preview",trip)).available,null);
+    await d("get",{locationCount:count});
     assert.deepEqual((await d("get")).matchingPoint,points[trip.a]);
     assert.ok((await api(pk,passenger,"preview",trip)).available);
+    await d("get",{locationCount:count+1});
+    assert.ok((await api(pk,passenger,"preview",trip)).available,"Invalid catalog claims must not replace the valid limit");
+    await d("get",{locationCount:6});
+    assert.equal((await api(pk,passenger,"preview",trip)).available,null,"An older client must not receive an unknown destination");
     await api(pk,passenger,"preview",{...trip,b:count},409);
     await d("online",{zone:0});
   });

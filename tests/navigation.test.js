@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import { normalizeORS, normalizeGeoapify, normalizeValhalla } from '../cloud/routing.js';
 
 const source=readFileSync(new URL('../web/streets.js',import.meta.url),'utf8');
 const context=vm.createContext({});
@@ -303,8 +304,8 @@ test('automatic route recovery stays bounded after repeated failures and honors 
   assert.equal(nav.retryDelay({...base,failures}),300000,'Continued failures use a five-minute maximum backoff');
   assert.equal(nav.retryDelay({...base,failures,nextRequestAt:now+3600000}),3600000,'A server cooldown takes precedence');
  }
- assert.equal(nav.retryDelay({...base,failures:4,waiting:true,nextRequestAt:now+2000}),30000,
-  'A queued request is not a provider failure, but still respects the request gap');
+ assert.equal(nav.retryDelay({...base,failures:4,waiting:true,nextRequestAt:now+2000}),3000,
+  'A queued request can resume at the short deviation gap without ignoring a server cooldown');
  assert.equal(nav.retryDelay({...base,failures:4,waiting:true,nextRequestAt:now+600000}),600000);
  assert.equal(nav.retryDelay({...base,lastRequest:-Infinity,nextRequestAt:0}),0);
  assert.equal(nav.retryDelay({...base,now:now+30000,nextRequestAt:now+45000}),15000,
@@ -373,10 +374,60 @@ test('route snapping respects precise fixes and leaves weak positions unsnapped'
  assert.equal(nav.canSnap(9,6),true)
 })
 
-test('confirmed deviation waits six seconds after success and respects longer cooldowns',()=>{
- const base={now:101000,lastRequest:100000,nextRequestAt:106000,reason:'off-route'}
- assert.equal(nav.retryDelay(base),5000)
- assert.equal(nav.retryDelay({...base,now:106000}),0)
+test('confirmed deviation can reroute after three seconds and respects longer cooldowns',()=>{
+ const base={now:101000,lastRequest:100000,nextRequestAt:103000,reason:'off-route'}
+ assert.equal(nav.retryDelay(base),2000)
+ assert.equal(nav.retryDelay({...base,now:103000}),0)
  assert.equal(nav.retryDelay({...base,nextRequestAt:160000}),59000)
  assert.equal(nav.retryDelay({...base,failures:1}),59000)
+})
+
+test('deviation distinguishes an adjacent street from ordinary GPS uncertainty',()=>{
+ assert.equal(nav.deviationThreshold(5),22)
+ assert.equal(nav.deviationThreshold(15),24)
+ assert.equal(nav.deviationThreshold(35),56)
+ assert.ok(28>nav.deviationThreshold(8),'An accurate fix on a nearby different road can confirm deviation')
+ assert.ok(28<nav.deviationThreshold(25),'The same offset with poor precision cannot confirm deviation')
+})
+
+test('fallback street labels advance at the actual junction and use coded turns',()=>{
+ const coordinates=[[126.21,6.95],[126.2105,6.95],[126.2105,6.954]]
+ const names=['Old Road','Left Lane',''],instructions=['Head east on Old Road','Turn right onto Left Lane','You have arrived']
+ const distances=[900,100,0],durations=[180,60,0]
+ const ors=normalizeORS({features:[{geometry:{coordinates},properties:{summary:{distance:1000,duration:240},segments:[{steps:names.map((name,i)=>({name,instruction:instructions[i],distance:distances[i],duration:durations[i],type:[11,1,10][i],way_points:[i,Math.min(i+1,2)]}))}]}}]}).route
+ const geo=normalizeGeoapify({features:[{geometry:{type:'MultiLineString',coordinates:[coordinates]},properties:{distance:1000,time:240,legs:[{steps:names.map((name,i)=>({name,instruction:{text:instructions[i],type:['StartAt','Right','DestinationReached'][i]},distance:distances[i],time:durations[i],from_index:i,to_index:Math.min(i+1,2)}))}]}}]}).route
+ let encoded='',previous=[0,0]
+ for(const point of coordinates){
+  const next=[Math.round(point[1]*1e6),Math.round(point[0]*1e6)]
+  for(let i=0;i<2;i++){
+   let value=next[i]-previous[i];value=value<0?~(value<<1):value<<1
+   while(value>=32){encoded+=String.fromCharCode((32|(value&31))+63);value>>=5}
+   encoded+=String.fromCharCode(value+63)
+  }
+  previous=next
+ }
+ const valhalla=normalizeValhalla({trip:{summary:{length:1,time:240},legs:[{shape:encoded,maneuvers:names.map((name,i)=>({street_names:[name],instruction:instructions[i],type:[1,10,4][i],length:distances[i]/1000,time:durations[i],begin_shape_index:i,end_shape_index:Math.min(i+1,2)}))}]}}).route
+ for(const [provider,data] of Object.entries({ors,geo,valhalla})){
+  const route=nav.parse(data)
+  assert.equal(nav.guidance(route).kind,'right',provider+' must not interpret Left Lane as a left turn')
+  route.progress=nav.project(route,[6.9501,126.2105]).along
+  assert.equal(nav.guidance(route).text,'Continue on Left Lane',provider+' must retire the old road at the physical junction')
+  assert.equal(nav.guidance(route).index,1)
+ }
+})
+
+test('Geoapify keeps later leg instructions at their own geometry indices',()=>{
+ const a=[126.21,6.95],b=[126.2105,6.95],c=[126.2105,6.954]
+ const raw={features:[{geometry:{type:'MultiLineString',coordinates:[[a,b],[b,c]]},properties:{distance:1000,time:240,legs:[
+  {steps:[{from_index:0,distance:300,time:60,name:'First',instruction:{type:'StartAt',text:'Head east'}}]},
+  {steps:[{from_index:0,distance:700,time:180,name:'Second',instruction:{type:'Left',text:'Turn left'}},{from_index:1,distance:0,time:0,instruction:{type:'DestinationReached',text:'Arrive'}}]}
+ ]}}]}
+ const row=normalizeGeoapify(raw).route.routes[0]
+ assert.deepEqual(row.legs[0].steps[1].maneuver.location,b)
+ assert.deepEqual(row.legs[0].steps[1].geometry.coordinates,[b,c])
+ const disconnected=structuredClone(raw)
+ disconnected.features[0].geometry.coordinates[1][0]=[126.3,6.97]
+ assert.throws(()=>normalizeGeoapify(disconnected),/Geoapify geometry/)
+ raw.features[0].properties.legs[1].steps[0].from_index=900
+ assert.throws(()=>normalizeGeoapify(raw),/guidance geometry/)
 })

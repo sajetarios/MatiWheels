@@ -6,7 +6,7 @@ const DAY = 86400000;
 export const ROUTE_FRESH_MS = 90000;
 export const ROUTE_RETENTION_MS = 600000;
 const REQUEST_GAP_MS = 30000;
-const DEVIATION_GAP_MS = 6000;
+const DEVIATION_GAP_MS = 3000;
 const LEASE_MS = 20000;
 const MAX_POINTS = 12000;
 const MAX_BODY = 1500000;
@@ -105,6 +105,56 @@ function providerOrder(config) {
   ].filter(Boolean);
 }
 
+function roadName(value) {
+  const text = safeText(value, 140).trim().replace(/\s+/g, " ");
+  return /^(?:[-–—]+|unnamed(?: road| street)?|unknown|undefined|null)$/i.test(text) ? "" : text;
+}
+// Use provider maneuver codes, never words found inside a street name.
+// ORS: giscience.github.io/openrouteservice/api-reference/endpoints/directions/instruction-types
+const orsTurns = [
+  ["turn","left"], ["turn","right"], ["turn","sharp left"], ["turn","sharp right"],
+  ["turn","slight left"], ["turn","slight right"], ["turn","straight"],
+  ["roundabout","straight"], ["exit roundabout","straight"], ["turn","uturn"],
+  ["arrive","straight"], ["depart","straight"], ["fork","left"], ["fork","right"],
+];
+// Valhalla: valhalla.github.io/valhalla/api/route/api-reference/#maneuver-types
+const valhallaTurns = {
+  0:["notification","straight"],1:["depart","straight"],2:["depart","right"],3:["depart","left"],
+  4:["arrive","straight"],5:["arrive","right"],6:["arrive","left"],7:["new name","straight"],8:["turn","straight"],
+  9:["turn","slight right"],10:["turn","right"],11:["turn","sharp right"],12:["turn","uturn"],13:["turn","uturn"],
+  14:["turn","sharp left"],15:["turn","left"],16:["turn","slight left"],17:["on ramp","straight"],
+  18:["on ramp","right"],19:["on ramp","left"],20:["off ramp","right"],21:["off ramp","left"],
+  22:["fork","straight"],23:["fork","right"],24:["fork","left"],25:["merge","straight"],
+  26:["roundabout","straight"],27:["exit roundabout","straight"],37:["merge","right"],38:["merge","left"],
+};
+const geoTurns = {
+  None:["notification","straight"],StartAt:["depart","straight"],StartAtRight:["depart","right"],StartAtLeft:["depart","left"],
+  DestinationReached:["arrive","straight"],DestinationReachedRight:["arrive","right"],DestinationReachedLeft:["arrive","left"],
+  Straight:["turn","straight"],SlightRight:["turn","slight right"],Right:["turn","right"],TurnRight:["turn","right"],
+  SharpRight:["turn","sharp right"],TurnAroundRight:["turn","uturn"],TurnAroundLeft:["turn","uturn"],
+  SharpLeft:["turn","sharp left"],Left:["turn","left"],TurnLeft:["turn","left"],SlightLeft:["turn","slight left"],
+  ExitRight:["off ramp","right"],ExitLeft:["off ramp","left"],StayRight:["fork","right"],StayLeft:["fork","left"],
+  Merge:["merge","straight"],MergeRight:["merge","right"],MergeLeft:["merge","left"],Roundabout:["roundabout","straight"],
+};
+function providerTurn(coded, text) {
+  if (coded) return { type: coded[0], modifier: coded[1] };
+  // Older provider responses may omit codes. Limit fallback parsing to the
+  // action before the road name, so "Right Avenue" cannot change a left turn.
+  const action = text.split(/\s(?:onto|on|towards?)\s/i)[0].toLowerCase();
+  const type = /\barriv|destination/.test(action) ? "arrive" : /^(?:head|depart|drive|start)\b/.test(action) ? "depart"
+    : /roundabout/.test(action) ? "roundabout" : /^(?:keep|stay)\b/.test(action) ? "fork" : "turn";
+  const modifier = /u[ -]?turn|turn around/.test(action) ? "uturn" : /sharp.*left/.test(action) ? "sharp left"
+    : /sharp.*right/.test(action) ? "sharp right" : /slight.*left/.test(action) ? "slight left"
+    : /slight.*right/.test(action) ? "slight right" : /\bleft\b/.test(action) ? "left" : /\bright\b/.test(action) ? "right" : "straight";
+  return { type, modifier };
+}
+function indexedGeometry(coords, starts, index) {
+  const start = starts[index], end = starts[index+1] ?? coords.length-1;
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end >= coords.length)
+    throw Error("Invalid guidance geometry");
+  return { type:"LineString", coordinates:coords.slice(start,end+1) };
+}
+
 export function normalizeORS(data) {
   const feat = data?.features?.[0];
   const coords = feat?.geometry?.coordinates;
@@ -115,29 +165,18 @@ export function normalizeORS(data) {
       summary.distance > 200000 || !nonnegative(summary.duration) || summary.duration > DAY / 1000)
     throw Error("Invalid ORS route");
   const rawSteps = props?.segments?.flatMap((seg) => seg.steps || []) || [];
-  const steps = rawSteps.map((s) => {
-    const wp = Array.isArray(s.way_points) ? s.way_points[0] : 0;
-    const loc = coords[Math.max(0, Math.min(coords.length - 1, wp || 0))];
+  const starts = rawSteps.map(s => s.way_points?.[0]);
+  const steps = rawSteps.map((s,index) => {
+    const geometry = indexedGeometry(coords,starts,index);
     const text = safeText(s.instruction || "Continue on the road");
-    const lower = text.toLowerCase();
-    const type = lower.includes("arrive") || s.type === 10 ? "arrive"
-      : lower.includes("head") || s.type === 11 ? "depart"
-      : lower.includes("roundabout") ? "roundabout"
-      : "turn";
-    const modifier = lower.includes("sharp left") ? "sharp left"
-      : lower.includes("sharp right") ? "sharp right"
-      : lower.includes("slight left") || lower.includes("keep left") ? "slight left"
-      : lower.includes("slight right") || lower.includes("keep right") ? "slight right"
-      : lower.includes("left") ? "left"
-      : lower.includes("right") ? "right"
-      : lower.includes("u-turn") ? "uturn"
-      : "straight";
     return {
       distance: nonnegative(s.distance) ? s.distance : 0,
       duration: nonnegative(s.duration) ? s.duration : 0,
-      name: safeText(s.name || "", 140),
+      name: roadName(s.name),
       instruction: text,
-      maneuver: { type, modifier, location: loc },
+      maneuver: { ...providerTurn(orsTurns[s.type],text), location: geometry.coordinates[0],
+        ...(Number.isInteger(s.exit_number) ? {exit:s.exit_number} : {}) },
+      geometry,
     };
   });
   return {
@@ -153,6 +192,11 @@ export function normalizeORS(data) {
 export function normalizeGeoapify(data) {
   const feat = data?.features?.[0];
   const rawGeom = feat?.geometry;
+  if (rawGeom?.type === "MultiLineString" && (!Array.isArray(rawGeom.coordinates) ||
+      rawGeom.coordinates.some((segment,index) => !Array.isArray(segment) || !segment.length ||
+        !segment.every(coordinate) || index > 0 &&
+        segment[0].some((n,axis) => n !== rawGeom.coordinates[index-1].at(-1)?.[axis]))))
+    throw Error("Invalid Geoapify geometry");
   const coords = rawGeom?.type === "MultiLineString"
     ? rawGeom.coordinates.flatMap((seg, i) => i ? seg.slice(1) : seg)
     : rawGeom?.coordinates;
@@ -161,22 +205,24 @@ export function normalizeGeoapify(data) {
       !coords.every(coordinate) || !props || !nonnegative(props.distance) ||
       props.distance > 200000 || !nonnegative(props.time) || props.time > DAY / 1000)
     throw Error("Invalid Geoapify route");
-  const rawSteps = props?.legs?.flatMap((leg) => leg.steps || []) || [];
-  const steps = rawSteps.map((s) => {
-    const loc = coords[Math.max(0, Math.min(coords.length - 1, s.from_index || 0))];
+  let offset = 0;
+  const rawSteps = props?.legs?.flatMap((leg,index) => {
+    const rows = (leg.steps || []).map(s => ({...s,pointIndex:s.from_index+offset}));
+    if (rawGeom.type === "MultiLineString") offset += (rawGeom.coordinates[index]?.length || 1)-1;
+    return rows;
+  }) || [];
+  const starts = rawSteps.map(s => s.pointIndex);
+  const steps = rawSteps.map((s,index) => {
+    const geometry = indexedGeometry(coords,starts,index);
     const text = safeText(s.instruction?.text || "Continue on the road");
-    const lower = text.toLowerCase();
-    const type = lower.includes("arrive") || s.instruction?.type === "DestinationReached" ? "arrive"
-      : s.instruction?.type === "StartAt" ? "depart"
-      : lower.includes("roundabout") ? "roundabout"
-      : "turn";
-    const modifier = lower.includes("left") ? "left" : lower.includes("right") ? "right" : lower.includes("u-turn") ? "uturn" : "straight";
     return {
       distance: nonnegative(s.distance) ? s.distance : 0,
       duration: nonnegative(s.time) ? s.time : 0,
-      name: safeText(s.name || "", 140),
+      name: roadName(s.name || s.instruction?.streets?.[0]),
       instruction: text,
-      maneuver: { type, modifier, location: loc },
+      maneuver: { ...providerTurn(geoTurns[s.instruction?.type],text), location: geometry.coordinates[0],
+        ...(Number.isInteger(s.instruction?.roundabout_exit) ? {exit:s.instruction.roundabout_exit} : {}) },
+      geometry,
     };
   });
   return {
@@ -211,18 +257,18 @@ export function normalizeValhalla(data) {
   const coords = decodePolyline6(leg.shape);
   if (coords.length < 2 || !coords.every(coordinate)) throw Error("Invalid Valhalla geometry");
   const distM = trip.summary.length * 1000, durS = trip.summary.time;
-  const steps = (leg.maneuvers || []).map((m) => {
-    const loc = coords[Math.max(0, Math.min(coords.length - 1, m.begin_shape_index || 0))];
+  const rawSteps = leg.maneuvers || [], starts = rawSteps.map(m => m.begin_shape_index);
+  const steps = rawSteps.map((m,index) => {
+    const geometry = indexedGeometry(coords,starts,index);
     const text = safeText(m.instruction || "Continue on the road");
-    const lower = text.toLowerCase();
-    const type = [4, 5, 6].includes(m.type) ? "arrive" : [1, 2, 3].includes(m.type) ? "depart" : lower.includes("roundabout") ? "roundabout" : "turn";
-    const modifier = lower.includes("left") ? "left" : lower.includes("right") ? "right" : lower.includes("u-turn") ? "uturn" : "straight";
     return {
       distance: nonnegative(m.length) ? m.length * 1000 : 0,
       duration: nonnegative(m.time) ? m.time : 0,
-      name: safeText((m.street_names && m.street_names[0]) || "", 140),
+      name: roadName(m.street_names?.[0]),
       instruction: text,
-      maneuver: { type, modifier, location: loc },
+      maneuver: { ...providerTurn(valhallaTurns[m.type],text), location: geometry.coordinates[0],
+        ...(Number.isInteger(m.roundabout_exit_count) ? {exit:m.roundabout_exit_count} : {}) },
+      geometry,
     };
   });
   return {
@@ -302,7 +348,7 @@ export function normalizeTomTom(data, allowPartial = false) {
         !Number.isInteger(item.pointIndex) || item.pointIndex < 0 || item.pointIndex >= coordinates.length ||
         !(safeText(item.message).trim() || allowPartial && codedTurns.has(item.maneuver))) throw Error("Invalid guidance");
     return { offset: Math.min(distance, item.routeOffsetInMeters), time: item.travelTimeInSeconds == null ? null : Math.min(duration, item.travelTimeInSeconds),
-      index: item.pointIndex, name: safeText(item.street, 140), instruction: safeText(item.message).trim(),
+      index: item.pointIndex, name: roadName(item.street) || roadName(item.roadNumbers?.join(" / ")), instruction: safeText(item.message).trim(),
       maneuver: { ...turnType(item.maneuver),
         ...(Number.isInteger(item.roundaboutExitNumber) ? { exit: item.roundaboutExitNumber } : {}) } };
   });
@@ -367,7 +413,7 @@ export function normalizeOSRM(data) {
         typeof step.maneuver.type !== "string" || !Array.isArray(step.geometry?.coordinates) ||
         !step.geometry.coordinates.length || !step.geometry.coordinates.every(coordinate) ||
         (count += step.geometry.coordinates.length) > MAX_POINTS * 2) throw Error("Invalid fallback guidance");
-    return { distance: step.distance, duration: step.duration, name: safeText(step.name || step.ref, 140),
+    return { distance: step.distance, duration: step.duration, name: roadName(step.name) || roadName(step.ref),
       maneuver: { type: safeText(step.maneuver.type, 40), modifier: safeText(step.maneuver.modifier, 40),
         location: step.maneuver.location,
         ...(Number.isInteger(step.maneuver.exit) ? { exit: step.maneuver.exit } : {}) },
@@ -378,18 +424,64 @@ export function normalizeOSRM(data) {
     trafficDelaySeconds: null, noTrafficDuration: null };
 }
 
-export function distanceFromRoute(route, point) {
+function positionOnRoute(route, point, maximum = Infinity, minimum = 0) {
   const coordinates = route?.routes?.[0]?.geometry?.coordinates;
-  if (!Array.isArray(coordinates)) return Infinity;
+  if (!Array.isArray(coordinates) || coordinates.length > MAX_POINTS) return null;
   const factor = Math.cos(point[0] * Math.PI / 180), x = point[1] * factor, y = point[0];
-  let best = Infinity;
+  let best = null, along = 0;
   for (let i = 1; i < coordinates.length; i++) {
     const a = coordinates[i - 1], b = coordinates[i], ax = a[0] * factor, ay = a[1];
     const dx = b[0] * factor - ax, dy = b[1] - ay;
-    const part = dx || dy ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))) : 0;
-    best = Math.min(best, Math.hypot(x - ax - part * dx, y - ay - part * dy) * 111195);
+    const length = Math.hypot(dx,dy) * 111195;
+    if (along > maximum) break;
+    if (along+length < minimum) {along += length;continue;}
+    const part = length ? Math.max(0, (minimum-along)/length, Math.min(1, (maximum-along)/length,
+      ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))) : 0;
+    const away = Math.hypot(x - ax - part * dx, y - ay - part * dy) * 111195;
+    // Favor the earlier segment at crossings, matching the client navigator.
+    if (!best || away < best.away-1) best = {away,along:along+part*length};
+    along += length;
   }
   return best;
+}
+export function distanceFromRoute(route, point) {
+  return positionOnRoute(route,point)?.away ?? Infinity;
+}
+
+// Only the Worker calls this after validating a liveFix's timestamp, precise
+// coordinates and jump limit. Store numeric progress with the ephemeral fix,
+// never a location history. Ending sharing already removes this entire value.
+export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
+  if (![2,4].includes(trip.s) || !trip.sid || !within(fix.pos) || !nonnegative(fix.accuracy) ||
+      !Number.isFinite(fix.time) || fix.time <= now-30000 || fix.time > now+5000) return null;
+  if (fix.accuracy > 35) return trip.live?.routeProgress ? {...trip.live.routeProgress,reverse:0} : null;
+  try {
+    const saved = await sql(db,"SELECT data FROM routing_routes WHERE ride=? AND stage=? AND sharing=? AND expires_at>?",
+      trip.id,trip.s,trip.sid,now).first();
+    if (!saved) return null;
+    const route = JSON.parse(saved.data), old = trip.live?.routeProgress;
+    const same = old?.revision === route.revision && old.stage === trip.s && Number.isFinite(old.highWater);
+    const previous = same ? old.highWater : 0;
+    const movement = within(trip.live?.pos) ? Math.hypot((trip.live.pos[0]-fix.pos[0])*111195,
+      (trip.live.pos[1]-fix.pos[1])*110400) : 0;
+    // Existing sessions can acquire progress metadata well into a cached
+    // route after an app update or reconnect. Bootstrap from the whole road;
+    // only later fixes use a bounded forward window to avoid crossing jumps.
+    const forward = positionOnRoute(route.route,fix.pos,same?previous+Math.max(250,movement*2+fix.accuracy*2):Infinity,
+      same?Math.max(0,previous-30):0);
+    const threshold = Math.max(22,fix.accuracy*1.6), onForward = forward && forward.away <= threshold;
+    // A planned U-turn or return leg can occupy a road already travelled.
+    // Prefer the nearby forward continuation before diagnosing backtracking.
+    const matched = onForward ? forward : positionOnRoute(route.route,fix.pos,same?previous:Infinity);
+    if (!matched) return null;
+    const onRoad = matched.away <= threshold;
+    const reverse = !onForward && onRoad && previous-matched.along > Math.max(45,fix.accuracy*2);
+    const consecutive = same && old.fixTime === trip.live.time && trip.live.accuracy <= 35 &&
+      old.fixTime < fix.time && fix.time-old.fixTime < 30000;
+    return {revision:route.revision,stage:trip.s,fixTime:fix.time,
+      highWater:onForward?Math.max(previous,matched.along):previous,
+      reverse:reverse?Math.min(2,(consecutive?old.reverse||0:0)+1):0};
+  } catch { return null; }
 }
 
 function envelope(config, reason, retryAfterMs = REQUEST_GAP_MS) {
@@ -510,6 +602,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
     url.search = new URLSearchParams({
       waypoints: `${start[0]},${start[1]}|${target[0]},${target[1]}`,
       mode,
+      ...(context.quote ? {} : {details:"instruction_details",lang:"en"}),
       apiKey: env.GEOAPIFY_API_KEY.trim(),
     }).toString();
   } else if (provider === "valhalla") {
@@ -628,10 +721,14 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
   if (cached?.reason === "usage-storage-unavailable") return { routing: cached };
   // Match the shared navigator's deviation threshold. A different parallel
   // road must not leave guidance paused while a stricter server returns the
-  // unchanged route. Accuracy-aware distance plus the 6s interval still bounds
+  // unchanged route. Accuracy-aware distance plus the 3s interval still bounds
   // noise; the client requires successive off-route fixes before requesting.
-  const offRoute = cached?.route && distanceFromRoute(cached.route, trip.live.pos) >
-    Math.max(32, trip.live.accuracy * 1.6);
+  const progress = trip.live.routeProgress;
+  const reverse = cached?.route && progress?.revision === cached.revision && progress.stage === trip.s &&
+    progress.fixTime === trip.live.time && progress.reverse >= 2 && Number.isFinite(progress.highWater) &&
+    progress.highWater-(positionOnRoute(cached.route,trip.live.pos)?.along ?? Infinity) > Math.max(45,trip.live.accuracy*2);
+  const offRoute = cached?.route && (reverse || distanceFromRoute(cached.route, trip.live.pos) >
+    Math.max(22, trip.live.accuracy * 1.6));
   if (cached?.route && cached.freshUntil > now && !(reason === "off-route" && offRoute && now - cached.generatedAt >= DEVIATION_GAP_MS))
     return { routing: cached };
   const lease = id();

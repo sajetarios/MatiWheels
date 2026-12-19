@@ -205,21 +205,58 @@ def run(engine, name, origin):
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
         page.set_viewport_size({"width": 375, "height": 667})
-        page.locator("#routeJump").click()
+        # Pickup and destination rows open one searchable, deduplicated picker.
+        page.locator("#placeFieldB").click()
         search = page.locator("#placeSearch input")
         search.fill("dopmc")
         page.locator(".placeResults button").filter(has_text="Provincial Medical Center").click()
-        assert int(page.locator("#b").input_value()) > 5
-        page.locator("#placeSearch summary").click()
-        page.locator(".placeTabs button").first.click()
+        assert int(page.locator("#b").input_value()) == 110
+        assert "Medical Center" in page.locator("#placeFieldB").inner_text()
+        page.evaluate("draft=[6.95,126.22];paint(false)")
+        assert "Custom pickup" in page.locator("#placeFieldA").inner_text()
+        page.locator("#placeFieldA").click()
         search.fill("notamatch")
         assert page.locator(".placeResults button").count() == 0
         search.fill("cafe dahican")
         page.locator(".placeResults button").first.click()
-        assert int(page.locator("#a").input_value()) > 5
+        assert int(page.locator("#a").input_value()) == 59
+        assert page.evaluate("draft===null"), "Choosing a place must replace the custom pickup pin"
         assert "Café Dahican" in page.locator("#locations").inner_text()
-        page.select_option("#a", "0")
-        page.select_option("#b", "1")
+        page.locator("#placeFieldB").click()
+        search.fill("provincial museum")
+        assert page.locator(".placeResults button").count() == 1
+        assert "Subangan Museum" in page.locator(".placeResults").inner_text()
+        page.locator(".placeResults button").click()
+        assert int(page.locator("#b").input_value()) == 377
+        page.locator("#placeFieldB").click()
+        search.fill("Prk fairview, riverside, Mati")
+        assert page.locator(".placeResults button").count() == 1
+        assert "Purok Fairview" in page.locator(".placeResults button").inner_text()
+        page.locator(".placeResults button").click()
+        assert int(page.locator("#b").input_value()) == 423
+        page.locator("#placeFieldB").click()
+        search.fill("7Eleven")
+        assert page.locator(".placeResults button").count() == 8, "Different branches must stay distinct"
+        page.locator('.placeFilters button[data-category="schools"]').click()
+        assert page.locator(".placeResults button").count() == 0
+        page.locator('.placeFilters button[data-category="all"]').click()
+        search.fill("dahcan beach")
+        assert "Similar names" in page.locator("#placeSearch [role=status]").inner_text()
+        assert "Dahican Beach" in page.locator(".placeResults button").first.inner_text()
+        search.fill("")
+        assert "20 of 423" in page.locator("#placeSearch [role=status]").inner_text()
+        page.locator(".placeMore").click()
+        assert "40 of 423" in page.locator("#placeSearch [role=status]").inner_text()
+        search.press("Escape")
+        assert page.locator("#placeFieldB").evaluate("el => el===document.activeElement")
+        page.locator("#placeFieldA").click()
+        search.fill("Mati Baywalk")
+        page.locator('.placeResults button[data-place-id="0"]').click()
+        page.locator("#placeFieldB").click()
+        search.fill("Mati Public Market")
+        page.locator('.placeResults button[data-place-id="1"]').click()
+        assert page.locator("#a").input_value() == "0"
+        assert page.locator("#b").input_value() == "1"
 
         for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (844, 390)]:

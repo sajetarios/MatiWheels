@@ -186,7 +186,7 @@ function paymentPanel(edit,tr){
  const panel=$('pay');panel.replaceChildren();panel.hidden=!edit&&!tr
  const prod=!!t?.productionMode
  if(edit){
-  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Verified':'Test only')+'</b></div><div id=methods></div><small>'+(prod?'Cash or e-wallet/QRPh verified by driver receipt and HMAC code.':'No real cash or transfers. QR codes contain sample text only.')+'</small>'
+  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Test only')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'Pilot test · No money is collected.')+'</small>'
   const n=+$('n').value
   if(n>6){
    panel.replaceChildren()
@@ -627,7 +627,7 @@ function paint(force){
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
   if(!response.ok)throw Error('Map unavailable '+response.status)
   return response
- }),onStartNavigation:startLiveNavigation,requestRoute:driver?requestRouting:undefined})
+ }),onStartNavigation:startLiveNavigation,startIncludesRoutingConsent:true,requestRoute:driver?requestRouting:undefined})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -656,6 +656,7 @@ function paint(force){
  note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'GPS location paused · Not eligible for new offers until a fresh fix arrives.'):'A · Fixed matching location · Does not follow movement.'):edit?'A · Selected pickup (not necessarily your current location). B · Destination.':'A · Pickup   B · Destination')
  $('a').options[+$('a').value].text=draft?'Custom pickup':places[+$('a').value]
  if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
+ globalThis.refreshPlaceFields?.()
  $('swap').disabled=!!draft
  $('cars').innerHTML=vehicles.map((x,i)=>'<button aria-pressed="'+(v===i)+'" class="'+(v===i?'on':'')+'"><img alt="" src="'+artwork[i]+'">'+x+'</button>').join('')
  Array.from($('cars').children).forEach((el,i)=>{el.disabled=i!==0&&+$('n').value>seatLimit[i];el.onclick=()=>{v=i;capacity();paint(true)}})
@@ -681,6 +682,16 @@ function paint(force){
 async function requestRouting(payload,{signal}={}){
  const session=token,ride=t?.trip
  if(!driver||!ride||ride.id!==payload.id||ride.s!==payload.s||document.hidden)throw Error('Trip changed')
+ // Guidance follows local GPS immediately, while ordinary passenger uploads
+ // are paced. Flush that fix first so rerouting cannot use the previous road.
+ const live=sharing
+ if(live?.started&&live.id===ride.id){
+  const sent=await stream(live,true)
+  if(sharing!==live||signal?.aborted||document.hidden||token!==session||t?.trip?.id!==payload.id||t?.trip?.s!==payload.s)throw Error('Trip changed')
+  // No provider has been called yet. Brief GPS upload failures need a short
+  // location retry, not the routing provider's exponential failure backoff.
+  if(!sent)return {routing:{status:'waiting',reason:'fresh-gps-required',retryAfterMs:2000}}
+ }
  const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session},body:JSON.stringify({...payload,role:'driver'}),signal})
  if(!response.ok||response.redirected||!response.headers.get('content-type')?.includes('application/json'))throw Error('Routing unavailable')
  const result=await response.json()
@@ -715,7 +726,7 @@ function expirePortalSession(){
  completeStartup()
 }
 async function call(op,extra={}){
- if(op==='get')extra={...(t?.trip?.invoice&&t.trip.s<5?{focus:t.trip.id}:{}),...extra,...matchingFields()}
+ if(op==='get')extra={...(driver?{locationCount:places.length}:{}),...(t?.trip?.invoice&&t.trip.s<5?{focus:t.trip.id}:{}),...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
  lastSync=Date.now()
@@ -1023,20 +1034,26 @@ function holdStationary(s,p,now){
  const [lat,lon]=s.delivered.pos
  return Math.hypot((p.pos[0]-lat)*111000,(p.pos[1]-lon)*110400)<5
 }
-async function stream(s){
- if(s!==sharing||s.sending||!s.started)return
+async function stream(s,force=false){
+ if(s!==sharing||!s.started)return false
+ if(s.uploadPromise){
+  await s.uploadPromise
+  return force?stream(s,true):false
+ }
  const p=s.fix
- if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(p&&Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
+ if(!p||Date.now()-p.time>24000){if(p){liveMsg='Waiting for fresh GPS…';renderLive()}return false}
+ if(p.time<=s.sent)return true
  const moving=movingFix(p,s.delivered)
  const cadence=moving?3000:8000
- if(Date.now()-s.last<cadence||holdStationary(s,p,Date.now()))return
+ if(!force&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
  s.sending=true;s.last=Date.now()
- try{
+ s.uploadPromise=(async()=>{try{
   await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
   if(sharing!==s)return
   s.delivered=p;s.sent=p.time;s.weakReported=false
   if(s.fix)liveMsg='Sharing GPS · ±'+Math.ceil(p.accuracy)+' m'
   renderLive()
+  return true
  }catch(e){
   if(s!==sharing)return
   if(e.status===409){
@@ -1049,7 +1066,9 @@ async function stream(s){
    }
   }else if([401,403].includes(e.status))stopSharing('Sharing ended. Sign in again.')
   else{liveMsg='GPS update delayed. Retrying…';renderLive()}
- }finally{s.sending=false}
+  return false
+ }finally{s.sending=false;s.uploadPromise=null}})()
+ return s.uploadPromise
 }
 async function startLiveNavigation(){
  if(sharing)return true
@@ -1362,7 +1381,10 @@ function tripActions(s,tr){
  }else if(tr?.extra)add(box,'Includes approved pickup fee of '+money(tr.extra))
  if(!driver&&!s){
   const last=t.history.find(h=>h.s===6&&!h.stars&&!h.invoice)
-  if(last)add(box,'Rate completed ride · '+last.ref,()=>rateRide(last))
+  if(last)add(box,'Rate your last ride',()=>rateRide(last)).className='lastRideRating'
+  $('go').after(box)
+ }else if(!driver){
+  $('go').before(box)
  }
 }
 function rateRide(h){
