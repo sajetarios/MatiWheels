@@ -174,7 +174,8 @@ places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
 function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
 let method='Cash'
-const commission=h=>(Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100)-(h.discountCents||0)/100
+const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
+const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
 function idemKey(){return 'mw_'+keyForGps()}
 function methodLabel(m){return m==='Cash'||m==='QRPh'?m:m+' QR'}
@@ -1160,7 +1161,7 @@ function add(parent,label,fn){
  const el=document.createElement(fn?'button':'p')
  el.textContent=label;if(fn)el.onclick=fn;parent.append(el);return el
 }
-function fees(rows){return rows.filter(x=>x.s===6).reduce((sum,h)=>sum+h.fare,0)}
+function fees(rows){return rows.filter(x=>x.s===6).reduce((sum,h)=>sum+(driver?driverGross(h):h.fare),0)}
 async function accountAction(op,fields){
  try{await fleetAPI(op,fields);$('sheet').close();await call('get')}
  catch(e){alert(e.message)}
@@ -1341,7 +1342,7 @@ function tripActions(s,tr){
   })
  }else if(tr?.extra)add(box,'Includes approved pickup fee of '+money(tr.extra))
  if(!driver&&!s){
-  const last=t.history.find(h=>h.s===6&&!h.stars)
+  const last=t.history.find(h=>h.s===6&&!h.stars&&!h.invoice)
   if(last)add(box,'Rate completed ride · '+last.ref,()=>rateRide(last))
  }
 }
@@ -1374,7 +1375,7 @@ function renderExtras(s,edit,tr){
    vehiclePicture(box,c.photoTag,tr.id)
   }
  }
- $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(tr.fare-commission(tr))+'</b></div>':'')+progress(s):''
+ $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!draft&&$('a').value!==$('b').value)
  const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
  const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']

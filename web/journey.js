@@ -93,13 +93,13 @@ function historyPage(body,filter=0){
  part(top,'span',done?'badge':'',done?'Completed':'Cancelled or expired')
  itinerary(card,h)
  const info=part(card,'div','between')
- part(info,'span','',[vehicles[h.v],done&&h.method,h.receipt?.driver].filter(Boolean).join(' · '))
+ part(info,'span','',h.invoice?'Group Ride · '+h.invoice.lines.length+' cars':[vehicles[h.v],done&&h.method,h.receipt?.driver].filter(Boolean).join(' · '))
  if(!done)continue
  part(info,'strong','',money(h.fare))
  const actions=part(card,'div','actions')
  if(h.invoice){
   add(actions,'View invoice',()=>receiptPage(h)).className='primary'
-  for(const [i,line] of h.invoice.lines.entries())if(!line.stars)add(actions,'Rate car '+(i+1),()=>rateRide({...h,...line,ref:line.id.slice(0,8)}))
+  for(const [i,line] of h.invoice.lines.entries())if(!line.stars)add(actions,'Rate car '+(i+1),()=>rateRide({...h,...line,fare:line.cents/100,ref:line.id.slice(0,8)}))
   continue
  }
  if(h.stars)part(actions,'b','stars','★ '+h.stars+' / 5')
@@ -240,9 +240,9 @@ function driverEarningsPage(body){
   part(card,'small','','Ride '+h.ref);
   if(h.s!==6)continue;
   itinerary(card,h);
-  part(card,'small','',h.method+' · Gross '+money(h.fare)+' · Fee '+h.rate+'% ('+money(commission(h)+(h.discountCents||0)/100)+')'+(h.discountCents?' · MatiWheels credit '+money(h.discountCents/100):''));
+  part(card,'small','',h.method+' · Gross '+money(driverGross(h))+' · Fee '+h.rate+'% ('+money(commission(h))+')'+(h.discountCents?' · MatiWheels credit '+money(h.discountCents/100):''));
   const net=part(card,'div','mwWalletLine mwWalletTotal');
   part(net,'span','','Net earnings');
-  part(net,'strong','',money(h.fare-commission(h)));
+  part(net,'strong','',money(driverGross(h)-commission(h)));
  }
 }

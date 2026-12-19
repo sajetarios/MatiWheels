@@ -227,7 +227,7 @@ export function mount(host, request, el, button) {
             (enabled ? "Apply real charges" : "Use test credits") +
               " for new bookings at " +
               rate.value +
-              "%?",
+              "% commission and "+discount.value+"% Group Ride discount?",
           )
         )
           load({

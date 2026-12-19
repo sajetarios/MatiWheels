@@ -661,7 +661,7 @@ async function dispatchFixture(t,vehicles){
     db.sqlite.prepare("INSERT INTO sessions VALUES(?,?,?)").run(await sign(env.MW_PEPPER,"session:"+token),name,now+600000);
     users[name]=async(op,args={},status=200)=>{
       const r=await api(env,{op,role,...args},{token});
-      assert.equal(r.status,status,name+" "+op+" "+JSON.stringify(r.data.error));
+      assert.ok([status].flat().includes(r.status),name+" "+op+" "+r.status+" "+JSON.stringify(r.data.error));
       return r.data;
     };
   }
@@ -777,4 +777,16 @@ test("Super Admin sets the Group Ride rate and the platform funds it without red
   }
   assert.equal(db.sqlite.prepare("SELECT sum(cost) cost FROM revenue_entries").get().cost,2240);
   assert.equal(db.sqlite.prepare("SELECT sum(income) income FROM revenue_entries").get().income,3200);
+});
+
+test("Concurrent organizers cannot reserve the same cars or reuse a changed group quote",async t=>{
+  const {db,p1,p2}=await dispatchFixture(t,{d1:4,d2:4});
+  const q={v:0,a:0,b:1,n:8,method:"Cash",consent:true};
+  const offers=await Promise.all([p1,p2].map(user=>user("fareQuote",q)));
+  await p1("request",{...q,...offers[0],groupPlan:"changed"},409);
+  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides").get().n,0);
+  const entries=await Promise.all([p1,p2].map((user,i)=>user("request",{...q,...offers[i]},[200,409])));
+  assert.equal(entries.filter(r=>r.trip).length,1);
+  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides WHERE stage=1").get().n,2);
+  assert.equal(db.sqlite.prepare("SELECT count(distinct p) n FROM rides WHERE stage=1").get().n,1);
 });
