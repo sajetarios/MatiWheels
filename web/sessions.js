@@ -27,7 +27,20 @@ const portalSessions = (() => {
     window.addEventListener('storage', e => {
       if (!e.key || e.key === name(role)) sync(true)
     })
-    window.addEventListener('pageshow', e => { if (e.persisted) sync() })
+    // Do not reveal a cached authenticated screen after browser Back/Forward.
+    // A fresh load verifies the current server session, including remote revocation.
+    let cachedPrivateView=false
+    window.addEventListener('pagehide', e => {
+      if(e.persisted && current()){
+        cachedPrivateView=true
+        document.documentElement.style.visibility='hidden'
+      }
+    })
+    window.addEventListener('pageshow', e => {
+      if(!e.persisted)return
+      if(cachedPrivateView){location.reload();return}
+      sync()
+    })
     document.addEventListener('visibilitychange', () => { if (!document.hidden) sync() })
   }
   async function end(role, value) {
