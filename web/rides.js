@@ -288,6 +288,7 @@ $('rdBook').after(Object.assign(document.createElement('button'),{id:'anyDriver'
 $('anyDriver').onclick=()=>bookChoice(null)
 let choice=0,previewIntent=new URLSearchParams(location.search).get('details')==='pedicab'
 const fav=()=>Number(sessionStorage.getItem('mwRideFavorite')??-1)
+let fareNotice=null
 let previewSeq=0,latestPhoto=null,fareOffer=null,fareVersion=null,fareRevision=null,fareBusy=false
 const fareRoute=()=>JSON.stringify({...selection(),v:choice,pin:draft})
 function currentFare(){return fareOffer&&fareOffer.session===token&&fareOffer.route===fareRoute()&&fareOffer.priceQuote.version===fareVersion&&fareOffer.priceQuote.rev===fareRevision&&fareOffer.priceQuote.expires>Date.now()?fareOffer:null}
@@ -297,6 +298,7 @@ function paintFare(){
  check.hidden=!active||!!offer;check.disabled=fareBusy
  check.textContent=fareBusy?'Checking road fare…':'Check road fare'
  breakdown.hidden=!active;breakdown.textContent=offer?((offer.tariff.meters/1000).toFixed(2)+' km by road · Tier '+offer.tariff.tier+' · '+(offer.tariff.basis==='passenger'?'Per passenger':'Per trip')+' · No extra pickup fee'+(Number.isSafeInteger(offer.tariff.baseCents)?' · First 3 km ₱'+(offer.tariff.baseCents/100).toFixed(2)+' + extra ₱'+(offer.tariff.extraCents/100).toFixed(2):'')):'Check the road distance using TomTom to see your fare before booking.'
+ if(active&&!offer&&fareNotice?.session===token&&fareNotice.route===fareRoute())breakdown.textContent=fareNotice.message
  if(offer?.tariff.tier&&offer.tariff.basis==='passenger'){
   const r=offer.tariff
   breakdown.textContent=(r.meters/1000).toFixed(3)+' km · Tier '+r.tier+' · '+money(r.baseCents/100)+' first 3 km + '+money(r.extraCents/100)+' extra per passenger × '+selection().n
@@ -311,7 +313,7 @@ function paintFare(){
 $('rdFareCheck').onclick=async()=>{
  if(fareBusy||!fareVersion||!t?.approved)return
  const route=fareRoute(),session=token,version=fareVersion,revision=fareRevision
- fareBusy=true;paintFare()
+ fareNotice=null;fareBusy=true;paintFare()
  try{
   const result=await fleetAPI('fareQuote',{...selection(),v:choice,pin:draft,consent:true})
   if(session!==token||route!==fareRoute()||!$('rideDetails').open||version!==fareVersion||revision!==fareRevision)return
@@ -320,7 +322,7 @@ $('rdFareCheck').onclick=async()=>{
   const checked=fareOffer
   setTimeout(()=>{if(fareOffer===checked&&$('rideDetails').open){fareOffer=null;paintFare()}},Math.min(180000,Math.max(0,result.priceQuote.expires-Date.now())))
   $('rdBook').disabled=!confirmedCar
- }catch(e){if(session===token&&route===fareRoute()&&$('rideDetails').open)alert(e.message)}
+ }catch(e){if(session===token&&route===fareRoute()&&$('rideDetails').open)fareNotice={session,route,message:e.message}}
  finally{fareBusy=false;if($('rideDetails').open)paintFare()}
 }
 $('rdPhoto').insertAdjacentHTML('afterend','<strong id="photoNotice"></strong>')

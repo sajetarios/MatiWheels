@@ -107,7 +107,7 @@ export async function navigationMapResource(db,env,context,raw,fetcher=fetch,now
   check(navigationReady(env),"TomTom map is not configured.",503);
   await reserve(db,resource.kind,context.owner,context.session,context.ride,now);
   let response;
-  try{response=await fetcher(resource.url.href,{method:"GET",headers:{"TomTom-Api-Key":key,"Accept-Language":"en-PH"},redirect:"error",signal:AbortSignal.timeout(8000)})}
+  try{response=await fetcher(resource.url.href,{method:"GET",headers:{"TomTom-Api-Key":key,"Accept-Language":"en-PH"},redirect:"manual",signal:AbortSignal.timeout(8000)})}
   catch{check(false,"Map provider unavailable.",502)}
   check(response.ok,"TomTom map resource unavailable.",response.status===429?429:502);
   const mime=response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()||"";
