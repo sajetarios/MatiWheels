@@ -757,8 +757,9 @@ function streets(node,onPin,onNote,options={}){
   }
   stage.dataset.flow=traffic.state
   const signal=indicator.querySelector('.mw-signal'),caption=indicator.querySelector('.mw-flow-detail')
-  signal.hidden=!road
-  const label=traffic.label||(traffic.state==='stale'?'Traffic stale':'No live traffic')
+  // Always show an honest traffic status, including when there is no road route.
+  signal.hidden=false
+  const label=traffic.label||(traffic.state==='stale'?'Traffic stale':traffic.state==='pending'?(request?'Checking traffic':'Traffic pending'):'Traffic unavailable')
   if(signal.textContent!==label)signal.textContent=label
   if(caption.textContent!==detail)caption.textContent=detail
   const trafficSections=traffic.fresh?mwNavigation.remainingTraffic(road):[]
