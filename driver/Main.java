@@ -29,7 +29,7 @@ public class Main extends Activity {
  volatile boolean active;
  TextToSpeech navigationSpeech;
  volatile boolean navigationSpeechReady;
- String key="",alias="";
+ volatile String key="",alias="";
  volatile JSONObject t;
  int a=0,b=1,v=2,n=1;
  Handler h=new Handler(Looper.getMainLooper());
@@ -1028,8 +1028,11 @@ public class Main extends Activity {
      android.net.Uri uri=r.getUrl();
      if("https".equals(uri.getScheme())&&"tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png"))return null;
      if("https".equals(uri.getScheme())&&"local.mati.invalid".equals(uri.getHost())){
+      if("/navigation".equals(uri.getPath()))return access.navigation(uri,key,"driver");
       String file=uri.getLastPathSegment();
-      if(Arrays.asList("map.html","leaf.js","leaf.css","map.css","streets.js").contains(file))
+      if(Arrays.asList("maplibre-gl.css","maplibre-gl-csp.js","maplibre-gl-csp-worker.js").contains(file))
+       try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":"text/css","UTF-8",getAssets().open("maplibre-5.24.2/"+file));}catch(IOException e){}
+      if(Arrays.asList("map.html","leaf.js","leaf.css","map.css","streets.js","vector-map.js").contains(file))
        try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":file.endsWith("css")?"text/css":"text/html","UTF-8",getAssets().open(file));}catch(IOException e){}
      }
      return new WebResourceResponse("text/plain","UTF-8",null);

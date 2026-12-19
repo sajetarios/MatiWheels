@@ -10,6 +10,11 @@ try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", 
 const output = "out/pages";
 await rm(output, { force: true, recursive: true });
 await cp("web", output, { recursive: true });
+// Load the pinned renderer and CSP worker locally only for eligible active rides.
+const renderer = "/maplibre-5.24.2/";
+await mkdir(output + renderer);
+for (const asset of ["maplibre-gl-csp.js","maplibre-gl-csp-worker.js","maplibre-gl.css","LICENSE.txt"])
+  await cp("node_modules/maplibre-gl/dist/" + asset, output + renderer + asset);
 await mkdir(output + "/admin");
 await cp("cloud/admin.html", output + "/admin/index.html");
 await writeFile(output + "/release.json", JSON.stringify({ ...release, revision }) + "\n");

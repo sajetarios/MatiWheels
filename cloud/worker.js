@@ -1,3 +1,4 @@
+import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
 import { refreshFuel } from "./mati-fuel.js";
 import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
@@ -571,6 +572,7 @@ class Pilot {
         view.contact = contacts?.[driver ? "passenger" : "driver"] || "";
       }
       if ([2, 4].includes(t.s)) view.routing = await routingSnapshot(this.db, this.env, t);
+      if ([2,3,4].includes(t.s) && navigationReady(this.env)) view.vectorMap = true;
       out.trip = view;
     }
     return out;
@@ -864,6 +866,12 @@ class Pilot {
       return this.bindBrowser(result, this.browser.persistent, row.sessionExpiry - Date.now());
     }
     let t = await this.active(u);
+    if (op === "navigationMap") {
+      check(t && t.id === q.id && [2,3,4].includes(t.s), "Active ride required.", 403);
+      return navigationMapResource(this.db, this.env,
+        { owner: u.id, session: this.session, ride: t.id },
+        q.resource === "style" ? navigationStyleURL : q.resource);
+    }
     if (op === "route") {
       check(driver && t && q.id === t.id && q.s === t.s && [2, 4].includes(t.s),
         "Routing is available only to the assigned driver on the current ride leg.", 403);
@@ -1670,6 +1678,7 @@ export default {
       const pilot = new Pilot(env);
       pilot.roadFares = url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
       const result = await pilot.route(request, path);
+      if (result instanceof Response) return result;
       const response = Response.json(result, { headers });
       for (const cookie of pilot.cookies) response.headers.append("Set-Cookie", cookie);
       return response;

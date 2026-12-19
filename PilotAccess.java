@@ -74,6 +74,41 @@ final class PilotAccess {
         return code;
     }
 
+    // WebView supplies only a ride id and a resource. The session stays native.
+    android.webkit.WebResourceResponse navigation(android.net.Uri uri, String session, String role) {
+        HttpURLConnection c = null;
+        try {
+            String ride = uri.getQueryParameter("id"), resource = uri.getQueryParameter("resource");
+            if (ride == null || ride.length()>64 || resource == null || resource.length()>1800 ||
+                session == null || session.length()!=64) throw new IOException();
+            org.json.JSONObject body = new org.json.JSONObject().put("op","navigationMap")
+                .put("role",role).put("id",ride).put("resource",resource);
+            c = open(Main.END,this);
+            c.setConnectTimeout(9000); c.setReadTimeout(10000);
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.setRequestProperty("Content-Type","application/json");
+            c.setRequestProperty("Authorization","Bearer "+session);
+            try (java.io.OutputStream out=c.getOutputStream()) { out.write(body.toString().getBytes("UTF-8")); }
+            String kind=c.getHeaderField("X-MW-Map-Resource");
+            if (c.getResponseCode()!=200 || !java.util.Arrays.asList("map","flow","asset").contains(kind))
+                throw new IOException();
+            java.util.Map<String,String> headers=new java.util.HashMap<>();
+            headers.put("Cache-Control","no-store"); headers.put("X-MW-Map-Resource",kind);
+            try (java.io.InputStream in=c.getInputStream(); java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()) {
+                byte[] block=new byte[8192]; int n;
+                while ((n=in.read(block))!=-1) {
+                    if (bytes.size()+n>4000000) throw new IOException();
+                    bytes.write(block,0,n);
+                }
+                return new android.webkit.WebResourceResponse(c.getContentType().split(";")[0],null,
+                    200,"OK",headers,new java.io.ByteArrayInputStream(bytes.toByteArray()));
+            }
+        } catch (Exception unavailable) {
+            return new android.webkit.WebResourceResponse("text/plain","UTF-8",503,"Unavailable",
+                java.util.Collections.emptyMap(),new java.io.ByteArrayInputStream(new byte[0]));
+        } finally { if (c!=null) c.disconnect(); }
+    }
+
     private static void expire(PilotAccess ui) {
         expired = true;
         if (ui != null) ui.activity.runOnUiThread(() -> ui.showIfNeeded());

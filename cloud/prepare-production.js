@@ -67,7 +67,7 @@ export function deploymentTarget(env) {
   return { account, project, branch, database };
 }
 
-export function assertProjectTarget(project, target) {
+export function assertProjectTarget(project, target, requireNavigation = false) {
   if (!project || project.name !== target.project || project.production_branch !== target.branch)
     throw new Error("Production project or branch does not match; refusing deployment.");
   const production = project.deployment_configs?.production;
@@ -75,6 +75,18 @@ export function assertProjectTarget(project, target) {
     throw new Error("Production D1 binding does not match; refusing deployment.");
   if (production?.env_vars?.TOMTOM_API_KEY?.type !== "secret_text")
     throw new Error("Production TOMTOM_API_KEY must be a Cloudflare secret before deployment.");
+  if (requireNavigation) {
+    const vars = production?.env_vars || {};
+    // This opt-in is an operator attestation, not evidence of a live route by
+    // itself. Never set it automatically or publish a map-disabled release.
+    if (vars.MW_NAVIGATION_MAP_READY?.type !== "plain_text" ||
+        vars.MW_NAVIGATION_MAP_READY.value !== "true" ||
+        vars.MW_NAVIGATION_DISABLED?.type === "secret_text" ||
+        vars.MW_NAVIGATION_DISABLED?.value === "true" ||
+        vars.ROUTING_DISABLED?.type === "secret_text" ||
+        vars.ROUTING_DISABLED?.value === "true")
+      throw new Error("Navigation release blocked: verify live TomTom map, traffic and routing on the existing free account, then confirm production navigation readiness.");
+  }
 }
 
 function assertSchema(rows, objects, complete) {
@@ -91,7 +103,7 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, fetchImpl = fetch, log = console.log }) {
+export async function prepareProduction({ env = process.env, migration, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = validateRoutingMigration(migration);
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.account}`;
@@ -115,7 +127,7 @@ export async function prepareProduction({ env = process.env, migration, fetchImp
     return data.result;
   }
   const project = await api(`/pages/projects/${target.project}`);
-  assertProjectTarget(project, target);
+  assertProjectTarget(project, target, requireNavigation);
   const db = await api(`/d1/database/${target.database}`);
   if (db?.uuid !== target.database) throw new Error("D1 database identity does not match; refusing migration.");
   const queryPath = `/d1/database/${target.database}/query`;
@@ -153,7 +165,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const release = JSON.parse(await readFile(new URL("../out/pages/release.json", import.meta.url), "utf8"));
     if (release.revision !== process.env.GITHUB_SHA) throw new Error("Built release does not match the checked commit.");
     const migration = await readFile(new URL("migrations/0002-routing.sql", import.meta.url), "utf8");
-    await prepareProduction({ migration });
+    // Any release from v0.41 onward contains the navigation migration.
+    const [major, minor] = release.version.split(".").map(Number);
+    await prepareProduction({ migration, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

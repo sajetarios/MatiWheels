@@ -1,0 +1,116 @@
+// Authenticated, geographically bounded TomTom map resources. No key is sent to clients.
+import { check } from "./security.js";
+
+const DAY=86400000;
+const host=/^(?:[a-d]\.)?api\.tomtom\.com$/i;
+const limits=Object.freeze({map:[3000,90000,600],flow:[3000,90000,600],asset:[300,9000,100]});
+const allowedQuery=new Set(["apiVersion","layer","geopoliticalView","view","language","map","trafficFlow","trafficIncidents","hillshade","attributes","tags","tileSize","style","type","format"]);
+const styleBase="https://api.tomtom.com/maps/orbis/assets/styles/0.*/style";
+const styleQuery="?apiVersion=1&map=basic_street-light-driving&trafficFlow=flow_relative-light";
+export const navigationStyleURL=styleBase+styleQuery;
+const tileX=(lon,z)=>Math.floor((lon+180)/360*2**z);
+const tileY=(lat,z)=>Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*2**z);
+export function navigationResource(raw){
+  check(typeof raw==="string"&&raw.length<=1800,"Invalid map resource.",400);
+  let url;try{url=new URL(raw)}catch{check(false,"Invalid map resource.",400)}
+  check(url.protocol==="https:"&&host.test(url.hostname)&&!url.port&&!url.username&&!url.password&&!url.hash,"Map resource denied.",403);
+  url.hostname="api.tomtom.com";
+  // Provider styles sometimes contain a placeholder. Never accept a real key
+  // supplied by a client and never forward client credentials upstream.
+  url.searchParams.delete("key");
+  for(const [name,value] of url.searchParams){
+    check(allowedQuery.has(name)&&value.length<=160&&/^[A-Za-z0-9_.,* -]+$/.test(value),"Map parameter denied.",403);
+    check(url.searchParams.getAll(name).length===1,"Map parameter denied.",403);
+  }
+  let kind,type;
+  const p=url.pathname;
+  const tile=p.match(/^\/maps\/orbis\/(?:map-display\/tile|display\/(?:vector|raster)\/tile|traffic\/flow\/(?:vector|raster)\/tile|traffic\/tile\/flow)\/(\d{1,2})\/(\d{1,8})\/(\d{1,8})(?:\.pbf)?$/);
+  if(tile){
+    const [z,x,y]=tile.slice(1).map(Number),n=2**z;
+    check(z>=8&&z<=22&&x<n&&y<n&&x>=tileX(126.09,z)&&x<=tileX(126.39,z)&&y>=tileY(7.05,z)&&y<=tileY(6.84,z),"Map tile outside the Mati service area.",403);
+    kind=p.includes("/traffic/")?"flow":"map"; type=p.includes("/raster/")?"png":"tile";
+  }else if(/^\/maps\/orbis\/assets\/styles\/[0-9.*-]{1,40}\/style$/.test(p)){
+    check(url.searchParams.get("map")==="basic_street-light-driving"&&url.searchParams.get("trafficFlow")==="flow_relative-light"&&url.searchParams.get("apiVersion")==="1"&&[...url.searchParams.keys()].length===3,"Map style denied.",403);
+    kind="asset";type="style";
+  }else if(/^\/maps\/orbis\/assets\/sprites\/[0-9.*-]{1,40}\/sprite(?:@2x)?\.(?:png|json)$/.test(p)){
+    kind="asset";type=p.endsWith(".png")?"png":"json";
+  }else if(/^\/maps\/orbis\/assets\/fonts\/[0-9.*-]{1,40}\/[A-Za-z0-9%,_+ .-]{1,160}\/\d{1,6}-\d{1,6}\.pbf$/.test(p)){
+    kind="asset";type="tile";
+  }else check(false,"Map resource denied.",403);
+  return {url,kind,type};
+}
+function quotaBuckets(kind,owner,now){
+  const date=new Date(now),day=date.toISOString().slice(0,10),month=day.slice(0,7);
+  const nextDay=Date.parse(day+"T00:00:00Z")+DAY;
+  const nextMonth=Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,1);
+  const [daily,monthly,personal]=limits[kind];
+  return [
+    ["mw-map:"+kind+":d:"+day,nextDay,daily],
+    ["mw-map:"+kind+":m:"+month,nextMonth,monthly],
+    ["mw-map:"+kind+":u:"+owner+":"+day,nextDay,personal]
+  ];
+}
+async function reserve(db,kind,owner,session,ride,now){
+  const buckets=quotaBuckets(kind,owner,now);
+  const sql=(statement,...values)=>db.prepare(statement).bind(...values);
+  try{
+    // D1 executes the entire batch atomically. Expired sessions, changed rides
+    // and exhausted quotas cannot consume upstream requests.
+    await db.batch([
+      sql("INSERT INTO routing_abort SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sessions s JOIN rides r ON (r.p=s.owner OR r.d=s.owner) WHERE s.digest=? AND s.owner=? AND s.expires>? AND r.id=? AND r.stage IN (2,3,4))",session,owner,now,ride),
+      ...buckets.map(([bucket,,limit])=>sql("INSERT INTO routing_abort SELECT 1 WHERE EXISTS(SELECT 1 FROM attempts WHERE bucket=? AND hits>=?)",bucket,limit)),
+      ...buckets.map(([bucket,until])=>sql("INSERT INTO attempts(bucket,until_ms,hits) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1",bucket,until))
+    ]);
+  }catch(e){
+    check(false,/routing_precondition|CHECK constraint/.test(String(e?.message))?"Map allowance reached or trip changed.":"Map usage verification unavailable.",/routing_precondition|CHECK constraint/.test(String(e?.message))?429:503);
+  }
+}
+function scrubStyle(text,key){
+  let parsed;try{parsed=JSON.parse(text)}catch{check(false,"Invalid map style.",502)}
+  check(parsed?.version===8&&parsed.sources&&Array.isArray(parsed.layers),"Invalid map style.",502);
+  // Rewrite key-bearing provider URLs; leave attribution and normal style
+  // expressions intact. The client also refuses all non-TomTom resource URLs.
+  const scrub=value=>{
+    if(typeof value==="string"){
+      if(/^https:\/\//i.test(value)&&/[?&]key=/i.test(value))
+        return value.replace(/([?&])key=[^&#]*/ig,"$1").replace(/\?&/g,"?").replace(/&&+/g,"&").replace(/[?&]$/,"");
+      return value;
+    }
+    if(Array.isArray(value))return value.map(scrub);
+    if(value&&typeof value==="object")return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,scrub(v)]));
+    return value;
+  };
+  const safe=JSON.stringify(scrub(parsed));
+  check(!safe.includes(key),"Map style contains unsafe credentials.",502);
+  return safe;
+}
+export function navigationReady(env){
+  return typeof env.TOMTOM_API_KEY==="string" && env.TOMTOM_API_KEY.trim().length>=16 &&
+    env.MW_NAVIGATION_MAP_READY==="true" && env.MW_NAVIGATION_DISABLED!=="true";
+}
+export async function navigationMapResource(db,env,context,raw,fetcher=fetch,now=Date.now()){
+  const resource=navigationResource(raw);
+  const key=typeof env.TOMTOM_API_KEY==="string"?env.TOMTOM_API_KEY.trim():"";
+  check(navigationReady(env),"TomTom map is not configured.",503);
+  await reserve(db,resource.kind,context.owner,context.session,context.ride,now);
+  let response;
+  try{response=await fetcher(resource.url.href,{method:"GET",headers:{"TomTom-Api-Key":key,"Accept-Language":"en-PH"},redirect:"error",signal:AbortSignal.timeout(8000)})}
+  catch{check(false,"Map provider unavailable.",502)}
+  check(response.ok,"TomTom map resource unavailable.",response.status===429?429:502);
+  const mime=response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()||"";
+  const expected=resource.type==="style"||resource.type==="json"?mime==="application/json":resource.type==="png"?mime==="image/png":["application/vnd.mapbox-vector-tile","application/x-protobuf","application/octet-stream","application/protobuf"].includes(mime);
+  check(expected,"Unexpected map resource.",502);
+  const sizeLimit=resource.type==="style"?4000000:1500000;
+  check(Number(response.headers.get("content-length"))<=sizeLimit,"Map resource too large.",502);
+  const reader=response.body?.getReader();check(reader,"Empty map response.",502);
+  let bytes=0;const chunks=[];
+  for(;;){
+    const {done,value}=await reader.read();if(done)break;
+    bytes+=value.length;if(bytes>sizeLimit){await reader.cancel();check(false,"Map resource too large.",502)}
+    chunks.push(value);
+  }
+  const buffer=new Uint8Array(bytes);let offset=0;
+  for(const chunk of chunks){buffer.set(chunk,offset);offset+=chunk.length}
+  const body=resource.type==="style"?scrubStyle(new TextDecoder().decode(buffer),key):buffer;
+  return new Response(body,{headers:{"Content-Type":mime,"Cache-Control":resource.kind==="flow"?"private, max-age=45":"private, max-age=300","Vary":"Authorization, Cookie","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin","X-MW-Map-Resource":resource.kind}});
+}
