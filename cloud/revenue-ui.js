@@ -199,6 +199,8 @@ export function mount(host, request, el, button) {
           : "To enable charges, configure production mode and the PayMongo live key and webhook secret.",
       );
       const bar = el(b, "div", "", "revBar");
+      note(b,"MatiWheels funds the discount on 2 or more cars. Enter 0 to disable it. Driver earnings stay the same.");
+      const discount=field(bar,"Group Ride discount (%)","number",d.groupPercent??5);
       const rate = field(bar, "Commission (%)", "number", d.rate),
         pass = field(
           bar,
@@ -208,6 +210,7 @@ export function mount(host, request, el, button) {
         );
       const save = (enabled) => {
         if (
+          discount.value==="" || !Number.isInteger(+discount.value) || +discount.value<0 || +discount.value>100 ||
           rate.value === "" ||
           pass.value === "" ||
           !Number.isInteger(+rate.value) ||
@@ -224,13 +227,14 @@ export function mount(host, request, el, button) {
             (enabled ? "Apply real charges" : "Use test credits") +
               " for new bookings at " +
               rate.value +
-              "%?",
+              "% commission and "+discount.value+"% Group Ride discount?",
           )
         )
           load({
             action: "settings",
             rev: d.rev,
             enabled,
+            groupPercent:+discount.value,
             rate: +rate.value,
             pass: amount(pass),
           });

@@ -141,24 +141,25 @@ const note=s=>$('note').textContent=s
 for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
 $('b').value=1
 const seatLimit=[6,1,5]
-let carSeats=0,payMode='group'
+let carSeats=0,payMode='group',pedicab='shared'
 function capacity(){
  const n=+$('n').value||1
  if(n>seatLimit[v])v=0
  if(n>4&&carSeats===4)carSeats=0
  if(n===1||v!==2)payMode='group'
 }
-for(let i=1;i<=6;i++)$('n').add(new Option(i+' passenger'+(i>1?'s':''),i))
+for(let i=1;i<=24;i++)$('n').add(new Option(i+' passenger'+(i>1?'s':'')+(i>6?' · Group Ride':''),i))
 $('n').setAttribute('aria-label','Passengers')
 $('n').onchange=()=>{capacity();paint(true)}
 function selection(type=v){
  const n=+$('n').value
- const options=type===0?{carSeats:n>4?6:carSeats||4}:type===2?{payMode:n>1?payMode:'group'}:{}
+ const options=type===0?(n>6?{}:{carSeats:n>4?6:carSeats||4}):type===2?{pedicab,payMode:n>1?payMode:'group'}:{}
  return {a:+$('a').value,b:+$('b').value,n,v:type,...options}
 }
 function partySummary(ride,receipt=false){
  const {v,n,fare,payMode}=ride
- if(v===1||!n||v===2&&n<2)return ''
+ if(v===1||!n)return ''
+ if(v===2&&n<2)return ride.pedicab==='exclusive'?'Exclusive · All five seats reserved':ride.pedicab==='shared'?'Shared · Other riders may join':''
  const cents=Math.round(fare*100),low=Math.floor(cents/n),extra=cents%n
  const shares=extra?extra+' × '+money((low+1)/100)+' + '+(n-extra)+' × '+money(low/100):money(low/100)+' each'
  if(v===0){
@@ -166,12 +167,14 @@ function partySummary(ride,receipt=false){
   const label='Exclusive car'+(seats?' · '+seats+'-seater':'')+' · One fare for '+n+(n===1?' passenger':' passengers')
   return label+(n>1?' · If split: '+shares:'')
  }
- return payMode==='each'?'Pay each · '+shares+(receipt?'':' · Confirm once after everyone pays'):'Pay as group · One payment of '+money(fare)
+ const mode=ride.pedicab==='exclusive'?'Exclusive · ':ride.pedicab==='shared'?'Shared · ':''
+ return mode+(payMode==='each'?'Pay each · '+shares+(receipt?'':' · Confirm once after everyone pays'):'Pay as group · One payment of '+money(fare))
 }
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
 function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
 let method='Cash'
+const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
 const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
 function idemKey(){return 'mw_'+keyForGps()}
@@ -182,6 +185,28 @@ function paymentPanel(edit,tr){
  if(edit){
   panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Verified':'Test only')+'</b></div><div id=methods></div><small>'+(prod?'Cash or e-wallet/QRPh verified by driver receipt and HMAC code.':'No real cash or transfers. QR codes contain sample text only.')+'</small>'
   const n=+$('n').value
+  if(n>6){
+   panel.replaceChildren()
+   part(panel,'strong','','Group Ride · '+n+' passengers')
+   part(panel,'p','', 'One pickup, one destination and one invoice. Pay each driver in cash.'+(prod?'':' Test only.'))
+   const pct=t.groupPercent??5
+   part(panel,'small','',pct?'MatiWheels covers '+pct+'% for two or more cars.':'Regular car rates apply.')
+   add(panel,'Check cars & total',groupQuote).className='primary'
+   return
+  }
+  if(v===2){
+   const label=document.createElement('label')
+   label.textContent='Pedicab ride'
+   const rideType=document.createElement('select')
+   rideType.id='pedicabMode'
+   rideType.add(new Option('Shared · Pay per rider','shared'))
+   rideType.add(new Option('Exclusive · Reserve 5 seats','exclusive'))
+   rideType.value=pedicab
+   rideType.onchange=()=>{pedicab=rideType.value;paint(true)}
+   label.append(rideType)
+   part(label,'small','',pedicab==='shared'?'Other riders may join. Choose a named pickup and destination.':'Private ride. Your group pays for all five seats.')
+   panel.insertBefore(label,$('methods'))
+  }
   if(v===0||v===2&&n>1){
    const label=document.createElement('label')
    label.textContent=v===0?'Exclusive car · One fare':'Pedicab payment'
@@ -630,13 +655,13 @@ function paint(force){
  if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
  $('swap').disabled=!!draft
  $('cars').innerHTML=vehicles.map((x,i)=>'<button aria-pressed="'+(v===i)+'" class="'+(v===i?'on':'')+'"><img alt="" src="'+artwork[i]+'">'+x+'</button>').join('')
- Array.from($('cars').children).forEach((el,i)=>{el.disabled=+$('n').value>seatLimit[i];el.onclick=()=>{v=i;capacity();paint(true)}})
+ Array.from($('cars').children).forEach((el,i)=>{el.disabled=i!==0&&+$('n').value>seatLimit[i];el.onclick=()=>{v=i;capacity();paint(true)}})
 
  const q=s?tr:pin?customFare(pin,b,v,+$('n').value):quote(a,b,v,+$('n').value)
  const official=edit&&t.tariffVehicles?.includes(v)
  $('quote').textContent=official?'Check fare':edit||s?'₱'+q.fare:''
  $('estimate').textContent=official?'Road distance · Approved tariff':edit||s?q.minutes+' min · '+(q.tariff?'Approved test fare':'Test estimate'):''
- $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.matchingReady===false?'Waiting for fresh GPS before matching rides.':'Online · Waiting for ride requests. Passenger browsing is private.'):(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?(tr.favorite?' · Waiting up to 30 seconds.':' · Request expires after 10 minutes.'):'')
+ $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.matchingReady===false?'Waiting for fresh GPS before matching rides.':'Online · Waiting for ride requests. Passenger browsing is private.'):(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':' · Request expires after 10 minutes.'):'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
  $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
  $('go').disabled=driver?s===5||matchingStarting:s===0?!pin&&a===b:s!==5
@@ -645,6 +670,7 @@ function paint(force){
  renderExtras(s,edit,tr)
  tripActions(s,tr)
  if(appRole==="passenger")passengerHome(edit,q,a,b,pin)
+ dispatchPanel(tr,edit)
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+' settled · ₱'+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.custom?'Custom pickup':places[h.a])+' → '+places[h.b]+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
@@ -680,7 +706,7 @@ function expirePortalSession(){
  setMode('signin');$('authError').textContent='Please sign in again.'
 }
 async function call(op,extra={}){
- if(op==='get')extra={...extra,...matchingFields()}
+ if(op==='get')extra={...(t?.trip?.invoice&&t.trip.s<5?{focus:t.trip.id}:{}),...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
  lastSync=Date.now()
@@ -851,7 +877,7 @@ $('out').onclick=async()=>{if(busy)return;stopMatchingWatch();stopSharing();busy
 $('go').onclick=()=>{
  const r=t.trip
  if(!r&&driver){if(t.online){stopMatchingWatch();call('offline')}else goOnlineGPS();return}
- if(!r&&appRole==='passenger'){openChoice(v);return}
+ if(!r&&appRole==='passenger'){if(+$('n').value>6)groupQuote();else openChoice(v);return}
  if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
  if(r.s===1&&r.direct&&r.extra)return
  if(r.s===5){
@@ -1135,7 +1161,7 @@ function add(parent,label,fn){
  const el=document.createElement(fn?'button':'p')
  el.textContent=label;if(fn)el.onclick=fn;parent.append(el);return el
 }
-function fees(rows){return rows.filter(x=>x.s===6).reduce((sum,h)=>sum+h.fare,0)}
+function fees(rows){return rows.filter(x=>x.s===6).reduce((sum,h)=>sum+(driver?driverGross(h):h.fare),0)}
 async function accountAction(op,fields){
  try{await fleetAPI(op,fields);$('sheet').close();await call('get')}
  catch(e){alert(e.message)}
@@ -1316,7 +1342,7 @@ function tripActions(s,tr){
   })
  }else if(tr?.extra)add(box,'Includes approved pickup fee of '+money(tr.extra))
  if(!driver&&!s){
-  const last=t.history.find(h=>h.s===6&&!h.stars)
+  const last=t.history.find(h=>h.s===6&&!h.stars&&!h.invoice)
   if(last)add(box,'Rate completed ride · '+last.ref,()=>rateRide(last))
  }
 }
@@ -1349,7 +1375,7 @@ function renderExtras(s,edit,tr){
    vehiclePicture(box,c.photoTag,tr.id)
   }
  }
- $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(tr.fare-commission(tr))+'</b></div>':'')+progress(s):''
+ $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!draft&&$('a').value!==$('b').value)
  const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
  const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
@@ -1387,7 +1413,7 @@ function renderExtras(s,edit,tr){
    if(appRole==='passenger'&&!t.trip)add(body,'Favorite drivers & past rides',previousDrivers)
    if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
    saved.forEach((r,index)=>{
-    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;$('n').value=r.n;carSeats=r.carSeats||0;payMode=method==='Cash'?r.payMode||'group':'group';capacity();$('sheet').close();paint(true)}).disabled=!!t.trip
+    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;$('n').value=r.n;carSeats=r.carSeats||0;pedicab=r.pedicab||'shared';payMode=method==='Cash'?r.payMode||'group':'group';capacity();$('sheet').close();paint(true)}).disabled=!!t.trip
     add(body,'Remove route',()=>{saved.splice(index,1);$('sheet').close();btn.click()})
    });return
   }
@@ -1428,3 +1454,49 @@ document.addEventListener('visibilitychange',()=>{
  if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
 })
 window.addEventListener('online',refreshSession)
+
+function dispatchPanel(tr,edit){
+ $('dispatchInfo')?.remove()
+ if(edit&&+$('n').value>6){
+  $('go').textContent='Check Group Ride fare'
+  $('quote').textContent='Group Ride'
+  $('estimate').textContent='One invoice · Cash per car'
+ }
+ if(!tr?.groupId&&!tr?.pool)return
+ const box=part($('ridebox'),'div','dispatchInfo')
+ box.id='dispatchInfo'
+ if(tr.groupId){
+  part(box,'strong','','Group Ride · Car '+(tr.carIndex+1)+' of '+tr.carCount)
+  if(tr.invoice){
+   const bill=tr.invoice
+   part(box,'p','',bill.n+' passengers · '+money(bill.total/100)+' total · Saved '+money(bill.discount/100))
+   for(const [i,line] of bill.lines.entries()){
+    const label='Car '+(i+1)+' · '+line.driver+' · '+line.n+' riders · '+money(line.cents/100)+' · '+(line.s===1?'Waiting':steps[line.s])
+    if(line.id!==tr.id&&line.s<6)add(box,label+' ›',()=>call('get',{focus:line.id}))
+    else part(box,'small','',label)
+   }
+   part(box,'p','',tr.s===5?'Confirm cash for this car only. The invoice is ready when all drivers confirm.':'The map and messages show the selected car above.')
+  }else{
+   part(box,'small','','Collect '+money(tr.fare)+' · MatiWheels credits '+money(tr.discountCents/100)+' at settlement.')
+  }
+  if(tr.waiting){
+   part(box,'p','',tr.waiting+' driver(s) still to accept. All must accept within two minutes.')
+   if(driver&&tr.s===2){$('go').disabled=true;$('go').textContent='Waiting for other drivers'}
+  }
+  if(tr.departed)$('cancel').hidden=true
+  else $('cancel').textContent='Cancel whole group'
+ }else{
+  part(box,'strong','','Shared pedicab · '+tr.occupied+' of '+tr.capacity+' seats reserved')
+  if(!driver)return
+  for(const line of tr.manifest)part(box,'small','',line.ref+' · '+line.n+' riders · '+money(line.fare)+' · '+(line.offered?'Payment sent':steps[line.s]))
+  if(tr.s===4){
+   const previous=tr.roadside||0
+   part(box,'p','',previous+' roadside · Same destination only. Collect directly outside the app.')
+   const row=part(box,'div','row')
+   for(const delta of [-1,1]){
+    const btn=add(row,delta===1?'+ Roadside rider':'− Rider off',()=>call('roadside',{id:tr.id,previous,delta}))
+    btn.disabled=delta===1?tr.occupied>=tr.capacity:!previous
+   }
+  }
+ }
+}

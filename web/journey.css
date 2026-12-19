@@ -211,3 +211,11 @@ body.mw-passenger-trip #mapStage[data-navigation]{height:clamp(345px,calc(100dvh
 @media(orientation:landscape) and (max-height:540px){
  body.mw-passenger-trip #mapStage[data-navigation]{height:calc(100dvh - 68px);min-height:255px}
 }
+
+#dispatchInfo { border-top: 1px solid #435043; margin-top: 10px; padding-top: 10px; display:grid; gap:6px; font-size:14px; }
+#dispatchInfo strong { color:#e8fb6e; }
+#dispatchInfo p, #dispatchInfo small { margin:0; line-height:1.45; overflow-wrap:anywhere; }
+#dispatchInfo button { min-height:44px; font-size:13px; width:auto; flex:1; }
+#pay label:has(#pedicabMode) { display:grid; gap:5px; margin:8px 0; font-size:13px; }
+#pay #pedicabMode { color:#f2f5ec; background:#303b28; min-height:44px; width:100%; border-radius:10px; font-size:16px; }
+.paper .line strong { overflow-wrap:anywhere; }

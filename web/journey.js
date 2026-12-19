@@ -93,10 +93,15 @@ function historyPage(body,filter=0){
  part(top,'span',done?'badge':'',done?'Completed':'Cancelled or expired')
  itinerary(card,h)
  const info=part(card,'div','between')
- part(info,'span','',[vehicles[h.v],done&&h.method,h.receipt?.driver].filter(Boolean).join(' · '))
+ part(info,'span','',h.invoice?'Group Ride · '+h.invoice.lines.length+' cars':[vehicles[h.v],done&&h.method,h.receipt?.driver].filter(Boolean).join(' · '))
  if(!done)continue
  part(info,'strong','',money(h.fare))
  const actions=part(card,'div','actions')
+ if(h.invoice){
+  add(actions,'View invoice',()=>receiptPage(h)).className='primary'
+  for(const [i,line] of h.invoice.lines.entries())if(!line.stars)add(actions,'Rate car '+(i+1),()=>rateRide({...h,...line,fare:line.cents/100,ref:line.id.slice(0,8)}))
+  continue
+ }
  if(h.stars)part(actions,'b','stars','★ '+h.stars+' / 5')
  else add(actions,'Rate ride',()=>rateRide(h))
  add(actions,'View Receipt',()=>receiptPage(h)).className='primary'
@@ -104,17 +109,25 @@ function historyPage(body,filter=0){
 }
 function receiptPage(h){
  if(h.s!==6)return
- const body=sheet('Ride receipt')
+ const body=sheet(h.invoice?'Group Ride invoice':'Ride receipt')
  $('sheet').dataset.page='receipt'
  const paper=part(body,'article','paper')
  const mark=part(part(paper,'div','wordmark'),'span','mwMark','Mati')
  part(mark,'span','','Wheels')
- part(paper,'small','','Pilot receipt · No real payment')
+ part(paper,'small','',t.productionMode?'MatiWheels · '+(h.invoice?'Group Ride invoice':'Receipt'):'Pilot receipt · No real payment')
  const details=h.receipt||{}, car=details.vehicle
  const vehicle=[vehicles[h.v],car?.color,car?.make,car?.model,car?.year,car?.number].filter(Boolean).join(' · ')
  const extra=h.extra||0
  const [pickup,end]=rideStops(h)
  const rows=[['Ride ID',h.id||h.ref],['Date & time',rideTime(h)],['Passenger',details.passenger||t.name],['Driver',details.driver||'Not recorded'],['Vehicle',vehicle||'Not recorded'],['Pickup',pickup],['Drop-off',end],['Passengers',String(h.n||1)],...(h.payMode||h.exclusive?[['Booking',partySummary(h,true)]]:[]),...(h.tariff?[...(h.tariff.tier?[['Tariff tier',String(h.tariff.tier)]]:[]),['Road distance',(h.tariff.meters/1000).toFixed(2)+' km'],['Charging basis',h.tariff.basis==='passenger'?'Per passenger':'Entire ride'],...(h.tariff.sizeCents?[['Standard ride',money((h.tariff.fareCents-h.tariff.sizeCents)/100)],['6-seater (+'+h.tariff.premiumPercent+'%)',money(h.tariff.sizeCents/100)]]:[]),['Approved fare',money(h.fare)]]:[['Base fare',money(h.fare-extra)],...(extra?[['Extra pickup fee',money(extra)]]:[])]),['Payment method',h.method||'Not recorded'],['Payment status','Confirmed · Test'],['Total paid',money(h.fare)]]
+ if(h.invoice){
+  const bill=h.invoice
+  rows.splice(0,rows.length,['Invoice',bill.id],['Date & time',rideTime(h)],['Organizer',details.passenger||t.name],
+   ['Pickup',pickup],['Drop-off',end],['Passengers',String(bill.n)],
+   ...bill.lines.map((line,i)=>['Car '+(i+1)+' · '+line.driver+' · '+line.n+' riders',money((line.cents+line.discount)/100)]),
+   ['Subtotal',money((bill.total+bill.discount)/100)],['MatiWheels discount ('+bill.percent+'%)','−'+money(bill.discount/100)],
+   ['Payment',bill.complete?'Cash · Confirmed':'Pending'],['Total paid',money(bill.total/100)])
+ }
  for(const [label,value] of rows){
  if(label==='Pickup'){itinerary(paper,h);continue}
  if(label==='Drop-off')continue
@@ -122,7 +135,7 @@ function receiptPage(h){
  part(row,'span','',label)
  part(row,'strong','',value)
  }
- const text=['MatiWheels · Pilot receipt · No real payment',...rows.map(r=>r.join(': '))].join('\n')
+ const text=['MatiWheels · '+(h.invoice?'Group Ride invoice':'Receipt')+(t.productionMode?'':' · Test only'),...rows.map(r=>r.join(': '))].join('\n')
  const controls=part(body,'div','actions')
  if(navigator.share)add(controls,'Share',async()=>{
  try{await navigator.share({title:'MatiWheels receipt',text})}catch(e){if(e.name!=='AbortError')part(body,'p','','Sharing unavailable. Use Download instead.')}
@@ -227,9 +240,9 @@ function driverEarningsPage(body){
   part(card,'small','','Ride '+h.ref);
   if(h.s!==6)continue;
   itinerary(card,h);
-  part(card,'small','',h.method+' · Gross '+money(h.fare)+' · Fee '+h.rate+'% ('+money(commission(h))+')');
+  part(card,'small','',h.method+' · Gross '+money(driverGross(h))+' · Fee '+h.rate+'% ('+money(commission(h))+')'+(h.discountCents?' · MatiWheels credit '+money(h.discountCents/100):''));
   const net=part(card,'div','mwWalletLine mwWalletTotal');
   part(net,'span','','Net earnings');
-  part(net,'strong','',money(h.fare-commission(h)));
+  part(net,'strong','',money(driverGross(h)-commission(h)));
  }
 }

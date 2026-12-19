@@ -268,10 +268,11 @@ async function bookChoice(car){
 }
 function openChoice(j,ref,placement=''){
  if(bookingPending)return
+ if(+$('n').value>6)return groupQuote()
  favoriteMode=!!ref&&placement==='favorite';wanted=ref||null;wantedPlacement=ref&&placement==='sponsored'?'sponsored':'';displayRide(j)
 }
 async function suggestions(force=false){
- if(!t||t.trip||!t.approved||driver)return
+ if(!t||t.trip||!t.approved||driver||+$('n').value>6)return
  if(homeSession!==token){resetDiscovery();homeSession=token}
  const el=$('choices'),image=$('rideImage'),no=$('noPic')
  const route=JSON.stringify({...selection(),pin:draft})
@@ -380,7 +381,11 @@ function passengerHome(edit,q,a,b,pin){
   $('lastReceipt').setAttribute('aria-label','View latest receipt for '+money(last.fare))
   $('lastReceipt').onclick=()=>receiptPage(last)
  }
+ const multi=+$('n').value>6
+ show('feature',!multi)
+ show('homeMore',!multi)
  $('locations').textContent=(pin?'Custom pickup':places[a])+' → '+places[b]
+ if(multi){homeSeq++;homeList=[];homeRequest='';suggestions.route='';return}
  $('fareTime').textContent=!pin&&a===b?'Select stops':t.tariffVehicles?.includes(v)?'Check road fare':'₱'+q.fare+' · '+q.minutes+' min'
  suggestions()
 }
@@ -418,7 +423,7 @@ function paintFare(){
  if(active&&!offer&&fareNotice?.session===token&&fareNotice.route===fareRoute())breakdown.textContent=fareNotice.message
  if(offer?.tariff.tier&&offer.tariff.basis==='passenger'){
   const r=offer.tariff
-  breakdown.textContent=(r.meters/1000).toFixed(3)+' km · Tier '+r.tier+' · '+money(r.baseCents/100)+' first 3 km + '+money(r.extraCents/100)+' extra per passenger × '+selection().n
+  breakdown.textContent=(r.meters/1000).toFixed(3)+' km · Tier '+r.tier+' · '+money(r.baseCents/100)+' first 3 km + '+money(r.extraCents/100)+' extra per passenger × '+(selection(choice).pedicab==='exclusive'?'5 reserved seats':selection().n)
  }
  if(offer?.tariff.model==="road"){
   const r=offer.tariff
@@ -540,7 +545,7 @@ async function updateAvailable(j,count){
   $('rdModel').textContent=car.model||'Not provided'
   $('rdYear').textContent=car.year||'Not provided'
   $('rdColor').textContent=car.color||'Not provided'
-  $('rdSeats').textContent=car.seats+(car.seats===1?' seat':' seats')
+  $('rdSeats').textContent=car.remaining!=null?car.remaining+' free':car.seats+(car.seats===1?' seat':' seats')
   $('rdAbout').textContent=[car.color,car.year,vehicles[j]].filter(Boolean).join(' · ')
   info.replaceChildren()
   // Attribution describes how this detail view was opened. It remains true
@@ -598,3 +603,37 @@ $('rideJump').onclick=$('openImage').onclick=()=>openChoice(v,homeList[0]?.ref)
 if(fav()>=0&&fav()<3){v=fav();capacity()}
 if(previewIntent){previewIntent=false;displayRide(2)}
 passengerReady=true
+
+async function groupQuote(){
+ if(!t?.approved||t.trip||bookingPending)return
+ const session=token,request={...selection(),pin:draft?draft.slice():null,method:'Cash'}
+ if(request.n<7||request.v!==0)return
+ if(!request.pin&&request.a===request.b)return alert('Choose different stops first.')
+ if(!confirm('Calculate one road fare for your group using the pickup and destination?'))return
+ const body=sheet('Group Ride')
+ const status=part(body,'p','','Checking available cars…')
+ const current=()=>token===session&&!t?.trip&&$('sheet').open&&status.isConnected&&
+   JSON.stringify(request)===JSON.stringify({...selection(),pin:draft,method:'Cash'})
+ try{
+  const {invoice,groupPlan,priceQuote}=await fleetAPI('fareQuote',{...request,consent:true})
+  if(!current())return
+  status.textContent=(draft?'Custom pickup':places[request.a])+' → '+places[request.b]
+  const card=part(body,'article','journey')
+  part(card,'strong','',request.n+' passengers · '+invoice.cars.length+' private cars')
+  for(const [i,line] of invoice.cars.entries()){
+   const row=part(card,'div','between')
+   part(row,'span','','Car '+(i+1)+' · '+line.passengers+' of '+line.size+' seats')
+   part(row,'strong','',money(line.cents/100))
+  }
+  part(card,'p','','Subtotal '+money(invoice.gross/100)+' · MatiWheels discount '+invoice.percent+'% (−'+money(invoice.discount/100)+')')
+  part(card,'strong','','Group total '+money(invoice.total/100))
+  part(body,'p','','Pay each driver in cash. One invoice will appear in History. All drivers must accept or the entire request is released.'+(t.productionMode?'':' Test only. No money moves.'))
+  const button=add(body,'Book '+invoice.cars.length+' cars · '+money(invoice.total/100),async()=>{
+   if(!current()||priceQuote.expires<=Date.now()){status.textContent='Trip changed or quote expired. Check the fare again.';return}
+   button.disabled=true
+   const ok=await call('request',{...request,groupPlan,priceQuote,idempotencyKey:idemKey()})
+   if(!ok&&current()){status.textContent=$('alert').textContent;button.disabled=false}
+  })
+  button.className='primary'
+ }catch(e){if(status.isConnected)status.textContent=e.message}
+}

@@ -40,7 +40,9 @@ function adjust(p, d, delta) {
   p.save(d);
 }
 export function serviceFee(p, d, t, fee) {
-  adjust(p, d, -fee);
+  const subsidy=t.discountCents||0;
+  adjust(p, d, subsidy-fee);
+  if(subsidy) entry(p,"Group Ride discount",d.id,{credit:subsidy,cost:subsidy,reference:"group-"+t.id});
   entry(p, "Commission", d.id, { event: t.id, credit: -fee, income: fee });
 }
 function guardEnabled(p) {
@@ -279,6 +281,7 @@ export async function finance(p, q) {
       ready: !!ready(p.env),
       pass: p.pass,
       rate: p.rate,
+      groupPercent:p.groupPercent,
       rev: p.settingRev,
     };
   }
@@ -286,6 +289,7 @@ export async function finance(p, q) {
     check(
       q.rev === p.settingRev &&
         typeof q.enabled === "boolean" &&
+        (q.groupPercent===undefined || integer(q.groupPercent,0,100)) &&
         integer(q.rate, 0, 100) &&
         integer(q.pass, 0, 10000000),
     );
@@ -294,6 +298,7 @@ export async function finance(p, q) {
       "Configure production mode and live PayMongo secrets first.",
     );
     p.guard("SELECT 1 FROM settings WHERE rev=?", q.rev);
+    if(q.groupPercent!==undefined)p.audit("groupDiscount","cars",{percent:q.groupPercent});
     p.add("UPDATE settings SET rate=?,rev=rev+1 WHERE id=1", q.rate);
     p.add(
       "INSERT INTO revenue_config VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,pass=excluded.pass",

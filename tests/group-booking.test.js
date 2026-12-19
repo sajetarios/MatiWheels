@@ -66,7 +66,7 @@ test('Changing from motorcycle to six riders selects a car and preserves the par
   const context={$:id=>controls[id],Option:class{},v:1,paint(){},money:value=>'₱'+value};
   const source=client.slice(client.indexOf('const seatLimit='),client.indexOf("places.forEach((x,i)=>$('zone')"));
   runInNewContext(source,context);
-  assert.equal(controls.n.options.length,6);
+  assert.equal(controls.n.options.length,24);
   controls.n.value='4';
   controls.n.onchange();
   assert.equal(context.selection().carSeats,4);
