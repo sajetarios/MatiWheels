@@ -19,9 +19,10 @@ from pathlib import Path
 def read(name):
     return [r['results'] for r in json.loads((Path(sys.argv[1])/name).read_text())]
 a,b=read('before.json'),read('after.json')
-assert a==b and not b[0] and len(b)==16
+assert a==b and not b[0] and len(b)==17
 assert sum(r['accounts'] for r in b[1])>=2 and b[3][0]['wallet_entries']>0
 assert all(list(r[0].values())==[0] for r in b[4:9])
 assert all(list(r[0].values())==[0] for r in b[13:15])
+assert b[16]==[{'incorrect_group_credits': 0}]
 print('Synthetic restore and reconciliation passed')
 PY

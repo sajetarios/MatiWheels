@@ -700,6 +700,10 @@ test("Group Ride reserves together, blocks early departure and settles one disco
   assert.equal(receipt.history[0].fare,304);
   assert.equal(db.sqlite.prepare("SELECT sum(amount_cents) paid FROM payment_intents WHERE status='settled'").get().paid,30400);
   assert.equal(db.sqlite.prepare("SELECT sum(delta) cents FROM wallet WHERE reason='Group Ride discount credit'").get().cents,1600);
+  const reconcile=readFileSync("cloud/reconcile.sql","utf8").split(";").find(sql=>sql.includes("incorrect_group_credits"));
+  assert.equal(db.sqlite.prepare(reconcile).get().incorrect_group_credits,0);
+  db.sqlite.exec("UPDATE wallet SET delta=delta-1 WHERE reason='Group Ride discount credit'");
+  assert.equal(db.sqlite.prepare(reconcile).get().incorrect_group_credits,2);
 });
 
 test("Group rejection releases every reserved car without charging",async t=>{
