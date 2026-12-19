@@ -198,7 +198,7 @@ test('shared routing rejects expired, malformed and cross-trip snapshots',()=>{
  assert.equal(route.trafficAware,true);
  assert.equal(route.trafficDelaySeconds,30);
  assert.equal(route.duration,240,'Traffic delay is already in the provider duration');
- for(const change of [{status:'waiting'},{provider:'demo'},{tripId:'ride-b'},{stage:4},
+ for(const change of [{status:'waiting'},{provider:'demo'},{provider:'constructor'},{tripId:'ride-b'},{stage:4},
   {expiresAt:now},{generatedAt:now+6000},{freshUntil:0},{revision:null},
   {expiresAt:now+700000},{generatedAt:NaN}]){
   assert.equal(nav.snapshot({...base,...change},now,trip),null,JSON.stringify(change));
@@ -206,6 +206,20 @@ test('shared routing rejects expired, malformed and cross-trip snapshots',()=>{
  assert.equal(nav.snapshot({...base,provider:'osrm'},now,trip).trafficAware,false);
  assert.equal(nav.snapshot({...base,freshUntil:now-1},now,trip).trafficAware,true,
   'Staleness remains distinct from provider capability and is rendered using freshUntil');
+});
+
+test('all server routing providers can supply directions without inventing live traffic',()=>{
+ const now=2000000;
+ for(const [provider,name] of Object.entries({ors:'OpenRouteService',geoapify:'Geoapify',valhalla:'Valhalla',osrm:'OSRM'})){
+  const route=nav.snapshot({status:'ready',provider,trafficAware:true,trafficDelaySeconds:30,
+   route:routeData(),revision:provider,generatedAt:now-1000,freshUntil:now+89000,expiresAt:now+599000},now);
+  assert.ok(route,provider+' route should be accepted');
+  assert.equal(nav.guidance(route).text,'Turn left onto Second Road');
+  assert.equal(route.trafficAware,false);
+  const indicator=nav.trafficIndicator(route,now,false,false);
+  assert.equal(indicator.text,name+' road estimate · No live traffic');
+  assert.equal(indicator.fresh,false);
+ }
 });
 
 test('route traffic clips passed sections, rejects malformed data and distinguishes unknown or stale readings',()=>{
@@ -251,9 +265,69 @@ test('route-wide delay levels do not fabricate street incidents or imply clear r
  const closure=sample(0,[{startPointIndex:1,endPointIndex:2,magnitudeOfDelay:4}])
  assert.equal(flow(closure).state,'major')
  assert.match(flow(closure).label,/Closure/)
- assert.equal(flow({...closure,offRoute:2}).state,'stale')
+ assert.equal(flow({...closure,offRoute:2}).state,'pending')
  assert.equal(nav.trafficIndicator(closure,now,true,false).state,'stale')
 })
+
+test('deviation requests a route update without claiming a stale traffic feed',()=>{
+ const now=2000000,road=nav.snapshot({status:'ready',provider:'tomtom',trafficAware:true,
+  trafficDelaySeconds:0,trafficSections:[],route:routeData(),revision:1,
+  generatedAt:now-1000,freshUntil:now+89000,expiresAt:now+599000},now);
+ road.offRoute=2;
+ const waiting=nav.trafficIndicator(road,now,false,false);
+ assert.equal(waiting.state,'pending');
+ assert.equal(waiting.label,'Route update pending');
+ assert.equal(waiting.fresh,false,'Traffic from the old road cannot describe the new position');
+ assert.match(waiting.text,/Off route/);
+ assert.doesNotMatch(waiting.text,/stale|Traffic update pending/);
+ const loading=nav.trafficIndicator(road,now,false,false,true);
+ assert.equal(loading.label,'Updating route');
+ assert.match(loading.text,/Finding a road route/);
+ assert.equal(nav.trafficIndicator(road,now,true,false).text,'Traffic unavailable offline');
+ road.offRoute=0;
+ assert.equal(nav.trafficIndicator(road,now+90000,false,false).state,'stale');
+});
+
+test('automatic route recovery stays bounded after repeated failures and honors server throttles',()=>{
+ const now=2000000,base={now,lastRequest:now,nextRequestAt:now+30000,reason:'off-route'};
+ assert.equal(nav.retryDelay(base),30000,'GPS updates cannot send requests faster than the route gap');
+ assert.equal(nav.retryDelay({...base,reason:'refresh'}),90000,'Traffic refresh retains its longer interval');
+ assert.equal(nav.retryDelay({...base,failures:1}),60000);
+ assert.equal(nav.retryDelay({...base,failures:2}),120000);
+ const third=nav.retryDelay({...base,failures:3});
+ assert.equal(third,240000,'Three transient failures must leave a scheduled recovery');
+ assert.equal(nav.retryDelay({...base,failures:3,now:now+third}),0,'Recovery becomes due without a manual reset');
+ for(const failures of [4,10,1000]){
+  assert.equal(nav.retryDelay({...base,failures}),300000,'Continued failures use a five-minute maximum backoff');
+  assert.equal(nav.retryDelay({...base,failures,nextRequestAt:now+3600000}),3600000,'A server cooldown takes precedence');
+ }
+ assert.equal(nav.retryDelay({...base,failures:4,waiting:true,nextRequestAt:now+2000}),30000,
+  'A queued request is not a provider failure, but still respects the request gap');
+ assert.equal(nav.retryDelay({...base,failures:4,waiting:true,nextRequestAt:now+600000}),600000);
+ assert.equal(nav.retryDelay({...base,lastRequest:-Infinity,nextRequestAt:0}),0);
+ assert.equal(nav.retryDelay({...base,now:now+30000,nextRequestAt:now+45000}),15000,
+  'A later polling deadline still leaves a bounded wait when an earlier timer wakes');
+ assert.equal(nav.retryDelay({...base,now:now+45000,nextRequestAt:now+45000}),0);
+});
+
+test('a retained route does not turn a failed provider request into a successful refresh',()=>{
+ for(const reason of ['provider-retry-compact','provider-timeout','provider-unavailable','provider-cooldown']){
+  assert.equal(nav.requestOutcome({status:'ready',reason},true),'retry',reason);
+  assert.equal(nav.requestOutcome({status:'unavailable',reason},false),'retry',reason);
+ }
+ for(const reason of ['route-pending','request-throttled']){
+  assert.equal(nav.requestOutcome({status:'ready',reason},true),'waiting',reason);
+  assert.equal(nav.requestOutcome({status:'waiting',reason},false),'waiting',reason);
+ }
+ for(const reason of [undefined,'traffic-aware','fallback-no-live-traffic']){
+  assert.equal(nav.requestOutcome({status:'ready',reason},true),'ready');
+  assert.equal(nav.requestOutcome({status:'ready',reason},false),'unavailable',
+   'A reported success still needs a valid route');
+ }
+ for(const reason of ['provider-configuration-required','free-limit-protected','routing-disabled']){
+  assert.equal(nav.requestOutcome({status:'ready',reason},true),'unavailable',reason);
+ }
+});
 
 test('camera can preview the actual street direction at rest but not off route',()=>{
  const r=nav.parse(routeData())

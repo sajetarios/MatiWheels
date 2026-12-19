@@ -11,8 +11,14 @@ window.mwVectorMap = (() => {
    const css=document.createElement('link'),script=document.createElement('script')
    css.rel='stylesheet';css.href=base+'maplibre-gl.css'
    script.src=base+'maplibre-gl-csp.js'
-   script.onload=()=>{window.maplibregl.setWorkerUrl(base+'maplibre-gl-csp-worker.js');resolve(window.maplibregl)}
-   script.onerror=reject
+   const fail=error=>{css.remove();script.remove();reject(error)}
+   script.onload=()=>{
+    try{
+     if(typeof window.maplibregl?.Map!=='function')throw Error('Map renderer unavailable')
+     window.maplibregl.setWorkerUrl(base+'maplibre-gl-csp-worker.js');resolve(window.maplibregl)
+    }catch(error){fail(error)}
+   }
+   script.onerror=()=>fail(Error('Map renderer could not load'))
    document.head.append(css,script)
   }).catch(error=>{loader=null;throw error})
   return loader
@@ -98,6 +104,7 @@ window.mwVectorMap = (() => {
   }
   function start(raster){
    if(disposed)return
+   attempt?.remove()
    status.disabled=true;status.hidden=false
    status.textContent=isTomTom?(raster?'Loading TomTom streets…':'Loading TomTom…'):'Loading 3D map…'
    attempt=render(stage,leaflet,tiles,request,isTomTom,styleUrl,raster,prefer3D,()=>{status.hidden=true},reason=>{
@@ -121,8 +128,9 @@ window.mwVectorMap = (() => {
   credit.className='mw-vector-credit'
   stage.append(host,credit)
   const protocol='mwtrip'+(++serial),controller=new AbortController(),flow=[]
-  const recent=new Map()
-  let gl,map,s,removed=false,ready=false,raf,timer,seenBase=!isTomTom,seenFlow=false,failedFlow=false
+  const recent=new Map(),baseTiles=new Set()
+  let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false
+  const mapListeners=[]
   let markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D
   function fail(error){
    if(removed)return
@@ -130,14 +138,19 @@ window.mwVectorMap = (() => {
    onFailure(/429/.test(error?.message)?'limit':/webgl/i.test(error?.message)?'device':'unavailable')
   }
   const timeout=setTimeout(fail,raster?16000:11000)
-  const resize=new ResizeObserver(()=>{map?.resize();schedule()})
+  const resize=new ResizeObserver(()=>{if(!removed){map?.resize();schedule()}})
   function remove(){
    if(removed)return
-   removed=true;clearTimeout(timeout);clearInterval(timer);cancelAnimationFrame(raf)
-   recent.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',schedule)
+   removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf)
+   recent.clear();baseTiles.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',schedule)
+   document.removeEventListener?.('visibilitychange',visibility)
+   for(const [event,handler] of mapListeners)map?.off?.(event,handler)
+   mapListeners.length=0
+   for(const marker of markers)marker.remove()
+   markers=[]
    try{map?.remove()}catch{}
    if(isTomTom)try{gl?.removeProtocol(protocol)}catch{}
-   host.remove();credit.remove();delete stage.dataset.vector
+   host.remove();credit.remove();delete stage.dataset.vector;delete stage.dataset.provider
    if(!leaflet.hasLayer(tiles))tiles.addTo(leaflet)
   }
   function schedule(){
@@ -145,6 +158,7 @@ window.mwVectorMap = (() => {
   }
   function draw(){
    raf=0
+   if(removed||!map||!s)return
    const c=leaflet.getCenter(),drive=!!(s.drive&&s.position)
    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
    const near=s.distance!=null&&s.distance<100
@@ -178,7 +192,40 @@ window.mwVectorMap = (() => {
    })
   }
   const paints=new Map()
+  function baseSource(id){
+   if(!id||id==='mw-path'||flow.some(([sourceId])=>sourceId===id))return false
+   const source=map?.getStyle()?.sources?.[id]
+   return source?.type==='vector'||source?.type==='raster'
+  }
+  function baseContent(){
+   const style=map.getStyle()
+   if([...baseTiles].some(id=>style.sources[id]?.type==='raster'))return true
+   const layers=style.layers.filter(layer=>baseTiles.has(layer.source)&&style.sources[layer.source]?.type==='vector').map(layer=>layer.id)
+   return layers.length>0&&map.queryRenderedFeatures({layers}).length>0
+  }
+  function checkContent(force=false){
+   if(removed||!ready)return
+   if(document.hidden){clearTimeout(contentTimeout);contentTimeout=undefined;return}
+   // Missing vector tiles can settle without an error. Give new views time to
+   // load, but do not postpone recovery on every GPS update or animation frame.
+   if(!force&&Date.now()-lastContentCheck<1000)return
+   lastContentCheck=Date.now()
+   try{
+    const healthy=baseContent()
+    if(removed)return
+    if(healthy){clearTimeout(contentTimeout);contentTimeout=undefined;return}
+    if(contentTimeout!=null)return
+    contentTimeout=setTimeout(()=>{
+     contentTimeout=undefined
+     if(removed||!ready||document.hidden)return
+     try{if(!baseContent())fail(Error('Basemap content unavailable'))}catch(error){fail(error)}
+    },11000)
+   }catch(error){fail(error)}
+  }
+  function visibility(){checkContent(true)}
+  function listen(event,handler){map.on(event,handler);mapListeners.push([event,handler])}
   function flowVisibility(visible){
+   if(removed)return
    for(const layer of map.getStyle().layers)
     if(flow.some(([id])=>id===layer.source)){
      const props=layer.type==='symbol'?['text-opacity','icon-opacity']:[layer.type+'-opacity']
@@ -186,6 +233,7 @@ window.mwVectorMap = (() => {
       const key=layer.id+':'+prop
       if(!paints.has(key))paints.set(key,map.getPaintProperty(layer.id,prop)??1)
       map.setPaintProperty(layer.id,prop,visible?paints.get(key):0)
+      if(removed)return
      }
     }
    credit.textContent=isTomTom?('© TomTom · '+(visible?'Traffic flow':'Flow unavailable')):'© OpenFreeMap · © OpenStreetMap contributors'
@@ -224,7 +272,6 @@ window.mwVectorMap = (() => {
        res=await request(raw,combined.signal)
       }finally{for(const signal of signals)signal.removeEventListener('abort',cancel)}
       const data=type==='json'?await res.json():await res.arrayBuffer()
-      if(res.headers.get('X-MW-Map-Resource')==='map')seenBase=true
       const seconds=Number(res.headers.get('Cache-Control')?.match(/max-age=(\d+)/i)?.[1])
       if(!removed&&seconds>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
        if(recent.size>=32)recent.delete(recent.keys().next().value)
@@ -249,44 +296,78 @@ window.mwVectorMap = (() => {
      maxBounds:[[126.09,6.84],[126.39,7.05]],renderWorldCopies:false}
    }
    map=new gl.Map(mapOptions)
-   map.on('webglcontextlost',()=>fail(Error('WebGL lost')))
-   if(!isTomTom)map.on('error',e=>{if(!ready&&!removed)fail(e?.error||Error('Map load failed'))})
-   map.once('load',()=>{
-    if(removed||!seenBase)return fail()
-    clearTimeout(timeout)
-    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-    if(!isTomTom)add3DBuildings(map,reduced)
-    map.addSource('mw-path',{type:'geojson',data:geometry(s)})
-    for(const [id,color,width] of [['passed','#5b6675',6],['outline','#101d30',13],['line',['get','color'],8]]){
-     const filter=id==='passed'?['==',['get','kind'],'passed']:['all',['==','$type','LineString'],['!=',['get','kind'],'passed']]
-     map.addLayer({id:'mw-'+id,type:'line',source:'mw-path',filter,
-      layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':color,'line-width':width}})
+   function activate(){
+    // A style or GeoJSON route can load without a usable street tile. Keep
+    // Leaflet until a basemap source has delivered tile data and the initial
+    // MapLibre load has completed. Missing vector tiles can also be marked
+    // loaded, so require visible basemap features before hiding street tiles.
+    if(removed||ready||activating||!loaded||!baseTiles.size)return
+    activating=true
+    try{
+     if(!baseContent()||removed)return
+     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+     if(!isTomTom)add3DBuildings(map,reduced)
+     if(removed)return
+     map.addSource('mw-path',{type:'geojson',data:geometry(s||{})})
+     if(removed)return
+     for(const [id,color,width] of [['passed','#5b6675',6],['outline','#101d30',13],['line',['get','color'],8]]){
+      const filter=id==='passed'?['==',['get','kind'],'passed']:['all',['==',['geometry-type'],'LineString'],['!=',['get','kind'],'passed']]
+      map.addLayer({id:'mw-'+id,type:'line',source:'mw-path',filter,
+       layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':color,'line-width':width}})
+      if(removed)return
+     }
+     map.addLayer({id:'mw-incident',type:'circle',source:'mw-path',filter:['==',['geometry-type'],'Point'],
+      paint:{'circle-color':['get','color'],'circle-radius':7,'circle-stroke-width':2,'circle-stroke-color':'white'}})
+     if(removed)return
+     for(const [i,label] of ['A','B',''].entries()){
+      const element=document.createElement('div')
+      element.className='mw-vector-pin pin-'+i;element.textContent=label
+      const marker=new gl.Marker({element,rotationAlignment:i===2?'map':'viewport',pitchAlignment:'viewport'})
+      if(removed){marker.remove();return}
+      markers.push(marker)
+     }
+     if(isTomTom){
+      const finishFlow=()=>{if(!removed&&seenFlow&&!failedFlow)flowVisibility(true)}
+      mapListeners.push(['idle',finishFlow])
+      flowVisibility(seenFlow&&!failedFlow)
+      if(removed)return
+      timer=setInterval(()=>{
+       if(removed)return
+       flowVisibility(false)
+       if(removed||document.hidden||!navigator.onLine||!flow.length||failedFlow)return
+       seenFlow=false
+       for(const [id,urls] of flow){map.getSource(id).setTiles(urls);if(removed)return}
+       map.off('idle',finishFlow);map.once('idle',finishFlow)
+      },60000)
+     }else{
+      credit.textContent='© OpenFreeMap · © OpenStreetMap contributors'
+     }
+     if(removed)return
+     ready=true;stage.dataset.vector='on';stage.dataset.provider=isTomTom?'tomtom':'openfreemap'
+     leaflet.removeLayer(tiles)
+     if(removed)return
+     clearTimeout(timeout);onReady();schedule()
+    }catch(error){fail(error)}finally{activating=false}
+   }
+   listen('webglcontextlost',()=>fail(Error('WebGL lost')))
+   listen('error',e=>{
+    if(removed)return
+    if(flow.some(([id])=>id===e?.sourceId)){
+     failedFlow=true;if(ready)flowVisibility(false)
+     return
     }
-    map.addLayer({id:'mw-incident',type:'circle',source:'mw-path',filter:['==','$type','Point'],
-     paint:{'circle-color':['get','color'],'circle-radius':7,'circle-stroke-width':2,'circle-stroke-color':'white'}})
-    markers=['A','B',''].map((label,i)=>{
-     const element=document.createElement('div')
-     element.className='mw-vector-pin pin-'+i;element.textContent=label
-     return new gl.Marker({element,rotationAlignment:i===2?'map':'viewport',pitchAlignment:'viewport'})
-    })
-    ready=true;onReady();stage.dataset.vector='on';stage.dataset.provider=isTomTom?'tomtom':'openfreemap'
-    leaflet.removeLayer(tiles)
-    if(isTomTom){
-     flowVisibility(seenFlow&&!failedFlow)
-     timer=setInterval(()=>{
-      flowVisibility(false)
-      if(document.hidden||!navigator.onLine||!flow.length||failedFlow)return
-      seenFlow=false
-      for(const [id,urls] of flow)map.getSource(id).setTiles(urls)
-      map.once('idle',()=>{if(!removed&&seenFlow&&!failedFlow)flowVisibility(true)})
-     },60000)
-    }else{
-     credit.textContent='© OpenFreeMap · © OpenStreetMap contributors'
-    }
-    schedule()
+    if(!ready||baseSource(e?.sourceId)||/webgl/i.test(e?.error?.message))fail(e?.error||Error('Map load failed'))
    })
+   listen('sourcedata',e=>{
+    if(removed||ready||e?.tile?.state!=='loaded'||!baseSource(e.sourceId))return
+    baseTiles.add(e.sourceId);activate()
+   })
+   listen('load',()=>{loaded=true;activate()})
+   listen('render',()=>{activate();checkContent()})
+   listen('idle',()=>checkContent(true))
    resize.observe(host);leaflet.on('move zoom resize',schedule);schedule()
   }
+  document.addEventListener?.('visibilitychange',visibility)
   init().catch(fail)
   return {
    remove,

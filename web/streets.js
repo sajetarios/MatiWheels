@@ -8,6 +8,7 @@ function customFare(pin,b,v,n){
 
 // Pure route calculations are shared by the PWA and native WebView.
 const mwNavigation=(()=>{
+ const providerNames={tomtom:'TomTom',ors:'OpenRouteService',geoapify:'Geoapify',valhalla:'Valhalla',osrm:'OSRM'}
  const valid=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<=90&&Math.abs(p[1])<=180
  const rad=n=>n*Math.PI/180
  function distance(a,b){
@@ -127,8 +128,12 @@ const mwNavigation=(()=>{
  }
  function trafficIndicator(road,now,offline,passenger,loading=false){
   if(!road)return {state:'pending',fresh:false,text:offline?'Traffic unavailable offline':loading?'Checking route traffic':passenger?'Waiting for driver route · Traffic pending':'Start navigation for route traffic'}
-  if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:'OSRM road estimate · No live traffic'}
-  if(offline||!road.trafficAware||now>=road.freshUntil||road.offRoute>=2)return {state:'stale',fresh:false,text:offline?'Traffic unavailable offline':'TomTom estimate · Traffic update pending'}
+  if(offline)return {state:'stale',fresh:false,text:'Traffic unavailable offline'}
+  // Leaving the loaded road invalidates its traffic estimate for this position;
+  // it does not establish that the provider's traffic feed is stale.
+  if(road.offRoute>=2)return {state:'pending',label:loading?'Updating route':'Route update pending',fresh:false,text:loading?'Finding a road route from your location':'Off route · Waiting for an updated road route'}
+  if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:(providerNames[road.provider]||'Road')+' road estimate · No live traffic'}
+  if(!road.trafficAware||now>=road.freshUntil)return {state:'stale',fresh:false,text:'TomTom estimate · Traffic update pending'}
   const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
   // The trip delay is a route-wide estimate. Never assign it to a street.
   const delayLevel=delay>=300||delay>=120&&delay>=road.duration*.3?3:delay>=120?2:delay>0?1:0
@@ -139,7 +144,7 @@ const mwNavigation=(()=>{
   return {state,label,fresh:true,text:'TomTom traffic ETA · '+note}
  }
  function snapshot(value,now,trip){
-  if(value?.status!=='ready'||!['tomtom','osrm'].includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
+  if(value?.status!=='ready'||!Object.keys(providerNames).includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
   if(!Number.isFinite(now)||![value.generatedAt,value.freshUntil,value.expiresAt].every(Number.isFinite)||value.generatedAt>now+5000||value.generatedAt<=0||value.freshUntil<value.generatedAt||value.expiresAt<=now||value.expiresAt<value.freshUntil||value.expiresAt-value.generatedAt>600000)return null
   if(trip&&(value.tripId&&value.tripId!==trip.id||value.stage!=null&&value.stage!==trip.s))return null
   const route=parse(value.route)
@@ -197,7 +202,21 @@ const mwNavigation=(()=>{
   if(!valid(point))return ''
   return 'https://waze.com/ul?ll='+encodeURIComponent(point.join(','))+'&navigate=yes&utm_source=matiwheels'
  }
- return {distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator}
+ function retryDelay({now,lastRequest,nextRequestAt,reason,failures=0,waiting=false}){
+  const gap=reason==='refresh'?90000:30000
+  // Recover after transient failures throughout an active trip, with a capped
+  // backoff rather than a permanent stop after the third failed request.
+  const backoff=failures&&!waiting?Math.min(300000,30000*2**Math.min(failures,4)):0
+  return Math.max(0,nextRequestAt-now,lastRequest+Math.max(gap,backoff)-now)
+ }
+ function requestOutcome(state,ready){
+  const reason=state?.reason
+  if(state?.status==='waiting'||['route-pending','request-throttled'].includes(reason))return 'waiting'
+  // A retained route is drawable even when the latest provider request failed.
+  if(ready&&(!reason||['traffic-aware','fallback-no-live-traffic'].includes(reason)))return 'ready'
+  return ['provider-retry-compact','provider-timeout','provider-unavailable','provider-cooldown'].includes(reason)?'retry':'unavailable'
+ }
+ return {distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
 })()
 
 function streets(node,onPin,onNote,options={}){
@@ -958,7 +977,7 @@ function streets(node,onPin,onNote,options={}){
   const goodGps=!!gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()
   if(!goodGps||tripInfo.s===3){message='Share a fresh, precise GPS location to load the road route.';updateGuide();return}
   const now=Date.now(),minNext=Math.max(nextRequestAt,reason==='refresh'?lastRequest+90000:0)
-  if(now<minNext)return
+  if(now<minNext){if(automatic)scheduleReroute(reason);return}
   clearTimeout(retryTimer);retryTimer=0
   if(!automatic)failures=0
   lastRequest=now;nextRequestAt=now+30000
@@ -971,23 +990,25 @@ function streets(node,onPin,onNote,options={}){
    request=null
    const state=result?.routing??result
    const ready=acceptRouting(state)
-   if(!ready){
-    routingState=state;failures++
+   const outcome=mwNavigation.requestOutcome(state,ready)
+   if(outcome!=='ready'){
+    routingState=state
+    if(outcome!=='waiting')failures=Math.min(failures+1,4)
     const delay=Number.isFinite(state?.retryAfterMs)?Math.max(2000,state.retryAfterMs):30000
-    nextRequestAt=Date.now()+Math.min(86400000,delay)
+    nextRequestAt=Math.max(nextRequestAt,Date.now()+Math.min(86400000,delay))
     if(state?.reason==='provider-retry-compact')nextRequestAt=Math.max(nextRequestAt,lastRequest+60000)
     message=routingMessage(state)
-    if((state?.status==='waiting'||['provider-retry-compact','provider-timeout','provider-unavailable','request-throttled'].includes(state?.reason))&&failures<3)scheduleReroute(reason)
+    if(outcome==='waiting'||outcome==='retry')scheduleReroute(reason)
    }else{
     if(automatic&&road.offRoute&&mwNavigation.distance(from,gps)>Math.max(32,gpsAccuracy*1.6)){road.offRoute=2;scheduleReroute('off-route')}
-    if(!automatic&&gps)setFollowing(true)
    }
+   if(!automatic&&ready&&gps)setFollowing(true)
    updateGuide(!automatic&&ready)
    if(following)followPosition()
   }catch{
    if(request!==current||leg!==requestLeg||tripInfo?.s!==requestStage)return
-   request=null;failures++
-   if(failures<3)scheduleReroute(reason)
+   request=null;routingState=null;failures=Math.min(failures+1,4)
+   scheduleReroute(reason)
    message=road?'Could not refresh the route. Loaded directions are kept until they expire.':'Road route unavailable. Check your connection and try again.'
    updateGuide()
   }finally{
@@ -999,10 +1020,10 @@ function streets(node,onPin,onNote,options={}){
   return !!road&&road.offRoute===0&&Date.now()>=road.freshUntil&&(mwNavigation.distance(road.start,gps||road.start)>=25||Date.now()-road.generatedAt>=300000)
  }
  function scheduleReroute(reason=road?'off-route':'start'){
-  if(retryTimer||request||!canRoute||passenger||consentLeg!==leg||tripInfo?.s===3||offline||navigator.onLine===false||document.hidden||failures>=3)return
+  if(retryTimer||request||!canRoute||passenger||consentLeg!==leg||![2,4].includes(tripInfo?.s)||offline||navigator.onLine===false||document.hidden)return
   if(!road&&['provider-configuration-required','provider-not-configured','routing-disabled','free-limit-protected','provider-request-rejected','provider-invalid-route','provider-cooldown','usage-storage-unavailable'].includes(routingState?.reason))return
   const now=Date.now()
-  const wait=Math.max(0,nextRequestAt-now,reason==='refresh'?90000-(now-lastRequest):0,failures&&routingState?.status!=='waiting'?Math.min(120000,30000*2**Math.min(failures,2))-(now-lastRequest):0)
+  const wait=mwNavigation.retryDelay({now,lastRequest,nextRequestAt,reason,failures,waiting:mwNavigation.requestOutcome(routingState,false)==='waiting'})
   retryTimer=setTimeout(()=>{
    retryTimer=0
    const eligible=!road||reason==='refresh'&&trafficRefreshDue()||road.offRoute>=2
@@ -1030,14 +1051,20 @@ function streets(node,onPin,onNote,options={}){
   road.progress=Math.max(road.progress,projected.along)
   road.progressAt=Math.min(fixAt,Date.now())
  }
+ function resumeRouting(){
+  if(!gps||gpsAccuracy>35||fixExpiresAt<=Date.now())return
+  if(!road||road.offRoute>=2)scheduleReroute()
+  else if(trafficRefreshDue())scheduleReroute('refresh')
+ }
  function connectivity(){
   offline=navigator.onLine===false
   if(offline){stopSpeech();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0}
-  else if((!road||road.offRoute>=2)&&gps&&gpsAccuracy<=35)scheduleReroute()
+  else resumeRouting()
   updateGuide()
  }
  function visibility(){
   if(document.hidden){stopSpeech();spokenCues.clear();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0}
+  else resumeRouting()
   updateGuide()
  }
  m.on('resize',followPosition)

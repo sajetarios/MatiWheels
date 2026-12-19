@@ -1,5 +1,26 @@
 # MatiWheels routing operations
 
+## Navigation recovery (v0.49)
+
+The native 3D map uses MapLibre expression filters throughout. Leaflet remains
+visible until the renderer has both usable basemap content and valid route
+layers. Failed source loads, WebGL loss, and a sustained empty vector view
+restore the street map and expose a retry button. Retrying disposes the previous
+renderer before creating another one.
+
+Transient route failures retry after 60, 120, 240, then at most 300 seconds.
+Longer server cooldowns still take precedence. Reconnection and foregrounding
+can resume recovery only for an active, consented driver trip with fresh,
+precise GPS. A cached route retains its original expiry while carrying the
+latest refresh failure and retry deadline; it cannot turn a failed request into
+a successful refresh. Off-route updates are labelled separately from expired
+traffic reports. All configured routing providers are accepted by both clients.
+
+`npm test` covers renderer lifecycle, style validation, routing cooldowns and
+cached-route recovery. `python tests/navigation.py` runs mobile Chromium and
+WebKit checks with synthetic GPS, vector tiles and provider failures. These
+checks do not replace the final iPhone Safari and Android Chrome drive check.
+
 ## Release scope
 
 Version 0.32 integrates routing into the existing Cloudflare Pages Worker and
