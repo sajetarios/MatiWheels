@@ -1,6 +1,5 @@
 const sedanPath='/passenger/cityride.webp'
 const wheelArrow='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
-$('art').innerHTML='<img alt="" src="'+sedanPath+'">'
 v=0;capacity()
 // Home content must sit outside the bounded, clipped map canvas.
 const homeAnchor=$('mapStage')||$('map')

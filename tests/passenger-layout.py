@@ -70,6 +70,28 @@ def reachable(page, selector):
 def run(engine, name, origin):
     binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
     browser = engine.launch(**({"executable_path": binary} if binary else {}))
+    # Cold starts must never expose the raw account form, even without JS or CSS.
+    for role in ("passenger", "driver"):
+        page = browser.new_page(viewport={"width": 375, "height": 812})
+        page.set_default_timeout(5000)
+        url = origin + "/" + role + "/"
+        for asset in ("auth.js", "auth.css"):
+            pattern = "**/" + asset + "*"
+            page.route(pattern, lambda route: route.abort())
+            page.goto(url)
+            assert page.locator("#mwBoot a").is_visible()
+            assert not page.locator("#auth").is_visible()
+            assert not page.locator("#art, #identity").count()
+            page.unroute(pattern)
+        page.locator("#mwBoot a").click()
+        page.locator("#existing").click()
+        assert page.locator("#accountTitle").inner_text() == "Welcome back"
+        assert page.locator("#signinProfile").is_visible()
+        assert not page.locator("#carBox").is_visible()
+        page.goto(url + "?login=1")
+        assert page.locator("#mobile").is_visible()
+        assert not page.locator("#mwBoot").count()
+        page.close()
     context = browser.new_context(viewport={"width": 390, "height": 844},
                                   is_mobile=True, has_touch=True)
     context.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-layout-session')")

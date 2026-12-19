@@ -28,7 +28,7 @@ body:not(.intro) main:has(#login:not([hidden])) header{justify-content:center;ma
 body:not(.intro) main:has(#newFields:not([hidden])):has(#login:not([hidden])) header{min-height:105px}
 main:has(#login:not([hidden])) header strong{display:inline-flex;align-items:center;gap:.36em;padding:.36em .73em .36em .6em;border-radius:2em;background:#101112;font-size:clamp(20px,5.6vw,25px)}
 main:has(#login:not([hidden])) header svg{width:1.7em;height:1em;flex:none}
-main:has(#login:not([hidden])) footer,main:has(#login:not([hidden])) header small,#login #identity,#login #art{display:none}
+main:has(#login:not([hidden])) footer,main:has(#login:not([hidden])) header small{display:none}
 body:not(.intro) #login{background:white;flex:1;border-radius:36px 36px 0 0;padding:clamp(22px,4svh,40px) clamp(19px,6vw,30px) max(20px,env(safe-area-inset-bottom));text-align:center}
 #login #auth section{padding:0;margin:0;background:none;border:none;box-shadow:none}
 #login #accountTitle{margin:0 0 34px;font-size:27px;letter-spacing:-1px;line-height:1.25}
@@ -190,3 +190,5 @@ body:not(.intro) #login.signInView::before{
   #login.signInView #accountTitle,#auth #signinProfile,#login.signInView #auth .mwField,#auth #rememberLabel:not([hidden]){margin-bottom:9px}
   #auth #signinProfile legend{margin-bottom:6px}
 }
+
+:root{--mw-auth-ready:1}

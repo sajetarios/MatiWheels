@@ -1,4 +1,6 @@
 <!doctype html><html lang="en" data-role="driver"><meta charset=utf-8><meta name="viewport" content="width=device-width,initial-scale=1"><meta name=theme-color content="#101112"><title>MatiWheels</title>
+ <link rel="preload" href="/auth.js?v=18" as="script">
+ <link rel="preload" href="/auth.css?v=18" as="style">
  <link rel="manifest" href="/driver/manifest.webmanifest">
  <link rel="apple-touch-icon" sizes="180x180" href="/driver/driver-180.png">
  <link rel="icon" type="image/png" href="/driver/driver-192.png">
@@ -87,19 +89,20 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 .enroll .agree input{width:22px;min-height:22px;height:22px;accent-color:var(--lime);appearance:auto;flex-shrink:0;margin:0;padding:0}
 .enroll .msg{color:#ffb897;margin:8px 0;font-size:14px}.enroll .msg.ok{color:var(--lime)}.enroll button:disabled{opacity:.5}
 #pending .enroll button{width:auto;margin:0}
-</style><main><header><strong><svg viewBox="0 0 56 32" width="43" height="28" fill="none" stroke="#ebff68" stroke-width="2.4" aria-hidden="true"><circle cx="39" cy="16" r="13"/><path d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"/></svg><span class="mwMark">Mati<span>Wheels</span></span></strong><small>Test pilot</small></header>
+ /* Keep partially initialized account controls out of view and keyboard focus. */
+ #mwBoot~main{display:none!important}
+ #mwBoot{position:fixed;inset:0;display:grid;align-content:center;justify-items:center;gap:14px;background:#f8f9f5;color:#121412;font:16px system-ui;text-align:center;padding:24px}
+ #mwBoot strong{font-size:24px;font-style:italic;letter-spacing:-1px;background:#101112;color:white;border-radius:32px;padding:8px 24px}
+ #mwBoot a{background:#e1fa19;color:#111;padding:12px 24px;border-radius:24px;font-weight:700;text-decoration:none}
+ </style><body>
+<div id="mwBoot" role="status">
+<strong>MatiWheels</strong>
+<span>Loading MatiWheels…</span>
+<noscript>Enable JavaScript to continue.</noscript>
+<a href="">Retry loading</a>
+</div>
+<main><header><strong><svg viewBox="0 0 56 32" width="43" height="28" fill="none" stroke="#ebff68" stroke-width="2.4" aria-hidden="true"><circle cx="39" cy="16" r="13"/><path d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"/></svg><span class="mwMark">Mati<span>Wheels</span></span></strong><small>Test pilot</small></header>
 <div id=login>
-<div id=art><svg viewBox="0 0 400 182" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<defs><pattern id=roads width="86" height="56" patternUnits="userSpaceOnUse" patternTransform="rotate(-25)"><path d="M0 0H86V56H0ZM0 19H86M31 19V56M64 0V19" fill="none" stroke="#435751" stroke-width="1.5"/></pattern></defs>
-<rect width="400" height="182" fill="url(#roads)"/><path d="M0 122Q46 97 108 145T225 162L249 175L335 114L400 107V182H0Z" fill="#123445"/>
-<path d="M0 44L115 77L211 32L400 91M158 0L239 166" stroke="#72847c" stroke-width="5" fill="none"/>
-<path d="M81 108L126 87L115 77L211 32L250 44L278 101L319 82" stroke="#111" stroke-width="13" stroke-linejoin="round" fill="none"/>
-<path d="M81 108L126 87L115 77L211 32L250 44L278 101L319 82" stroke="#ebff68" stroke-width="5" stroke-linejoin="round" fill="none"/>
-<circle cx="81" cy="108" r="18" fill="#ebff68" opacity=".2"/><circle cx="81" cy="108" r="8" fill="#111" stroke="#ebff68" stroke-width="4"/>
-<g transform="translate(179 47) rotate(-25)"><rect x="-21" y="-12" width="42" height="24" rx="8" fill="#ebff68" stroke="#101112" stroke-width="3"/><path fill="#111" d="M-12 -7H9L13 0L9 7H-12Z"/><path stroke="#ebff68" stroke-width="2" d="M-7 -8V8M5 -8V8"/></g>
-<path d="M319 82Q287 46 319 43Q351 46 319 82" fill="#ff957c"/><circle cx="319" cy="56" r="6" fill="#131415"/>
-<text x="21" y="159" fill="#94c8d7" font-size="12" letter-spacing="2">PUJADA BAY</text></svg></div>
-<div id="identity"><img src="/driver/driver-180.png" width="56" height="56" alt=""><div><small>Mati City · Davao Oriental</small><h1>Driver</h1></div></div>
 <form id=auth method=post>
 <section>
 <label id=roleBox>Account type<select id=accountRole><option value=passenger>Passenger</option><option value=driver>Driver</option></select></label>

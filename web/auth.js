@@ -8,12 +8,14 @@
  <div class="start"><div id="begin" role="slider" tabindex="0" aria-label="Slide to get started" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="mwSlideLabel">Slide to get started</span><span class="mwThumb" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span></div>
  <button id="existing" type="button">Already have an account? <strong>Sign in</strong></button></div></div>`);
  function openLogin(next){
-  sessionStorage.setItem(welcomeKey,'seen');
+  try{sessionStorage.setItem(welcomeKey,'seen')}catch{}
   $('welcome').hidden=true;document.body.classList.remove('intro');
   document.querySelector('meta[name="theme-color"]').content='#ffffff';
   setMode(next);syncAccount();window.scrollTo(0,0);
  }
- if(!token&&mode==='signin'&&!sessionStorage.getItem(welcomeKey)&&!new URLSearchParams(location.search).has('login')){
+ let seenWelcome=false;
+ try{seenWelcome=!!sessionStorage.getItem(welcomeKey)}catch{}
+ if(!token&&mode==='signin'&&!seenWelcome&&!new URLSearchParams(location.search).has('login')){
   document.body.classList.add('intro');$('welcome').hidden=false;
   document.querySelector('meta[name="theme-color"]').content='#f4f5f1';
  }
@@ -109,4 +111,11 @@ $('auth').addEventListener('click',e=>{if(e.target.closest('#switchAuth,#reveal'
 $('linkAccount').addEventListener('click',syncAccount)
 
  if(!token&&new URLSearchParams(location.search).get('login')==='1'&&mode==='signin')openLogin('signin');
+
+ // The stylesheet precedes this blocking script. Keep the retry screen if it failed.
+ if(getComputedStyle(document.documentElement).getPropertyValue('--mw-auth-ready').trim()==='1'){
+  $('mwBoot')?.remove();
+ }else if($('mwBoot')){
+  $('mwBoot').querySelector('span').textContent='Unable to load the sign-in screen.';
+ }
 })();
