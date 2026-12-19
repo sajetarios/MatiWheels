@@ -1,7 +1,8 @@
 const $ = (s) => document.querySelector(s),
-  main = $("main"),
+  shell = $("main"),
   form = $("form");
-let key = "",
+let main = shell,
+  key = "",
   tab = "Overview",
   busy = false,
   timer,
@@ -15,6 +16,102 @@ let key = "",
   routingReadPending = false,
   overviewDays = 7,
   recentStatus = "all";
+const adminSections = [
+  ["Operations", [["Overview", "Overview"], ["Accounts", "Accounts"], ["Drivers", "Drivers"], ["Rides", "Live rides"]]],
+  ["Money & pricing", [["Wallet", "Test credits"], ["Revenue", "Revenue"], ["Sponsored", "Driver advertising"], ["Fares & tariffs", "Fares & tariffs"]]],
+  ["System", [["Routing & usage", "Service status"], ["Activity", "Activity log"], ["Simulation", "Ride simulator"]]],
+];
+const sectionNames = Object.fromEntries(adminSections.flatMap(([, entries]) => entries));
+const listStates = Object.create(null), disclosureStates = new Map();
+const pageSize = 10;
+let revenueView = null, initialRevenueTab = "Summary", exportPending = false, exportMessage = "";
+function listState(name = tab) {
+  return listStates[name] ||= { query: "", filter: "all", page: 0 };
+}
+function heading(title, description) {
+  const host = el(main, "div", "", "adminHeading");
+  el(host, "h2", title);
+  if (description) el(host, "p", description);
+  return host;
+}
+function disclosure(host, title, id, cls = "") {
+  const node = el(host, "details", "", "adminDisclosure " + cls);
+  node.dataset.disclosure = id;
+  node.open = disclosureStates.get(id) === true;
+  el(node, "summary", title);
+  node.addEventListener("toggle", () => {
+    if (node.isConnected) disclosureStates.set(id, node.open);
+  });
+  return node;
+}
+// Keep query, filter and page in memory across refreshes; admin data is never
+// written to browser storage. Render only a bounded, searchable page of rows.
+function pagedList(host, items, { searchLabel, search, filters = [], matches, render }) {
+  const name = tab, state = listState(name), controls = el(host, "div", "", "adminListTools");
+  const input = el(controls, "input", "");
+  Object.assign(input, { type: "search", placeholder: searchLabel, value: state.query, id: "search-" + name.toLowerCase().replace(/\W+/g, "-") });
+  input.setAttribute("aria-label", searchLabel);
+  let filter;
+  if (filters.length) {
+    filter = el(controls, "select", "");
+    filter.setAttribute("aria-label", sectionNames[name] + " filter");
+    for (const [value, label] of [["all", "All"], ...filters]) el(filter, "option", label).value = value;
+    filter.value = state.filter;
+  }
+  const count = el(host, "p", "", "adminListCount");
+  count.setAttribute("role", "status");
+  const list = el(host, "div", "", "adminList"), pages = el(host, "div", "", "adminPagination");
+  const previous = button(pages, "Previous", () => { state.page--; update(); list.scrollIntoView({ block: "start" }); });
+  previous.setAttribute("aria-label", "Previous page");
+  const pageLabel = el(pages, "span", "");
+  const next = button(pages, "Next", () => { state.page++; update(); list.scrollIntoView({ block: "start" }); });
+  next.setAttribute("aria-label", "Next page");
+  function update() {
+    const query = state.query.trim().toLocaleLowerCase(), rows = items.filter(item =>
+      (!query || String(search(item)).toLocaleLowerCase().includes(query)) &&
+      (state.filter === "all" || matches?.(item, state.filter)));
+    if (focusNext?.target === name) {
+      const index = rows.findIndex(item => item.id === focusNext.id);
+      if (index >= 0) state.page = Math.floor(index / pageSize);
+    }
+    const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+    state.page = Math.max(0, Math.min(state.page, totalPages - 1));
+    const start = state.page * pageSize;
+    count.textContent = rows.length ? `${start + 1}–${Math.min(start + pageSize, rows.length)} of ${rows.length}` + (rows.length !== items.length ? ` matching · ${items.length} loaded` : "") : "No matching records.";
+    list.replaceChildren();
+    for (const item of rows.slice(start, start + pageSize)) render(list, item);
+    previous.disabled = state.page === 0;
+    next.disabled = state.page >= totalPages - 1;
+    pageLabel.textContent = `Page ${state.page + 1} of ${totalPages}`;
+    pages.hidden = totalPages === 1;
+  }
+  input.oninput = () => { state.query = input.value; state.page = 0; update(); };
+  if (filter) filter.onchange = () => { state.filter = filter.value; state.page = 0; update(); };
+  update();
+}
+const actionNames = {
+  signin: "Signed in", signup: "Created account", unlock: "Opened admin console", lock: "Locked admin console",
+  online: "Changed driver availability", offline: "Went offline", request: "Requested a ride", accept: "Accepted a ride",
+  arrive: "Arrived at pickup", start: "Started a trip", finish: "Finished a trip", pay: "Submitted payment",
+  receipt: "Confirmed payment", cancel: "Cancelled a ride", decline: "Declined a ride", rate: "Changed commission rate",
+  credit: "Added test credit", verify: "Approved driver", correction: "Requested application corrections",
+  rejectDriver: "Rejected driver application", suspend: "Suspended driver", approve: "Approved advertising",
+  reject: "Rejected advertising", revoke: "Ended advertising", disable: "Disabled account", enable: "Enabled account",
+  signOut: "Ended account sessions", logout: "Signed out", logoutAll: "Signed out of all portals",
+  cancelRide: "Cancelled ride as admin", releaseExpiredOffer: "Released expired offer", tariffDraft: "Saved fare draft",
+  tariffApprove: "Approved fare update", serviceTopUp: "Added paid service credits",
+  "finance.settings": "Updated revenue settings", "finance.reconcile": "Reconciled a payment",
+  "finance.offer": "Saved a partner or promotion", "finance.toggle": "Changed promotion availability",
+  "finance.manual": "Recorded a financial entry", "finance.expense": "Recorded an expense",
+};
+function readableKey(value) {
+  return String(value ?? "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]/g, " ");
+}
+function recordName(data, id) {
+  if (id === "admin" || id === "console") return "Administrator";
+  if (id === "commission" || id === "settings") return "Settings";
+  return data.accounts?.find(item => item.id === id)?.name || data.drivers?.find(item => item.id === id)?.name || (id ? "Reference " + String(id).slice(0, 8) : "Not recorded");
+}
 let tariffFuel = "65.00", tariffDistance = "5.00";
 const eligibilityLabels = {
   accountEnabled: "Account enabled",
@@ -34,8 +131,10 @@ const eligibilityActions = {
   firstInQueue: ["Review sponsorship queue", "Sponsored"],
 };
 function focusAdmin(target, id) {
+  Object.assign(listState(target), { query: "", filter: "all", page: 0 });
   focusNext = {target, id};
   tab = target;
+  if (latestData) { draw(latestData); restoreFocus(); }
   run();
 }
 function restoreFocus() {
@@ -47,7 +146,7 @@ function restoreFocus() {
   if (row) {
     row.classList.add("focusedRecord");
     if (tab === "Drivers") {
-      const review = row.querySelector("details");
+      const review = row.querySelector('[data-disclosure^="driver-application-"]');
       if (review) review.open = true;
     }
     row.scrollIntoView({block:"center"});
@@ -68,6 +167,7 @@ function el(host, tag, text, cls = "") {
 }
 function button(host, label, click, on = false) {
   const b = el(host, "button", label, on ? "primary" : "");
+  b.type = "button";
   b.onclick = click;
   return b;
 }
@@ -103,7 +203,8 @@ function closeConsole() {
   portalSessions.remove("admin",key);
   key = "";
   latestData = null;
-  main.replaceChildren();
+  shell.replaceChildren();
+  main = shell;
   document.documentElement.classList.add("locked");
   clearRoutingReading();
   location.reload();
@@ -113,7 +214,8 @@ async function lock() {
   // Remove access locally immediately, even when offline.
   portalSessions.remove("admin",session);
   key = "";
-  main.replaceChildren();
+  shell.replaceChildren();
+  main = shell;
   document.documentElement.classList.add("locked");
   try { await portalSessions.end("admin",session); }
   catch { alert("Locked locally. Server sign-out could not be confirmed."); }
@@ -164,7 +266,7 @@ function refreshVisible() {
   // This local preview has no live account data and must not reset inputs during polling.
   if (tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
-  if (["Drivers", "Sponsored", "Accounts"].includes(tab)) {
+  if (["Drivers", "Sponsored", "Accounts", "Rides", "Wallet", "Activity"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
       run("list", {}, true);
     else run();
@@ -195,6 +297,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   busy = true;
   activeOperation = op;
   const requestSession = key,
+    requestMain = main,
     requestStartedAt = performance.now(),
     requestWallTime = Date.now(),
     isRead = op === "list" || op === "routingUsage";
@@ -214,6 +317,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ op, ...fields }),
+      signal: AbortSignal.timeout(12000),
     });
     let data = await res.json();
     if (key !== requestSession) return;
@@ -225,7 +329,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
         latestData = null;
         clearRoutingReading();
         clearTimeout(timer);
-        main.replaceChildren();
+        shell.replaceChildren();
+        main = shell;
         form.style.display = "flex";
         document.documentElement.classList.add("locked");
       }
@@ -254,12 +359,14 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     latestData = data;
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
-    if (presenceOnly && !focusNext) updatePresence(data);
-    else { draw(data); restoreFocus(); }
+    if ((presenceOnly || requestMain !== main) && !focusNext) updatePresence(data);
+    else { draw(data, isRead); restoreFocus(); }
     readSucceeded = op === "list";
   } catch (e) {
     if (key && key === requestSession && isRead) routingReadFailed = true;
-    notice.textContent = e.message;
+    notice.textContent = e.name === "TimeoutError" || e.name === "AbortError"
+      ? isRead ? "The update took too long. Use Refresh to try again." : "The connection took too long. Refresh to check whether your change was saved before trying again."
+      : e.message || "Could not complete this action. Refresh and try again.";
     if (op === "approve") {
       const row = Array.from(main.querySelectorAll("[data-admin-record]")).find(node => node.dataset.adminRecord === fields.id);
       const message = row?.querySelector("[data-approval-message]");
@@ -377,7 +484,7 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
   }
 
   const fares = el(dashboard, "section", "", "overviewPanel overviewFares");
-  el(fares, "h2", "Test fares & commission");
+  el(fares, "h2", "Fare settings");
   const values = el(fares, "dl", "", "fareValues");
   for (const [label, value] of [["Settled test fares", money(data.totals[1])], ["Rate for new rides", data.rate + "%"]]) {
     const item = el(values, "div", "");
@@ -386,10 +493,8 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
   }
   el(fares, "p", data.monetization ? "Real commissions are active. See Revenue for paid transactions." : "All-time test fares. Existing rides keep their booked rate. No money moves.", "overviewNote");
   button(fares, "Change commission rate", () => {
-    if(data.monetization)return selectTab("Revenue");
-    const x = prompt("Commission for new rides (0–100%)", data.rate);
-    if (x !== null && /^\d{1,3}$/.test(x) && +x <= 100)
-      run("rate", { rate: +x, rev: data.rev });
+    initialRevenueTab = "Rates & credits";
+    selectTab("Revenue");
   }).id = "commission-rate";
 
   const recent = el(dashboard, "section", "", "overviewPanel overviewRecent");
@@ -427,59 +532,84 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
 }
 
 function selectTab(title) {
+  if (!sectionNames[title]) return;
+  const sessionMenu = main.querySelector(".adminSession");
+  if (sessionMenu) sessionMenu.open = false;
   tab = title;
   focusNext = null;
   draw(latestData);
   if (title === "Sponsored" || title === "Routing & usage") run();
-  main.querySelector("[aria-current=page]")?.focus({ preventScroll: true });
+  window.scrollTo({ top: 0, behavior: "auto" });
+  const picker = shell.querySelector("#admin-section");
+  (picker?.offsetParent ? picker : shell.querySelector("[aria-current=page]"))?.focus({ preventScroll: true });
 }
 
-function draw(data) {
+function draw(data, preserveInputs = true) {
+  if (!data) return;
+  const sameTab = shell.dataset.section === tab;
+  for (const node of main.querySelectorAll("details[data-disclosure]")) disclosureStates.set(node.dataset.disclosure, node.open);
+  const tariffInputs = sameTab && preserveInputs && tab === "Fares & tariffs"
+    ? Array.from(main.querySelectorAll("input[id],select[id]")).map(node => ({ id: node.id, value: node.value })) : [];
   const routingCountsOpen = main.querySelector(".routingBreakdown")?.open === true;
   const routingBudgetOpen = main.querySelector(".routingBudgetDetail")?.open === true,
     routingFocus = main.contains(document.activeElement) ? document.activeElement.dataset.routingFocus : "";
   const dailyCountsOpen = main.querySelector(".overviewDaily")?.open === true;
   const tableScroll = main.querySelector(".recentScroll")?.scrollLeft ?? 0;
   const focusId = document.activeElement?.id;
-  const restoreOverviewFocus = tab === "Overview" && focusId && main.contains(document.activeElement);
-  main.replaceChildren();
+  const restoreOverviewFocus = sameTab && focusId && main.contains(document.activeElement);
+  shell.replaceChildren();
+  shell.className = "adminShell";
+  shell.dataset.section = tab;
+  $("#opsTitle").textContent = sectionNames[tab];
+  revenueView = null;
+  const picker = el(shell, "div", "", "adminSectionPicker");
+  el(picker, "label", "Section").htmlFor = "admin-section";
+  const select = el(picker, "select", "");
+  select.id = "admin-section";
+  select.setAttribute("aria-label", "Admin section");
+  const nav = el(shell, "nav", "", "adminNav");
+  nav.setAttribute("aria-label", "Admin sections");
+  for (const [groupName, entries] of adminSections) {
+    const group = el(nav, "div", "", "adminNavGroup");
+    el(group, "span", groupName);
+    const options = el(select, "optgroup", "");
+    options.label = groupName;
+    for (const [title, label] of entries) {
+      el(options, "option", label).value = title;
+      const item = button(group, label, () => selectTab(title), tab === title);
+      item.dataset.adminTab = title;
+      if (tab === title) item.setAttribute("aria-current", "page");
+      if (title === "Overview") item.id = "overview-tab";
+    }
+  }
+  select.value = tab;
+  select.onchange = () => selectTab(select.value);
+  main = el(shell, "div", "", "adminContent");
   const toolbar = el(main, "div", "", "adminToolbar");
   if (tab === "Overview") {
     const time = data.generatedAt ? "Updated " + placementTime(data.generatedAt) : "Awaiting report timestamp";
     const status = el(toolbar, "p", "", "adminSync");
     el(status, "span", time);
-    el(status, "small", "Refreshes every 15 seconds while open");
+    el(status, "small", "Updates every 15 seconds");
   }
   const actions = el(toolbar, "div", "", "adminActions");
-  const refresh = button(actions, "Refresh", () => run());
+  const refresh = button(actions, "Refresh", () => {
+    if (tab === "Revenue") {
+      if (main.querySelector(".revPanel[aria-busy=true]")) return;
+      return revenueView?.refresh();
+    }
+    return run();
+  });
   refresh.id = "refresh";
   refresh.dataset.routingFocus = "refresh";
   button(actions, "Lock", lock).id = "lock";
-  button(actions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
-  const nav = el(main, "nav", "");
-  nav.setAttribute("aria-label", "Admin sections");
-  for (const title of [
-    "Overview",
-    "Accounts",
-    "Drivers",
-    "Rides",
-    "Wallet",
-    "Revenue",
-    "Sponsored",
-    "Routing & usage",
-    "Fares & tariffs",
-    "Activity",
-    "Simulation",
-  ]) {
-    const item = button(nav, title, () => selectTab(title), tab === title);
-    if (tab === title) item.setAttribute("aria-current", "page");
-    if (title === "Overview") item.id = "overview-tab";
-  }
+  const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
+  button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   if (tab === "Revenue") {
     const host=el(main,"div","","revPanel"), session=key;
     async function request(fields){
       if (!session || session!==key || !host.isConnected) throw Error("Session changed.");
-      const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session,"X-MW-Browser":"1"},body:JSON.stringify({op:"finance",...fields})});
+      const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session,"X-MW-Browser":location.protocol === "https:" ? "1" : "0"},body:JSON.stringify({op:"finance",...fields}),signal:AbortSignal.timeout(12000)});
       const result=await res.json();
       if (key!==session || !host.isConnected) throw Error("Session changed.");
       if(res.status===403)closeConsole();
@@ -487,7 +617,15 @@ function draw(data) {
       if(fields.action==="settings") await run("list",{},true);
       return result;
     }
-    import("./revenue-ui.js").then(({mount})=>mount(host,request,el,button)).catch(()=>host.textContent="Could not open revenue. Refresh to retry.");
+    import("./revenue-ui.js").then(({mount})=>{
+      if (!host.isConnected || session !== key) return;
+      revenueView = mount(host,request,el,button,{tab:initialRevenueTab});
+      initialRevenueTab = "Summary";
+    }).catch(()=>{
+      if (!host.isConnected) return;
+      host.textContent="Could not open revenue. Reopen this section to retry.";
+      button(host,"Retry revenue",()=>draw(latestData));
+    });
     return;
   }
   if (tab === "Simulation") {
@@ -498,20 +636,20 @@ function draw(data) {
     }).catch(() => {host.textContent = "Simulation could not load. Reopen this tab to retry.";});
     return;
   }
+  if (tab === "Overview") {
   const stats = el(main, "div", "", "stats");
-  stats.classList.toggle("routingFleetStats", tab === "Routing & usage");
   for (const [label, value, context] of [
     ["Online drivers", data.drivers.filter((d) => d.online).length, data.drivers.length + " driver accounts"],
     ["Active rides", data.active, "Open requests and trips"],
-    ["Passengers", data.passengers, "Passenger accounts"],
+    ["Needs review", data.drivers.filter(d => d.check.state === "pending").length + data.drivers.filter(d => d.ad?.state === "pending").length, "Driver and ad requests"],
     ["Settled rides", data.totals[0], "All time"],
-    ["Test commission", money(data.totals[2] / 100), "All-time test credits"],
   ]) {
     const item = el(stats, "div", "");
     el(item, "small", label);
     const number = el(item, "b", value);
     el(item, "small", context, "metricContext");
     if (label === "Online drivers") number.dataset.onlineCount = "";
+  }
   }
   if (tab === "Overview") {
     drawOverview(data, dailyCountsOpen, tableScroll);
@@ -523,26 +661,13 @@ function draw(data) {
     if (routingFocus) Array.from(main.querySelectorAll("[data-routing-focus]"))
       .find(node => node.dataset.routingFocus === routingFocus)?.focus({preventScroll: true});
   } else if (tab === "Accounts") {
-    el(main, "h2", "Account access");
-    el(
-      main,
-      "p",
-      "These actions end all sessions for the account. Resolve active rides first.",
-    );
-    const filter = el(main, "input", "");
-    filter.placeholder = "Search name or ID";
-    filter.setAttribute("aria-label", "Search accounts");
-    const list = el(main, "div", "");
-    function render() {
-      list.replaceChildren();
-      for (const u of data.accounts) {
-        if (
-          !(u.id + " " + u.name)
-            .toLowerCase()
-            .includes(filter.value.toLowerCase())
-        )
-          continue;
-        const row = el(list, "section", ""),
+    heading("Account access", "Manage sign-in access. Finish or resolve active rides before ending sessions or disabling an account.");
+    pagedList(main, data.accounts, {
+      searchLabel: "Search accounts", search: u => [u.id, u.name, u.role].join(" "),
+      filters: [["enabled", "Enabled"], ["disabled", "Disabled"], ["driver", "Drivers"], ["passenger", "Passengers"]],
+      matches: (u, value) => value === "enabled" ? !u.disabled : value === "disabled" ? u.disabled : u.role === value,
+      render(list, u) {
+        const row = el(list, "section", "", "adminRecord"),
           info = el(row, "div", "");
         row.dataset.adminRecord = u.id;
         el(info, "b", u.name + " · " + u.role);
@@ -557,27 +682,32 @@ function draw(data) {
               ["End sessions", "signOut"],
               ["Disable", "disable"],
             ];
-        for (const [label, op] of actions)
-          button(row, label, () => {
+        const activeRide = data.rides.find(t => t.p === u.id || t.d === u.id);
+        for (const [label, op] of actions) {
+          const action = button(row, label, () => {
             const note = prompt("Reason (at least 3 characters)");
-            if (note && confirm(label + " · " + u.name + "?"))
-              run(op, { id: u.id, rev: u.rev, note });
+            if (note === null) return;
+            if (note.trim().length < 3) { $("#notice").textContent = "Enter a reason with at least 3 characters."; return; }
+            if (confirm(label + " · " + u.name + "?")) run(op, { id: u.id, rev: u.rev, note: note.trim() });
           });
+          action.disabled = !!activeRide && op !== "enable";
+          if (action.disabled) action.title = "Resolve this account's active ride first.";
+        }
+        if (activeRide) {
+          el(info, "small", "Active ride · Access changes are paused.");
+          button(row, "Review ride", () => focusAdmin("Rides", activeRide.id));
+        }
       }
-      if (!list.childElementCount) el(list, "p", "No matching accounts.");
-    }
-    filter.oninput = render;
-    render();
+    });
   } else if (tab === "Rides") {
-    el(main, "h2", "In progress");
-    el(
-      main,
-      "p",
-      "Refreshes every 15 seconds. GPS is visible only to the matched pair.",
-    );
+    heading("Live rides", "Current requests and trips. Location sharing stays private to the passenger and driver.");
     if (!data.rides.length) el(main, "p", "No active rides.");
-    for (const t of data.rides) {
-      const row = el(main, "section", ""),
+    pagedList(main, data.rides, {
+      searchLabel: "Search rides", search: t => [t.id, recordName(data, t.p), recordName(data, t.d)].join(" "),
+      filters: [["1", "Requested"], ["2", "Accepted"], ["3", "At pickup"], ["4", "On trip"], ["5", "Payment pending"]],
+      matches: (t, value) => String(t.s) === value,
+      render(list, t) {
+      const row = el(list, "section", "", "adminRecord"),
         info = el(row, "div", "");
       row.dataset.adminRecord = t.id;
       el(
@@ -598,9 +728,9 @@ function draw(data) {
         info,
         "small",
         "Passenger " +
-          t.p.slice(0, 8) +
+          recordName(data, t.p) +
           " · Driver " +
-          data.drivers.find((d) => d.id === t.d)?.name,
+          (t.d ? recordName(data, t.d) : "Not assigned"),
       );
       el(
         info,
@@ -622,26 +752,37 @@ function draw(data) {
           const note = prompt(
             "Reason for cancellation (at least 3 characters)",
           );
-          if (note && confirm("Cancel this ride without charge?"))
-            run("cancelRide", { id: t.id, rev: t.rev, note });
+          if (note === null) return;
+          if (note.trim().length < 3) { $("#notice").textContent = "Enter a reason with at least 3 characters."; return; }
+          if (confirm("Cancel this ride without charge?")) run("cancelRide", { id: t.id, rev: t.rev, note: note.trim() });
         });
-    }
+      }
+    });
   } else if (tab === "Wallet") {
-    el(main, "h2", "Test credit ledger");
-    el(main, "p", "Latest 60 entries · No real money moves.");
-    const exportBtn = el(main, "button", "Export fare ledger (CSV)");
+    heading("Test credits", "Latest 60 pilot credit entries. These balances do not represent money. Paid service credits are in Revenue.");
+    const exportTools = el(main, "div", "", "adminExport");
+    const exportBtn = el(exportTools, "button", "Export fare payments (CSV)");
+    exportBtn.id = "export-fares";
     exportBtn.type = "button";
-    const exportStatus = el(main, "p", "");
+    exportBtn.disabled = exportPending;
+    const exportStatus = el(exportTools, "p", exportMessage, "adminHelp");
+    exportStatus.id = "export-fares-status";
+    exportStatus.setAttribute("role", "status");
+    if (!exportMessage) exportStatus.textContent = "Exports ride payment records, separately from the test credit entries below.";
     exportBtn.onclick = async () => {
+      exportPending = true;
       exportBtn.disabled = true;
-      exportStatus.textContent = "Preparing CSV…";
+      exportStatus.textContent = exportMessage = "Preparing CSV…";
+      const exportSession = key;
       try {
         const res = await fetch("/admin/placements", {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
           body: JSON.stringify({ op: "ledgerExport" }),
+          signal: AbortSignal.timeout(12000),
         });
         const payload = await res.json();
+        if (key !== exportSession) return;
         if (!res.ok) throw Error(payload.error || "Export failed.");
         const blob = new Blob([payload.csv || ""], { type: "text/csv;charset=utf-8" });
         const url = URL.createObjectURL(blob);
@@ -649,52 +790,75 @@ function draw(data) {
         link.href = url; link.download = "matiwheels-fare-ledger.csv"; link.click();
         setTimeout(() => URL.revokeObjectURL(url), 5000);
         const s = payload.summary || {};
-        exportStatus.textContent = `Exported ${s.total || 0} intent(s) · Settled ${( (s.settledAmountCents || 0) / 100 ).toFixed(2)} PHP · Commission ${( (s.settledCommissionCents || 0) / 100 ).toFixed(2)} PHP`;
-      } catch (e) { exportStatus.textContent = e.message; }
-      finally { exportBtn.disabled = false; }
+        exportMessage = `Exported ${s.total || 0} payment records · Settled ${money((s.settledAmountCents || 0) / 100)} · Commission ${money((s.settledCommissionCents || 0) / 100)}`;
+      } catch (e) { exportMessage = e.name === "TimeoutError" ? "The export took too long. Try again." : e.message; }
+      finally {
+        exportPending = false;
+        exportBtn.disabled = false;
+        const currentButton = main.querySelector("#export-fares");
+        if (currentButton) currentButton.disabled = false;
+        const current = main.querySelector("#export-fares-status");
+        if (current) current.textContent = exportMessage;
+      }
     };
     if (!data.wallet.length) el(main, "p", "No test credits recorded.");
-    for (const w of data.wallet) {
-      const row = el(main, "section", ""),
+    pagedList(main, data.wallet, {
+      searchLabel: "Search credits", search: w => [recordName(data, w.driver), w.reason, w.event].join(" "),
+      filters: [["added", "Credits added"], ["spent", "Credits used"]],
+      matches: (w, value) => value === "added" ? w.delta > 0 : w.delta < 0,
+      render(list, w) {
+      const row = el(list, "section", "", "adminRecord"),
         info = el(row, "div", "");
       el(
         info,
         "b",
-        data.drivers.find((d) => d.id === w.driver)?.name + " · " + w.reason,
+        recordName(data, w.driver) + " · " + w.reason,
       );
       el(
         info,
         "small",
-        new Date(w.at).toLocaleString() + " · " + w.event.slice(0, 8),
+        placementTime(w.at),
       );
       el(
         row,
         "aside",
         money(w.delta / 100) + " · Balance " + money(w.balance / 100),
       );
-    }
+      }
+    });
   } else if (tab === "Activity") {
-    el(main, "h2", "Latest 60 actions");
-    for (const e of data.events) {
-      const row = el(main, "section", ""),
+    heading("Activity log", "Latest 60 recorded actions · Philippine time. Open Details for reference numbers and saved values.");
+    pagedList(main, data.events, {
+      searchLabel: "Search activity", search: e => [actionNames[e.action] || readableKey(e.action), e.action, recordName(data, e.actor), recordName(data, e.target), e.target].join(" "),
+      render(list, e) {
+      const row = el(list, "section", "", "adminRecord"),
         info = el(row, "div", "");
-      el(info, "b", e.action + " · " + e.target.slice(0, 8));
+      el(info, "b", (actionNames[e.action] || readableKey(e.action)) + " · " + recordName(data, e.target));
       el(
         info,
         "small",
-        new Date(e.at).toLocaleString() + " · " + e.actor.slice(0, 8),
+        placementTime(e.at) + " · " + recordName(data, e.actor),
       );
-      for (const [field, value] of Object.entries(JSON.parse(e.detail)))
-        el(info, "small", field + " · " + value);
-    }
+      const detail = disclosure(info, "Details", "activity-" + [e.at, e.action, e.actor, e.target].join("-"), "adminRecordDetail");
+      el(detail, "small", "Reference · " + String(e.target || "Not recorded"));
+      let values;
+      try { values = typeof e.detail === "string" ? JSON.parse(e.detail) : e.detail; }
+      catch { el(detail, "small", "Saved details could not be read. The action record is still available."); }
+      if (values && typeof values === "object" && !Array.isArray(values)) {
+        for (const [field, value] of Object.entries(values))
+          el(detail, "small", readableKey(field) + " · " + (value && typeof value === "object" ? JSON.stringify(value) : String(value ?? "—")));
+      }
+      }
+    });
     if (!data.events.length) el(main, "p", "No admin changes yet.");
   } else {
+    heading(tab === "Sponsored" ? "Driver advertising" : "Drivers", tab === "Sponsored" ? "Review driver requests for paid visibility using test credits. Business partner campaigns are managed in Revenue." : "Review applications and manage driver access. Open an application to see its details.");
     if (tab === "Sponsored") {
       const policy = data.discoveryPolicy || {}, limit = policy.maxActivePerVehicle || 5;
       const rules = el(main, "section", "", "sponsorshipPolicy");
-      el(rules, "h2", "Fair advertising · Test credits only");
-      el(rules, "p", "One Sponsored · Ad card appears below earned recommendations. Eligible sponsors share that space; ratings, earned badges and automatic ride assignment are independent of payment. Exposure and bookings are not guaranteed.");
-      el(rules, "p", "At most " + limit + " active placements per vehicle type across Mati City. Review the oldest eligible pending request first. Approval activates 24 hours of shared advertising and deducts ₱25 in test credit; a full queue is never charged. Revoking ends visibility without a refund.");
+      const policyDetails = disclosure(rules, "How driver advertising works", "advertising-policy");
+      el(policyDetails, "p", "One Sponsored · Ad card appears below earned recommendations. Eligible sponsors share that space; ratings, earned badges and automatic ride assignment are independent of payment. Exposure and bookings are not guaranteed.");
+      el(policyDetails, "p", "At most " + limit + " active placements per vehicle type across Mati City. Review the oldest eligible pending request first. Approval activates 24 hours of shared advertising and deducts ₱25 in test credit; a full queue is never charged. Revoking ends visibility without a refund.");
       const capacities = el(rules, "div", "", "sponsorshipCapacity");
       for (const capacity of data.sponsorshipCapacity || []) {
         const card = el(capacities, "article", "");
@@ -711,9 +875,13 @@ function draw(data) {
     const drivers = tab === "Sponsored" ? data.drivers.slice().sort((a, b) =>
       (a.vehicle || 0) - (b.vehicle || 0) ||
       (a.sponsorship?.queuePosition || Infinity) - (b.sponsorship?.queuePosition || Infinity) ||
-      a.name.localeCompare(b.name)) : data.drivers;
-    for (const d of drivers) {
-      const row = el(main, "section", ""),
+      a.name.localeCompare(b.name)) : data.drivers.slice().sort((a, b) => Number(b.check.state === "pending") - Number(a.check.state === "pending"));
+    pagedList(main, drivers, {
+      searchLabel: "Search drivers", search: d => [d.id, d.name, vehicleNames[d.vehicle], d.check.state].join(" "),
+      filters: tab === "Sponsored" ? [["pending", "Pending requests"], ["active", "Active advertising"], ["none", "No placement"]] : [["pending", "Pending review"], ["approved", "Approved"], ["online", "Online"]],
+      matches: (d, value) => tab === "Sponsored" ? value === "none" ? !d.ad : d.ad?.state === value : value === "online" ? d.online : d.check.state === value,
+      render(list, d) {
+      const row = el(list, "section", "", "adminRecord"),
         info = el(row, "div", ""),
         c = d.check,
         id = d.id;
@@ -818,7 +986,7 @@ function draw(data) {
             if (review) review.id = "eligibility-" + id;
           }
         }
-        continue;
+        return;
       }
       el(row, "aside", c.state);
       el(
@@ -828,26 +996,36 @@ function draw(data) {
           ? "★ " + d.rating + " · " + d.votes + " reviews"
           : "No ratings yet",
       );
-      if (c.state === "approved")
-        button(row, "Suspend", () => {
+      const activeRide = data.rides.find(t => t.d === id);
+      if (c.state === "approved") {
+        const suspend = button(row, "Suspend", () => {
           const note = prompt("Reason for suspension (at least 3 characters)");
-          if (note && confirm("Suspend this driver and end any placements?"))
-            run("suspend", { id, rev: d.rev, note });
+          if (note === null) return;
+          if (note.trim().length < 3) { $("#notice").textContent = "Enter a reason with at least 3 characters."; return; }
+          if (confirm("Suspend this driver and end any placements?")) run("suspend", { id, rev: d.rev, note: note.trim() });
         });
-      button(row, "Add test credit", () => {
+        suspend.disabled = !!activeRide;
+        if (activeRide) {
+          suspend.title = "Resolve the driver's active ride first.";
+          el(info, "small", "Active ride · Suspension is paused.");
+          button(row, "Review ride", () => focusAdmin("Rides", activeRide.id));
+        }
+      }
+      const creditTools = disclosure(row, "Test credit", "driver-credit-" + id, "adminRecordDetail");
+      el(creditTools, "small", "Pilot credit only. Paid service credits are managed in Revenue.");
+      button(creditTools, "Add test credit", () => {
         const x = prompt("Whole test pesos to add (1–10000)");
         if (
           x &&
-          /^\d+$/.test(x) &&
+          /^\d+$/.test(x) && +x >= 1 && +x <= 10000 &&
           confirm("Add " + money(x) + " to " + d.name + "?")
         )
           run("credit", { id, rev: d.rev, balance: d.balance, amount: +x });
       });
       if (c.fields) {
-        const review = el(row, "details", "");
-        el(review, "summary", "Review application · " + c.vehicle.model);
+        const review = disclosure(row, (c.state === "pending" ? "Review application" : "View application") + " · " + (c.vehicle?.model || "Driver details"), "driver-application-" + id, "adminRecordDetail");
         for (const [name, value] of Object.entries(c.fields))
-          el(review, "p", name + " · " + value);
+          el(review, "p", readableKey(name) + " · " + value);
         if (c.state === "pending")
           for (const [label, op] of [
             ["Approve driver", "verify"],
@@ -867,8 +1045,31 @@ function draw(data) {
             );
           }
       }
-    }
+      }
+    });
   }
+  for (const node of main.querySelectorAll("details")) {
+    if (node.dataset.disclosure) continue;
+    const choice = node.querySelector("summary");
+    const id = tab + ":" + (node.closest("[data-admin-record]")?.dataset.adminRecord || "") + ":" + node.className + ":" + (choice?.dataset.routingFocus || choice?.textContent);
+    node.dataset.disclosure = id;
+    if (disclosureStates.has(id)) node.open = disclosureStates.get(id);
+    node.addEventListener("toggle", () => { if (node.isConnected) disclosureStates.set(id, node.open); });
+  }
+  if (tariffInputs.length) {
+    // Rebuild dependent form options first, then restore the administrator's
+    // unsaved values. Successful writes intentionally get a clean form.
+    for (const {id, value} of tariffInputs) {
+      const input = document.getElementById(id);
+      if (input?.tagName === "SELECT") { input.value = value; input.dispatchEvent(new Event("change")); }
+    }
+    for (const {id, value} of tariffInputs) {
+      const input = document.getElementById(id);
+      if (input) input.value = value;
+    }
+    for (const id of ["policyFuel", "roadBase", "tariffFuel"]) document.getElementById(id)?.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  if (restoreOverviewFocus) document.getElementById(focusId)?.focus({ preventScroll: true });
 }
 
 function completeRoutingRecord(record) {
@@ -876,19 +1077,46 @@ function completeRoutingRecord(record) {
     "externalReserve", "monthlyLimit", "monthlyRemaining", "success", "failures", "cooldownUntil"]
     .every(field => Number.isFinite(record[field]) && record[field] >= 0) && Array.isArray(record.daily);
 }
+const routingProviderNames = {
+  tomtom: "TomTom", osrm: "OSRM", ors: "OpenRouteService", geoapify: "Geoapify", valhalla: "Valhalla",
+};
+const routingPanelState = new Map();
+let routingHistoryProvider = "tomtom";
+function routingProviderConfigured(usage, provider) {
+  if (provider === "tomtom")
+    return typeof usage.tomtomConfigured === "boolean" ? usage.tomtomConfigured : usage.primaryConfigured === true;
+  if (provider === "osrm") return usage.fallbackConfigured === true;
+  return usage[provider + "Configured"] === true;
+}
+function routingProviderOrder(usage) {
+  // Match the routing service's failover order; an aggregate readiness flag
+  // does not establish that any particular provider has been configured.
+  return ["valhalla", "ors", "geoapify", "tomtom", "osrm"]
+    .filter(provider => routingProviderConfigured(usage, provider));
+}
+function routingDisclosure(host, title, id, cls, open = false) {
+  const details = el(host, "details", "", "adminDisclosure " + cls);
+  details.open = routingPanelState.get(id) ?? open;
+  const summary = el(details, "summary", title);
+  summary.dataset.routingFocus = id;
+  details.addEventListener("toggle", () => {
+    if (details.isConnected) routingPanelState.set(id, details.open);
+  });
+  return details;
+}
 function routingProviderStatus(usage, provider, record) {
-  const configured = provider === "tomtom" ? usage.primaryConfigured : usage.fallbackConfigured;
+  const configured = routingProviderConfigured(usage, provider);
   if (provider === "osrm" && !configured) return {label: "Backup off", tone: "neutral"};
   if (!usage.storageReady) return {label: "Usage storage unavailable", tone: "paused"};
   if (!usage.enabled) return {label: "Paused by operator", tone: "paused"};
-  if (!configured) return {label: "Key not configured", tone: "paused"};
+  if (!configured) return {label: provider === "valhalla" ? "Endpoint not configured" : "Key not configured", tone: "paused"};
   if (!Number.isFinite(usage.generatedAt) || !completeRoutingRecord(record))
     return {label: "Usage unavailable", tone: "neutral"};
   if (!record.dailyRemaining) return {label: "Daily limit reached", tone: "paused"};
   if (!record.monthlyRemaining) return {label: "Monthly safety limit reached", tone: "paused"};
   if (record.cooldownUntil > usage.generatedAt) return {
     label: record.reason === "provider-configuration-required" ?
-      (provider === "tomtom" ? "Key needs attention" : "Endpoint needs attention") :
+      (["tomtom", "ors", "geoapify"].includes(provider) ? "Key needs attention" : "Endpoint needs attention") :
       record.reason === "provider-unavailable" ? "Provider temporarily unavailable" : "Provider cooldown",
     tone: "paused",
   };
@@ -896,8 +1124,8 @@ function routingProviderStatus(usage, provider, record) {
 }
 function drawRouting(usage, countsOpen = false, budgetOpen = false) {
   const host = el(main, "div", "", "routingDashboard");
-  el(host, "h2", "Routing & API usage");
-  el(host, "p", "Track route requests and the limits that protect your free allowance.");
+  el(host, "h2", "Maps & service usage");
+  el(host, "p", "Check route availability and the free allowances.");
   const freshness = el(host, "p", "", "routingFreshness");
   freshness.setAttribute("role", "status");
   if (!usage) {
@@ -909,64 +1137,59 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
     timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit",
   }) + " PHT" : "Unknown";
   el(host, "small", "Last measured · " + measuredAt, "routingMeasured");
-  el(host, "span", usage.fallbackConfigured ? "TomTom primary · OSRM backup configured" :
-    "TomTom-only pilot · Backup off", "routingMode");
-  if(usage.capacity){
-    const panel=el(host,"section","","routingSummary neutral");
-    el(panel,"h3","Daily server and map usage");
-    el(panel,"small","Resets at 8 AM Philippine time. Estimates sample 1 in 64 requests since rollout. D1 covers core queries only and excludes map and routing work. Check Cloudflare for account totals.");
-    for(const {name,used,limit,warning,estimated} of usage.capacity){
-      const row=el(panel,"p","",warning?"routingAlert":"");
-      const prefix=estimated?"≈ ":"";
-      el(row,"strong",name+(warning?" · "+warning+"% threshold reached":""));
-      el(row,"span",used==null?" · Awaiting samples":" · "+prefix+used.toLocaleString()+" of "+limit.toLocaleString()+" used · "+prefix+Math.max(0,limit-used).toLocaleString()+" remaining");
-    }
-  }else if(usage.capacity===null)el(host,"p","Server counters unavailable. Refresh to retry.");
-  const primary = usage.providers?.find(item => item.provider === "tomtom"),
-    primaryStatus = routingProviderStatus(usage, "tomtom", primary),
+  const order = routingProviderOrder(usage);
+  const available = order.find(provider => routingProviderStatus(usage, provider,
+    usage.providers?.find(item => item.provider === provider)).tone === "ready");
+  const primaryProvider = available || order[0] || "tomtom";
+  const primaryName = routingProviderNames[primaryProvider];
+  const primary = usage.providers?.find(item => item.provider === primaryProvider),
+    primaryStatus = routingProviderStatus(usage, primaryProvider, primary),
     summary = el(host, "section", "", "routingSummary " + primaryStatus.tone);
-  const headline = el(summary, "h3", "TomTom · " + primaryStatus.label);
-  headline.dataset.routingStatus = "TomTom · " + primaryStatus.label;
+  const headline = el(summary, "h3", primaryName + " · " + primaryStatus.label);
+  headline.dataset.routingStatus = primaryName + " · " + primaryStatus.label;
   el(summary, "p", !usage.storageReady ? "Usage storage is unavailable. New provider requests stop until accounting is restored." :
     !usage.enabled ? "Routing has been paused by the operator." :
+      !order.length ? "No route service is set up. Configure a service before accepting road-fare bookings." :
+      available && available !== order[0] ? "The first service is unavailable. " + primaryName + " can handle the next route request." :
       "Automatic budget protection is on. New requests stop at the daily, monthly or rolling 31-day limit.");
-  el(summary, "small", "Requests allowed means the key is configured and no app limit or cooldown is blocking it. Each new route still depends on TomTom and a fresh driver GPS reading.");
-  el(host, "p", "Requests are route calculations, traffic refreshes and reroutes — one ride can use several. Driver and passenger maps share each route.", "routingBudgetNote");
+  el(summary, "small", "Requests allowed means setup and allowance checks passed. A route still needs a response from the service and a recent driver location.");
+  el(host, "span", order.length ? "Service order: " + order.map(provider => routingProviderNames[provider]).join(" → ") :
+    "No route service configured", "routingMode");
+  el(host, "p", "A request calculates or updates a route; one ride can use several. Driver and passenger share the same route.", "routingBudgetNote");
   for (const alert of usage.alerts || []) {
-    const notice = el(host, "div", (alert.provider === "tomtom" ? "TomTom" : "OSRM") + " · " + alert.message,
+    const notice = el(host, "div", (routingProviderNames[alert.provider] || "Route service") + " · " + alert.message,
       "routingAlert " + (alert.level === "notice" ? "notice" : "warning"));
     notice.setAttribute("role", "status");
   }
   const cards = el(host, "div", "", "routingProviders");
-  const providerList = ["tomtom", "osrm"];
-  if (usage.orsConfigured) providerList.push("ors");
-  if (usage.geoapifyConfigured) providerList.push("geoapify");
-  if (usage.valhallaConfigured) providerList.push("valhalla");
+  const providerList = [...new Set([...order, "tomtom", "osrm"])];
+  const inactiveProviders = providerList.filter(provider => !routingProviderConfigured(usage, provider));
+  const inactive = inactiveProviders.length ? routingDisclosure(host,
+    "Services not set up (" + inactiveProviders.length + ")", "inactive-services", "routingInactive") : null;
   for (const provider of providerList) {
     const record = usage.providers?.find(item => item.provider === provider);
-    const configured = provider === "tomtom" ? usage.primaryConfigured : provider === "osrm" ? usage.fallbackConfigured : usage[provider + "Configured"];
-    const name = { tomtom: "TomTom", osrm: "OSRM", ors: "OpenRouteService", geoapify: "Geoapify", valhalla: "Valhalla" }[provider] || provider;
-    const card = el(cards, "section", "", "routingProvider");
+    const configured = routingProviderConfigured(usage, provider);
+    const name = routingProviderNames[provider];
+    const card = el(configured ? cards : inactive, "section", "", "routingProvider");
     card.dataset.routingProvider = provider;
     const heading = el(card, "div", "", "routingProviderHeading");
     el(heading, "h3", name);
-    el(heading, "small", provider === "tomtom" ? "Primary · Traffic-aware routes" : provider === "osrm" ? "Backup · No live traffic" : "Free commercial · No live traffic");
+    el(heading, "small", (configured ? (order.indexOf(provider) === 0 ? "First choice" : "Backup " + order.indexOf(provider)) : "Not active") +
+      (provider === "tomtom" ? " · Traffic-aware routes" : " · No live traffic"));
     const state = routingProviderStatus(usage, provider, record),
       badge = el(card, "span", state.label, "routingBadge " + state.tone);
     badge.dataset.routingStatus = state.label;
-    if (!configured) el(card, "p", provider === "tomtom" ?
-      "Routing activates after the private API key is configured and verified in production." :
-      "OSRM is not active in this pilot. If TomTom is paused, new routes wait; an existing route is used only while it remains valid.");
-    if (provider === "osrm" && !configured) {
-      el(card, "small", "A free endpoint with confirmed commercial permission is required before a backup can be enabled.");
+    if (!configured) {
+      el(card, "p", provider === "osrm" ? "An approved endpoint is needed before this backup can be used." :
+        "The private API key must be configured and checked before this service can be used.");
       if (completeRoutingRecord(record) && (record.monthlyUsed || record.rollingUsed))
-        el(card, "small", record.monthlyUsed.toLocaleString("en-PH") + " previous requests this month. No new OSRM requests are enabled.");
+        el(card, "small", record.monthlyUsed.toLocaleString("en-PH") + " previous requests this month. No new requests are enabled.");
       continue;
     }
     if (!completeRoutingRecord(record)) continue;
     const number = value => Math.max(0, Number(value) || 0).toLocaleString("en-PH");
-    function meter(label, used, limit, remainder, className, explanation) {
-      const group = el(card, "div", "", "routingMeter " + className);
+    function meter(parent, label, used, limit, remainder, className, explanation) {
+      const group = el(parent, "div", "", "routingMeter " + className);
       el(group, "small", label);
       el(group, "b", number(remainder) + " requests");
       el(group, "small", explanation || "remaining in this allowance");
@@ -977,19 +1200,17 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
       el(group, "small", number(used) + " / " + number(limit) + " reserved");
     }
     const availableToday = Math.min(record.dailyRemaining, record.monthlyRemaining);
-    meter("Available today", record.dailyUsed, record.dailyLimit, availableToday, "routingToday",
-      "within both the daily and monthly safety allowances");
+    meter(card, "Available today", record.dailyUsed, record.dailyLimit, availableToday, "routingToday",
+      "within the daily and monthly limits");
+    const budget = routingDisclosure(card, "Monthly allowance & details", "budget-" + provider,
+      "routingBudgetDetail", budgetOpen);
+    meter(budget, "Monthly & 31-day safety", Math.max(record.monthlyUsed, record.rollingUsed) + record.externalReserve,
+      record.monthlyLimit, record.monthlyRemaining, "routingMonth");
     const dayAt = Date.parse(usage.day + "T00:00:00Z");
-    if (Number.isFinite(dayAt)) el(card, "small", "Daily count resets " + placementTime(dayAt + 86400000) +
+    if (Number.isFinite(dayAt)) el(budget, "small", "Daily count resets " + placementTime(dayAt + 86400000) +
       ". Other limits still apply.", "routingBudgetNote");
     if (record.dailyLimit > 0 && record.dailyUsed / record.dailyLimit >= .75 && record.dailyRemaining > 0)
       el(card, "p", "Today's daily limit is nearly reached. New requests pause when the remaining allowance runs out.", "routingBudgetNote");
-    meter("Monthly & 31-day safety", Math.max(record.monthlyUsed, record.rollingUsed) + record.externalReserve,
-      record.monthlyLimit, record.monthlyRemaining, "routingMonth");
-    const budget = el(card, "details", "", "routingBudgetDetail");
-    budget.open = budgetOpen;
-    const budgetChoice = el(budget, "summary", "How this allowance is counted");
-    budgetChoice.dataset.routingFocus = "budget-" + provider;
     el(budget, "p", "Uses the larger of this calendar month's requests or the last 31 days, plus any reserve for other apps. The monthly reset does not clear the 31-day limit.");
     const detail = el(budget, "div", "", "routingNumbers");
     el(detail, "span", number(record.monthlyUsed) + " this calendar month");
@@ -1001,10 +1222,37 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
     if (provider === "tomtom" && record.reason === "provider-configuration-required")
       el(card, "p", "TomTom rejected the key or its API access. Check the account and encrypted key settings before the next attempt.", "routingBudgetNote");
   }
+  if (usage.capacity) {
+    const warnings = usage.capacity.filter(item => item.warning).length;
+    const details = routingDisclosure(host, "Daily server and map usage" + (warnings ? " · " + warnings + " alerts" : ""),
+      "capacity-details", "routingCapacity", warnings > 0);
+    const panel = el(details, "section", "", "routingCapacityPanel");
+    el(panel, "small", "Resets at 8 AM Philippine time. Server and database estimates sample 1 in 64 requests. Database counts exclude map and routing work; Cloudflare shows the full account totals.");
+    const labels = {"Worker requests": "Server requests", "D1 rows read": "Database rows read", "D1 rows written": "Database rows saved"};
+    for (const {name, used, limit, warning, estimated} of usage.capacity) {
+      const row = el(panel, "p", "", warning ? "routingAlert" : "");
+      const prefix = estimated ? "≈ " : "";
+      el(row, "strong", (labels[name] || name) + (warning ? " · " + warning + "% threshold reached" : ""));
+      el(row, "span", used == null ? " · Awaiting samples" : " · " + prefix + used.toLocaleString("en-PH") +
+        " of " + limit.toLocaleString("en-PH") + " used · " + prefix + Math.max(0, limit - used).toLocaleString("en-PH") + " remaining");
+    }
+  } else if (usage.capacity === null) el(host, "p", "Server counters unavailable. Refresh to retry.", "routingAlert");
   if (usage.storageReady) {
     const history = el(host, "section", "", "routingHistory");
     const heading = el(history, "div", "", "routingHistoryHeading");
-    el(heading, "h3", "TomTom daily requests");
+    const historyTitle = el(heading, "h3", "Daily route requests");
+    const historyProviders = providerList.filter(provider => usage.providers?.some(item => item.provider === provider));
+    if (!historyProviders.includes(routingHistoryProvider)) routingHistoryProvider = historyProviders[0] || "tomtom";
+    const providerLabel = el(heading, "label", "Service ");
+    const providerChoice = el(providerLabel, "select", "");
+    providerChoice.setAttribute("aria-label", "Usage history service");
+    providerChoice.dataset.routingFocus = "history-provider";
+    for (const provider of historyProviders) {
+      const option = el(providerChoice, "option", routingProviderNames[provider] +
+        (routingProviderConfigured(usage, provider) ? "" : " (not active)"));
+      option.value = provider;
+    }
+    providerChoice.value = routingHistoryProvider;
     const label = el(heading, "label", "Show ");
     const choice = el(label, "select", "");
     choice.setAttribute("aria-label", "Usage history range");
@@ -1022,7 +1270,9 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
     const plot = () => {
       chartHost.replaceChildren();
       table.replaceChildren();
-      const record = usage.providers?.find(item => item.provider === "tomtom");
+      const historyName = routingProviderNames[routingHistoryProvider];
+      historyTitle.textContent = historyName + " daily requests";
+      const record = usage.providers?.find(item => item.provider === routingHistoryProvider);
       const dayAt = Date.parse(usage.day + "T00:00:00Z");
       if (!completeRoutingRecord(record) || !Number.isFinite(dayAt)) { el(chartHost, "p", "History unavailable."); return; }
       const points = Array.from({length: routingDays}, (_, index) => {
@@ -1034,7 +1284,7 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
       svg.setAttribute("viewBox", "0 0 700 160");
       svg.setAttribute("preserveAspectRatio", "none");
       svg.setAttribute("role", "img");
-      svg.setAttribute("aria-label", "TomTom requests for the last " + routingDays + " days. Dates are UTC; the dotted line is the daily safety limit.");
+      svg.setAttribute("aria-label", historyName + " requests for the last " + routingDays + " days. Dates are UTC; the dotted line is the daily safety limit.");
       const shape = (tag, attrs, text) => {
         const node = document.createElementNS(svg.namespaceURI, tag);
         for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -1068,7 +1318,7 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
         }));
         label.dateTime = point.date;
       }
-      if (!points.some(point => point.used)) el(chartHost, "p", "No TomTom requests recorded in this period.", "routingEmpty");
+      if (!points.some(point => point.used)) el(chartHost, "p", "No " + historyName + " requests recorded in this period.", "routingEmpty");
       const head = el(table, "thead", ""), row = el(head, "tr", "");
       for (const text of ["Date · UTC", "Requests", "Failed"]) el(row, "th", text).scope = "col";
       const body = el(table, "tbody", "");
@@ -1078,14 +1328,16 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
       }
     };
     choice.onchange = () => { routingDays = Number(choice.value); plot(); };
+    providerChoice.onchange = () => { routingHistoryProvider = providerChoice.value; plot(); };
     plot();
     el(history, "small", "Dates use UTC. Green: reserved requests · Orange: failed attempts · Dotted line: daily safety limit. Failures are included in the total.");
   }
-  const notes = el(host, "section", "", "routingNotes");
+  const help = routingDisclosure(host, "How usage limits work", "routing-help", "routingHelp");
+  const notes = el(help, "section", "", "routingNotes");
   el(notes, "h3", "How the allowance is protected");
   el(notes, "p", "Alerts appear at 50%, 75% and 90% of the protected monthly budget. Requests stop when any daily, monthly or rolling limit is reached. Driver movement and route freshness control refreshes; passenger map updates reuse the same route.");
-  el(notes, "p", "These are MatiWheels-measured requests, including uncertain attempts. Other applications and TomTom keys may use the same account allowance. TomTom account analytics update daily and can differ from these counters.");
-  el(notes, "p", "Keep the TomTom account on Freemium and Cloudflare on Free. Their account limits remain authoritative. Budget changes and provider setup are managed in the deployment settings.");
+  el(notes, "p", "These are requests measured by MatiWheels, including uncertain attempts. Other applications may share the same service account. The provider's account totals can differ from these counters.");
+  el(notes, "p", "Keep Cloudflare on Free and any active TomTom account on Freemium. Account limits remain authoritative. Service setup and budget changes are managed in the deployment settings.");
   el(notes, "p", "Failed attempts and timeouts count toward the safety limit. MatiWheels does not buy credits or upgrade a plan automatically.");
   for (const [label, href] of [["TomTom account & analytics", "https://my.tomtom.com/"],
     ["TomTom free allowances", "https://docs.tomtom.com/pricing"]]) {
@@ -1167,7 +1419,7 @@ function drawTariff(data) {
 function drawTariffManagement(workspace, data) {
   const names = vehicleNames, policies = data.tariffPolicies;
   function rates(p){
-    return "Base "+money(p.baseCents/100)+" including "+p.includedMeters/1000+" km · "+
+    return "Base "+money(p.baseCents/100)+(p.includedMeters ? " includes "+p.includedMeters/1000+" km" : "")+" · "+
       money(p.perKmCents/100)+"/km"+(p.thresholdMeters<200000?" up to "+p.thresholdMeters/1000+" km, then "+money(p.laterKmCents/100)+"/km":"")+
       " · "+money(p.minuteCents/100)+"/min · Per ride";
   }
@@ -1178,22 +1430,27 @@ function drawTariffManagement(workspace, data) {
     el(item,"h3",name);
     const active=policies.active.find(x=>x.vehicle===vehicle);
     el(item,"b",active?.model==="road"?rates(active):active?"Approved tariff · ₱"+(active.fuelCents/100).toFixed(2)+"/L":"Existing test fare");
-    if(active?.model==="road") el(item,"small",active.authority);
+    if(active?.model==="road") {
+      const source = disclosure(item, "Rate reference", "fare-source-" + vehicle, "tariffSource");
+      el(source,"small",active.authority);
+    }
     else if (active) {
       const distanceRule = { prorate: "Exact distance", "started-km": "Started km", "completed-km": "Completed km" };
       el(item, "small", (active.basis === "passenger" ? "Per passenger" : "Per ride") + " · " + distanceRule[active.rounding]);
-      el(item, "small", active.authority);
-      el(item,"small",active.fuelSource);
+      const source = disclosure(item, "Fuel price & reference", "fare-source-" + vehicle, "tariffSource");
+      el(source, "small", active.authority);
+      el(source,"small",active.fuelSource);
       if(vehicle===2 && policies.usePilot){
         const q=globalThis.MWTariffPreview.quote(active.fuelCents,3000);
         if(q)el(item,"small","Tier "+q.tier+" · "+money(q.baseCents/100)+" first 3 km · "+money(q.perKmCents/100)+"/km after");
-        el(item,"small",active.automatic?"Automatic · DOE weekly reports":active.sourceWeek?"Initial reference · Automatic updates enabled":"Manual correction · Automatic updates resume with a newer report");
+        el(source,"small",active.automatic?"Automatic · DOE weekly reports":active.sourceWeek?"Initial reference · Automatic updates enabled":"Manual correction · Automatic updates resume with a newer report");
         if(active.sourceWeek && Date.now()-Date.parse(active.sourceWeek+"T00:00:00+08:00")>=14*86400000)
-          el(item,"small","Reference is at least two weeks old. Keeping the last verified price.");
+          el(item,"small","Fuel reference needs review · Keeping the last verified price.","adminWarning");
       }
     }
   }
-  const panel = el(workspace, "section", "", "tariffManagement");
+  const fuelEditor = disclosure(workspace, "Change pedicab tariff", "fuel-editor", "tariffEditorPanel");
+  const panel = el(fuelEditor, "section", "", "tariffManagement");
   const heading = el(panel, "div", "", "tariffManagementHeading");
   el(heading, "h3", "Prepare a tariff update");
   el(heading, "p", "Save a draft for review before changing booking prices.", "tariffHelp");
@@ -1206,8 +1463,9 @@ function drawTariffManagement(workspace, data) {
     if (options) for (const [value, text] of options) el(input, "option", text).value = value;
     return input;
   }
-  const road=el(workspace,"section","","tariffManagement");
-  workspace.insertBefore(road,panel);
+  const roadEditor = disclosure(workspace, "Change car & motorcycle rates", "road-editor", "tariffEditorPanel");
+  workspace.insertBefore(roadEditor,fuelEditor);
+  const road=el(roadEditor,"section","","tariffManagement tariffRoad");
   el(road,"h3","Car and motorcycle rates");
   el(road,"p","Billed once per ride using road distance and estimated minutes. Approval applies immediately to new quotes.", "tariffHelp");
   const grid=el(road,"div","","tariffFieldGrid");
@@ -1272,7 +1530,7 @@ function drawTariffManagement(workspace, data) {
   const sample = field(sampleFields, "Preview distance (km)", "policyDistance", "input");
   Object.assign(sample, { type: "number", value: "5", min: "0.001", step: "0.001", inputMode: "decimal" });
   const riders = field(sampleFields, "Preview passengers", "policyRiders", "input");
-  Object.assign(riders, { type: "number", value: "1", min: "1", max: "4", step: "1", inputMode: "numeric" });
+  Object.assign(riders, { type: "number", value: "1", min: "1", max: "5", step: "1", inputMode: "numeric" });
 
   const references = el(panel, "div", "", "tariffReferences");
   el(references, "h4", "Approval details");
@@ -1288,7 +1546,8 @@ function drawTariffManagement(workspace, data) {
   effective.setAttribute("aria-describedby", effectiveHelp.id);
 
   const editor = el(panel, "details", "", "tariffEditor");
-  el(editor, "summary", "Edit official rate table");
+  el(editor, "summary", policies.usePilot ? "View fixed rate table" : "Edit official rate table");
+  if (policies.usePilot) el(editor, "p", "The approved pilot table and distance rules are fixed. Select Pedicab to load them; you can update the verified fuel price and its source.", "tariffHelp");
   el(editor, "p", "Use eight consecutive fuel-price tiers from the official tariff. The base fare covers the first 3 km.", "tariffHelp");
   const rateTable=el(editor,"div","","tariffEditorGrid"), inputs=[];
   for(const [index,row] of globalThis.MWTariffPreview.tiers.entries()){
@@ -1344,12 +1603,14 @@ function drawTariffManagement(workspace, data) {
     run("tariffDraft",c);
   },true);
   const queue = el(workspace, "section", "", "tariffRecords");
+  workspace.insertBefore(queue, roadEditor);
   const queueHeading = el(queue, "div", "", "tariffRecordHeading");
   el(queueHeading, "h3", "Awaiting approval");
   el(queueHeading, "span", policies.drafts.length, "tariffCount");
   if(!policies.drafts.length)el(queue,"p","No tariff drafts.", "tariffHelp");
   for(const draft of policies.drafts){
     const row=el(queue,"article","","tariffRecord");
+    row.dataset.adminRecord = "tariff-draft-" + draft.version;
     const desc=el(row,"div","");
     if(policies.usePilot&&draft.vehicle!==2&&draft.model!=="road"){
       el(desc,"p",names[draft.vehicle]+" · Old fuel draft. Prepare road rates instead.");continue;
@@ -1378,6 +1639,7 @@ function drawTariffManagement(workspace, data) {
   if(!policies.history.length)el(history,"p","No approved tariffs yet. Existing pilot fares remain unchanged.", "tariffHelp");
   for(const item of policies.history){
     const row=el(history,"article","","tariffRecord");
+    row.dataset.adminRecord = "tariff-history-" + item.version;
     el(row,"b",names[item.vehicle]+" · "+(item.status==="scheduled"?"Scheduled":"Approved"));
     if(item.model==="road"){
       el(row,"small",rates(item)+" · "+item.authority+" · "+new Date(item.effectiveAt).toLocaleString("en-PH",{timeZone:"Asia/Manila"})+" PHT");
@@ -1391,11 +1653,7 @@ function drawTariffManagement(workspace, data) {
   }
 }
 
-portalSessions.watch("admin",()=>key,()=>{
-  key="";
-  main.replaceChildren();
-  location.reload();
-});
+portalSessions.watch("admin",()=>key,closeConsole);
 key=portalSessions.read("admin");
 if (key) run();
 addEventListener("pageshow",event=>{if(event.persisted)refreshVisible()});

@@ -32,6 +32,8 @@ jobs:
           python tests/navigation.py
           python tests/discovery-ui.py
           python tests/admin-routing.py
+          python tests/admin-usability.py
+          python tests/revenue-ui.py
       - name: Browser and synthetic D1 restore checks
         shell: bash
         run: |

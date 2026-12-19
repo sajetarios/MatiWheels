@@ -71,6 +71,8 @@ def usage(mode="ready", today=120, measured_at=STAMP):
              "externalReserve": 0, "dailyRemaining": 600, "monthlyRemaining": 18000,
              "success": 0, "failures": 0, "percent": 0, "daily": []}
     result = {"storageReady": True, "enabled": True, "primaryConfigured": True,
+              "tomtomConfigured": True, "orsConfigured": False,
+              "geoapifyConfigured": False, "valhallaConfigured": False,
               "fallbackConfigured": False, "providers": [record, other], "generatedAt": measured_at,
               "day": NOW.date().isoformat(), "month": "2026-12", "timezone": "UTC", "alerts": [],
               # Unknown provider fields must never be dumped into the UI.
@@ -85,7 +87,7 @@ def usage(mode="ready", today=120, measured_at=STAMP):
     elif mode == "monthly-tight":
         record.update(monthlyUsed=17875, rollingUsed=17875, monthlyRemaining=25, percent=100)
     elif mode == "unconfigured":
-        result["primaryConfigured"] = False
+        result.update(primaryConfigured=False, tomtomConfigured=False)
     elif mode == "storage":
         result.update(storageReady=False, providers=[], reason="Usage storage unavailable")
     elif mode == "paused":
@@ -99,6 +101,17 @@ def usage(mode="ready", today=120, measured_at=STAMP):
     elif mode == "cooldown":
         record.update(cooldownUntil=measured_at + 600000, reason=HOSTILE)
         result["alerts"] = [{"provider": "tomtom", "level": "warning", "message": HOSTILE}]
+    elif mode == "ors-only":
+        result.update(primaryConfigured=True, tomtomConfigured=False, orsConfigured=True)
+        result["providers"].append({**record, "provider": "ors", "dailyUsed": 45,
+            "dailyLimit": 900, "dailyRemaining": 855,
+            "daily": [{"date": NOW.date().isoformat(), "used": 45, "success": 44, "failures": 1}]})
+        result["alerts"] = [{"provider": "ors", "level": "notice", "message": "Synthetic ORS warning"}]
+    elif mode in ["valhalla-first", "valhalla-exhausted"]:
+        result.update(orsConfigured=True, valhallaConfigured=True)
+        result["providers"].extend([{**record, "provider": "ors"}, {**record, "provider": "valhalla"}])
+        if mode == "valhalla-exhausted":
+            result["providers"][-1].update(dailyUsed=600, dailyRemaining=0)
     return result
 
 
@@ -158,6 +171,32 @@ def until(page, predicate):
 
 def idle(page):
     until(page, lambda: page.evaluate("!busy"))
+
+
+def navigate(page, section):
+    picker = page.locator("#admin-section")
+    if picker.is_visible():
+        picker.select_option(section)
+    else:
+        page.locator(f'[data-admin-tab="{section}"]').click()
+    idle(page)
+    expect(page.locator(f'[data-admin-tab="{section}"]')).to_have_attribute("aria-current", "page")
+    expect(page.locator("#admin-section")).to_have_value(section)
+
+
+def expand(details):
+    if details.get_attribute("open") is None:
+        details.locator(":scope > summary").click()
+    expect(details).to_have_attribute("open", "")
+
+
+def reveal_routing_details(page):
+    # Inactive services and monthly diagnostics are intentionally collapsed in
+    # the compact UI. Open them through their controls before checking values.
+    if page.locator(".routingInactive").count():
+        expand(page.locator(".routingInactive"))
+    for details in page.locator(".routingBudgetDetail").all():
+        expand(details)
 
 
 def monitor(browser, name, origin):
@@ -223,7 +262,7 @@ def monitor(browser, name, origin):
     def unlock():
         page.fill("#key", UNLOCK)
         page.get_by_role("button", name="Unlock", exact=True).click()
-        page.locator("nav").wait_for()
+        page.locator(".adminNav").wait_for(state="attached")
         idle(page)
 
     def refresh():
@@ -257,16 +296,17 @@ def monitor(browser, name, origin):
     expect(page.get_by_text("No rides closed in this date range.")).to_be_visible()
     expect(page.get_by_text("No closed rides yet.")).to_be_visible()
     page.get_by_role("button", name="Open driver applications").click()
-    expect(page.get_by_role("button", name="Drivers", exact=True)).to_have_attribute("aria-current", "page")
+    expect(page.locator('[data-admin-tab="Drivers"]')).to_have_attribute("aria-current", "page")
     state["closed"] = 2
-    page.get_by_role("button", name="Overview", exact=True).click()
+    navigate(page, "Overview")
     page.get_by_label("Status", exact=True).select_option("6")
     expect(page.get_by_text("No closed rides yet.")).to_be_visible()
     refresh()
     expect(page.get_by_text("Includes ₱25 pickup")).to_be_visible()
     initial_list_count = requests.count("list")
-    assert page.locator("nav button").count() == 11
-    page.get_by_role("button", name="Revenue", exact=True).click()
+    assert page.locator("[data-admin-tab]").count() == 11
+    assert page.locator("#admin-section option").count() == 11
+    navigate(page, "Revenue")
     expect(page.get_by_text("Pilot · charges off")).to_be_visible()
     for panel in ["Summary", "Rates & credits", "Partners & codes", "Ledger"]:
         page.get_by_role("button", name=panel, exact=True).click()
@@ -277,7 +317,7 @@ def monitor(browser, name, origin):
             no_overflow(page,width)
     before_sim = requests.copy()
     page.set_viewport_size({"width": 320, "height": 844})
-    page.get_by_role("button", name="Simulation", exact=True).click()
+    navigate(page, "Simulation")
     page.locator(".sim #role").select_option("watch")
     page.locator(".sim #speed").select_option("10")
     page.locator(".sim #start").click()
@@ -294,13 +334,14 @@ def monitor(browser, name, origin):
     page.clock.fast_forward(120000)
     expect(page.locator(".sim #status")).to_have_text("Heading to pickup")
     assert before_sim == requests and not errors, (requests, errors)
-    page.get_by_role("button", name="Overview", exact=True).click()
+    navigate(page, "Overview")
     expect(page.locator(".sim")).to_have_count(0)
     requests_before_tariff = list(requests)
-    page.get_by_role("button", name="Fares & tariffs", exact=True).click()
+    navigate(page, "Fares & tariffs")
     expect(page.locator(".tariffReference")).not_to_have_attribute("open", "")
     expect(page.locator(".tariffEditor")).not_to_have_attribute("open", "")
     assert page.locator(".tariffMatrix tbody tr").count() == 8
+    expand(page.locator('[data-disclosure="fuel-editor"]'))
     page.get_by_label("Authorized vehicle").select_option("2")
     page.get_by_label("Verified fuel price (₱/L)").fill("65")
     page.get_by_label("Charge per").select_option("passenger")
@@ -333,9 +374,10 @@ def monitor(browser, name, origin):
     page.clock.fast_forward(15000)
     assert requests == requests_before_tariff, "Tariff simulation must not modify the backend"
     expect(page.locator(".tariffTotal")).to_have_text("₱26.00")
-    page.get_by_role("button", name="Routing & usage", exact=True).click()
+    navigate(page, "Routing & usage")
     page.locator(".routingDashboard").wait_for()
     idle(page)
+    reveal_routing_details(page)
     tomtom = page.locator('[data-routing-provider="tomtom"]')
     osrm = page.locator('[data-routing-provider="osrm"]')
     assert tomtom.locator(".routingBadge").inner_text() == "Requests allowed"
@@ -368,7 +410,7 @@ def monitor(browser, name, origin):
     assert len(requests) == request_count, "History filtering must reuse measured data"
     page.get_by_label("Usage history range").select_option("7")
     page.locator(".routingBreakdown > summary").click()
-    tomtom.locator(".routingBudgetDetail > summary").click()
+    expand(tomtom.locator(".routingBudgetDetail"))
     for offset, focus in enumerate(["history-range", "budget-tomtom", "daily-counts"]):
         control = page.locator('[data-routing-focus="' + focus + '"]')
         control.focus()
@@ -389,12 +431,13 @@ def monitor(browser, name, origin):
     page.evaluate("testHidden=false;document.dispatchEvent(new Event('visibilitychange'))")
     idle(page)
     assert len(requests) == request_count + 1 and requests[-1] == "routingUsage"
-    page.get_by_role("button", name="Activity", exact=True).click()
-    page.get_by_role("heading", name="Latest 60 actions").wait_for()
+    navigate(page, "Activity")
+    page.locator(".adminContent h2").wait_for()
     refresh()
     assert requests[-1] == "list"
-    page.get_by_role("button", name="Routing & usage", exact=True).click()
+    navigate(page, "Routing & usage")
     idle(page)
+    reveal_routing_details(page)
 
     for mode, badge in [("exhausted", "Daily limit reached"), ("daily-exhausted", "Daily limit reached"),
                         ("monthly-exhausted", "Monthly safety limit reached"), ("monthly-tight", "Requests allowed"),
@@ -405,6 +448,7 @@ def monitor(browser, name, origin):
                         ("cooldown", "Provider cooldown")]:
         state["mode"] = mode
         refresh()
+        reveal_routing_details(page)
         assert tomtom.locator(".routingBadge").inner_text() == badge
         assert osrm.locator(".routingBadge").inner_text() == "Backup off"
         assert osrm.locator(".routingMeter").count() == 0
@@ -428,8 +472,44 @@ def monitor(browser, name, origin):
             assert page.locator(".routingDashboard img").count() == 0
             assert not page.evaluate("!!window.injected")
 
+    # Aggregate primaryConfigured may mean ORS or Valhalla. It must never
+    # advertise TomTom as ready when TomTom's own key is absent.
+    state["mode"] = "ors-only"
+    refresh()
+    reveal_routing_details(page)
+    ors = page.locator('[data-routing-provider="ors"]')
+    expect(tomtom.locator(".routingBadge")).to_have_text("Key not configured")
+    expect(ors.locator(".routingBadge")).to_have_text("Requests allowed")
+    expect(page.locator(".routingSummary h3")).to_have_text("OpenRouteService · Requests allowed")
+    expect(page.locator(".routingMode")).to_have_text("Service order: OpenRouteService")
+    expect(page.locator(".routingAlert").filter(has_text="Synthetic ORS warning")).to_have_text("OpenRouteService · Synthetic ORS warning")
+    page.get_by_label("Usage history service", exact=True).select_option("ors")
+    expect(page.locator(".routingHistory h3")).to_have_text("OpenRouteService daily requests")
+    expect(page.locator(".routingChartScale span").first).to_have_text("0–900 requests")
+    expect(page.locator(".routingBreakdown tbody tr").first.locator("td").nth(1)).to_have_text("45")
+    expect(page.locator(".routingChart svg")).to_have_attribute(
+        "aria-label", "OpenRouteService requests for the last 7 days. Dates are UTC; the dotted line is the daily safety limit.")
+
+    # The summary should follow the real failover order, then select the next
+    # available service if Valhalla reaches its protected allowance.
+    state["mode"] = "valhalla-first"
+    refresh()
+    reveal_routing_details(page)
+    expect(page.locator(".routingMode")).to_have_text("Service order: Valhalla → OpenRouteService → TomTom")
+    expect(page.locator(".routingSummary h3")).to_have_text("Valhalla · Requests allowed")
+    expect(page.locator('[data-routing-provider="valhalla"] .routingProviderHeading small')).to_contain_text("First choice")
+    page.get_by_label("Usage history service", exact=True).select_option("valhalla")
+    expect(page.locator(".routingHistory h3")).to_have_text("Valhalla daily requests")
+    state["mode"] = "valhalla-exhausted"
+    refresh()
+    expect(page.locator('[data-routing-provider="valhalla"] .routingBadge')).to_have_text("Daily limit reached")
+    expect(page.locator(".routingSummary h3")).to_have_text("OpenRouteService · Requests allowed")
+    expect(page.locator(".routingSummary")).to_contain_text("OpenRouteService can handle the next route request.")
+
     state["mode"] = "ready"
     refresh()
+    reveal_routing_details(page)
+    expect(page.get_by_label("Usage history service", exact=True)).to_have_value("tomtom")
     measured = page.locator(".routingMeasured").inner_text()
     available = tomtom.locator(".routingToday b").inner_text()
     state["hold"] = True
@@ -517,7 +597,11 @@ def monitor(browser, name, origin):
     state["passengers"] = 99
     unlock()
     assert requests[-2:] == ["unlock", "list"], "A new admin session must fetch fresh account data"
-    assert "99" in page.locator(".stats").inner_text()
+    assert page.evaluate("latestData.passengers") == 99
+    navigate(page, "Overview")
+    assert page.locator(".stats > div").count() == 4
+    navigate(page, "Routing & usage")
+    reveal_routing_details(page)
 
     for width in [320, 390, 1280]:
         page.set_viewport_size({"width": width, "height": 900})
@@ -595,18 +679,19 @@ def role_csp(browser, name, origin):
     print(name, "passenger/driver CSP, photos and map tiles PASS", flush=True)
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), partial(PagesHandler, directory=str(ROOT)))
-Thread(target=server.serve_forever, daemon=True).start()
-origin = "http://127.0.0.1:" + str(server.server_port)
-try:
-    with sync_playwright() as pw:
-        for name in sys.argv[1:] or ["chromium", "webkit"]:
-            binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
-            browser = getattr(pw, name).launch(**({"executable_path": binary} if binary else {}))
-            try:
-                monitor(browser, name, origin)
-                role_csp(browser, name, origin)
-            finally:
-                browser.close()
-finally:
-    server.shutdown()
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(PagesHandler, directory=str(ROOT)))
+    Thread(target=server.serve_forever, daemon=True).start()
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    try:
+        with sync_playwright() as pw:
+            for name in sys.argv[1:] or ["chromium", "webkit"]:
+                binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
+                browser = getattr(pw, name).launch(**({"executable_path": binary} if binary else {}))
+                try:
+                    monitor(browser, name, origin)
+                    role_csp(browser, name, origin)
+                finally:
+                    browser.close()
+    finally:
+        server.shutdown()
