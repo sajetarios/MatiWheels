@@ -44,14 +44,47 @@ function quote({ a, b, v, n, pin: loc }) {
     minutes: Math.ceil(3 + km * [2.6, 2.8, 3.2][v]),
   };
 }
-function matrix(t) {
-  const code = qr(4, "M");
-  code.addData(
-    "TEST ONLY " + t.method + " " + t.id.slice(0, 8) + " PHP " + t.fare,
-  );
+const PAY_METHODS = ["Cash", "GCash", "Maya", "QRPh"];
+const IDEM_RE = /^[A-Za-z0-9_-]{12,64}$/;
+const PAYMENT_REF_RE = /^[A-Za-z0-9 -]{4,24}$/;
+const DEFAULT_MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const ALLOWED_STYLE_HOSTS = /^(?:tiles\.openfreemap\.org|[a-z0-9-]+\.r2\.dev|[a-z0-9.-]+\.matiwheels\.ph)$/i;
+function configuredMapStyle(env) {
+  const raw = typeof env.MW_MAP_STYLE_URL === "string" ? env.MW_MAP_STYLE_URL.trim() : "";
+  if (!raw) return DEFAULT_MAP_STYLE;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:" && !parsed.username && !parsed.password && ALLOWED_STYLE_HOSTS.test(parsed.hostname))
+      return parsed.href;
+  } catch {}
+  return DEFAULT_MAP_STYLE;
+}
+function configuredMapProvider(env) {
+  return env.MW_MAP_PROVIDER === "tomtom" && navigationReady(env) ? "tomtom" : "openfreemap";
+}
+async function receiptCodeFor(pepper, rideId, fare, method) {
+  const digest = await sign(pepper, `receipt:${rideId}:${fare}:${method}`);
+  return digest.slice(0, 8).toUpperCase();
+}
+function paymentQrPayload(t, production = false, receiptCode = "") {
+  const ref = t.id.slice(0, 8).toUpperCase();
+  if (production && t.method === "QRPh") {
+    return `00020101021228390014ph.ppmi.qrph0111MATIWHEELS0208${ref}52044121530360854${String(t.fare).length.toString().padStart(2,"0")}${t.fare}5802PH5911MATIWHEELS6009MATI CITY62${String(12+receiptCode.length).padStart(2,"0")}0508${ref}07${receiptCode.length.toString().padStart(2,"0")}${receiptCode}6304`;
+  }
+  if (production) {
+    return `MATIWHEELS ${t.method} ${ref} PHP ${t.fare}${receiptCode ? " RC " + receiptCode : ""}`;
+  }
+  return "TEST ONLY " + t.method + " " + t.id.slice(0, 8) + " PHP " + t.fare;
+}
+function matrix(t, production = false) {
+  const text = paymentQrPayload(t, production, t.receiptCode || "");
+  const typeNumber = text.length > 62 ? 0 : 4;
+  const code = qr(typeNumber, "M");
+  code.addData(text);
   code.make();
-  return Array.from({ length: 33 }, (_, i) =>
-    Array.from({ length: 33 }, (_, j) => (code.isDark(i, j) ? 1 : 0)).join(""),
+  const count = code.getModuleCount();
+  return Array.from({ length: count }, (_, i) =>
+    Array.from({ length: count }, (_, j) => (code.isDark(i, j) ? 1 : 0)).join(""),
   );
 }
 const json = JSON.stringify;
@@ -228,6 +261,54 @@ class Pilot {
     this.add("DELETE FROM attempts WHERE until_ms<=?", now);
     this.add("DELETE FROM sessions WHERE expires<=?", now);
   }
+  async throttleAccount(scope, identifier) {
+    const now = Date.now(),
+      bucket = await sign(this.env.MW_PEPPER, "acct:" + scope + ":" + identifier);
+    const existing = await this.first(
+      "SELECT until_ms,hits FROM attempts WHERE bucket=?",
+      bucket,
+    );
+    if (existing && existing.until_ms > now && existing.hits >= 6) {
+      check(false, "Too many attempts. Try again later.", 429);
+    }
+    return bucket;
+  }
+  async recordAuthFailure(bucket) {
+    const now = Date.now();
+    const existing = await this.first(
+      "SELECT until_ms,hits FROM attempts WHERE bucket=?",
+      bucket,
+    );
+    const hits = existing && existing.until_ms > now ? existing.hits + 1 : 1;
+    const lockoutMs = hits >= 10 ? 900000 : hits >= 6 ? 300000 : 120000;
+    await this.sql(
+      "INSERT INTO attempts(bucket,until_ms,hits) VALUES(?,?,?) ON CONFLICT(bucket) DO UPDATE SET hits=excluded.hits,until_ms=excluded.until_ms",
+      bucket,
+      now + lockoutMs,
+      hits,
+    ).run();
+  }
+  clearAuthFailures(bucket) {
+    if (bucket) this.add("DELETE FROM attempts WHERE bucket=?", bucket);
+  }
+  async readIdempotency(owner, op, key) {
+    if (!key) return null;
+    check(typeof key === "string" && IDEM_RE.test(key), "Invalid idempotency key.", 400);
+    const row = await this.first(
+      "SELECT status,response FROM idempotency_keys WHERE owner=? AND op=? AND idem_key=? AND expires_at>?",
+      owner, op, key, Date.now(),
+    );
+    return row ? JSON.parse(row.response) : null;
+  }
+  saveIdempotency(owner, op, key, response, status = 200) {
+    if (!key || !IDEM_RE.test(key)) return;
+    const now = Date.now();
+    this.add("DELETE FROM idempotency_keys WHERE expires_at<=?", now);
+    this.add(
+      "INSERT INTO idempotency_keys(owner,op,idem_key,status,response,created_at,expires_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner,op,idem_key) DO NOTHING",
+      owner, op, key, status, json(response), now, now + DAY,
+    );
+  }
   async auth(q, ip) {
     const { role, password, op, v } = q;
     check(
@@ -244,6 +325,7 @@ class Pilot {
     await this.throttle(ip);
     const pepper = this.env.MW_PEPPER,
       phone = await sign(pepper, "phone:" + number);
+    const acctBucket = op === "signin" ? await this.throttleAccount(role, phone) : null;
     if (role === "auto") {
       const rows = await this.all(
         "SELECT id,role,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE phone=? AND role IN ('driver','passenger')", phone);
@@ -254,9 +336,13 @@ class Pilot {
         const candidate = await verify(password, row?.salt || id(), pepper);
         if (row && equal(candidate, row.verifier)) matches.push(row);
       }
-      check(matches.length, "Check your sign-in details.", 401);
+      if (!matches.length) {
+        await this.recordAuthFailure(acctBucket);
+        check(false, "Check your sign-in details.", 401);
+      }
       const usable = matches.filter(r => !r.disabled);
       check(usable.length, "Account suspended. Contact the pilot coordinator.", 403);
+      this.clearAuthFailures(acctBucket);
       // A fresh sign-in authenticates a profile independently. Only switchMode
       // rotates an existing session and requires both profiles to be idle.
       if (usable.length === 2 && !q.choice) return { chooseMode: true };
@@ -310,11 +396,11 @@ class Pilot {
           "Opening test credits",
         );
     } else {
-      check(
-        row && !row.disabled && equal(verifier, row.verifier),
-        "Check your sign-in details.",
-        401,
-      );
+      if (!(row && !row.disabled && equal(verifier, row.verifier))) {
+        await this.recordAuthFailure(acctBucket);
+        check(false, "Check your sign-in details.", 401);
+      }
+      this.clearAuthFailures(acctBucket);
       this.guard(
         "SELECT 1 FROM accounts WHERE id=? AND rev=?",
         row.id,
@@ -454,8 +540,13 @@ class Pilot {
     const driver = u.role === "driver",
       key = driver ? "d" : "p",
       t = knownTrip === undefined ? await this.active(u) : knownTrip;
-    const out = { name: u.name, role: u.role, approved: 1, discoveryPolicy };
-    if(navigationReady(this.env))out.previewMap=true;
+    const out = {
+      name: u.name, role: u.role, approved: 1, discoveryPolicy,
+      mapProvider: configuredMapProvider(this.env),
+      mapStyleUrl: configuredMapStyle(this.env),
+      productionMode: this.env.MW_PRODUCTION_MODE === "true",
+    };
+    if (out.mapProvider === "openfreemap" || navigationReady(this.env)) out.previewMap = true;
     if (!driver && !t) out.tariffVehicles=this.roadFares?[0,1,2]:(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
       const { balance, vehicle, photoTag } = u;
@@ -541,13 +632,18 @@ class Pilot {
         view.live = { ...live, remaining };
         if (!driver) view.gpsState = "live";
       }
-      if (t.s === 5 && t.method !== "Cash") view.qr = matrix(t);
+      if (t.s === 5) {
+        const production = this.env.MW_PRODUCTION_MODE === "true";
+        if (t.receiptCode) view.receiptCode = t.receiptCode;
+        if (t.paymentRef) view.paymentRef = t.paymentRef;
+        if (t.method !== "Cash") view.qr = matrix(t, production);
+      }
       if (t.s >= 2 && t.s <= 5) {
         view.sharingNumber = !!contacts?.[u.role];
         view.contact = contacts?.[driver ? "passenger" : "driver"] || "";
       }
       if ([2, 4].includes(t.s)) view.routing = await routingSnapshot(this.db, this.env, t);
-      if ([2,3,4].includes(t.s) && navigationReady(this.env)) view.vectorMap = true;
+      if ([2, 3, 4].includes(t.s) && (configuredMapProvider(this.env) === "openfreemap" || navigationReady(this.env))) view.vectorMap = true;
       out.trip = view;
     }
     return out;
@@ -599,18 +695,24 @@ class Pilot {
         ...(policy ? { tariffVersion:policy.version,tariffRev:this.settingRev } : {}),
       };
     }
+    if (q.op === "request" && q.idempotencyKey) {
+      const cached = await this.readIdempotency(u.id, "request", q.idempotencyKey);
+      if (cached) return cached;
+    }
     check(
-      pick && ["Cash", "GCash", "Maya"].includes(q.method),
+      pick && PAY_METHODS.includes(q.method),
       q.favorite === true ? "Your favorite driver is unavailable. Choose another driver or find a nearby ride." : "Driver unavailable. Select again.",
     );
     const { a, b, v, n, method } = q,
       tid = id();
+    const receiptCode = await receiptCodeFor(this.env.MW_PEPPER, tid, price.fare, method);
     const data = {
       a,
       b,
       v,
       n,
       method,
+      receiptCode,
       pin: q.pin || null,
       custom: !!q.pin,
       ...price,
@@ -636,13 +738,21 @@ class Pilot {
       Date.now(),
       json(data),
     );
-    this.audit("request", tid, { fare: data.fare, rate: data.rate, favorite: data.favorite === true, tariffVersion:data.tariff?.version||null });
+    this.audit("request", tid, { fare: data.fare, rate: data.rate, favorite: data.favorite === true, tariffVersion:data.tariff?.version||null, method });
     await this.commit();
-    return this.state(u);
+    const resultState = await this.state(u);
+    if (q.idempotencyKey && IDEM_RE.test(q.idempotencyKey)) {
+      this.saveIdempotency(u.id, "request", q.idempotencyKey, resultState);
+      await this.commit();
+    }
+    return resultState;
   }
   close(t, d, paid, passenger) {
+    const now = Date.now();
+    const closed = closedRide(t, d, paid, passenger);
     if (paid) {
-      this.money(d, -feeFor(t), "Ride commission", t.id);
+      const commissionCents = feeFor(t);
+      this.money(d, -commissionCents, "Ride commission", t.id);
       this.save(d);
       this.add(
         "INSERT INTO links(p,d,link) VALUES(?,?,?) ON CONFLICT(p,d) DO NOTHING",
@@ -650,8 +760,38 @@ class Pilot {
         t.d,
         id(),
       );
+      const rc = t.receiptCode || "";
+      closed.receipt = {
+        ...closed.receipt,
+        ...(rc ? { receiptCode: rc } : {}),
+        ...(t.paymentRef ? { paymentRef: t.paymentRef } : {}),
+        settledAt: now,
+        fareBreakdown: {
+          fare: t.fare,
+          extra: t.extra || 0,
+          commissionCents,
+          driverNetCents: t.fare * 100 - commissionCents,
+          rate: t.rate,
+          method: t.method,
+          tariffVersion: t.tariff?.version || null,
+        },
+      };
+      this.add(
+        `INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at)
+         VALUES(?,?,?,'manual',?,?,'settled',?,?,?)
+         ON CONFLICT(ride) DO UPDATE SET status='settled',amount_cents=excluded.amount_cents,updated_at=excluded.updated_at,
+         metadata=json_set(payment_intents.metadata,'$.settledAt',excluded.updated_at)`,
+        id(), t.id, t.method, t.fare * 100, rc,
+        json({ paymentRef: t.paymentRef || null, settledAt: now }),
+        now, now,
+      );
+    } else {
+      this.add(
+        "UPDATE payment_intents SET status='cancelled',updated_at=? WHERE ride=? AND status IN ('pending','offered')",
+        now, t.id,
+      );
     }
-    this.store(closedRide(t, d, paid, passenger));
+    this.store(closed);
   }
   async rotate(t, d) {
     if (!t.direct && t.expires > Date.now() && !t.extra) {
@@ -822,7 +962,11 @@ class Pilot {
       }
       return this.state(u,t);
     }
-    if (op === "logout") {
+    if (["request", "approvePickup", "offerPayment", "confirmPayment", "promote"].includes(op) && q.idempotencyKey) {
+      const cached = await this.readIdempotency(u.id, op, q.idempotencyKey);
+      if (cached) return cached;
+    }
+    if (op === "logout" || op === "logoutAll") {
       if (this.browser) this.cookies.push(browserCookie(this.browser.selector, "", 0));
       if (driver) {
         u.online = false;
@@ -836,7 +980,8 @@ class Pilot {
           this.store(t);
         }
       }
-      this.add("DELETE FROM sessions WHERE digest=?", this.session);
+      if (op === "logoutAll") this.add("DELETE FROM sessions WHERE owner=?", u.id);
+      else this.add("DELETE FROM sessions WHERE digest=?", this.session);
       this.session = null;
       this.audit(op, u.id);
       await this.commit();
@@ -1028,21 +1173,35 @@ class Pilot {
             delete t.sid;
             delete t.lastFix;
           } else if (op === "liveFix") {
+            const now = Date.now();
             check(
               pin(q.pos) &&
                 Number.isFinite(q.accuracy) &&
                 q.accuracy >= 0 &&
                 q.accuracy <= 100 &&
                 Number.isFinite(q.time) &&
-                Math.abs(Date.now() - q.time) <= 30000 &&
+                q.time >= now - 30000 &&
+                q.time <= now + 5000 &&
                 q.time > t.lastFix,
             );
-            t.live = {
-              pos: q.pos,
+            const roundedPos = q.pos.map((coord) => Math.round(coord * 100000) / 100000);
+            if (t.live && Number.isFinite(t.live.time) && q.time > t.live.time) {
+              const dt = (q.time - t.live.time) / 1000;
+              const distMeters = distance(t.live.pos, roundedPos) * 1000;
+              const maxAllowed = Math.max(120, dt * 45 + q.accuracy + (t.live.accuracy || 0) + 40);
+              check(distMeters <= maxAllowed, "GPS jump rejected. Waiting for steady signal.");
+            }
+            const nextFix = {
+              pos: roundedPos,
               accuracy: q.accuracy,
               time: q.time,
-              at: Date.now(),
+              at: now,
             };
+            if (Number.isFinite(q.heading) && q.heading >= 0 && q.heading <= 360)
+              nextFix.heading = Math.round(q.heading * 10) / 10;
+            if (Number.isFinite(q.speed) && q.speed >= 0 && q.speed <= 45)
+              nextFix.speed = Math.round(q.speed * 10) / 10;
+            t.live = nextFix;
             delete t.weakGps;
             t.lastFix = q.time;
           } else {
@@ -1060,11 +1219,49 @@ class Pilot {
         await this.commit();
         return {};
       }
+      if (op === "offerPayment" && q.paymentRef != null && String(q.paymentRef).trim() !== "") {
+        const ref = String(q.paymentRef).trim();
+        check(PAYMENT_REF_RE.test(ref), "Enter a valid 4–24 character payment reference.");
+        q.paymentRef = ref;
+      }
+      const prevStage = t.s;
       const result = transition(t, d, driver, q);
+      if (op === "approvePickup") {
+        t.receiptCode = await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
+      }
+      if (op === "offerPayment" && q.paymentRef) {
+        t.paymentRef = q.paymentRef;
+      }
       if (result === "settle") this.close(t, d, true, (await this.user(t.p)).name);
       else if (result === "cancel") this.close(t, d, false);
       else if (result === "skip") await this.rotate(t, d);
-      else this.store(t);
+      else {
+        const now = Date.now();
+        if (prevStage === 4 && t.s === 5) {
+          const rc = t.receiptCode || await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
+          t.receiptCode = rc;
+          this.add(
+            `INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at)
+             VALUES(?,?,?,'manual',?,?,'pending','{}',?,?)
+             ON CONFLICT(ride) DO UPDATE SET amount_cents=excluded.amount_cents,updated_at=excluded.updated_at`,
+            id(), t.id, t.method, t.fare * 100, rc, now, now,
+          );
+        } else if (op === "offerPayment") {
+          const rc = t.receiptCode || await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
+          t.receiptCode = rc;
+          this.add(
+            `INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at)
+             VALUES(?,?,?,'manual',?,?,'offered',?,?,?)
+             ON CONFLICT(ride) DO UPDATE SET status=CASE WHEN payment_intents.status IN ('paid','settled') THEN payment_intents.status ELSE 'offered' END,
+             metadata=json_set(payment_intents.metadata,'$.paymentRef',?),updated_at=excluded.updated_at`,
+            id(), t.id, t.method, t.fare * 100, rc,
+            json({ paymentRef: t.paymentRef || null }),
+            now, now,
+            t.paymentRef || null,
+          );
+        }
+        this.store(t);
+      }
     }
     this.audit(op, /^[a-f0-9]{32}$/.test(q.id) ? q.id : u.id, {
       amount: q.amount,
@@ -1072,7 +1269,12 @@ class Pilot {
       stage: q.s,
     });
     await this.commit();
-    return this.state(await this.user(u.id));
+    const outState = await this.state(await this.user(u.id));
+    if (["approvePickup", "offerPayment", "confirmPayment", "promote"].includes(op) && q.idempotencyKey && IDEM_RE.test(q.idempotencyKey)) {
+      this.saveIdempotency(u.id, op, q.idempotencyKey, outState);
+      await this.commit();
+    }
+    return outState;
   }
   async report() {
     if(this.roadFares) await refreshFuel(this.db);
@@ -1182,6 +1384,37 @@ class Pilot {
   async admin(q) {
     const { op, id: k } = q;
     if (op === "routingUsage") return { routingUsage: await this.usage() };
+    if (op === "ledgerExport") {
+      const rows = await this.all(
+        `SELECT pi.id,pi.ride,pi.method,pi.provider,pi.provider_ref,pi.amount_cents,pi.receipt_code,pi.status,pi.created_at,pi.updated_at,
+         COALESCE(w.delta,0) AS commission_delta_cents
+         FROM payment_intents pi LEFT JOIN wallet w ON w.event=pi.ride
+         ORDER BY pi.updated_at DESC LIMIT 500`,
+      );
+      const escape = (v) => {
+        const s = String(v ?? "");
+        const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+        return `"${safe.replaceAll('"', '""')}"`;
+      };
+      const header = "intent_id,ride_id,method,provider,provider_ref,amount_cents,commission_cents,receipt_code,status,updated_at";
+      const lines = rows.map((r) => [
+        r.id, r.ride, r.method, r.provider, r.provider_ref || "", r.amount_cents,
+        Math.abs(r.commission_delta_cents || 0), r.receipt_code, r.status, new Date(r.updated_at).toISOString(),
+      ].map(escape).join(","));
+      const summary = rows.reduce((acc, r) => {
+        acc[r.status] = (acc[r.status] || 0) + 1;
+        if (r.status === "settled") {
+          acc.settledAmountCents += r.amount_cents;
+          acc.settledCommissionCents += Math.abs(r.commission_delta_cents || 0);
+        }
+        return acc;
+      }, { total: rows.length, settledAmountCents: 0, settledCommissionCents: 0 });
+      return { summary, csv: [header, ...lines].join("\n"), generatedAt: Date.now() };
+    }
+    if (["credit", "approve"].includes(op) && q.idempotencyKey) {
+      const cached = await this.readIdempotency("admin", op, q.idempotencyKey);
+      if (cached) return cached;
+    }
     let detail = {};
     if (op === "tariffDraft" || op === "tariffApprove") {
       check(q.rev===this.settingRev,"Settings changed. Refresh and review again.");
@@ -1412,7 +1645,12 @@ class Pilot {
     if (path === "/admin/placements") {
       if (q.op === "unlock") {
         await this.throttle(ip);
-        check(equal(key, token), "Check your admin key.", 403);
+        const adminBucket = await this.throttleAccount("admin", "console");
+        if (!equal(key, token)) {
+          await this.recordAuthFailure(adminBucket);
+          check(false, "Check your admin key.", 403);
+        }
+        this.clearAuthFailures(adminBucket);
         const session = id() + id();
         this.add(
           "INSERT INTO owners VALUES(?,?)",
@@ -1498,14 +1736,91 @@ class Pilot {
     this.settingRev = settings.rev;
     if (path !== "/admin/placements") return this.act(token, q, ip);
     const result = await this.admin(q);
+    if (["credit", "approve"].includes(q.op) && q.idempotencyKey && IDEM_RE.test(q.idempotencyKey)) {
+      this.saveIdempotency("admin", q.op, q.idempotencyKey, result);
+      await this.commit();
+    }
     return {...result, remaining:Math.max(0,this.adminExpiry-Date.now())};
   }
 }
+
+async function handlePaymentWebhook(request, env, headers) {
+  check(request.method === "POST", "Use POST.", 405);
+  check(Number(request.headers.get("Content-Length") || 0) <= 65536, "Webhook payload too large.", 413);
+  const rawBody = await request.text();
+  check(rawBody.length > 0 && rawBody.length <= 65536, "Invalid webhook payload.", 400);
+  const now = Date.now();
+  const paymongoSig = request.headers.get("Paymongo-Signature") || "";
+  const xenditToken = request.headers.get("x-callback-token") || "";
+  let provider, eventId, rideId, providerRef;
+  let parsed;
+  try { parsed = JSON.parse(rawBody); } catch { check(false, "Invalid JSON.", 400); }
+
+  if (paymongoSig) {
+    const secret = env.PAYMONGO_WEBHOOK_SECRET || "";
+    check(secret.length >= 16, "Payment webhook not configured.", 503);
+    const parts = Object.fromEntries(paymongoSig.split(",").map((p) => {
+      const idx = p.indexOf("=");
+      return idx > 0 ? [p.slice(0, idx).trim(), p.slice(idx + 1).trim()] : ["", ""];
+    }));
+    const ts = Number(parts.t);
+    check(Number.isFinite(ts) && Math.abs(now - ts * 1000) <= 300000, "Expired webhook signature.", 401);
+    const expected = await sign(secret, `${parts.t}.${rawBody}`);
+    const supplied = parts.li || parts.te || parts.v1 || "";
+    check(supplied && equal(expected, supplied), "Invalid webhook signature.", 401);
+    provider = "paymongo";
+    eventId = String(parsed?.data?.id || "");
+    const attrs = parsed?.data?.attributes?.data?.attributes || {};
+    rideId = String(attrs?.metadata?.ride_id || attrs?.reference_number || "");
+    providerRef = String(parsed?.data?.attributes?.data?.id || eventId);
+  } else if (xenditToken) {
+    const secret = env.XENDIT_CALLBACK_TOKEN || "";
+    check(secret.length >= 16, "Payment webhook not configured.", 503);
+    check(equal(secret, xenditToken), "Invalid webhook token.", 401);
+    provider = "xendit";
+    eventId = String(parsed?.id || parsed?.external_id || "");
+    rideId = String(parsed?.metadata?.ride_id || parsed?.external_id || "");
+    providerRef = String(parsed?.payment_id || parsed?.id || eventId);
+  } else {
+    check(false, "Missing webhook signature.", 401);
+  }
+
+  check(eventId.length >= 4 && eventId.length <= 128, "Invalid webhook event ID.", 400);
+  const payloadHash = await sign(env.MW_PEPPER || "webhook", rawBody);
+  const db = env.DB;
+  const dup = await db.prepare(
+    "SELECT 1 FROM payment_webhook_events WHERE provider=? AND event_id=?",
+  ).bind(provider, eventId).first();
+  if (dup) return Response.json({ ok: true, duplicate: true }, { headers });
+
+  const stmts = [
+    db.prepare(
+      "INSERT INTO payment_webhook_events(provider,event_id,ride,received_at,payload_hash) VALUES(?,?,?,?,?)",
+    ).bind(provider, eventId, rideId || null, now, payloadHash),
+  ];
+  if (rideId && /^[a-f0-9]{32}$/.test(rideId)) {
+    stmts.push(
+      db.prepare(
+        `UPDATE payment_intents SET status='paid',provider=?,provider_ref=?,updated_at=?,
+         metadata=json_set(metadata,'$.webhookEventId',?)
+         WHERE ride=? AND status IN ('pending','offered')`,
+      ).bind(provider, providerRef || null, now, eventId, rideId),
+    );
+    stmts.push(
+      db.prepare(
+        "INSERT INTO audit(at,actor,action,target,detail) VALUES(?,?,?,?,?)",
+      ).bind(now, "webhook:" + provider, "paymentWebhook", rideId, json({ eventId, providerRef })),
+    );
+  }
+  await db.batch(stmts);
+  return Response.json({ ok: true, provider, eventId }, { headers });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url),
       path = url.pathname;
-    if (!["/api/pilot", "/api/pilot/photo", "/admin/placements"].includes(path))
+    if (!["/api/pilot", "/api/pilot/photo", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {
       "Content-Type": "application/json",
@@ -1516,6 +1831,10 @@ export default {
     try {
       if (url.hostname.endsWith(".pages.dev"))
         check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
+      if (path === "/api/v2/webhooks/payment")
+        return await handlePaymentWebhook(request, env, headers);
+      const secFetchSite = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
+      check(!secFetchSite || secFetchSite !== "cross-site", "Cross-site request denied.", 403);
       const origin = request.headers.get("Origin");
       check(!origin || origin === url.origin, "Origin denied.", 403);
       const pilot = new Pilot(env);

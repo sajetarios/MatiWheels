@@ -30,22 +30,22 @@ if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
 function forgetSession(){
  portalSessions.remove(appRole,token)
- sessionStorage.removeItem(sessionName)
- sessionStorage.removeItem(proofKey)
+ portalSessions.tab.removeItem(sessionName)
+ portalSessions.tab.removeItem(proofKey)
 }
 function restoreSession(){
  if(explicitLogin)return ''
  const shared=portalSessions.read(appRole)
- const tab=sessionStorage.getItem(sessionName)||''
- if(shared&&tab!==shared)sessionStorage.removeItem('mwModeProof')
+ const tab=portalSessions.tab.getItem(sessionName)||''
+ if(shared&&tab!==shared)portalSessions.tab.removeItem('mwModeProof')
  return shared||tab
 }
 let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
 portalSessions.watch(appRole,()=>token,next=>{
  if(!token&&explicitLogin)return
  stopMatchingWatch();stopSharing()
- sessionStorage.removeItem(sessionName)
- sessionStorage.removeItem('mwModeProof')
+ portalSessions.tab.removeItem(sessionName)
+ portalSessions.tab.removeItem('mwModeProof')
  token='';t=null
  location.replace(next?location.pathname:location.pathname+'?login=1')
 })
@@ -149,30 +149,42 @@ function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')rese
 let method='Cash'
 const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
+function idemKey(){return 'mw_'+keyForGps()}
+function methodLabel(m){return m==='Cash'||m==='QRPh'?m:m+' QR'}
 function paymentPanel(edit,tr){
  const panel=$('pay');panel.replaceChildren();panel.hidden=!edit&&!tr
+ const prod=!!t?.productionMode
  if(edit){
-  panel.innerHTML='<div class=split><strong>Payment</strong><b>Test only</b></div><div id=methods></div><small>No real cash or transfers. QR codes contain sample text only.</small>'
-  for(const option of ['Cash','GCash','Maya']){
-   const choice=add($('methods'),option+(option==='Cash'?'':' QR'),()=>{method=option;paymentPanel(true,null)})
+  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Verified':'Test only')+'</b></div><div id=methods></div><small>'+(prod?'Cash or e-wallet/QRPh verified by driver receipt and HMAC code.':'No real cash or transfers. QR codes contain sample text only.')+'</small>'
+  for(const option of ['Cash','GCash','Maya','QRPh']){
+   const choice=add($('methods'),methodLabel(option),()=>{method=option;paymentPanel(true,null)})
    choice.className=option===method?'on':'';choice.setAttribute('aria-pressed',String(option===method))
   }
  }else if(tr){
   const due=tr.s===5
-  panel.innerHTML='<div class=split><strong>'+tr.method+(tr.method==='Cash'?'':' QR')+'</strong><b>Test only</b></div>'
+  panel.innerHTML='<div class=split><strong>'+methodLabel(tr.method)+'</strong><b>'+(prod?'Verified':'Test only')+'</b></div>'
   if(!due)return
-  add(panel,money(tr.fare)+' · Ride '+tr.id.slice(0,8))
+  add(panel,money(tr.fare)+' · Ride '+tr.id.slice(0,8)+(tr.receiptCode?' · Code '+tr.receiptCode:''))
+  if(tr.paymentRef)add(panel,'Payment ref · '+tr.paymentRef)
   if(tr.qr){
    const canvas=document.createElement('canvas'),size=tr.qr.length+8
-   canvas.width=canvas.height=size*8;canvas.setAttribute('aria-label',tr.method+' test receipt QR')
+   canvas.width=canvas.height=size*8;canvas.setAttribute('aria-label',tr.method+' receipt QR')
    const c=canvas.getContext('2d');c.fillStyle='#fff';c.fillRect(0,0,canvas.width,canvas.height);c.fillStyle='#000'
    tr.qr.forEach((row,y)=>[...row].forEach((cell,x)=>{if(cell==='1')c.fillRect((4+x)*8,(4+y)*8,8,8)}))
    panel.append(canvas)
-   add(panel,'Sample text only. Compare the ride reference with your trip partner. No wallet app or transfer is needed.')
-  }else add(panel,'Simulate the cash handoff. Do not exchange money.')
-  add(panel,tr.offered?driver?'Passenger marked this payment sent. Confirm only after checking the sample amount.':'Waiting for the driver to confirm receipt.':driver?'Waiting for the passenger to mark payment sent.':'Mark the sample payment sent to continue.')
+   add(panel,prod?'Scan or pay via '+methodLabel(tr.method)+'. Verify ride reference and receipt code with your trip partner.':'Sample text only. Compare the ride reference with your trip partner. No wallet app or transfer is needed.')
+  }else add(panel,prod?'Settle the cash fare directly with your driver.':'Simulate the cash handoff. Do not exchange money.')
+  if(!driver&&!tr.offered&&tr.method!=='Cash'){
+   const refInput=document.createElement('input')
+   refInput.id='paymentRefInput';refInput.type='text';refInput.maxLength=24
+   refInput.placeholder='Optional '+tr.method+' ref (4–24 chars)'
+   refInput.setAttribute('aria-label','Optional payment reference')
+   refInput.autocomplete='off'
+   panel.append(refInput)
+  }
+  add(panel,tr.offered?driver?'Passenger marked this payment sent. Confirm only after checking the '+(prod?'received':'sample')+' amount.':'Waiting for the driver to confirm receipt.':driver?'Waiting for the passenger to mark payment sent.':'Mark the '+(prod?'':'sample ')+'payment sent to continue.')
   $('go').disabled=driver?!tr.offered:!!tr.offered
-  $('go').hidden=false; $('go').textContent=driver?(tr.offered?'Confirm test receipt':'Waiting for passenger'):(tr.offered?'Waiting for driver':'Mark test payment sent')
+  $('go').hidden=false; $('go').textContent=driver?(tr.offered?(prod?'Confirm receipt':'Confirm test receipt'):'Waiting for passenger'):(tr.offered?'Waiting for driver':(prod?'Mark payment sent':'Mark test payment sent'))
  }
 }
 function cardName(c){return c.color+' '+c.model+' · '+c.year+' · '+c.seats+' seat'+(c.seats===1?'':'s')}
@@ -396,8 +408,11 @@ function verificationPanel(){
  },t.approved?()=>{editingApplication=false;paint();window.scrollTo(0,0)}:null)
 }
 async function fleetAPI(op,fields={}){
- const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
+ const requestToken=token
+ const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
  const data=await res.json()
+ if(requestToken!==token)throw Error('Session changed. Please try again.')
+ if(res.status===401)expirePortalSession()
  if(!res.ok)throw Error(data.error||'Please refresh.')
  return data
 }
@@ -534,7 +549,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapStyleUrl:t?.mapStyleUrl,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
   if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
@@ -545,7 +560,7 @@ function paint(force){
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
  const pin=s?tr.pin:draft
- $('title').textContent=(!s?driver?t.online?'Ready for rides':'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
+ $('title').textContent=(!s?driver?t.online?(t.matchingReady===false?'Location paused':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
  const waiting=driver&&!s&&t.online
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
@@ -604,11 +619,22 @@ async function requestRouting(payload,{signal}={}){
 let lastInteraction=Date.now(),lastSync=0,syncFailures=0
 for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true})
 function syncDelay(state,idle,failures){
+ if(state?.trip&&[2,3,4].includes(state.trip.s))return 3000
  const active=state?.trip||state?.online||!state?.approved
  if(active)return 5000
  return Math.min(60000,(idle>=60000?30000:10000)*2**Math.min(3,failures))
 }
 let callInFlight=null,cancelPending=null
+function expirePortalSession(){
+ stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
+ clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
+ token='';t=null;draft=null;stamp++;storedTag='';storedJPEG=''
+ show('app',false);show('login',true);show('bar',false);show('pending',false)
+ editingApplication=false;view?.guide(null);view?.track(null)
+ document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
+ if($('welcome'))$('welcome').hidden=true
+ setMode('signin');$('authError').textContent='Please sign in again.'
+}
 async function call(op,extra={}){
  if(op==='get')extra={...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
@@ -622,13 +648,15 @@ async function call(op,extra={}){
  let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
  let data=await r.json()
  if(requestToken!==token)return
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t)){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();token='';show('app',false);show('login',true);show('bar',false);show('pending',false);editingApplication=false;view?.guide(null);view?.track(null);document.body.classList.remove('mw-driver-navigation','mw-passenger-trip');t=null;draft=null;stamp++;$('authError').textContent='Please sign in again.'}throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t))expirePortalSession();throw Error(data.error||'Try again')}
+ // A restored portal may only render a state for its own authenticated role.
+ if(op==='get'&&appRole&&data?.role!==appRole){expirePortalSession();throw Error('Session could not be verified. Please sign in again.')}
  syncFailures=0
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
  if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
- sessionStorage.setItem(sessionName,token)
+ portalSessions.tab.setItem(sessionName,token)
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(JSON.stringify(t)!==JSON.stringify(data)){
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
@@ -650,12 +678,12 @@ const proofKey='mwModeProof'
 function openMode(data){
  const role=data.role
  if(!['driver','passenger'].includes(role)||!data.token)throw Error('Please sign in again.')
- for(const r of ['driver','passenger'])sessionStorage.removeItem('mwPilot:'+r)
- sessionStorage.removeItem(proofKey)
- if(data.proof)sessionStorage.setItem(proofKey,data.proof)
+ for(const r of ['driver','passenger'])portalSessions.tab.removeItem('mwPilot:'+r)
+ portalSessions.tab.removeItem(proofKey)
+ if(data.proof)portalSessions.tab.setItem(proofKey,data.proof)
  if(token)portalSessions.remove(appRole,token)
  portalSessions.put(role,data.token)
- sessionStorage.setItem('mwPilot:'+role,data.token)
+ portalSessions.tab.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
    location.replace(role==='passenger'?'/':'/driver/')
@@ -692,7 +720,7 @@ function modeControl(body){
   wrap.append(separate)
   return
  }
- const proof=sessionStorage.getItem(proofKey)
+ const proof=portalSessions.tab.getItem(proofKey)
  const button=add(wrap,'Switch to '+target,async()=>{
   if(!t)return
   if(busy){note.textContent='Syncing. Tap again in a moment.';return}
@@ -783,7 +811,10 @@ $('go').onclick=()=>{
  if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
  if(r.s===1&&r.direct&&r.extra)return
  if(r.s===5){
-  if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+r.method+' in test mode? No money will move.'))call(driver?'confirmPayment':'offerPayment',{id:r.id})
+  const prod=!!t?.productionMode
+  const refEl=$('paymentRefInput')
+  const paymentRef=refEl?refEl.value.trim():''
+  if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+methodLabel(r.method)+(prod?'?':' in test mode? No money will move.')))call(driver?'confirmPayment':'offerPayment',{id:r.id,idempotencyKey:idemKey(),...(paymentRef?{paymentRef}:{})})
   return
  }
  call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
@@ -818,7 +849,7 @@ $('gps').onclick=()=>{
  if(stamp!==ticket)return
  const pos=[p.coords.latitude,p.coords.longitude]
  if(!Number.isFinite(p.coords.accuracy)||p.coords.accuracy>100){note('GPS accuracy is too low. Retry or choose a pickup manually.');return}
- if(view.choose(pos)){if(driver)manualMatching=false;view.focus(pos);note('Current GPS ±'+Math.round(p.coords.accuracy)+' m · Check your selected pin.')}
+ if(view.choose(pos,p.coords.accuracy)){if(driver)manualMatching=false;view.focus(pos)}
  },()=>note('Location unavailable. Choose a landmark or tap the map.'),{maximumAge:0,timeout:12000,enableHighAccuracy:true})
 }
 let sharing=null,liveTimer=0,lastPosition=null,liveMsg='',navigationWake=null
@@ -893,7 +924,9 @@ async function stream(s){
  if(s!==sharing||s.sending||!s.started)return
  const p=s.fix
  if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(p&&Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
- if(Date.now()-s.last<8000||holdStationary(s,p,Date.now()))return
+ const moving=Number.isFinite(p.speed)&&p.speed>=1.5
+ const cadence=moving?3000:8000
+ if(Date.now()-s.last<cadence||holdStationary(s,p,Date.now()))return
  s.sending=true;s.last=Date.now()
  try{
   await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
@@ -1009,7 +1042,9 @@ async function accountAction(op,fields){
  catch(e){alert(e.message)}
 }
 let conversation,seenMessage,chatRideId
-const chatSync=typeof BroadcastChannel==='function'?new BroadcastChannel('mw.chat.'+appRole):null
+const chatSync=(()=>{
+ try{return typeof BroadcastChannel==='function'?new BroadcastChannel('mw.chat.'+appRole):null}catch{return null}
+})()
 chatSync?.addEventListener('message',({data})=>{
  if(!t?.trip||data?.id!==t.trip.id||!Number.isFinite(data.at))return
  seenMessage=Math.max(seenMessage||0,data.at)
@@ -1271,26 +1306,17 @@ if(token.length===32){
  setMode('link');$('previous').value=token;token=''
  $('authError').textContent='Set a mobile number and password to keep your previous profile.'
 }
-// Restoring a session can finish before the browser executes rides.js.
-// Wait for its final initialization, including passenger controls and favorites.
-if(appRole==='passenger'){
- $('enter').disabled=true
- document.addEventListener('DOMContentLoaded',()=>{
-  if(!passengerReady){
-   show('login',false)
-   document.body.classList.remove('intro')
-   const retry=document.createElement('button')
-   retry.type='button'
-   retry.textContent='Reload passenger app'
-   retry.onclick=()=>location.reload()
-   $('alert').replaceChildren('The ride screen couldn’t load. Check your connection and try again. ',retry)
-   return
-  }
-  $('enter').disabled=false
-  if(token)call('get')
- },{once:true})
-}else if(token)call('get')
-function refreshSession(){if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')}
+// Do not reveal a half-initialized login or restore a session until the
+// account stylesheet/script and all role-specific controls are ready.
+$('enter').disabled=true
+document.addEventListener('DOMContentLoaded',()=>{
+ if(!window.mwAuthReady||!passengerReady)return
+ $('enter').disabled=false
+ $('mwBoot')?.remove()
+ window.mwBootComplete?.()
+ if(token)call('get')
+},{once:true})
+function refreshSession(){if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication))&&!document.hidden)call('get')}
 // Keep booking and live ride latency independent of the previous idle interval.
 setInterval(()=>{
  const now=Date.now()

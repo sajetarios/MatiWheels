@@ -290,3 +290,10 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 .mw-mapstage[data-preview=ready] .mw-preview-health::before{
  content:"";width:3px;height:12px;border-radius:4px;background:#58b8ff
 }
+.mw-mapstage .mw-dim-toggle{
+ position:absolute;right:10px;top:10px;z-index:1003;width:auto;min-width:44px;min-height:36px;
+ padding:6px 11px;border-radius:18px;border:1px solid #ffffff55;background:#102139e8;
+ color:#ebff68;font:800 12px/1 system-ui;letter-spacing:.4px;box-shadow:0 2px 10px #0006;cursor:pointer
+}
+.mw-mapstage .mw-dim-toggle[aria-pressed=false]{color:#d2d6dc;background:#1e2228e8}
+.mw-mapstage:not([data-vector=on]) .mw-dim-toggle{display:none}

@@ -14,3 +14,9 @@ SELECT COUNT(*) AS missing_photos FROM accounts a LEFT JOIN media m ON m.driver=
 SELECT COUNT(*) AS photos FROM media;
 SELECT COUNT(*) AS relationships FROM links;
 SELECT COUNT(*) AS events,MAX(seq) AS latest_sequence FROM audit;
+SELECT status, COUNT(*) AS payment_intents, COALESCE(SUM(amount_cents),0) AS amount_cents FROM payment_intents GROUP BY status;
+SELECT COUNT(*) AS mismatched_payment_intents FROM payment_intents pi JOIN rides r ON pi.ride=r.id
+ WHERE (r.stage=6 AND pi.status<>'settled') OR (r.stage=7 AND pi.status NOT IN ('cancelled','refunded'))
+ OR pi.amount_cents<>json_extract(r.data,'$.fare')*100;
+SELECT COUNT(*) AS orphan_payment_intents FROM payment_intents pi LEFT JOIN rides r ON pi.ride=r.id WHERE r.id IS NULL;
+SELECT provider, COUNT(*) AS webhook_events FROM payment_webhook_events GROUP BY provider;

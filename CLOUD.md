@@ -76,3 +76,29 @@ One foreground client polling every five seconds generates 720 requests per hour
 3. Rehearse in an isolated copy. Compare counts, ride and wallet totals, and audit samples before and after. Validate decryption and authentication with consented test accounts. Agree on a write freeze, final delta and rollback point before any cutover. Keep both systems separate until the original restore and migration have been approved.
 4. For the rebuilt D1, record the code revision and database ID. Use [Wrangler export](https://developers.cloudflare.com/d1/best-practices/import-export-data/) with the verified target, `d1 export DB --remote --output` and a protected path outside Git. Encrypt the dump and checksum it. Restore into an empty isolated D1 with `d1 execute DB --remote --file` using the recovery binding only. Run cloud/reconcile.sql against both. Foreign-key results must be empty and all discrepancy counts zero. Compare totals, sequences and photo counts. Verify selected photos decrypt with the escrowed key and invalidate restored sessions before reopening access.
 5. If a deployment fails, stop writes, preserve new records, restore the previous Pages revision and compatible database binding, then reconcile the intervening changes. [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) is a limited recovery option. Preserve a fresh export before any in-place recovery and confirm the restore point and target with the owner. Never run a restore against the legacy pilot.
+
+## Production hardening & Option 1 deployment notes (v0.48)
+
+### Cloudflare Zero Trust Access scope (critical)
+Protect **only** `/admin*` (e.g., `/admin/`, `/admin/*`, `/admin/placements`).
+**Never** put Cloudflare Access in front of `/*`, `/`, `/driver/`, `/passenger/`, or `/static/*`. Redirecting public JS/CSS bundles to `*.cloudflareaccess.com` triggers the strict CSP (`script-src 'self'`, `style-src 'self'`) and leaves users stuck on `Loading MatiWheels…`.
+`cloud/verify-production.js` now explicitly verifies that `/` , `/driver/`, and every referenced `/static/*` asset return HTTP 200 without redirecting to `cloudflareaccess.com`.
+
+### Free Option 1 maps & optional R2 PMTiles
+- Default vector basemap: **OpenFreeMap** (`https://tiles.openfreemap.org/styles/liberty`) rendered directly by MapLibre GL 5.24.2 with 3D building extrusions, 60°/44° driving tilt, `3D`/`2D` toggle, circular bearing smoothing, speed-adaptive zoom, GPS-to-route snapping, and zero Worker/D1 hits per tile.
+- Self-hosted option: upload a Mati City / Davao Oriental `.pmtiles` archive + style JSON to a **Cloudflare R2** bucket and set `MW_MAP_STYLE_URL=https://<your-r2-domain>/style.json`.
+- Legacy TomTom proxy mode stays available only when `MW_MAP_PROVIDER=tomtom`, `MW_NAVIGATION_MAP_READY=true`, and `TOMTOM_API_KEY` are all explicitly set.
+
+### Additive migration `0003-production-hardening.sql`
+Apply after `0001.sql` and `0002-routing.sql` (all statements use `CREATE TABLE/INDEX IF NOT EXISTS` and never modify prior tables):
+- `idempotency_keys` (24-hour replay protection for `request`, `approvePickup`, `offerPayment`, `confirmPayment`, `promote`, and admin `credit`/`approve`)
+- `payment_intents` & `payment_webhook_events` (`Cash`, `GCash`, `Maya`, `QRPh`, HMAC receipt codes, webhook deduplication)
+- `routing_v2_usage`, `routing_v2_state`, and `fare_distance_cache` (free commercial providers + 5-minute fare distance cache)
+
+Run `cloud/reconcile.sql` after migration and confirm every mismatch/orphan count is `0`.
+
+### Production fare collection & payment webhooks
+- Set `MW_PRODUCTION_MODE=true` only after completing official tariff approval, driver verification, and payment settlement review. When unset, pilot wording and sample QR payloads remain active.
+- Optional **PayMongo** webhook: configure `PAYMONGO_WEBHOOK_SECRET` and point webhooks to `POST /api/v2/webhooks/payment` (`Paymongo-Signature` HMAC-SHA256 verified with ±300 s timestamp tolerance).
+- Optional **Xendit** webhook: configure `XENDIT_CALLBACK_TOKEN` and point webhooks to `POST /api/v2/webhooks/payment` (`x-callback-token` constant-time verified).
+- Super Admin **Wallet → Export fare ledger (CSV)** exports up to 500 `payment_intents` with commission reconciliation (`op: "ledgerExport"`).

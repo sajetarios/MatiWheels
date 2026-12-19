@@ -185,7 +185,7 @@ def run(engine, name):
                               is_mobile=True, has_touch=True)
     ctx.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-old-session')")
     ctx.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
-    errors, requests, held, held_previous = [], [], [], []
+    errors, requests, held, held_previous, held_get = [], [], [], [], []
     mode = {"error": False, "hold": False, "hold_previous": False, "legacy": False,
             "many_ads": False, "empty_ads": False, "missing_ads": False, "expired_ad": False, "tariff": False}
 
@@ -221,7 +221,12 @@ def run(engine, name):
         auth = route.request.headers.get("authorization", "")
         requests.append(body)
         if body["op"] == "get":
-            route.fulfill(json=PASSENGER)
+            if mode.get("hold_get"):
+                held_get.append(route)
+            elif mode.get("wrong_role"):
+                route.fulfill(json={**PASSENGER, "role": "driver"})
+            else:
+                route.fulfill(json=PASSENGER)
         elif body["op"] == "preview":
             if mode["hold"] and auth.endswith("synthetic-old-session"):
                 held.append((route, payload(body, auth)))
@@ -240,8 +245,11 @@ def run(engine, name):
             else:
                 route.fulfill(json=result)
         elif body["op"] == "request":
-            route.fulfill(json={**PASSENGER, "trip": {**body, "id": "synthetic-ride",
-                               "s": 1, "fare": 85, "minutes": 7}})
+            if mode.get("reject_booking"):
+                route.fulfill(status=409, json={"error": "Driver unavailable. Select again."})
+            else:
+                route.fulfill(json={**PASSENGER, "trip": {**body, "id": "synthetic-ride",
+                                   "s": 1, "fare": 85, "minutes": 7}})
         else:
             route.fulfill(json=PASSENGER)
 
@@ -252,17 +260,19 @@ def run(engine, name):
     # Keep the failure in place across browser retries and speculative loads.
     p.route("**/rides.js*", lambda route: route.fulfill(status=503, content_type="application/javascript", body=""))
     p.goto(ORIGIN + "/passenger/")
-    retry = p.get_by_role("button", name="Reload passenger app")
+    retry = p.locator("#mwBoot a")
     retry.wait_for(state="visible", timeout=5000)
+    assert not p.locator("#auth").is_visible()
     assert not requests, (name, requests, errors)
     p.unroute("**/rides.js*")
     assert "passengerHome" not in p.locator("#alert").text_content()
     # A restored account can respond before the last passenger script arrives.
     delayed = []
     p.route("**/rides.js*", lambda route: delayed.append(route))
+    p.wait_for_function("document.querySelector('#mwBoot a')?.dataset.bootReady === '1'")
     with p.expect_navigation(wait_until="commit"):
         retry.click(no_wait_after=True)
-    p.wait_for_function("typeof call === 'function' && typeof passengerHome === 'undefined'")
+    p.wait_for_function("typeof call === 'function' && typeof passengerHome === 'undefined'", polling=100)
     p.wait_for_timeout(350)
     assert not requests, (name, "Passenger session started before rides.js", requests, p.locator("#alert").text_content())
     assert len(delayed) == 1
@@ -402,9 +412,32 @@ def run(engine, name):
     p.locator('#monthlyDrivers [data-driver-ref="earned-test"] button').click()
     p.wait_for_function("confirmedCar?.ref === 'earned-test'")
     assert p.locator("#driverInfo").inner_text().find("Alex Test") >= 0
+    # A rejected request remains visible and a read reconciles uncertain outcomes.
+    mode["reject_booking"] = True
+    p.click("#rdBook")
+    p.wait_for_function("!bookingPending && $('rdBookingStatus').textContent.includes('Driver unavailable')")
+    assert p.locator("#rideDetails").is_visible()
+    mode["reject_booking"] = False
+    # Hold a background read across the user's confirmed booking tap.
+    mode["hold_get"] = True
+    with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "get"):
+        p.evaluate("void call('get')")
+    p.wait_for_function("busy")
+    before = sum(r["op"] == "request" for r in requests)
+    p.click("#rdBook")
+    p.wait_for_function("bookingPending")
+    assert p.locator("#rideDetails").is_visible()
+    assert sum(r["op"] == "request" for r in requests) == before
+    mode["hold_get"] = False
     with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "request") as booking:
-        p.click("#rdBook")
+        held_get.pop().fulfill(json=PASSENGER)
     assert booking.value.post_data_json["target"] == "earned-test"
+    p.wait_for_function("!bookingPending && !!t?.trip && !$('rideDetails').open")
+    assert sum(r["op"] == "request" for r in requests) == before + 1
+    # Fail closed if an authenticated state does not match this portal's role.
+    mode["wrong_role"] = True
+    p.evaluate("call('get')")
+    p.wait_for_function("!token && !t && !$('login').hidden && $('app').hidden")
     assert not errors, errors
     print(name + ": earned-first layout, single server-selected ad, contextual disclosure, independent any-driver choice, mobile layout, stable refresh, error state, legacy rejection, session race and chosen-driver booking passed")
     ctx.close()

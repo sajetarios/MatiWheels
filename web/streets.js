@@ -215,17 +215,31 @@ function streets(node,onPin,onNote,options={}){
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
- let vector=null
+ let vector=null,lastVectorProvider=''
  function syncVector(r){
-  if(!r.vectorMap||offline||navigator.onLine===false){vector?.remove();vector=null;return}
-  if(!vector&&options.mapResource&&window.mwVectorMap)
-   vector=window.mwVectorMap(stage,m,tiles,(resource,signal)=>options.mapResource(r.id,resource,signal))
+  const provider=r.mapProvider||options.mapProvider||'openfreemap'
+  if(!r.vectorMap||offline||navigator.onLine===false){vector?.remove();vector=null;lastVectorProvider='';return}
+  if(vector&&lastVectorProvider!==provider){vector.remove();vector=null}
+  if(!vector&&window.mwVectorMap&&(provider==='openfreemap'||options.mapResource)){
+   lastVectorProvider=provider
+   vector=window.mwVectorMap(stage,m,tiles,options.mapResource?(resource,signal)=>options.mapResource(r.id,resource,signal):null,{provider,styleUrl:r.mapStyleUrl||options.mapStyleUrl})
+  }
  }
  const spokenCues=new Set()
  tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
 
- function choose(p){
+ const stopNames=['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
+ let pinRing=null,pinAccuracy=0
+ function nearestLandmark(p){
+  let best=0,bestD=Infinity
+  for(let i=0;i<stops.length;i++){const d=mwNavigation.distance(p,stops[i]);if(d<bestD){bestD=d;best=i}}
+  return {name:stopNames[best],meters:Math.round(bestD)}
+ }
+ function choose(p,acc){
   if(!inside(p)){onNote('Outside the Mati test area. Choose a nearby pickup manually.');return false}
+  pinAccuracy=Number.isFinite(acc)&&acc>0?Math.min(500,acc):0
+  const near=nearestLandmark(p)
+  onNote((pinAccuracy?'GPS ±'+Math.round(pinAccuracy)+' m · ':'')+'Near '+near.name+' (~'+mwNavigation.metric(near.meters)+')')
   onPin(rounded(p));return true
  }
  const icon=(text,color)=>tripInfo?L.divIcon({
@@ -235,13 +249,16 @@ function streets(node,onPin,onNote,options={}){
  }):L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
  function show(a,b,pin,editable,force){
   edit=editable
-  const start=pin||stops[a],end=b===null?start:stops[b],k=JSON.stringify([start,end,edit])
+  const start=pin||stops[a],end=b===null?start:stops[b],k=JSON.stringify([start,end,edit,pin?pinAccuracy:0])
   if(!inside(start)||!inside(end))return
   m.invalidateSize()
   if(k===last&&!force)return
   last=k
-  pickup?.remove();dest?.remove();link?.remove()
+  pickup?.remove();dest?.remove();link?.remove();pinRing?.remove();pinRing=null
   link=L.polyline([start,end],{color:'#edff64',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
+  if(pin&&edit&&pinAccuracy>0){
+   pinRing=L.circle(start,{radius:pinAccuracy,color:'#ebff68',weight:1.5,fillColor:'#ebff68',fillOpacity:.14,interactive:false}).addTo(m)
+  }
   dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:false,opacity:b===null?0:1}).addTo(m)
   pickup=L.marker(start,{title:'Pickup',icon:icon('A','#edff64'),draggable:edit,zIndexOffset:200}).addTo(m)
   if(tripInfo){
@@ -374,12 +391,27 @@ function streets(node,onPin,onNote,options={}){
   if(f&&Number.isFinite(f.at)&&fixAt&&f.at<fixAt)return
   if(!f||!inside(f.pos)||!Number.isFinite(f.at)||f.at<=0||!Number.isFinite(f.remaining)||!(f.remaining>0)){clearCar();return}
   if(fixAt===f.at)return
+  const prevAt=fixAt
+  const previous=gps||lastGps
+  const rawAcc=Number.isFinite(f.accuracy)&&f.accuracy>=0?f.accuracy:100
+  let pos=f.pos
+  if(previous&&prevAt>0&&f.at>prevAt){
+   const stepDist=mwNavigation.distance(previous,pos)
+   if(stepDist<35&&rawAcc<=50&&gpsAccuracy<100&&rawAcc>0){
+    const wNew=1/(rawAcc*rawAcc+1),wOld=1/(gpsAccuracy*gpsAccuracy+1),alpha=Math.min(0.85,Math.max(0.25,wNew/(wNew+wOld)))
+    pos=[previous[0]+(pos[0]-previous[0])*alpha,previous[1]+(pos[1]-previous[1])*alpha]
+   }
+  }
   fixAt=f.at
   fixExpiresAt=Date.now()+Math.min(30000,f.remaining)
   clearTimeout(expiry);expiry=setTimeout(clearCar,Math.min(30000,f.remaining))
-  const previous=gps||lastGps
-  gps=f.pos;lastGps=f.pos;gpsAccuracy=Number.isFinite(f.accuracy)&&f.accuracy>=0?f.accuracy:100
+  gps=pos;lastGps=pos;gpsAccuracy=rawAcc
   localSpeed=!passenger&&gpsAccuracy<=35&&Number.isFinite(f.speed)&&f.speed>=0&&f.speed<=85?Math.round(f.speed*3.6):null
+  if(!Number.isFinite(f.heading)&&previous&&mwNavigation.distance(previous,pos)>=2.5){
+   const dy=pos[0]-previous[0],dx=(pos[1]-previous[1])*Math.cos(pos[0]*Math.PI/180)
+   const cog=(Math.atan2(dx,dy)*180/Math.PI+360)%360
+   f={...f,heading:cog}
+  }
   if(drivePreference&&tripInfo&&tripInfo.s!==3){
    if(canCenterDrive()){
     if(!cameraViewport)setDriveView(true)
@@ -820,12 +852,20 @@ function streets(node,onPin,onNote,options={}){
    Array.from(list.children).forEach((item,i)=>{if(i===display.index)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current')})
   }
   routeLayer.clearLayers();departure?.remove();departure=null
-  const renderVector=points=>vector?.update({start,end,points,trafficSections,state:traffic.state,
-   weak:!!road?.offRoute,position:hasGps?gps:null,heading:carHeading,offline:offlineNow,
+  const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
+  const snapped=road&&hasGps&&road.offRoute===0&&projection&&projection.away<=Math.max(25,gpsAccuracy*1.2)
+  const displayPos=snapped?projection.point:(hasGps?gps:null)
+  let displayHeading=carHeading
+  if(snapped&&displayHeading==null&&road.points[projection.index]&&road.points[projection.index-1]){
+   const pa=road.points[projection.index-1],pb=road.points[projection.index]
+   displayHeading=(Math.atan2((pb[1]-pa[1])*Math.cos(pa[0]*Math.PI/180),pb[0]-pa[0])*180/Math.PI+360)%360
+  }
+  const passedPoints=road&&projection&&road.progress>0?[...road.points.slice(0,projection.index),projection.point]:[]
+  const renderVector=points=>vector?.update({start,end,points,passedPoints,trafficSections,state:traffic.state,
+   weak:!!road?.offRoute,position:displayPos,heading:displayHeading,offline:offlineNow,
    drive:!!cameraViewport&&goodGps&&cameraViewport.dataset.driveView!=='waiting',
    angle:cameraAngle,speed:localSpeed,distance:display?.nextDistance})
   if(!inside(from)&&!road){renderVector([]);if(fit&&!following)m.fitBounds([start,end],{padding:[48,50],maxZoom:17,animate:false});return}
-  const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
   renderVector(road?points:[])
   if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
@@ -899,7 +939,7 @@ function streets(node,onPin,onNote,options={}){
    nextRequestAt=Math.max(nextRequestAt,parsed.generatedAt+30000)
    let credit=stage.querySelector('.mw-route-credit')
    if(!credit){credit=document.createElement('span');credit.className='mw-route-credit';stage.querySelector('.credit')?.append(credit)}
-   credit.textContent=parsed.provider==='tomtom'?' · © TomTom':' · OSRM'
+   credit.textContent=parsed.provider==='tomtom'?' · © TomTom':parsed.provider==='ors'?' · OpenRouteService':parsed.provider==='geoapify'?' · Geoapify':parsed.provider==='valhalla'?' · Valhalla':' · OSRM'
    if(gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35&&tripInfo.s!==3)progressRoad(parsed.start)
    if(alreadySpoken&&road.offRoute===0){
     const current=mwNavigation.guidance(road),cue=mwNavigation.voiceCue(current)

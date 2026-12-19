@@ -42,20 +42,196 @@ export function permittedOSRM(env) {
   } catch { return null; }
 }
 
+const V2_PROVIDERS = new Set(["ors", "geoapify", "valhalla"]);
+const usageTable = (p) => V2_PROVIDERS.has(p) ? "routing_v2_usage" : "routing_usage";
+const stateTable = (p) => V2_PROVIDERS.has(p) ? "routing_v2_state" : "routing_provider_state";
+const providerAttribution = (p) => ({
+  ors: "Routing: OpenRouteService · © OpenStreetMap contributors",
+  geoapify: "Routing: Geoapify · © OpenStreetMap contributors",
+  valhalla: "Routing: Valhalla · © OpenStreetMap contributors",
+  tomtom: "Routing © TomTom",
+  osrm: "Routing: OSRM · © OpenStreetMap contributors",
+}[p] || "Routing: OpenStreetMap contributors");
+
+export function permittedValhalla(env) {
+  if (env.VALHALLA_COMMERCIAL_USE_CONFIRMED !== "true" || env.VALHALLA_FREE_PLAN_CONFIRMED !== "true") return null;
+  try {
+    const url = new URL(env.VALHALLA_BASE_URL);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+        !host.includes(".") || host.endsWith(".") || host === "localhost" ||
+        /^[\d.:\[\]]+$/.test(host) || /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(host)) return null;
+    return url.href.replace(/\/+$/, "");
+  } catch { return null; }
+}
+
 export function routingConfig(env) {
+  const orsConfigured = typeof env.ORS_API_KEY === "string" && env.ORS_API_KEY.trim().length >= 16;
+  const geoapifyConfigured = typeof env.GEOAPIFY_API_KEY === "string" && env.GEOAPIFY_API_KEY.trim().length >= 16;
+  const valhallaConfigured = !!permittedValhalla(env);
+  const tomtomConfigured = typeof env.TOMTOM_API_KEY === "string" && env.TOMTOM_API_KEY.trim().length >= 16;
+  const osrmConfigured = !!permittedOSRM(env);
   return {
     enabled: env.ROUTING_DISABLED !== "true",
-    primaryConfigured: typeof env.TOMTOM_API_KEY === "string" && env.TOMTOM_API_KEY.trim().length >= 16,
-    fallbackConfigured: !!permittedOSRM(env),
-    // Defaults reserve 10% of the current 20K monthly free allowance. A daily
-    // ceiling also protects legacy daily plans. Config may lower, never exceed,
-    // these guardrails. Other apps/keys require their own reserved allowance.
+    orsConfigured,
+    geoapifyConfigured,
+    valhallaConfigured,
+    primaryConfigured: tomtomConfigured || orsConfigured || geoapifyConfigured || valhallaConfigured,
+    tomtomConfigured,
+    fallbackConfigured: osrmConfigured,
+    // Defaults stay strictly below each provider's published free allowance.
+    ors: { monthlyLimit: cap(env.ORS_MONTHLY_LIMIT, 50000, 50000),
+      dailyLimit: cap(env.ORS_DAILY_LIMIT, 1800, 2000), externalReserve: 0, minGapMs: 300 },
+    geoapify: { monthlyLimit: cap(env.GEOAPIFY_MONTHLY_LIMIT, 70000, 70000),
+      dailyLimit: cap(env.GEOAPIFY_DAILY_LIMIT, 2500, 3000), externalReserve: 0, minGapMs: 250 },
+    valhalla: { monthlyLimit: cap(env.VALHALLA_MONTHLY_LIMIT, 50000, 50000),
+      dailyLimit: cap(env.VALHALLA_DAILY_LIMIT, 2000, 5000), externalReserve: 0, minGapMs: 250 },
     tomtom: { monthlyLimit: cap(env.TOMTOM_MONTHLY_LIMIT, 18000, 18000),
       dailyLimit: cap(env.TOMTOM_DAILY_LIMIT, 600, 2250),
       externalReserve: cap(env.TOMTOM_EXTERNAL_RESERVE, 0, 18000), minGapMs: 250 },
     osrm: { monthlyLimit: cap(env.OSRM_MONTHLY_LIMIT, 18000, 18000),
       dailyLimit: cap(env.OSRM_DAILY_LIMIT, 600, 2250), externalReserve: 0, minGapMs: 1000 },
     refreshMs: ROUTE_FRESH_MS, rerouteMs: REQUEST_GAP_MS, retentionMs: ROUTE_RETENTION_MS,
+  };
+}
+
+function providerOrder(config) {
+  return [
+    config.orsConfigured && "ors",
+    config.geoapifyConfigured && "geoapify",
+    config.valhallaConfigured && "valhalla",
+    config.tomtomConfigured && "tomtom",
+    config.fallbackConfigured && "osrm",
+  ].filter(Boolean);
+}
+
+export function normalizeORS(data) {
+  const feat = data?.features?.[0];
+  const coords = feat?.geometry?.coordinates;
+  const props = feat?.properties;
+  const summary = props?.summary;
+  if (!Array.isArray(coords) || coords.length < 2 || coords.length > MAX_POINTS ||
+      !coords.every(coordinate) || !summary || !nonnegative(summary.distance) ||
+      summary.distance > 200000 || !nonnegative(summary.duration) || summary.duration > DAY / 1000)
+    throw Error("Invalid ORS route");
+  const rawSteps = props?.segments?.flatMap((seg) => seg.steps || []) || [];
+  const steps = rawSteps.map((s) => {
+    const wp = Array.isArray(s.way_points) ? s.way_points[0] : 0;
+    const loc = coords[Math.max(0, Math.min(coords.length - 1, wp || 0))];
+    const text = safeText(s.instruction || "Continue on the road");
+    const lower = text.toLowerCase();
+    const type = lower.includes("arrive") || s.type === 10 ? "arrive"
+      : lower.includes("head") || s.type === 11 ? "depart"
+      : lower.includes("roundabout") ? "roundabout"
+      : "turn";
+    const modifier = lower.includes("sharp left") ? "sharp left"
+      : lower.includes("sharp right") ? "sharp right"
+      : lower.includes("slight left") || lower.includes("keep left") ? "slight left"
+      : lower.includes("slight right") || lower.includes("keep right") ? "slight right"
+      : lower.includes("left") ? "left"
+      : lower.includes("right") ? "right"
+      : lower.includes("u-turn") ? "uturn"
+      : "straight";
+    return {
+      distance: nonnegative(s.distance) ? s.distance : 0,
+      duration: nonnegative(s.duration) ? s.duration : 0,
+      name: safeText(s.name || "", 140),
+      instruction: text,
+      maneuver: { type, modifier, location: loc },
+    };
+  });
+  return {
+    route: { code: "Ok", routes: [{
+      distance: summary.distance, duration: summary.duration,
+      geometry: { type: "LineString", coordinates: coords },
+      legs: [{ steps: steps.length ? steps : [{ distance: summary.distance, duration: summary.duration, name: "", maneuver: { type: "depart", modifier: "straight", location: coords[0] } }] }],
+    }] },
+    trafficSections: [],
+  };
+}
+
+export function normalizeGeoapify(data) {
+  const feat = data?.features?.[0];
+  const rawGeom = feat?.geometry;
+  const coords = rawGeom?.type === "MultiLineString"
+    ? rawGeom.coordinates.flatMap((seg, i) => i ? seg.slice(1) : seg)
+    : rawGeom?.coordinates;
+  const props = feat?.properties;
+  if (!Array.isArray(coords) || coords.length < 2 || coords.length > MAX_POINTS ||
+      !coords.every(coordinate) || !props || !nonnegative(props.distance) ||
+      props.distance > 200000 || !nonnegative(props.time) || props.time > DAY / 1000)
+    throw Error("Invalid Geoapify route");
+  const rawSteps = props?.legs?.flatMap((leg) => leg.steps || []) || [];
+  const steps = rawSteps.map((s) => {
+    const loc = coords[Math.max(0, Math.min(coords.length - 1, s.from_index || 0))];
+    const text = safeText(s.instruction?.text || "Continue on the road");
+    const lower = text.toLowerCase();
+    const type = lower.includes("arrive") || s.instruction?.type === "DestinationReached" ? "arrive"
+      : s.instruction?.type === "StartAt" ? "depart"
+      : lower.includes("roundabout") ? "roundabout"
+      : "turn";
+    const modifier = lower.includes("left") ? "left" : lower.includes("right") ? "right" : lower.includes("u-turn") ? "uturn" : "straight";
+    return {
+      distance: nonnegative(s.distance) ? s.distance : 0,
+      duration: nonnegative(s.time) ? s.time : 0,
+      name: safeText(s.name || "", 140),
+      instruction: text,
+      maneuver: { type, modifier, location: loc },
+    };
+  });
+  return {
+    route: { code: "Ok", routes: [{
+      distance: props.distance, duration: props.time,
+      geometry: { type: "LineString", coordinates: coords },
+      legs: [{ steps: steps.length ? steps : [{ distance: props.distance, duration: props.time, name: "", maneuver: { type: "depart", modifier: "straight", location: coords[0] } }] }],
+    }] },
+    trafficSections: [],
+  };
+}
+
+function decodePolyline6(encoded) {
+  const coords = [];
+  let index = 0, lat = 0, lon = 0;
+  while (index < encoded.length && coords.length < MAX_POINTS) {
+    let shift = 0, result = 0, byte;
+    do { byte = encoded.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+    lat += (result & 1) ? ~(result >> 1) : (result >> 1);
+    shift = 0; result = 0;
+    do { byte = encoded.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
+    lon += (result & 1) ? ~(result >> 1) : (result >> 1);
+    coords.push([lon / 1e6, lat / 1e6]);
+  }
+  return coords;
+}
+
+export function normalizeValhalla(data) {
+  const trip = data?.trip, leg = trip?.legs?.[0];
+  if (!trip || !leg || typeof leg.shape !== "string" || !nonnegative(trip.summary?.length) || !nonnegative(trip.summary?.time))
+    throw Error("Invalid Valhalla route");
+  const coords = decodePolyline6(leg.shape);
+  if (coords.length < 2 || !coords.every(coordinate)) throw Error("Invalid Valhalla geometry");
+  const distM = trip.summary.length * 1000, durS = trip.summary.time;
+  const steps = (leg.maneuvers || []).map((m) => {
+    const loc = coords[Math.max(0, Math.min(coords.length - 1, m.begin_shape_index || 0))];
+    const text = safeText(m.instruction || "Continue on the road");
+    const lower = text.toLowerCase();
+    const type = [4, 5, 6].includes(m.type) ? "arrive" : [1, 2, 3].includes(m.type) ? "depart" : lower.includes("roundabout") ? "roundabout" : "turn";
+    const modifier = lower.includes("left") ? "left" : lower.includes("right") ? "right" : lower.includes("u-turn") ? "uturn" : "straight";
+    return {
+      distance: nonnegative(m.length) ? m.length * 1000 : 0,
+      duration: nonnegative(m.time) ? m.time : 0,
+      name: safeText((m.street_names && m.street_names[0]) || "", 140),
+      instruction: text,
+      maneuver: { type, modifier, location: loc },
+    };
+  });
+  return {
+    route: { code: "Ok", routes: [{
+      distance: distM, duration: durS,
+      geometry: { type: "LineString", coordinates: coords },
+      legs: [{ steps: steps.length ? steps : [{ distance: distM, duration: durS, name: "", maneuver: { type: "depart", modifier: "straight", location: coords[0] } }] }],
+    }] },
+    trafficSections: [],
   };
 }
 
@@ -254,6 +430,7 @@ function activeGuard(db, { trip, driver, session }, now) {
 async function reserveProvider(db, provider, config, context, lease, now) {
   const limits = config[provider], { day, month, rollingStart } = periods(now);
   const monthly = Math.max(0, limits.monthlyLimit - limits.externalReserve);
+  const ut = usageTable(provider), st = stateTable(provider);
   try {
     await db.batch([
       ...(context.quote ? [
@@ -262,16 +439,16 @@ async function reserveProvider(db, provider, config, context, lease, now) {
         guard(db,"SELECT 1 FROM attempts WHERE bucket=? AND hits<=4",context.bucket),
       ] : [activeGuard(db, context, now),
         guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=? AND until_ms>?", context.trip.id, lease, now)]),
-      guard(db, `SELECT 1 WHERE coalesce((SELECT used FROM routing_usage WHERE provider=? AND kind='day' AND period=?),0)<?
-        AND coalesce((SELECT used FROM routing_usage WHERE provider=? AND kind='month' AND period=?),0)<?
-        AND coalesce((SELECT sum(used) FROM routing_usage WHERE provider=? AND kind='day' AND period>=?),0)<?`,
+      guard(db, `SELECT 1 WHERE coalesce((SELECT used FROM ${ut} WHERE provider=? AND kind='day' AND period=?),0)<?
+        AND coalesce((SELECT used FROM ${ut} WHERE provider=? AND kind='month' AND period=?),0)<?
+        AND coalesce((SELECT sum(used) FROM ${ut} WHERE provider=? AND kind='day' AND period>=?),0)<?`,
       provider, day, limits.dailyLimit, provider, month, monthly, provider, rollingStart, monthly),
-      guard(db, `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM routing_provider_state
+      guard(db, `SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM ${st}
         WHERE provider=? AND (last_started>? OR cooldown_until>?))`, provider, now - limits.minGapMs, now),
-      sql(db, `INSERT INTO routing_provider_state(provider,last_started) VALUES(?,?)
+      sql(db, `INSERT INTO ${st}(provider,last_started) VALUES(?,?)
         ON CONFLICT(provider) DO UPDATE SET last_started=excluded.last_started`, provider, now),
       ...[["day", day], ["month", month]].map(([kind, period]) => sql(db,
-        `INSERT INTO routing_usage(provider,kind,period,used) VALUES(?,?,?,1)
+        `INSERT INTO ${ut}(provider,kind,period,used) VALUES(?,?,?,1)
          ON CONFLICT(provider,kind,period) DO UPDATE SET used=used+1`, provider, kind, period)),
     ]);
     return null;
@@ -288,10 +465,11 @@ async function reserveProvider(db, provider, config, context, lease, now) {
 
 async function outcome(db, provider, ok, at, cooldownUntil = 0, reason = "") {
   const { day, month } = periods(at), column = ok ? "success" : "failures";
+  const ut = usageTable(provider), st = stateTable(provider);
   const jobs = [["day", day], ["month", month]].map(([kind, period]) => sql(db,
-    `UPDATE routing_usage SET ${column}=${column}+1 WHERE provider=? AND kind=? AND period=?`, provider, kind, period));
+    `UPDATE ${ut} SET ${column}=${column}+1 WHERE provider=? AND kind=? AND period=?`, provider, kind, period));
   if (cooldownUntil) jobs.push(sql(db,
-    `UPDATE routing_provider_state SET cooldown_until=max(cooldown_until,?),reason=? WHERE provider=?`,
+    `UPDATE ${st} SET cooldown_until=max(cooldown_until,?),reason=? WHERE provider=?`,
     cooldownUntil, reason, provider));
   await db.batch(jobs);
 }
@@ -299,37 +477,61 @@ async function outcome(db, provider, ok, at, cooldownUntil = 0, reason = "") {
 async function providerRequest(provider, env, context, fetcher, compact = false) {
   const { trip } = context, start = trip.live.pos.map(n => +n.toFixed(5));
   const target = trip.s === 2 ? trip.pin || stops[trip.a] : stops[trip.b];
-  let url;
-  if (provider === "tomtom") {
+  let url, method = "GET", headers = { Accept: "application/json" }, body;
+  if (provider === "ors") {
+    const profile = trip.v === 2 ? "cycling-regular" : "driving-car";
+    url = new URL(`https://api.openrouteservice.org/v2/directions/${profile}/geojson`);
+    method = "POST";
+    headers["Content-Type"] = "application/json";
+    headers["Authorization"] = env.ORS_API_KEY.trim();
+    body = JSON.stringify({
+      coordinates: [[start[1], start[0]], [target[1], target[0]]],
+      instructions: !context.quote,
+      units: "m",
+    });
+  } else if (provider === "geoapify") {
+    const mode = trip.v === 2 ? "bicycle" : trip.v === 1 ? "motorcycle" : "drive";
+    url = new URL("https://api.geoapify.com/v1/routing");
+    url.search = new URLSearchParams({
+      waypoints: `${start[0]},${start[1]}|${target[0]},${target[1]}`,
+      mode,
+      apiKey: env.GEOAPIFY_API_KEY.trim(),
+    }).toString();
+  } else if (provider === "valhalla") {
+    const costing = trip.v === 2 ? "bicycle" : trip.v === 1 ? "motorcycle" : "auto";
+    url = new URL(permittedValhalla(env) + "/route");
+    method = "POST";
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify({
+      locations: [{ lat: start[0], lon: start[1] }, { lat: target[0], lon: target[1] }],
+      costing,
+      units: "kilometers",
+    });
+  } else if (provider === "tomtom") {
     url = new URL("https://api.tomtom.com/routing/1/calculateRoute/" + start.join(",") + ":" + target.join(",") + "/json");
     url.search = new URLSearchParams({ key: env.TOMTOM_API_KEY.trim(), traffic: "true", departAt: "now",
       computeTravelTimeFor: "all", sectionType: "traffic", routeRepresentation: "polyline", instructionsType: "text", language: "en-GB",
       routeType: "fastest", travelMode: trip.v === 1 ? "motorcycle" : "car", vehicleCommercial: "true" }).toString();
-    // On the next budgeted retry after a rejected detailed request, keep
-    // vehicle restrictions, traffic and guidance, but omit optional metrics.
     if (compact) {
       url.searchParams.delete("computeTravelTimeFor");
       url.searchParams.delete("language");
       url.searchParams.set("instructionsType", "coded");
     }
-    // Fare quotes need only validated road length and travel time.
     if (context.quote) {
       for (const name of ["instructionsType","sectionType","computeTravelTimeFor","language"]) url.searchParams.delete(name);
       url.searchParams.set("routeRepresentation","summaryOnly");
     }
-    // Small vehicles should not be guided onto motorways by default.
     if (trip.v !== 0) url.searchParams.set("avoid", "motorways");
   } else {
     url = new URL(permittedOSRM(env) + "/route/v1/driving/" +
       [start, target].map(p => [p[1], p[0]].join(",")).join(";"));
     url.search = new URLSearchParams({ overview: "full", geometries: "geojson", steps: "true" }).toString();
   }
-  const response = await fetcher(url.href, { method: "GET", redirect: "manual",
-    headers: { Accept: "application/json" }, signal: AbortSignal.timeout(6500) });
+  const response = await fetcher(url.href, { method, redirect: "manual",
+    headers, ...(body ? { body } : {}), signal: AbortSignal.timeout(6500) });
   if (!response.ok) {
     const error = Error("Provider unavailable");
     error.status = response.status;
-    // Respect Retry-After, including a full day, without reflecting provider text.
     const retry = response.headers.get("Retry-After");
     const delay = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry || "") - Date.now();
     error.retryMs = Number.isFinite(delay) ? Math.max(60000, Math.min(DAY, delay)) : 300000;
@@ -347,14 +549,37 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
   }
   const data = JSON.parse(text + decoder.decode());
   if (context.quote) {
+    if (provider === "ors") {
+      const s = data?.features?.[0]?.properties?.summary;
+      if (!nonnegative(s?.distance) || !nonnegative(s?.duration)) throw Error("Invalid route");
+      return { route: { routes: [{ distance: s.distance, duration: s.duration }] } };
+    }
+    if (provider === "geoapify") {
+      const p = data?.features?.[0]?.properties;
+      if (!nonnegative(p?.distance) || !nonnegative(p?.time)) throw Error("Invalid route");
+      return { route: { routes: [{ distance: p.distance, duration: p.time }] } };
+    }
+    if (provider === "valhalla") {
+      const s = data?.trip?.summary;
+      if (!nonnegative(s?.length) || !nonnegative(s?.time)) throw Error("Invalid route");
+      return { route: { routes: [{ distance: s.length * 1000, duration: s.time }] } };
+    }
+    if (provider === "osrm") {
+      const r = data?.routes?.[0];
+      if (!nonnegative(r?.distance) || !nonnegative(r?.duration)) throw Error("Invalid route");
+      return { route: { routes: [{ distance: r.distance, duration: r.duration }] } };
+    }
     const summary=data?.routes?.[0]?.summary;
     if (!nonnegative(summary?.lengthInMeters) || !nonnegative(summary?.travelTimeInSeconds)) throw Error("Invalid route");
     return {route:{routes:[{distance:summary.lengthInMeters,duration:summary.travelTimeInSeconds}]}};
   }
-  try { return provider === "tomtom" ? normalizeTomTom(data, true) : normalizeOSRM(data); }
-  catch (error) {
+  try {
+    if (provider === "ors") return normalizeORS(data);
+    if (provider === "geoapify") return normalizeGeoapify(data);
+    if (provider === "valhalla") return normalizeValhalla(data);
+    return provider === "tomtom" ? normalizeTomTom(data, true) : normalizeOSRM(data);
+  } catch (error) {
     if (provider === "tomtom" && /guidance/i.test(error.message)) {
-      // Discard unusable instructions only after validating the whole route.
       const source = data.routes[0];
       return normalizeTomTom({routes:[{...source,guidance:null}]},true);
     }
@@ -415,8 +640,7 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
       : { ...envelope(config, "usage-storage-unavailable"), status: "unavailable" } };
   }
   let failure = "provider-not-configured", attempted = false;
-  for (const provider of ["tomtom", "osrm"]) {
-    if (provider === "tomtom" ? !config.primaryConfigured : !config.fallbackConfigured) continue;
+  for (const provider of providerOrder(config)) {
     const at = Math.max(now, Date.now());
     const blocked = await reserveProvider(db, provider, config, context, lease, at);
     if (blocked) {
@@ -434,8 +658,8 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
         tripId: trip.id, stage: trip.s,
         trafficStale: false, generatedAt, freshUntil: generatedAt + ROUTE_FRESH_MS,
         expiresAt: generatedAt + ROUTE_RETENTION_MS, revision: lease,
-        reason: provider === "osrm" ? "fallback-no-live-traffic" : "traffic-aware",
-        attribution: provider === "tomtom" ? "Routing © TomTom" : "Routing: OSRM · © OpenStreetMap contributors",
+        reason: provider === "tomtom" ? "traffic-aware" : "fallback-no-live-traffic",
+        attribution: providerAttribution(provider),
         primaryConfigured: config.primaryConfigured, fallbackConfigured: config.fallbackConfigured,
         retryAfterMs: ROUTE_FRESH_MS };
       const serialized = JSON.stringify(value);
@@ -469,8 +693,10 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
   }
   let retryAfterMs = !attempted && failure === "request-throttled" ? 1500 : REQUEST_GAP_MS;
   if (["provider-cooldown","provider-configuration-required"].includes(failure)) {
-    const state = await sql(db,"SELECT cooldown_until FROM routing_provider_state WHERE provider=?",
-      config.fallbackConfigured ? "osrm" : "tomtom").first().catch(()=>null);
+    const order = providerOrder(config);
+    const checkProvider = order.at(-1) || "tomtom";
+    const state = await sql(db, `SELECT cooldown_until FROM ${stateTable(checkProvider)} WHERE provider=?`,
+      checkProvider).first().catch(()=>null);
     retryAfterMs = Math.max(retryAfterMs, (state?.cooldown_until || 0) - Date.now());
   }
   try { await sql(db, "UPDATE routing_jobs SET until_ms=0,reason=?,next_at=? WHERE ride=? AND lease=?",
@@ -483,12 +709,13 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
 
 async function providerUsage(db, provider, limits, now) {
   const { day, month, rollingStart } = periods(now);
-  const rows = (await sql(db, "SELECT * FROM routing_usage WHERE provider=? AND (kind='day' AND period>=? OR kind='month' AND period=?)",
+  const ut = usageTable(provider), st = stateTable(provider);
+  const rows = (await sql(db, `SELECT * FROM ${ut} WHERE provider=? AND (kind='day' AND period>=? OR kind='month' AND period=?)`,
     provider, rollingStart, month).all()).results;
   const today = rows.find(r => r.kind === "day" && r.period === day),
     monthly = rows.find(r => r.kind === "month" && r.period === month),
     rolling = rows.filter(r => r.kind === "day").reduce((sum, row) => sum + row.used, 0),
-    state = await sql(db, "SELECT cooldown_until,reason FROM routing_provider_state WHERE provider=?", provider).first();
+    state = await sql(db, `SELECT cooldown_until,reason FROM ${st} WHERE provider=?`, provider).first();
   const used = Math.max(monthly?.used || 0, rolling) + limits.externalReserve;
   return { provider, dailyLimit: limits.dailyLimit, monthlyLimit: limits.monthlyLimit,
     dailyUsed: today?.used || 0, monthlyUsed: monthly?.used || 0, rollingUsed: rolling,
@@ -502,13 +729,18 @@ async function providerUsage(db, provider, limits, now) {
 
 export async function routingUsage(db, env, now = Date.now()) {
   const config = routingConfig(env), { day, month } = periods(now);
+  const listed = ["tomtom", "osrm"];
+  if (config.orsConfigured) listed.push("ors");
+  if (config.geoapifyConfigured) listed.push("geoapify");
+  if (config.valhallaConfigured) listed.push("valhalla");
   try {
-    const providers = await Promise.all(["tomtom", "osrm"].map(provider => providerUsage(db, provider, config[provider], now)));
+    const providers = await Promise.all(listed.map(provider => providerUsage(db, provider, config[provider], now)));
+    const isConfigured = (p) => p === "tomtom" ? config.tomtomConfigured : p === "osrm" ? config.fallbackConfigured : config[p + "Configured"];
     return { storageReady: true, ...config, providers, generatedAt: now, day, month, timezone: "UTC",
-      basis: "MatiWheels outbound request reservations; includes errors and timeouts. Other TomTom keys are not measured.",
+      basis: "MatiWheels outbound request reservations; includes errors and timeouts. External keys are not measured.",
       protection: "Daily, calendar-month and rolling 31-day hard stops; reservations are atomic before provider calls.",
       accountUsageRealtime: false, paidOveragesEnabled: false,
-      alerts: providers.filter(p => p.provider === "tomtom" ? config.primaryConfigured : config.fallbackConfigured)
+      alerts: providers.filter(p => isConfigured(p.provider))
         .flatMap(p => [p.percent >= 90 ? { provider: p.provider, level: "critical", message: "90% of routing budget reserved" } :
           p.percent >= 75 ? { provider: p.provider, level: "warning", message: "75% of routing budget reserved" } :
           p.percent >= 50 ? { provider: p.provider, level: "notice", message: "50% of routing budget reserved" } : null,
@@ -521,29 +753,53 @@ export async function routingUsage(db, env, now = Date.now()) {
  // provider pacing budget as navigation. No road geometry or coordinates are stored.
 export async function requestFareDistance(db,env,{owner,session,from,to,vehicle},now=Date.now(),fetcher=fetch) {
   const config=routingConfig(env);
-  check(config.enabled&&config.primaryConfigured&&within(from)&&within(to),"Road pricing is unavailable. Try again when TomTom is available.",503);
+  const order=providerOrder(config);
+  check(config.enabled&&order.length>0&&within(from)&&within(to),"Road pricing is unavailable. Try again when routing is available.",503);
   const bucket=await sign(env.MW_PEPPER,"fare-quote:"+owner);
   const context={quote:true,owner,session,bucket,trip:{s:4,v:vehicle,live:{pos:from},b:stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1])}};
   check(context.trip.b>=0,"Choose a valid destination.");
-  const blocked=await reserveProvider(db,"tomtom",config,context,null,now);
-  if(blocked==="provider-cooldown"){
-    const usage=await providerUsage(db,"tomtom",config.tomtom,now);
-    check(false,"Road fare paused. Try again in "+Math.max(1,Math.ceil((usage.cooldownUntil-now)/1000))+" seconds.",429);
+  const useCache = env.MW_ENABLE_FARE_CACHE === "true" || order.some((p) => V2_PROVIDERS.has(p));
+  const cacheKey = `${from[0].toFixed(4)},${from[1].toFixed(4)}:${context.trip.b}:${vehicle}`;
+  if (useCache) {
+    try {
+      const hit = await sql(db, "SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?", cacheKey, now).first();
+      if (hit) return { meters: hit.meters, minutes: hit.minutes };
+    } catch {}
   }
-  check(blocked!=="free-limit-protected","The free routing allowance has been reached. Fares are paused.",429);
-  check(blocked!=="usage-storage-unavailable","Cannot verify road fare usage right now. Try again later.",503);
-  check(!blocked,"Please wait a minute before checking this fare again.",429);
-  let result;
-  try {
-    result=await providerRequest("tomtom",env,context,fetcher);
-    const road=result.route.routes[0];
-    if (!(road.distance>0 && road.distance<=200000 && road.duration>=0 && road.duration<=86400)) throw Error("Invalid road length");
-  } catch(error) {
-    const cooldown=error?.status===429?now+(error.retryMs||300000):[401,403].includes(error?.status)?now+DAY:now+30000;
-    await outcome(db,"tomtom",false,now,cooldown,failureCategory(error));
-    check(false,"Could not calculate the road fare. No booking was made.",503);
+  let lastBlocked = null, lastError = null;
+  for (const provider of order) {
+    const blocked = await reserveProvider(db, provider, config, context, null, now);
+    if (blocked) {
+      lastBlocked = { provider, blocked };
+      if (blocked === "usage-storage-unavailable") break;
+      continue;
+    }
+    try {
+      const result = await providerRequest(provider, env, context, fetcher);
+      const road = result.route.routes[0];
+      if (!(road.distance > 0 && road.distance <= 200000 && road.duration >= 0 && road.duration <= 86400)) throw Error("Invalid road length");
+      await outcome(db, provider, true, now);
+      const out = { meters: Math.max(1, Math.round(road.distance)), minutes: Math.max(1, Math.ceil(road.duration / 60)) };
+      if (useCache) {
+        await db.batch([
+          sql(db, "DELETE FROM fare_distance_cache WHERE expires_at<=?", now),
+          sql(db, "INSERT INTO fare_distance_cache(cache_key,provider,meters,minutes,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET provider=excluded.provider,meters=excluded.meters,minutes=excluded.minutes,expires_at=excluded.expires_at",
+            cacheKey, provider, out.meters, out.minutes, now + 300000),
+        ]).catch(() => {});
+      }
+      return out;
+    } catch (error) {
+      lastError = error;
+      const cooldown = error?.status === 429 ? now + (error.retryMs || 300000) : [401, 403].includes(error?.status) ? now + DAY : now + 30000;
+      await outcome(db, provider, false, now, cooldown, failureCategory(error));
+    }
   }
-  await outcome(db,"tomtom",true,now);
-  const road=result.route.routes[0];
-  return {meters:Math.max(1,Math.round(road.distance)),minutes:Math.max(1,Math.ceil(road.duration/60))};
+  if (lastError) check(false, "Could not calculate the road fare. No booking was made.", 503);
+  if (lastBlocked?.blocked === "provider-cooldown") {
+    const usage = await providerUsage(db, lastBlocked.provider, config[lastBlocked.provider], now);
+    check(false, "Road fare paused. Try again in " + Math.max(1, Math.ceil((usage.cooldownUntil - now) / 1000)) + " seconds.", 429);
+  }
+  check(lastBlocked?.blocked !== "free-limit-protected", "The free routing allowance has been reached. Fares are paused.", 429);
+  check(lastBlocked?.blocked !== "usage-storage-unavailable", "Cannot verify road fare usage right now. Try again later.", 503);
+  check(false, "Please wait a minute before checking this fare again.", 429);
 }

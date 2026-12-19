@@ -612,6 +612,30 @@ function draw(data) {
   } else if (tab === "Wallet") {
     el(main, "h2", "Test credit ledger");
     el(main, "p", "Latest 60 entries · No real money moves.");
+    const exportBtn = el(main, "button", "Export fare ledger (CSV)");
+    exportBtn.type = "button";
+    const exportStatus = el(main, "p", "");
+    exportBtn.onclick = async () => {
+      exportBtn.disabled = true;
+      exportStatus.textContent = "Preparing CSV…";
+      try {
+        const res = await fetch("/admin/placements", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+          body: JSON.stringify({ op: "ledgerExport" }),
+        });
+        const payload = await res.json();
+        if (!res.ok) throw Error(payload.error || "Export failed.");
+        const blob = new Blob([payload.csv || ""], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url; link.download = "matiwheels-fare-ledger.csv"; link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        const s = payload.summary || {};
+        exportStatus.textContent = `Exported ${s.total || 0} intent(s) · Settled ${( (s.settledAmountCents || 0) / 100 ).toFixed(2)} PHP · Commission ${( (s.settledCommissionCents || 0) / 100 ).toFixed(2)} PHP`;
+      } catch (e) { exportStatus.textContent = e.message; }
+      finally { exportBtn.disabled = false; }
+    };
     if (!data.wallet.length) el(main, "p", "No test credits recorded.");
     for (const w of data.wallet) {
       const row = el(main, "section", ""),
@@ -897,15 +921,19 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
     notice.setAttribute("role", "status");
   }
   const cards = el(host, "div", "", "routingProviders");
-  for (const provider of ["tomtom", "osrm"]) {
+  const providerList = ["tomtom", "osrm"];
+  if (usage.orsConfigured) providerList.push("ors");
+  if (usage.geoapifyConfigured) providerList.push("geoapify");
+  if (usage.valhallaConfigured) providerList.push("valhalla");
+  for (const provider of providerList) {
     const record = usage.providers?.find(item => item.provider === provider);
-    const configured = provider === "tomtom" ? usage.primaryConfigured : usage.fallbackConfigured;
-    const name = provider === "tomtom" ? "TomTom" : "OSRM";
+    const configured = provider === "tomtom" ? usage.primaryConfigured : provider === "osrm" ? usage.fallbackConfigured : usage[provider + "Configured"];
+    const name = { tomtom: "TomTom", osrm: "OSRM", ors: "OpenRouteService", geoapify: "Geoapify", valhalla: "Valhalla" }[provider] || provider;
     const card = el(cards, "section", "", "routingProvider");
     card.dataset.routingProvider = provider;
     const heading = el(card, "div", "", "routingProviderHeading");
     el(heading, "h3", name);
-    el(heading, "small", provider === "tomtom" ? "Primary · Traffic-aware routes" : "Backup · No live traffic");
+    el(heading, "small", provider === "tomtom" ? "Primary · Traffic-aware routes" : provider === "osrm" ? "Backup · No live traffic" : "Free commercial · No live traffic");
     const state = routingProviderStatus(usage, provider, record),
       badge = el(card, "span", state.label, "routingBadge " + state.tone);
     badge.dataset.routingStatus = state.label;

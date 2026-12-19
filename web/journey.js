@@ -50,6 +50,11 @@ function profilePage(body){
  }
  add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
  add(body,'Sign out of all portals',()=>portalSessions.endAll(appRole,token,logout)).className='exit'
+ add(body,'Sign out all devices',async()=>{
+  if(!confirm('Revoke all active sessions on every device for this account?'))return
+  await call('logoutAll')
+  logout()
+ }).className='exit'
 }
 function historyPage(body,filter=0){
  $('sheet').dataset.page='history'

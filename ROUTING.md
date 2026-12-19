@@ -201,3 +201,17 @@ worker and does not claim offline cold-start navigation or background iOS GPS.
 - [FOSSGIS full usage terms, official website source](https://github.com/fossgis/fossgis-webseite/blob/master/content/arbeitsgruppen/osm-server/nutzungsbedingungen.md)
 - [Cloudflare Containers pricing](https://developers.cloudflare.com/containers/platform/pricing/)
 - [D1 query API](https://developers.cloudflare.com/api/d1/methods/query/)
+
+## Option 1 multi-provider free routing (v0.48)
+
+When configured, MatiWheels prioritizes zero-credit-card, commercial-safe routing providers ahead of TomTom and OSRM. All keys remain Worker secrets and are never exposed to clients:
+
+| Provider | Secret / Env | Default Daily Cap | Default Monthly Cap | Notes |
+| --- | --- | ---: | ---: | --- |
+| OpenRouteService | `ORS_API_KEY` | 1,800 | 50,000 | Commercial-safe free tier; `cycling-regular` used for pedicabs |
+| Geoapify | `GEOAPIFY_API_KEY` | 2,500 | 70,000 | Commercial-safe free tier; native `drive`, `motorcycle`, `bicycle` modes |
+| Valhalla (self-hosted) | `VALHALLA_BASE_URL` + `VALHALLA_COMMERCIAL_USE_CONFIRMED=true` + `VALHALLA_FREE_PLAN_CONFIRMED=true` | 2,000 | 50,000 | Optional self-hosted OSM routing (`auto`, `motorcycle`, `bicycle`) |
+| TomTom | `TOMTOM_API_KEY` | 600 | 18,000 | Optional live-traffic fallback |
+| OSRM (attested) | `OSRM_BASE_URL` + attestation flags | 600 | 18,000 | Optional fallback |
+
+Usage for `ors`, `geoapify`, and `valhalla` is tracked atomically in `routing_v2_usage` and `routing_v2_state`. Repeated fare-distance checks for identical rounded `(origin, destination, vehicle)` tuples within 5 minutes are served from `fare_distance_cache`.

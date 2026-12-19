@@ -53,7 +53,12 @@ public class LiveService extends Service implements LocationListener {
   }catch(Exception denied){stopSelf();}
   return START_NOT_STICKY;
  }
+ private long lastGpsTime=0;
  public void onLocationChanged(Location p){
+  if(p==null)return;
+  boolean isGps=LocationManager.GPS_PROVIDER.equals(p.getProvider());
+  if(!isGps&&lastGpsTime>0&&p.getTime()-lastGpsTime<12000&&(!p.hasAccuracy()||p.getAccuracy()>45))return;
+  if(isGps)lastGpsTime=p.getTime();
   if(last==null||p.getTime()>last.getTime()){last=new Location(p);navigationFix=new Location(p);}
  }
  public void onStatusChanged(String p,int status,Bundle extras){}
@@ -62,8 +67,11 @@ public class LiveService extends Service implements LocationListener {
  final Runnable pulse=new Runnable(){public void run(){
   if(ended)return;
   if(SystemClock.elapsedRealtime()-success>48000||checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0){stopSelf();return;}
+  int nextDelay=8000;
   if(!sending){
    Location p=last;
+   boolean moving=p!=null&&p.hasSpeed()&&p.getSpeed()>=1.5f;
+   nextDelay=moving?3000:8000;
    boolean current=p!=null&&p.getTime()>sentTime&&System.currentTimeMillis()-p.getTime()<22000&&p.hasAccuracy()&&p.getAccuracy()<=100&&p.getLatitude()>=6.9&&p.getLatitude()<=6.99&&p.getLongitude()>=126.17&&p.getLongitude()<=126.31;
    if(started&&current&&delivered!=null&&System.currentTimeMillis()-sentTime<15000
       &&(!p.hasSpeed()||p.getSpeed()<=1)&&p.getAccuracy()>=delivered.getAccuracy()*.6
@@ -87,13 +95,15 @@ public class LiveService extends Service implements LocationListener {
     });
    });
   }
-  ui.postDelayed(this,8000);
+  ui.postDelayed(this,nextDelay);
  }};
  int post(String op,Location p){
   HttpURLConnection c=null;
   try{
    JSONObject q=new JSONObject().put("op",op).put("sid",sid).put("id",id);
-   if(op.equals("liveFix"))q.put("pos",new JSONArray().put(p.getLatitude()).put(p.getLongitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy());
+   if(op.equals("liveFix")){
+    q.put("pos",new JSONArray().put(p.getLatitude()).put(p.getLongitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy());
+   }
    c=PilotAccess.open(Main.END,null);c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setRequestMethod("POST");
    c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+token);
    try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}

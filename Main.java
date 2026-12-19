@@ -108,7 +108,7 @@ public class Main extends Activity {
   text(r,label,12,muted,false);text(r,value+"   ⌄",16,white,true);r.setOnClickListener(x->choose(pickup));
  }
  String money(double m){return String.format(Locale.US,"₱%,.2f",m);}
- final String[] methods={"Cash","GCash","Maya"};
+ final String[] methods={"Cash","GCash","Maya","QRPh"};
  int methodIndex=0;
  double fee(JSONObject j){return j.has("feeCents")?j.optInt("feeCents")/100.0:j.optDouble("fare",0)*j.optInt("rate",10)/100.0;}
  double net(boolean today){
@@ -126,25 +126,27 @@ public class Main extends Activity {
    LinearLayout options=row();
    for(int i=0;i<methods.length;i++){
     final int selected=i;
-    button(options,methods[i]+(i==0?"":" QR"),methodIndex==i,x->{methodIndex=selected;drawPage();}).setTextSize(13);
+    String ml=methods[i].equals("Cash")||methods[i].equals("QRPh")?methods[i]:methods[i]+" QR";
+    button(options,ml,methodIndex==i,x->{methodIndex=selected;drawPage();}).setTextSize(13);
    }
    return;
   }
   String method=t.optString("method","Cash");
-  text(root,method+(method.equals("Cash")?"":" QR")+"   ·   Test only",16,lime,true);
+  String mLabel=method.equals("Cash")||method.equals("QRPh")?method:method+" QR";
+  text(root,mLabel+"   ·   Test only",16,lime,true);
   if(stage!=5)return;
   LinearLayout panel=panel();
   String ride=t.optString("id"),ref=ride.substring(0,Math.min(8,ride.length()));
   String amount=money(t.optDouble("fare",0));
   text(panel,amount+"   ·   Ride "+ref,17,white,true);
   JSONArray qr=t.optJSONArray("qr");
-  if(qr!=null&&qr.length()==33){
-   final int edge=41;
+  if(qr!=null&&qr.length()>=33&&qr.length()<=85){
+   final int n=qr.length(),edge=n+8;
    Bitmap bitmap=Bitmap.createBitmap(edge*8,edge*8,Bitmap.Config.ARGB_8888);
    Canvas canvas=new Canvas(bitmap);canvas.drawColor(Color.WHITE);Paint paint=new Paint();paint.setColor(Color.BLACK);
-   for(int y=0;y<33;y++){
+   for(int y=0;y<n;y++){
     String line=qr.optString(y);
-    for(int x=0;x<Math.min(line.length(),33);x++)if(line.charAt(x)=='1')canvas.drawRect((x+4)*8,(y+4)*8,(x+5)*8,(y+5)*8,paint);
+    for(int x=0;x<Math.min(line.length(),n);x++)if(line.charAt(x)=='1')canvas.drawRect((x+4)*8,(y+4)*8,(x+5)*8,(y+5)*8,paint);
    }
    ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setContentDescription("Test receipt QR");panel.addView(image,-1,dp(235));
    text(panel,"Sample QR only. Compare the ride reference. No transfer or wallet app is needed.",14,muted,false);
@@ -1014,6 +1016,7 @@ public class Main extends Activity {
   if(busy){if(!op.equals("get"))toast("Syncing, retry shortly");return;}
   busy=true;JSONObject q=new JSONObject();
   try{if(draft!=null&&(op.equals("online")||op.equals("request")))q.put("pin",draft);
+   if(Arrays.asList("request","approvePickup","offerPayment","confirmPayment","promote").contains(op))q.put("idempotencyKey","mw_"+UUID.randomUUID().toString().replace("-",""));
    q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a);
 
    if(op.equals("request")){
@@ -1157,7 +1160,7 @@ public class Main extends Activity {
     public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      android.net.Uri uri=r.getUrl();
-     if("https".equals(uri.getScheme())&&"tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png"))return null;
+     if("https".equals(uri.getScheme())&&("tile.openstreetmap.org".equals(uri.getHost())&&uri.getPath().endsWith(".png")||"tiles.openfreemap.org".equals(uri.getHost())))return null;
      if("https".equals(uri.getScheme())&&"local.mati.invalid".equals(uri.getHost())){
       if("/navigation".equals(uri.getPath()))return access.navigation(uri,key,"passenger");
       String file=uri.getLastPathSegment();
