@@ -13,7 +13,7 @@ homeAnchor.insertAdjacentHTML('beforebegin',`<div id="explore" hidden>
 <div class="homeVehicleCopy"><strong id="carName"></strong><span id="seats"></span><small id="suggestion">Finding a driver</small><span id="featureRating"></span></div></div>
 <small id="featureBadge" hidden></small>
 <div class="homeFeatureFoot"><div><small>Estimated test fare</small><div id="fareTime"></div></div><button id="rideJump">View details ${wheelArrow}</button></div></article>
-<h2 class="homeRouteHeading">Your route <span>Pickup &amp; destination</span></h2></div>`)
+<h2 class="homeRouteHeading">Your route</h2></div>`)
 $('feature').before($('cars'))
 $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
@@ -37,7 +37,7 @@ function vehicleLine(c){
 }
 $('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Favorite drivers & past rides</button>')
 $('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" aria-labelledby="discoveryTitle">
- <div class="discoveryHeading"><div><small>YOUR NEXT RIDE</small><h2 id="discoveryTitle">Meet your driver</h2></div><button id="refreshDiscovery" type="button" aria-label="Refresh featured drivers">↻</button></div>
+ <div class="discoveryHeading"><div><h2 id="discoveryTitle">Nearby drivers</h2></div><button id="refreshDiscovery" type="button" aria-label="Refresh featured drivers">↻</button></div>
  <p id="discoveryScope"></p>
  <section class="driverShelf" data-placement="monthly" aria-labelledby="monthlyTitle">
   <div class="shelfHeading"><h3 id="monthlyTitle"><span aria-hidden="true">★</span> Top rated for 30 days</h3><span class="shelfLabel">Earned</span></div>
@@ -55,10 +55,16 @@ $('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" ar
 // Keep optional discovery below the route, payment and booking action.
 $('saveRoute').insertAdjacentHTML('afterend','<div id="homeMore" hidden></div>')
 $('homeMore').append($('pastDrivers'),$('driverDiscovery'))
+const routeOptions=document.createElement('div')
+routeOptions.className='routeOptions'
+$('n').before(routeOptions)
+routeOptions.append($('n'),$('saveRoute'))
 $('refreshDiscovery').onclick=()=>suggestions(true)
 function discoveryEmpty(host,title,description){
  const empty=part(host,'div','discoveryEmpty')
- part(empty,'strong','',title);part(empty,'p','',description)
+ part(empty,'strong','',title)
+ if(description)part(empty,'p','',description)
+ else empty.classList.add('noMatches')
 }
 function discoveryCard(host,car,kind){
  const card=part(host,'article','featuredDriver')
@@ -120,8 +126,8 @@ function renderDiscovery(data,state='ready'){
  for(const [host,list,kind] of [[monthly,earned,'monthly'],[sponsored,paid,'sponsored']]){
   for(const car of list)discoveryCard(host,car,kind)
  }
- if(!paid.length)discoveryEmpty(sponsored,'No sponsored drivers nearby right now','Approved placements appear here when the driver is online and available for this ride type.')
- if(!earned.length)discoveryEmpty(monthly,'No qualifying driver nearby yet','Drivers appear here after a full 30-day record of consistently high verified ratings. Try another ride type or check again later.')
+ if(!paid.length)discoveryEmpty(sponsored,'No sponsored drivers nearby')
+ if(!earned.length)discoveryEmpty(monthly,'No qualifying driver nearby')
  sponsored.scrollLeft=scroll[0];monthly.scrollLeft=scroll[1]
  if(focused){const card=Array.from($('driverDiscovery').querySelectorAll('.featuredDriver')).find(c=>c.dataset.driverRef===focused.ref&&c.closest('[data-placement]')?.dataset.placement===focused.placement);card?.querySelector('button')?.focus({preventScroll:true})}
 }
