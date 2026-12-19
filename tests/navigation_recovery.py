@@ -88,3 +88,60 @@ def exercise_cached_route_retry(browser, name, base, routing_payload):
         print(name, "retained-route failure backoff and polling-deadline recovery PASS")
     finally:
         context.close()
+
+
+def exercise_gps_waiting_retry(browser, name, base, routing_payload):
+    """A pre-provider GPS wait must not inherit a minute of provider backoff."""
+    context = browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True)
+    context.route("https://**", lambda route: route.abort())
+    context.route(base + "/gps-waiting.html", lambda route: route.fulfill(content_type="text/html",body="""
+      <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
+      <style>body{margin:0}#stage{height:620px}#map{height:100%}</style>
+      <div id="stage" class="mw-mapstage"><div id="map"><div class="credit"></div></div></div>
+      <script src="/leaf.js"></script><script src="/streets.js"></script>"""))
+    page = context.new_page()
+    try:
+        page.clock.install(time=1700000000)
+        page.goto(base + "/gps-waiting.html")
+        page.clock.pause_at(1700000010)
+        now=page.evaluate("Date.now()")
+        start,end,off=[6.95,126.21],[6.9568,126.20755],[6.9504,126.2102]
+        initial=routing_payload(start,end,"gps-waiting",4,now,1)
+        recovered=routing_payload(off,end,"gps-waiting",4,now,2)
+        page.evaluate("""data=>{
+            window.calls=[];
+            window.view=streets(document.querySelector('#map'),()=>{},()=>{},{requestRoute:async()=>{
+                calls.push(Date.now());
+                if(calls.length===1||calls.length===3)return {status:'waiting',reason:'fresh-gps-required',retryAfterMs:2000};
+                const route=calls.length===2?data.initial:data.recovered,now=Date.now();
+                return {...route,generatedAt:now,freshUntil:now+90000,expiresAt:now+600000};
+            }});
+            view.guide({id:'gps-waiting',s:4,a:0,b:1,v:0,origin:data.start});
+            view.track({pos:data.start,accuracy:5,at:Date.now(),remaining:30000},0);
+            document.querySelector('.mw-road').click();document.querySelector('.mw-load').click();
+        }""",{"initial":initial,"recovered":recovered,"start":start})
+        page.clock.run_for(1)
+        assert page.evaluate("calls.length") == 1
+        page.clock.run_for(2998)
+        assert page.evaluate("calls.length") == 1
+        page.clock.run_for(2)
+        assert page.evaluate("calls.length") == 2
+        assert page.evaluate("calls[1]-calls[0]") == 3000
+        assert page.locator('.mw-navstatus').text_content() == 'Guidance ready'
+        page.clock.run_for(3001)
+        page.evaluate("p=>view.track({pos:p,accuracy:5,at:Date.now(),remaining:30000},0)",off)
+        page.clock.run_for(1)
+        page.evaluate("p=>view.track({pos:p,accuracy:5,at:Date.now(),remaining:30000},0)",off)
+        page.clock.run_for(1)
+        assert page.evaluate("calls.length") == 3
+        page.clock.run_for(2998)
+        assert page.evaluate("calls.length") == 3
+        page.clock.run_for(2)
+        assert page.evaluate("calls.length") == 4
+        assert page.evaluate("calls[3]-calls[2]") == 3000
+        assert page.locator('.mw-navstatus').text_content() == 'Guidance ready'
+        page.evaluate("view.destroy()")
+        print(name,"brief GPS upload wait retries pickup/start and off-route guidance within 3 s PASS")
+    finally:
+        context.close()

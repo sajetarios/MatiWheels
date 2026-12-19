@@ -19,53 +19,76 @@ $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
 $('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
 function installPlaceSearch(){
- const box=document.createElement('details')
+ const index=globalThis.matiPlaceSearch.create(),box=document.createElement('details')
  box.id='placeSearch'
- box.innerHTML=`<summary>Search locations</summary>
- <div class="placeTabs"><button type="button">Pickup</button><button type="button">Destination</button></div>
- <input type="search" aria-label="Search Mati locations" placeholder="Place, street or neighborhood" autocomplete="off">
- <small role="status"></small><div class="placeResults"></div>
- <small>Check the pin before booking. Street and area pins are approximate. © OpenStreetMap contributors</small>`
+ box.innerHTML=`<summary>Search places</summary>
+ <div class="placeTabs" role="group" aria-label="Choose pickup or destination"><button type="button">Pickup</button><button type="button">Destination</button></div>
+ <input type="search" aria-label="Search Mati locations" placeholder="Place, street, area or landmark" autocomplete="off">
+ <div class="placeFilters" role="group" aria-label="Filter places"></div>
+ <small role="status" aria-live="polite"></small><div class="placeResults"></div>
+ <small class="placeSource">Check the pin before booking. Area and street pins are approximate. © OpenStreetMap contributors</small>`
  $('form').prepend(box)
  const input=box.querySelector('input'),status=box.querySelector('[role=status]'),results=box.querySelector('.placeResults')
- const tabs=[...box.querySelectorAll('button')]
- const normalize=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()
- const entries=places.map((name,id)=>{
-  const category=globalThis.matiLocations?.[id]?.[3]||'Landmark'
-  const aliases=id===5?'Davao Oriental State University DOSCST':name==='Davao Oriental Provincial Medical Center'?'DOPMC':''
-  return {name,id,category,key:normalize([name,category,aliases].join(' '))}
- })
- let field
+ const tabs=[...box.querySelectorAll('.placeTabs button')],filters=box.querySelector('.placeFilters'),fields={}
+ let field,category='all'
+ const origin=()=>field==='b'?(draft||globalThis.matiLocations[+$('a').value]?.slice(1,3)):null
+ function refresh(){
+  for(const id of ['a','b']){
+   const entry=index.get($(id).value),custom=id==='a'&&draft,button=fields[id]
+   button.querySelector('strong').textContent=custom?'Custom pickup':entry?.name||places[+$(id).value]
+   button.querySelector('small').textContent=custom?'Your selected map pin':[entry?.area,entry?.detail].filter(Boolean).join(' · ')
+   button.disabled=!!t?.trip||driver
+   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(custom?'Custom pickup':entry?.label||places[+$(id).value])+'. Search to change')
+  }
+ }
+ for(const id of ['a','b']){
+  const select=$(id),button=document.createElement('button')
+  button.type='button';button.id='placeField'+id.toUpperCase();button.className='placeField'
+  button.innerHTML='<strong></strong><small></small>'
+  button.setAttribute('aria-controls','placeSearch')
+  button.onclick=()=>openField(id)
+  select.classList.add('placeNative');select.tabIndex=-1;select.setAttribute('aria-hidden','true')
+  select.after(button);select.closest('label').htmlFor=button.id
+  select.addEventListener('change',refresh)
+  fields[id]=button
+ }
+ globalThis.refreshPlaceFields=refresh
+ for(const option of index.categories){
+  const button=document.createElement('button')
+  button.type='button';button.textContent=option.label;button.dataset.category=option.id
+  button.onclick=()=>{category=option.id;render()}
+  filters.append(button)
+ }
  function render(){
-  const query=normalize(input.value),words=query.split(' ')
-  const matches=entries.filter(e=>words.every(word=>e.key.includes(word)))
-  if(query)matches.sort((a,b)=>Number(b.key.startsWith(query))-Number(a.key.startsWith(query)))
-  status.textContent=matches.length?matches.length+(matches.length===1?' location':' locations')+' in Mati':'No match. Try a nearby landmark or a shorter name.'
-  results.replaceChildren()
-  results.scrollTop=0
+  const from=origin(),{matches,similar}=index.search(input.value,{category,origin:from})
+  for(const button of filters.children)button.setAttribute('aria-pressed',String(button.dataset.category===category))
+  results.replaceChildren();results.scrollTop=0
   let offset=0
   function more(){
-   for(const {name,id,category} of matches.slice(offset,offset+20)){
+   for(const entry of matches.slice(offset,offset+20)){
     const button=document.createElement('button'),detail=document.createElement('small')
-    button.type='button'
-    button.textContent=name
-    detail.textContent=category
+    button.type='button';button.dataset.placeId=entry.id
+    button.textContent=entry.name
+    detail.textContent=index.subtitle(entry,from)
     button.append(detail)
+    if(entry.ids.includes(+$(field).value))button.setAttribute('aria-current','true')
     button.onclick=()=>{
      if(t?.trip||driver)return
-     $(field).value=id
-     $(field).dispatchEvent(new Event('change',{bubbles:true}))
-     box.open=false
-     $(field).focus({preventScroll:true})
+     const selectedField=field
+     $(selectedField).value=entry.id
+     $(selectedField).dispatchEvent(new Event('change',{bubbles:true}))
+     refresh();box.open=false
+     fields[selectedField].focus({preventScroll:true})
      $('form').scrollIntoView({block:'center'})
     }
     results.append(button)
    }
-   offset+=20
+   offset=Math.min(offset+20,matches.length)
+   status.textContent=matches.length?(similar?'Similar names · ':'')+'Showing '+offset+' of '+matches.length+' '+(matches.length===1?'place':'places'):'No matching place in this catalog. Try another spelling, category or nearby landmark.'
    if(offset<matches.length){
     const next=document.createElement('button')
-    next.type='button'
-    next.textContent='Show more locations'
+    next.type='button';next.className='placeMore'
+    next.textContent='Show '+Math.min(20,matches.length-offset)+' more places'
     next.onclick=()=>{next.remove();more()}
     results.append(next)
    }
@@ -73,19 +96,18 @@ function installPlaceSearch(){
   more()
  }
  function openField(id){
-  field=id
+  if(t?.trip||driver)return
+  field=id;category='all'
   tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===(id==='a'?0:1))))
-  box.open=true
-  input.value=''
-  render()
-  input.focus({preventScroll:true})
-  box.scrollIntoView({block:'start'})
+  box.open=true;input.value='';render()
+  input.focus({preventScroll:true});box.scrollIntoView({block:'start'})
  }
  tabs.forEach((tab,i)=>tab.onclick=()=>openField(i?'b':'a'))
  input.oninput=render
- input.onkeydown=e=>{if(e.key==='Escape'){box.open=false;box.querySelector('summary').focus()}}
+ input.onkeydown=e=>{if(e.key==='Escape'){const last=field;box.open=false;(fields[last]||box.querySelector('summary')).focus()}}
  box.ontoggle=()=>{if(!box.open)field=null;else if(!field)openField('b')}
  $('routeJump').onclick=()=>openField('b')
+ refresh()
 }
 installPlaceSearch()
 let bookingPending=false
@@ -105,10 +127,11 @@ function vehicleLine(c){
  const badges=[c.monthlyTopRated===true?'Top rated for 30 days':'']
  return [...badges,c.driver,ratingLabel(c),c.previous?'Previous driver':'',c.far?'Distant pickup':'Online'].filter(Boolean).join(' · ')
 }
-$('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Favorite drivers & past rides</button>')
+$('feature').insertAdjacentHTML('afterend','<div id="choices"></div><button id="pastDrivers">♡ Saved & recent drivers</button>')
 $('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" aria-labelledby="discoveryTitle">
- <div class="discoveryHeading"><div><h2 id="discoveryTitle">Nearby drivers</h2></div><button id="refreshDiscovery" type="button" aria-label="Refresh featured drivers">↻</button></div>
+ <div class="discoveryHeading"><h2 id="discoveryTitle">Driver highlights</h2></div>
  <p id="discoveryScope"></p>
+ <div id="discoveryNotice" role="status" hidden></div>
  <section class="driverShelf" data-placement="monthly" aria-labelledby="monthlyTitle">
   <div class="shelfHeading"><h3 id="monthlyTitle"><span aria-hidden="true">★</span> Top rated for 30 days</h3><span class="shelfLabel">Earned</span></div>
   <p class="shelfExplanation">Recognition earned through verified rides. Sponsorship cannot buy this badge.</p>
@@ -119,12 +142,16 @@ $('pastDrivers').insertAdjacentHTML('afterend',`<section id="driverDiscovery" ar
   <p class="shelfExplanation">One shared advertising space. Paid exposure never changes automatic ride matching.</p>
   <div id="sponsoredDrivers" class="driverRail" aria-label="Sponsored driver"></div>
  </section>
- <details id="discoveryRules"><summary>How matching and recognition stay fair</summary><p>Nearby ride suggestions and automatic matching are independent of payments and ratings. Suitable drivers at similar pickup distances take turns; your explicit driver choice is respected.</p><p id="monthlyRules">The top-rated badge is earned by maintaining a 4.8+ rolling rating with at least 10 verified completed-ride ratings for 30 consecutive days. New and undated ratings cannot prove a full month.</p><p id="sponsorshipRules">One sponsored card appears below earned recognition. Eligible advertisers rotate through this shared space. Sponsorship buys visibility, not ratings, guaranteed bookings or priority in automatic matching.</p><p>These drivers match your selected vehicle, passenger count and nearby pickup. Availability is checked again before a request.</p></details>
+ <details id="discoveryRules"><summary>How drivers are shown</summary><p>Nearby ride suggestions and automatic matching are independent of payments and ratings. Suitable drivers at similar pickup distances take turns; your explicit driver choice is respected.</p><p id="monthlyRules">The top-rated badge is earned by maintaining a 4.8+ rolling rating with at least 10 verified completed-ride ratings for 30 consecutive days. New and undated ratings cannot prove a full month.</p><p id="sponsorshipRules">One sponsored card appears below earned recognition. Eligible advertisers rotate through this shared space. Sponsorship buys visibility, not ratings, guaranteed bookings or priority in automatic matching.</p><p>These drivers match your selected vehicle, passenger count and nearby pickup. Availability is checked again before a request.</p></details>
  <small id="discoveryStatus" role="status" aria-live="polite"></small>
 </section>`)
 // Keep optional discovery below the route, payment and booking action.
 $('saveRoute').insertAdjacentHTML('afterend','<div id="homeMore" hidden></div>')
-$('homeMore').append($('pastDrivers'),$('driverDiscovery'))
+const homeMoreActions=document.createElement('div')
+homeMoreActions.className='homeMoreActions'
+homeMoreActions.append($('pastDrivers'))
+homeMoreActions.insertAdjacentHTML('beforeend','<button id="refreshDiscovery" type="button" aria-label="Refresh nearby driver availability">↻</button>')
+$('homeMore').append(homeMoreActions,$('driverDiscovery'))
 const routeOptions=document.createElement('div')
 routeOptions.className='routeOptions'
 $('n').before(routeOptions)
@@ -164,6 +191,7 @@ function discoveryCard(host,car,kind){
 }
 function renderDiscovery(data,state='ready'){
  const sponsored=$('sponsoredDrivers'),monthly=$('monthlyDrivers')
+ const notice=$('discoveryNotice'),heading=$('driverDiscovery').querySelector('.discoveryHeading')
  $('driverDiscovery').dataset.state=state
  $('discoveryScope').textContent=vehicles[v]+' · '+$('n').value+' '+(+$('n').value===1?'passenger':'passengers')+' · Near '+(draft?'your pickup pin':places[+$('a').value])
  const policy=data?.discoveryPolicy
@@ -173,10 +201,13 @@ function renderDiscovery(data,state='ready'){
  }
  if(state!=='ready'){
   renderDiscovery.signature='';sponsored.replaceChildren();monthly.replaceChildren()
+  sponsored.closest('.driverShelf').hidden=true;monthly.closest('.driverShelf').hidden=true
+  heading.hidden=true;$('discoveryScope').hidden=true
+  notice.replaceChildren();notice.hidden=false
   const title=state==='loading'?'Checking drivers…':state==='invalid'?'Choose your trip first':'Could not update drivers'
   const detail=state==='loading'?'Checking current availability for your pickup.':state==='invalid'?'Choose different pickup and destination locations.':'Check your connection, then tap refresh.'
-  for(const host of [sponsored,monthly])discoveryEmpty(host,title,detail)
-  $('discoveryStatus').textContent=state==='error'?'Availability is not confirmed.':''
+  discoveryEmpty(notice,title,detail)
+  $('discoveryStatus').textContent='';$('discoveryStatus').hidden=true
   return
  }
  const cards=data.choices||[]
@@ -184,6 +215,11 @@ function renderDiscovery(data,state='ready'){
  // and cap defensively when an older or malformed response includes many ads.
  const paid=(Array.isArray(data.sponsored)?data.sponsored:[]).filter(c=>c.sponsored===true&&c.ref).slice(0,1)
  const earned=(data.monthlyTopRated||cards.filter(c=>c.monthlyTopRated===true)).filter(c=>c.monthlyTopRated===true&&c.ref)
+ const hasHighlights=paid.length+earned.length>0
+ notice.hidden=true;notice.replaceChildren()
+ heading.hidden=!hasHighlights;$('discoveryScope').hidden=!hasHighlights
+ sponsored.closest('.driverShelf').hidden=!paid.length;monthly.closest('.driverShelf').hidden=!earned.length
+ $('discoveryStatus').hidden=!hasHighlights
  const publicFields=car=>['ref','driver','make','model','year','color','seats','rating','votes','sponsored','monthlyTopRated','monthlyRating','monthlyVotes','tag'].map(key=>car[key])
  const signature=JSON.stringify([paid.map(publicFields),earned.map(publicFields),$('discoveryScope').textContent,homePhoto?.tag])
  $('discoveryStatus').textContent='Availability checked just now · Choose a card to see full details.'
@@ -196,8 +232,6 @@ function renderDiscovery(data,state='ready'){
  for(const [host,list,kind] of [[monthly,earned,'monthly'],[sponsored,paid,'sponsored']]){
   for(const car of list)discoveryCard(host,car,kind)
  }
- if(!paid.length)discoveryEmpty(sponsored,'No sponsored drivers nearby')
- if(!earned.length)discoveryEmpty(monthly,'No qualifying driver nearby. A full 30-day record of high ratings is required.')
  sponsored.scrollLeft=scroll[0];monthly.scrollLeft=scroll[1]
  if(focused){const card=Array.from($('driverDiscovery').querySelectorAll('.featuredDriver')).find(c=>c.dataset.driverRef===focused.ref&&c.closest('[data-placement]')?.dataset.placement===focused.placement);card?.querySelector('button')?.focus({preventScroll:true})}
 }

@@ -491,6 +491,9 @@ def run(engine, name):
     p.evaluate("suggestions(true)")
     assert p.locator("#sponsoredDrivers .featuredDriver").count() == 0
     assert p.locator("#monthlyDrivers .featuredDriver").count() == 2
+    assert not p.locator('[data-placement="sponsored"]').is_visible()
+    assert p.locator('[data-placement="monthly"]').is_visible()
+    assert p.locator("#refreshDiscovery").is_visible()
     mode["empty_ads"] = False
     mode["missing_ads"] = True
     p.evaluate("suggestions(true)")
@@ -510,12 +513,17 @@ def run(engine, name):
     mode["error"] = True
     p.evaluate("suggestions(true)")
     assert p.locator("#driverDiscovery .featuredDriver").count() == 0
-    assert "Could not update drivers" in p.locator("#sponsoredDrivers").inner_text()
+    assert "Could not update drivers" in p.locator("#discoveryNotice").inner_text()
+    assert p.locator("#driverDiscovery .discoveryEmpty").count() == 1
+    assert not p.locator('[data-placement="sponsored"]').is_visible()
+    assert not p.locator('[data-placement="monthly"]').is_visible()
     mode["error"] = False
     mode["legacy"] = True
     p.evaluate("suggestions(true)")
     assert p.locator("#monthlyDrivers .featuredDriver").count() == 0
-    assert "No qualifying driver" in p.locator("#monthlyDrivers").inner_text()
+    assert not p.locator('[data-placement="monthly"]').is_visible()
+    assert not p.locator("#discoveryNotice").is_visible()
+    assert p.locator("#discoveryRules summary").is_visible()
     mode["legacy"] = False
     p.evaluate("suggestions(true)")
     # An old passenger's late response must never populate the new session.

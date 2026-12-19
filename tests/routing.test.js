@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { routingConfig, permittedOSRM, normalizeTomTom, normalizeOSRM,
-  routingSnapshot, routingUsage, requestRoute, distanceFromRoute, requestFareDistance } from "../cloud/routing.js";
+  routingSnapshot, routingUsage, requestRoute, distanceFromRoute, requestFareDistance, routeProgressForFix } from "../cloud/routing.js";
 
 const tomtom = () => ({ routes: [{ summary: { lengthInMeters: 1000,
   travelTimeInSeconds: 180, trafficDelayInSeconds: 20, noTrafficTravelTimeInSeconds: 160 },
@@ -486,13 +486,13 @@ test("a retained route exposes the current refresh lease and provider cooldown w
   assert.equal((await routingSnapshot(db, env, context.trip, Date.now())).route, null);
 });
 
-test("only a verified deviation can replace a fresh route after six seconds", async t => {
+test("only a verified deviation can replace a fresh route after three seconds", async t => {
   const { db, sqlite } = database(t), now = Date.now(), ctx = ride(sqlite, 0, now);
   let calls = 0;
   const fetcher = async () => { calls++; return Response.json(tomtom()); };
   const first = (await requestRoute(db, env, ctx, now, fetcher)).routing;
-  const at = first.generatedAt + 6000;
-  ctx.trip.live = { pos: [6.94955,126.212], accuracy: 8, at: at-100, time: at-100 };
+  const at = first.generatedAt + 3000;
+  ctx.trip.live = { pos: [6.94975,126.212], accuracy: 8, at: at-100, time: at-100 };
   sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(ctx.trip), ctx.trip.id);
   const query = (reason, time) => requestRoute(db, env, { ...ctx, reason }, time, fetcher);
   await query("off-route", at-1);
@@ -503,6 +503,84 @@ test("only a verified deviation can replace a fresh route after six seconds", as
   assert.notEqual(updated.revision, first.revision);
   await query("off-route", at+1000);
   assert.equal(calls, 2);
+});
+
+test("road labels preserve proper names and use a reference only when unnamed",()=>{
+ const data=tomtom();data.routes[0].guidance.instructions[1].roadNumbers=['N74'];
+ assert.equal(normalizeTomTom(data).route.routes[0].legs[0].steps[1].name,'Market Road');
+ data.routes[0].guidance.instructions[1].street=' - ';
+ assert.equal(normalizeTomTom(data).route.routes[0].legs[0].steps[1].name,'N74');
+ const raw=osrm();raw.routes[0].legs[0].steps[1].name='Unnamed road';
+ assert.equal(normalizeOSRM(raw).route.routes[0].legs[0].steps[1].name,'');
+});
+
+test("two verified precise fixes detect reverse travel on the loaded road without bypassing route guards",async t=>{
+ const {db,sqlite}=database(t),now=Date.now(),ctx=ride(sqlite,0,now);
+ let calls=0;
+ const fetcher=async()=>{calls++;return Response.json(tomtom());};
+ const first=(await requestRoute(db,env,ctx,now,fetcher)).routing;
+ async function fix(longitude,advance,accuracy=8){
+  const time=now+advance,next={pos:[6.95,longitude],time,at:time,accuracy};
+  const progress=await routeProgressForFix(db,ctx.trip,next,time);
+  if(progress)next.routeProgress=progress;
+  ctx.trip.live=next;
+  sqlite.prepare('UPDATE rides SET data=? WHERE id=?').run(JSON.stringify(ctx.trip),ctx.trip.id);
+  return next.routeProgress;
+ }
+ let progress=await fix(126.214,15000);
+ assert.ok(progress.highWater>400);
+ assert.equal(progress.reverse,0);
+ progress=await fix(126.2134,17000);
+ assert.equal(progress.reverse,1);
+  const delayed={pos:[6.95,126.2133],accuracy:8,at:now+48000,time:now+48000};
+  assert.equal((await routeProgressForFix(db,ctx.trip,delayed,now+48000)).reverse,1,
+    'A stale prior reverse fix must not count as consecutive confirmation');
+ await requestRoute(db,env,{...ctx,reason:'off-route'},now+17000,fetcher);
+ assert.equal(calls,1,'One reverse fix cannot spend a new route');
+ progress=await fix(126.2133,18000,80);
+ assert.equal(progress.reverse,0,'Weak GPS breaks consecutive reverse confirmation');
+ assert.equal((await fix(126.2132,19000)).reverse,1);
+ assert.equal((await fix(126.213,21000)).reverse,2);
+ assert.ok(distanceFromRoute(first.route,ctx.trip.live.pos)<1,'The reverse position is still on the original road');
+ const updated=(await requestRoute(db,env,{...ctx,reason:'off-route'},now+21000,fetcher)).routing;
+ assert.equal(calls,2,'Confirmed backtracking must not reuse the old forward route');
+ assert.notEqual(updated.revision,first.revision);
+ progress=await fix(126.213,22000);
+ assert.equal(progress.revision,updated.revision);
+ assert.equal(progress.reverse,0,'A new route does not inherit the old reverse count');
+ const next={...ctx.trip.live,time:now+23000,at:now+23000};
+ assert.equal(await routeProgressForFix(db,{...ctx.trip,s:2},next,now+23000),null);
+ assert.equal(await routeProgressForFix(db,{...ctx.trip,sid:'different-sharing-session'},next,now+23000),null);
+});
+
+test("progress metadata can resume more than a kilometre into a cached route",async t=>{
+ const {db,sqlite}=database(t),now=Date.now(),ctx=ride(sqlite,0,now);
+ await requestRoute(db,env,ctx,now,async()=>Response.json(tomtom()));
+ const pos=[6.95408,126.21053];
+ ctx.trip.live={pos,accuracy:8,at:now+14000,time:now+14000};
+ const fix={pos,accuracy:8,at:now+15000,time:now+15000};
+ const progress=await routeProgressForFix(db,ctx.trip,fix,now+15000);
+ assert.ok(progress.highWater>1000,'The initial high-water mark must not stay trapped at the first 250 m');
+ assert.equal(progress.reverse,0);
+});
+
+test("a planned U-turn follows the forward return leg instead of being flagged as reverse travel",async t=>{
+ const {db,sqlite}=database(t),now=Date.now(),ctx=ride(sqlite,0,now),data=tomtom();
+ data.routes[0].legs[0].points=[126.21,126.214,126.21,126.208].map(longitude=>({latitude:6.95,longitude}));
+ data.routes[0].guidance.instructions[1].maneuver='MAKE_UTURN';
+ data.routes[0].guidance.instructions[1].message='Make a U-turn';
+ data.routes[0].guidance.instructions[2].pointIndex=3;
+ await requestRoute(db,env,ctx,now,async()=>Response.json(data));
+ const values=[];
+ for(const [index,longitude] of [126.2138,126.214,126.2134,126.2128].entries()){
+  const time=now+15000+index*3000,fix={pos:[6.95,longitude],accuracy:8,at:time,time};
+  fix.routeProgress=await routeProgressForFix(db,ctx.trip,fix,time);
+  values.push(fix.routeProgress);
+  ctx.trip.live=fix;
+ }
+ assert.deepEqual(values.map(p=>p.reverse),[0,0,0,0]);
+ assert.ok(values.every((p,i)=>!i||p.highWater>=values[i-1].highWater));
+ assert.ok(values[3].highWater>values[1].highWater+100,'Progress continues along the return leg');
 });
 
 test("explicit live and baseline times recover a missing route delay without inventing incidents", () => {

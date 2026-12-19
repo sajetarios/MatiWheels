@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 import os, subprocess, sys, time
 
 from playwright.sync_api import sync_playwright
-from navigation_recovery import exercise_cached_route_retry
+from navigation_recovery import exercise_cached_route_retry, exercise_gps_waiting_retry
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEECH = """() => {
@@ -415,6 +415,7 @@ def run(engine, name, base):
         assert not errors, errors
         print(name, "navigation and voice PASS")
         exercise_cached_route_retry(browser, name, base, routing_payload)
+        exercise_gps_waiting_retry(browser, name, base, routing_payload)
         exercise_basemap_recovery(browser, name, base)
         exercise_native_bridge(browser, name, base)
         exercise_layout(browser, name, base)
@@ -660,7 +661,7 @@ def exercise_layout(browser, name, base):
         shared_position = [6.95, 126.21]
         account = {"role": role, "name": "Navigation Test", "approved": True, "register": False,
                    "history": [], "vehicle": 0, "online": True, "balance": 5000, "currentRate": 12,
-                   "trip": {"id": "local-layout-trip", "s": 4, "a": 0, "b": 1, "v": 0,
+                   "trip": {"id": "local-layout-trip", "s": 2 if role == "driver" else 4, "a": 0, "b": 1, "v": 0,
                             "n": 1, "fare": 85, "minutes": 7, "rate": 12,
                             "partner": "Local Test Partner", "origin": [6.95, 126.21]}}
         requests = []
@@ -675,7 +676,8 @@ def exercise_layout(browser, name, base):
                 assert request["role"] == "driver" and request["consent"] is True
                 assert route.request.headers.get("authorization") == "Bearer synthetic-navigation-session"
                 road_requests.append(request)
-                state = routing_payload(shared_position, [6.9568,126.20755], request["id"], request["s"],
+                stop = [6.95012,126.21707] if request["s"] == 2 else [6.9568,126.20755]
+                state = routing_payload(shared_position, stop, request["id"], request["s"],
                                         page.evaluate("Date.now()"), len(road_requests))
                 account["trip"]["routing"] = state
                 route.fulfill(json={"routing": state})
@@ -794,7 +796,8 @@ def exercise_local_gps(page, account, requests):
     # A driver can choose Drive view first, before the laptop has a fix.
     page.set_viewport_size({"width": 1366, "height": 768})
     page.evaluate("view.resize()")
-    page.get_by_role("button", name="Drive view").click()
+    assert page.locator(".mw-stage").text_content() == "To pickup"
+    page.get_by_role("button", name="Navigate to pickup").click()
     page.wait_for_function("() => sharing?.started && typeof testGPS === 'function'")
     assert sum(request["op"] == "liveStart" for request in requests) == 1
     assert not any(request["op"] == "route" for request in requests)
@@ -809,8 +812,7 @@ def exercise_local_gps(page, account, requests):
     }""")
     assert "Waiting for precise GPS" in page.locator(".mw-traffic-status").inner_text()
     page.set_viewport_size({"width": 320, "height": 568})
-    page.locator(".mw-load").click(trial=True)
-    page.locator(".mw-dismiss").click(trial=True)
+    assert page.locator(".mw-consent").is_hidden(), "One accepted GPS/provider disclosure must suffice"
     page.set_viewport_size({"width": 390, "height": 844})
 
     def gps(accuracy=15, age=0):
@@ -827,8 +829,10 @@ def exercise_local_gps(page, account, requests):
     assert page.locator(".mw-speed b").inner_text() == "18"
     assert page.locator(".vehicle-dot").count() == 1
     assert page.evaluate("!t.trip.live && lastPosition === sharing.fix.time"), "Local guidance must not await a server location"
-    page.locator(".mw-load").click()
     page.locator(".mw-instruction").filter(has_text="Turn left onto Market Road").wait_for()
+    assert next(r for r in requests if r["op"] == "route")["s"] == 2
+    ops = [r["op"] for r in requests]
+    assert ops.index("liveFix") < ops.index("route"), "Pickup route must use successfully shared GPS"
     assert page.locator(".mw-repeat").is_enabled()
     assert page.evaluate("tts.messages.some(text=>text.toLowerCase().includes('turn left'))")
     page.set_viewport_size({"width": 320, "height": 568})
@@ -843,6 +847,19 @@ def exercise_local_gps(page, account, requests):
     page.set_viewport_size({"width": 390, "height": 844})
     sent = next(request for request in requests if request["op"] == "liveFix")
     assert "heading" not in sent and "speed" not in sent, "Local guidance details are not added to shared GPS payloads"
+
+    # After arrival, starting the ride continues the same consented guidance
+    # automatically, including when no fresh watch event accompanies the stage.
+    account["trip"]["s"] = 3
+    page.wait_for_function("() => !busy")
+    page.evaluate("call('get')")
+    assert "At pickup" in page.locator(".mw-stage").text_content()
+    account["trip"]["s"] = 4
+    page.wait_for_function("() => !busy")
+    page.evaluate("call('get')")
+    page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
+    assert [r["s"] for r in requests if r["op"] == "route"] == [2,4]
+    assert sum(r["op"] == "liveStart" for r in requests) == 1
 
     # An older server response cannot replace the latest local position.
     local_at = page.evaluate("sharing.fix.time")
@@ -882,6 +899,25 @@ def exercise_local_gps(page, account, requests):
     assert page.evaluate("sharing.pending && sharing.requested===testNow")
     page.evaluate("freshGPS({coords:{latitude:6.95,longitude:126.2101,accuracy:4},timestamp:testNow})")
     assert page.evaluate("lastPosition===testNow && sharing.fix.pos[1]===126.2101")
+    # Ordinary sharing remains paced. A confirmed missed turn bypasses that
+    # upload timer and delivers the latest fix before asking for a new route.
+    before = len(requests)
+    page.wait_for_function("() => !sharing.sending")
+    page.evaluate("""() => {
+        testNow+=4000;sharing.last=testNow;
+        testGPS({coords:{latitude:6.9503,longitude:126.2102,accuracy:5,heading:90,speed:5},timestamp:testNow});
+        testNow+=1000;sharing.last=testNow;
+        testGPS({coords:{latitude:6.95032,longitude:126.21022,accuracy:5,heading:90,speed:5},timestamp:testNow});
+    }""")
+    page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
+    pending = requests[before:]
+    reroutes = [r for r in pending if r["op"] == "route"]
+    assert len(reroutes) == 1 and reroutes[0]["reason"] == "off-route", pending
+    route_index = next(i for i,r in enumerate(pending) if r["op"] == "route")
+    latest = next(r for r in reversed(pending[:route_index]) if r["op"] == "liveFix")
+    assert latest["pos"] == [6.95032,126.21022], "Reroute must not use the previous uploaded road"
+    assert latest["time"] == page.evaluate("sharing.fix.time")
+
     page.evaluate("testGPSError({code:1})")
     page.wait_for_function("() => sharing===null && gpsCleared>0")
     assert any(request["op"] == "liveStop" for request in requests)

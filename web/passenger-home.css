@@ -269,8 +269,12 @@ html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer 
 
 }
 
-#placeSearch { margin-bottom: 6px; scroll-margin-top: 12px; }
-#placeSearch summary { color: #ebff68; cursor: pointer; padding: 12px 0; font-weight: 650; }
+#placeSearch { margin: 0 0 7px; padding: 0; border: 0; border-radius: 0; background: transparent; scroll-margin-top: 12px; }
+#placeSearch summary { color: #e7f2cc; cursor: pointer; min-height: 44px; padding: 8px 0; gap: 8px; justify-content: flex-start; font-size: 13px; font-weight: 650; border-bottom: 1px solid #3a4337; list-style: none; }
+#placeSearch summary::-webkit-details-marker { display: none; }
+#placeSearch summary:before { content: ''; width: 17px; height: 17px; flex: none; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e7f2cc' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m16 16 4.5 4.5'/%3E%3C/svg%3E") center / contain no-repeat; }
+#placeSearch summary:after { content: ''; width: 7px; height: 7px; flex: none; margin-left: auto; margin-right: 4px; border: solid #aebda4; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+#placeSearch[open] summary:after { transform: rotate(225deg); }
 #placeSearch .placeTabs { display: flex; gap: 6px; }
 #placeSearch button { min-height: 44px; width: 100%; margin: 0; padding: 10px; color: #f2f5ec; background: #303733; border-radius: 12px; }
 #placeSearch button[aria-pressed=true] { background: #ebff68; color: #161912; }
@@ -280,7 +284,38 @@ html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer 
 #placeSearch .placeResults button { text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid #404841; overflow-wrap: anywhere; }
 #placeSearch .placeResults button small { padding: 3px 0 0; }
 #placeSearch .placeResults button:is(:hover,:focus) { background: #374139; }
+#placeSearch .placeFilters { display: flex; gap: 6px; overflow-x: auto; margin: 2px 0 8px; padding-block: 3px; scrollbar-width: thin; overscroll-behavior-x: contain; }
+#placeSearch .placeFilters button { flex: none; width: auto; min-height: 44px; padding: 8px 12px; border: 1px solid #3c483a; border-radius: 22px; font-size: 12px; white-space: nowrap; }
+html[data-role=passenger] #form select.placeNative { position: absolute; width: 1px !important; max-width: 1px; height: 1px; min-height: 0 !important; padding: 0 !important; margin: 0; opacity: 0; pointer-events: none; }
+html[data-role=passenger] #form .placeField { position: relative; display: grid; align-content: center; gap: 2px; width: 100%; min-width: 0; min-height: 44px; padding: 6px 20px 6px 0; margin: 0; background: transparent; border-radius: 6px; text-align: left; color: #f2f5ec; }
+#form .placeField strong { display: block; color: #f2f5ec; font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+#form .placeField small { display: block; color: #9fad96; font-size: 11px; font-weight: 450; line-height: 1.35; overflow-wrap: anywhere; }
+#form .placeField small:empty { display: none; }
+#form .placeField:after { content: ''; position: absolute; top: 50%; right: 4px; width: 6px; height: 6px; border: solid #aebda4; border-width: 0 1.5px 1.5px 0; transform: translateY(-50%) rotate(-45deg); }
 
 #pay label:has(#partyMode) { display: grid; gap: 4px; margin: 8px 0; color: #d6e4b8; font-size: 13px; }
 #pay #partyMode { width: 100%; min-width: 0; margin: 0; min-height: 44px; font-size: 16px; font-weight: 600; color: #f2f5ec; background: #303b28; border-radius: 10px; padding: 6px; }
 #explore #cars button:disabled, #methods button:disabled { opacity: .5; }
+
+/* Booking essentials stay together; optional driver highlights earn their space. */
+html[data-role=passenger] #app[data-stage="0"] #tools { gap: 0; overflow: hidden; padding: 3px; border: 1px solid #333d35; border-radius: 14px; background: #1b211d; }
+html[data-role=passenger] #app[data-stage="0"] #tools button { display: grid; place-items: center; align-content: center; gap: 3px; border: 0; border-radius: 10px; padding: 5px 1px; min-height: 44px; background: transparent; color: #d6dfd0; font-size: 11px; line-height: 1.2; }
+html[data-role=passenger] #app[data-stage="0"] #tools button + button { border-left: 1px solid #343d34; border-radius: 0 10px 10px 0; }
+html[data-role=passenger] #app[data-stage="0"] #tools button:before { content: ''; display: block; width: 16px; height: 16px; background-position: center; background-size: contain; background-repeat: no-repeat; }
+#tools #gps:before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d6dfd0' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='7'/%3E%3Ccircle cx='12' cy='12' r='2'/%3E%3Cpath d='M12 2v3m0 14v3M2 12h3m14 0h3'/%3E%3C/svg%3E"); }
+#tools #fit:before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d6dfd0' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5'/%3E%3Ccircle cx='9' cy='9' r='1.5'/%3E%3Ccircle cx='15' cy='15' r='1.5'/%3E%3C/svg%3E"); }
+#tools #expand:before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d6dfd0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7'/%3E%3C/svg%3E"); }
+#tools #clear:before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d6dfd0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10a8 8 0 1 1 1.4 7M4 4v6h6'/%3E%3C/svg%3E"); }
+html[data-role=passenger] #app[data-stage="0"] #methods button { min-height: 44px; border-radius: 11px; font-size: 12px; padding: 8px 3px; }
+html[data-role=passenger] #app[data-stage="0"] #selectionActions:has(.lastRideRating) { margin: 6px 0 0; }
+html[data-role=passenger] #app[data-stage="0"] #selectionActions .lastRideRating { min-height: 44px; margin: 0; padding: 8px 12px; border: 1px solid #343d31; border-radius: 13px; background: transparent; color: #c6d3b7; font-size: 13px; font-weight: 550; }
+.homeMoreActions { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 8px; }
+#homeMore .homeMoreActions #pastDrivers { min-height: 44px; margin: 0; padding: 8px 13px; text-align: left; border-radius: 13px; background: #20271e; font-size: 13px; font-weight: 600; }
+#homeMore .homeMoreActions #refreshDiscovery { min-height: 44px; height: 44px; width: 44px; margin: 0; border: 1px solid #3b4832; border-radius: 13px; background: #20271e; color: #d7e6b6; font-size: 23px; }
+#homeMore #driverDiscovery { margin: 8px 0 0; }
+#homeMore #discoveryTitle { font-size: 18px; }
+#homeMore #discoveryRules { margin: 6px 0 0; padding: 0 2px; background: transparent; border: 0; border-radius: 0; }
+#homeMore #discoveryRules summary { min-height: 44px; color: #adbba2; font-weight: 500; }
+#homeMore #discoveryRules p { margin: 0 0 10px; }
+#homeMore #discoveryNotice .discoveryEmpty { padding: 11px 13px; border: 1px solid #3b4635; border-radius: 14px; background: #1d241c; }
+#homeMore #discoveryStatus { margin-top: 5px; }

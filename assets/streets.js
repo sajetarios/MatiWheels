@@ -205,9 +205,10 @@ const mwNavigation=(()=>{
   if(!valid(point))return ''
   return 'https://waze.com/ul?ll='+encodeURIComponent(point.join(','))+'&navigate=yes&utm_source=matiwheels'
  }
- const deviationGap=6000
+ const deviationGap=3000
+ const deviationThreshold=accuracy=>Math.max(22,accuracy*1.6)
  function retryDelay({now,lastRequest,nextRequestAt,reason,failures=0,waiting=false}){
-  const gap=reason==='refresh'?90000:reason==='off-route'&&!waiting?deviationGap:30000
+  const gap=reason==='refresh'?90000:reason==='off-route'||waiting?deviationGap:30000
   // Recover after transient failures throughout an active trip, with a capped
   // backoff rather than a permanent stop after the third failed request.
   const backoff=failures&&!waiting?Math.min(300000,30000*2**Math.min(failures,4)):0
@@ -242,7 +243,7 @@ const mwNavigation=(()=>{
  function canSnap(accuracy,away){
   return accuracy<=20&&away<=Math.min(15,Math.max(5,accuracy*1.2))
  }
- return {deviationGap,filterPosition,course,canSnap,distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
+ return {deviationGap,deviationThreshold,filterPosition,course,canSnap,distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
 })()
 
 function streets(node,onPin,onNote,options={}){
@@ -614,11 +615,14 @@ function streets(node,onPin,onNote,options={}){
   if(!voiceEnabled)enableVoice()
   starting=true;updateGuide()
   try{
-   if(!gps||fixExpiresAt<=Date.now()){
+   if(options.startIncludesRoutingConsent===true||!gps||fixExpiresAt<=Date.now()){
     const start=options.onStartNavigation||options.onStartGps
     const accepted=typeof start==='function'?await start():typeof window.Mati?.startNavigation==='function'?window.Mati.startNavigation():false
     if(leg!==startLeg||operation!==startVersion||!tripInfo||tripInfo.s===3)return false
     if(accepted!==true){message='Enable live GPS to begin turn-by-turn guidance.';return false}
+    // The PWA start prompt already explains sharing with the passenger and
+    // routing provider. Its acceptance covers both legs of this ride.
+    if(options.startIncludesRoutingConsent===true){consentLeg=leg;consentRide=tripInfo.id}
    }
    drivePreference=true
    manualView=false
@@ -750,6 +754,9 @@ function streets(node,onPin,onNote,options={}){
   syncVector(r)
   routeLayer=L.layerGroup().addTo(m)
   acceptRouting(r.routing)
+  // A consented pickup session continues into the drop-off leg without a
+  // second start gesture. The route still waits for a precise, fresh fix.
+  if(consentLeg===leg&&r.s!==3&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()&&!road)scheduleReroute('start')
   if(r.s!==3&&gps)setFollowing(true)
   if(drivePreference&&r.s!==3)setDriveView(true)
   updateGuide(true);followPosition()
@@ -861,8 +868,8 @@ function streets(node,onPin,onNote,options={}){
   const driveButton=panel.querySelector('.mw-drive')
   if(driveButton)driveButton.disabled=!cameraViewport&&!goodGps&&(starting||offlineNow||!canRoute)
   const startButton=panel.querySelector('.mw-start')
-  startButton.textContent=request?'Routing…':starting?'Starting…':road&&!hasGps?'Resume GPS':!road?'Start navigation':'Resume navigation'
-  if(!request&&!starting&&!road&&goodGps)startButton.textContent=consentLeg===leg?'Retry route':'Enable route'
+  startButton.textContent=request?'Routing…':starting?'Starting…':road&&!hasGps?'Resume GPS':!road?(r.s===2?'Navigate to pickup':'Navigate to destination'):'Resume navigation'
+  if(!request&&!starting&&!road&&goodGps&&consentLeg===leg)startButton.textContent='Retry route'
   startButton.disabled=!!request||starting||offlineNow||(!road&&goodGps&&consentLeg===leg&&cooldown>0)
   panel.querySelector('.mw-primary-actions').hidden=!canRoute||passenger||r.s===3||!!road&&hasGps&&!voiceFault
   if(!passenger){
@@ -1025,7 +1032,7 @@ function streets(node,onPin,onNote,options={}){
     // The server may still see the previous shared fix. Retry a retained
     // route only while the local deviation remains confirmed.
     if(automatic&&road&&gps&&road.offRoute){
-     if(mwNavigation.distance(from,gps)>Math.max(32,gpsAccuracy*1.6))road.offRoute=2
+     if(mwNavigation.distance(from,gps)>mwNavigation.deviationThreshold(gpsAccuracy))road.offRoute=2
      if(road.offRoute>=2)scheduleReroute('off-route')
     }
    }
@@ -1064,7 +1071,7 @@ function streets(node,onPin,onNote,options={}){
  }
  function progressRoad(previous){
   if(!road.length){
-   road.offRoute=mwNavigation.distance(gps,endpoints()[1])>Math.max(32,gpsAccuracy*1.6)?road.offRoute+1:0
+   road.offRoute=mwNavigation.distance(gps,endpoints()[1])>mwNavigation.deviationThreshold(gpsAccuracy)?road.offRoute+1:0
    if(!road.offRoute)road.progressAt=Math.min(fixAt,Date.now())
    if(road.offRoute>=2)scheduleReroute()
    return
@@ -1073,7 +1080,7 @@ function streets(node,onPin,onNote,options={}){
   const limit=Math.min(road.length,road.progress+Math.max(250,movement*2+gpsAccuracy*2))
   const projected=mwNavigation.project(road,gps,Math.max(0,road.progress-30),limit)
   if(!projected)return
-  if(projected.away>Math.max(32,gpsAccuracy*1.6)){
+  if(projected.away>mwNavigation.deviationThreshold(gpsAccuracy)){
    road.offRoute++
    if(road.offRoute>=2)scheduleReroute()
    return
