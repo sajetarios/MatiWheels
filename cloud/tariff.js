@@ -58,11 +58,11 @@ export async function verifyFareOffer(secret,session,q,policy,rev,rate,now=Date.
 export const feeFor=t=>Number.isSafeInteger(t.feeCents)?t.feeCents:Math.round(t.rate*t.fare);
 
 // MatiWheels pilot benchmarks, per ride. No surge or pickup charge.
-// The fuel reference is a dated starting point, updated through Super Admin.
+// The fuel reference is a dated starting point, superseded by newer DOE observations or manual corrections.
 export function pilotPolicy(vehicle, saved) {
   if(vehicle===2){
     const fuelCents=saved?.fuelCents??6950;
-    return {vehicle,fuelCents,basis:"passenger",rounding:"prorate",matrix:matrix.tiers,
+    return {vehicle,fuelCents,sourceWeek:saved?.sourceWeek??(saved?null:"2026-12-01"),automatic:saved?.automatic??false,basis:"passenger",rounding:"prorate",matrix:matrix.tiers,
       authority:"Brigada Mati · October 22 · supplied eight-tier table",
       fuelSource:saved?.fuelSource??"DOE Mindanao · Mati City RON 91 common price · Dec 1–7, 2026",
       effectiveAt:saved?.effectiveAt??0,version:"ped40-"+(saved?.version??"6950")};
