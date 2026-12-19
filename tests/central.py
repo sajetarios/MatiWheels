@@ -486,6 +486,8 @@ def run(engine, name, index):
         a.locator("#admin-section").select_option("Drivers")
         a.locator("[data-driver-presence]").filter(has_text="Mika · Offline").wait_for(timeout=25000)
         p.bring_to_front()
+        # A fresh booking restores GPS, even after a manually selected pickup.
+        p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
         p.click("#go")
         p.wait_for_function("() => document.querySelector('#rideDetails').dataset.availability==='empty'")
         assert not p.locator("#rdVehicleDetails").is_visible()
@@ -503,12 +505,13 @@ def run(engine, name, index):
         p.wait_for_function("() => confirmedCar?.far")
         p.click("#rdBook")
         p.wait_for_function("() => t.trip?.s===1")
+        assert p.evaluate("t.trip.pin[0]===6.95 && t.trip.pin[1]===126.21 && t.trip.fare===70")
         get(d)
         d.get_by_text("Propose extra pickup fee").click()
         d.wait_for_function("() => t.trip?.extra===20")
         get(p)
         p.get_by_text("Approve total", exact=False).click()
-        p.wait_for_function("() => t.trip?.fare===120 && t.trip.s===2")
+        p.wait_for_function("() => t.trip?.fare===70+20 && t.trip.s===2")
         with p.expect_request(lambda r: r.url.endswith("/api/pilot")
                               and r.method == "POST"
                               and r.post_data_json.get("op") == "cancel"):
