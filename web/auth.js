@@ -114,7 +114,7 @@ $('linkAccount').addEventListener('click',syncAccount)
 
  // The stylesheet precedes this blocking script. Keep the retry screen if it failed.
  if(getComputedStyle(document.documentElement).getPropertyValue('--mw-auth-ready').trim()==='1'){
-  $('mwBoot')?.remove();
+  window.mwAuthReady=true;
  }else if($('mwBoot')){
   $('mwBoot').querySelector('span').textContent='Unable to load the sign-in screen.';
  }

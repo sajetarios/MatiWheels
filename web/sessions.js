@@ -2,6 +2,23 @@
 // a request without the matching host-only HttpOnly cookie.
 const portalSessions = (() => {
   const name = role => 'mw.remember.' + role
+  // Private/restricted WebKit contexts can reject browser storage. Fall back
+  // to this document only; never create a persistent token or bypass the API.
+  const fallback = new Map()
+  const tab = {
+    getItem(key) {
+      if (fallback.has(key)) return fallback.get(key)
+      try { return sessionStorage.getItem(key) } catch { return null }
+    },
+    setItem(key, value) {
+      try { sessionStorage.setItem(key, value); fallback.delete(key) }
+      catch { fallback.set(key, String(value)) }
+    },
+    removeItem(key) {
+      try { sessionStorage.removeItem(key); fallback.delete(key) }
+      catch { fallback.set(key, null) }
+    },
+  }
   function read(role) {
     try {
       const value = localStorage.getItem(name(role)) || ''
@@ -14,7 +31,7 @@ const portalSessions = (() => {
     try { localStorage.setItem(name(role), value) } catch {}
   }
   function remove(role, value) {
-    if (value && read(role) === value) localStorage.removeItem(name(role))
+    try { if (value && read(role) === value) localStorage.removeItem(name(role)) } catch {}
   }
   function watch(role, current, changed) {
     let observed = read(role)
@@ -49,5 +66,5 @@ const portalSessions = (() => {
       finish()
     } catch { alert('Some sessions may still be active. Check your connection and retry signing out.') }
   }
-  return {read,put,remove,watch,end,endAll}
+  return {read,put,remove,watch,end,endAll,tab}
 })()

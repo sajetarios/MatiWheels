@@ -287,7 +287,7 @@ document.body.insertAdjacentHTML('beforeend',`<dialog id="rideDetails" aria-labe
 $('rdBook').after(Object.assign(document.createElement('button'),{id:'anyDriver',textContent:'Request any nearby driver'}))
 $('anyDriver').onclick=()=>bookChoice(null)
 let choice=0,previewIntent=new URLSearchParams(location.search).get('details')==='pedicab'
-const fav=()=>Number(sessionStorage.getItem('mwRideFavorite')??-1)
+const fav=()=>Number(portalSessions.tab.getItem('mwRideFavorite')??-1)
 let fareNotice=null
 let previewSeq=0,latestPhoto=null,fareOffer=null,fareVersion=null,fareRevision=null,fareBusy=false
 const fareRoute=()=>JSON.stringify({...selection(),v:choice,pin:draft})
@@ -458,8 +458,8 @@ $('rdPrev').onclick=()=>openChoice(choice-1)
 $('rdNext').onclick=()=>openChoice(choice+1)
 $('rdBack').onclick=()=>$('rideDetails').close()
 $('rdHeart').onclick=()=>{
- if(fav()===choice)sessionStorage.removeItem('mwRideFavorite')
- else sessionStorage.setItem('mwRideFavorite',choice)
+ if(fav()===choice)portalSessions.tab.removeItem('mwRideFavorite')
+ else portalSessions.tab.setItem('mwRideFavorite',choice)
  wanted=confirmedCar?.ref||wanted;displayRide(choice)
 }
 $('rdBook').onclick=()=>{if(!t?.approved||confirmedCar)bookChoice(confirmedCar)}

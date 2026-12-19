@@ -30,22 +30,22 @@ if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
 function forgetSession(){
  portalSessions.remove(appRole,token)
- sessionStorage.removeItem(sessionName)
- sessionStorage.removeItem(proofKey)
+ portalSessions.tab.removeItem(sessionName)
+ portalSessions.tab.removeItem(proofKey)
 }
 function restoreSession(){
  if(explicitLogin)return ''
  const shared=portalSessions.read(appRole)
- const tab=sessionStorage.getItem(sessionName)||''
- if(shared&&tab!==shared)sessionStorage.removeItem('mwModeProof')
+ const tab=portalSessions.tab.getItem(sessionName)||''
+ if(shared&&tab!==shared)portalSessions.tab.removeItem('mwModeProof')
  return shared||tab
 }
 let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
 portalSessions.watch(appRole,()=>token,next=>{
  if(!token&&explicitLogin)return
  stopMatchingWatch();stopSharing()
- sessionStorage.removeItem(sessionName)
- sessionStorage.removeItem('mwModeProof')
+ portalSessions.tab.removeItem(sessionName)
+ portalSessions.tab.removeItem('mwModeProof')
  token='';t=null
  location.replace(next?location.pathname:location.pathname+'?login=1')
 })
@@ -628,7 +628,7 @@ async function call(op,extra={}){
  if(op!=='get'||!t)$('alert').textContent=''
  $('conn').textContent='Connected'
  if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
- sessionStorage.setItem(sessionName,token)
+ portalSessions.tab.setItem(sessionName,token)
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(JSON.stringify(t)!==JSON.stringify(data)){
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
@@ -650,12 +650,12 @@ const proofKey='mwModeProof'
 function openMode(data){
  const role=data.role
  if(!['driver','passenger'].includes(role)||!data.token)throw Error('Please sign in again.')
- for(const r of ['driver','passenger'])sessionStorage.removeItem('mwPilot:'+r)
- sessionStorage.removeItem(proofKey)
- if(data.proof)sessionStorage.setItem(proofKey,data.proof)
+ for(const r of ['driver','passenger'])portalSessions.tab.removeItem('mwPilot:'+r)
+ portalSessions.tab.removeItem(proofKey)
+ if(data.proof)portalSessions.tab.setItem(proofKey,data.proof)
  if(token)portalSessions.remove(appRole,token)
  portalSessions.put(role,data.token)
- sessionStorage.setItem('mwPilot:'+role,data.token)
+ portalSessions.tab.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
    location.replace(role==='passenger'?'/':'/driver/')
@@ -692,7 +692,7 @@ function modeControl(body){
   wrap.append(separate)
   return
  }
- const proof=sessionStorage.getItem(proofKey)
+ const proof=portalSessions.tab.getItem(proofKey)
  const button=add(wrap,'Switch to '+target,async()=>{
   if(!t)return
   if(busy){note.textContent='Syncing. Tap again in a moment.';return}
@@ -1009,7 +1009,9 @@ async function accountAction(op,fields){
  catch(e){alert(e.message)}
 }
 let conversation,seenMessage,chatRideId
-const chatSync=typeof BroadcastChannel==='function'?new BroadcastChannel('mw.chat.'+appRole):null
+const chatSync=(()=>{
+ try{return typeof BroadcastChannel==='function'?new BroadcastChannel('mw.chat.'+appRole):null}catch{return null}
+})()
 chatSync?.addEventListener('message',({data})=>{
  if(!t?.trip||data?.id!==t.trip.id||!Number.isFinite(data.at))return
  seenMessage=Math.max(seenMessage||0,data.at)
@@ -1271,25 +1273,16 @@ if(token.length===32){
  setMode('link');$('previous').value=token;token=''
  $('authError').textContent='Set a mobile number and password to keep your previous profile.'
 }
-// Restoring a session can finish before the browser executes rides.js.
-// Wait for its final initialization, including passenger controls and favorites.
-if(appRole==='passenger'){
- $('enter').disabled=true
- document.addEventListener('DOMContentLoaded',()=>{
-  if(!passengerReady){
-   show('login',false)
-   document.body.classList.remove('intro')
-   const retry=document.createElement('button')
-   retry.type='button'
-   retry.textContent='Reload passenger app'
-   retry.onclick=()=>location.reload()
-   $('alert').replaceChildren('The ride screen couldn’t load. Check your connection and try again. ',retry)
-   return
-  }
-  $('enter').disabled=false
-  if(token)call('get')
- },{once:true})
-}else if(token)call('get')
+// Do not reveal a half-initialized login or restore a session until the
+// account stylesheet/script and all role-specific controls are ready.
+$('enter').disabled=true
+document.addEventListener('DOMContentLoaded',()=>{
+ if(!window.mwAuthReady||!passengerReady)return
+ $('enter').disabled=false
+ $('mwBoot')?.remove()
+ window.mwBootComplete?.()
+ if(token)call('get')
+},{once:true})
 function refreshSession(){if(t&&!t.register&&!editingApplication&&!document.hidden)call('get')}
 // Keep booking and live ride latency independent of the previous idle interval.
 setInterval(()=>{
