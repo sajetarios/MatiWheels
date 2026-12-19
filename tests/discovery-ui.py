@@ -105,7 +105,7 @@ def trusted_device(browser):
     assert requests[0][0]["remember"] and requests[0][0]["browserSession"]
     assert requests[1][1] == "Bearer " + selector
     assert page.evaluate("localStorage.getItem('mw.remember.passenger')") is None
-    page.evaluate("value=>localStorage.setItem('mw.remember.passenger',value)", selector)
+    page.evaluate("value=>{portalSessions.put('passenger',value);portalSessions.activate('passenger')}", selector)
     page.close()
     reopened = ctx.new_page()
     reopened.goto("https://app.test/")
@@ -154,7 +154,7 @@ def session_tabs(browser):
     first.click("#enter")
     first.wait_for_function("()=>t?.role==='passenger'")
     first.evaluate("s=>{portalSessions.put('driver',s.driver);portalSessions.put('admin',s.admin)}",selectors)
-    for role, path in [("driver","/driver/"),("passenger","/")]:
+    for role, path in [("driver","/driver/"),("passenger","/passenger/index.html")]:
         other = ctx.new_page()
         other.goto("https://app.test"+path)
         other.wait_for_function("r=>t?.role===r",arg=role)
@@ -171,9 +171,197 @@ def session_tabs(browser):
     admin.wait_for_function("()=>!portalSessions.read('admin')")
     assert ("admin","list","Bearer "+selectors["admin"]) in calls
     first.evaluate("()=>portalSessions.end('passenger',token)")
-    other.wait_for_url("https://app.test/?login=1")
+    other.wait_for_url("https://app.test/passenger/index.html?login=1")
     assert other.evaluate("portalSessions.read('driver')")==selectors["driver"]
     ctx.close()
+
+
+def pwa_session_reopen(browser):
+    """A fresh PWA process restores only server-verified persistent sessions.
+
+    Sign in through the real controls, close the entire browser context, then
+    transfer cookies and localStorage into a new one. sessionStorage is never
+    transferred. All HTTPS responses and accounts below are synthetic.
+    """
+    import time
+    from urllib.parse import urlsplit
+
+    root = Path(__file__).resolve().parents[1] / "out/pages"
+    origin = "https://pwa-session.test"
+    selectors = {"passenger": "mwp." + "a" * 32, "driver": "mwp." + "d" * 32}
+    secrets = {"passenger": "e" * 32, "driver": "f" * 32}
+    state = {"failure": None, "requests": []}
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        if url.hostname != "pwa-session.test":
+            return route.abort()
+        if url.path == "/api/pilot":
+            body = route.request.post_data_json
+            op = body["op"]
+            role = body.get("choice") if op == "signin" else body.get("role")
+            headers = route.request.all_headers()
+            state["requests"].append((op, role))
+            if op == "signin":
+                assert body.get("remember") is True and body.get("browserSession") is True
+                assert role in selectors
+                return route.fulfill(json={"token": selectors[role], "role": role}, headers={
+                    "Set-Cookie": "__Host-mw-" + selectors[role][4:] + "=" + secrets[role]
+                    + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400",
+                })
+            if state["failure"] == "network" and op == "get":
+                return route.abort()
+            authorized = role in selectors and headers.get("authorization") == "Bearer " + selectors[role]
+            # WebKit pauses intercepted requests before exposing their Cookie
+            # header. Gate the fixture on the real browser cookie jar instead.
+            cookies = route.request.frame.page.context.cookies(origin)
+            authorized = authorized and any(
+                c["name"] == "__Host-mw-" + selectors[role][4:] and c["value"] == secrets[role]
+                for c in cookies
+            )
+            if not authorized or state["failure"] == "revoked":
+                return route.fulfill(status=401, json={"error": "Sign in again."})
+            if op == "logout":
+                return route.fulfill(json={}, headers={
+                    "Set-Cookie": "__Host-mw-" + selectors[role][4:] + "=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0",
+                })
+            if op == "preview":
+                return route.fulfill(json={"available": None, "choices": [], "sponsored": [], "monthlyTopRated": []})
+            if op == "previous":
+                return route.fulfill(json={"drivers": []})
+            assert op == "get", "Unexpected synthetic operation: " + op
+            return route.fulfill(json={**PASSENGER, "role": role, "name": "Reopen Test",
+                                       "online": False, "vehicle": 0, "balance": 0, "currentRate": 10})
+        file = root / (url.path.lstrip("/") or "index.html")
+        if file.is_dir():
+            file = file / "index.html"
+        if file.is_file() and file.resolve().is_relative_to(root):
+            return route.fulfill(path=str(file))
+        return route.fulfill(status=404, body="")
+
+    def context(saved=None):
+        ctx = browser.new_context(viewport={"width": 390, "height": 844},
+                                  is_mobile=True, has_touch=True,
+                                  **({"storage_state": saved} if saved else {}))
+        ctx.set_default_timeout(5000)
+        ctx.route("**/*", serve)
+        ctx.add_init_script("""Object.defineProperty(navigator,'standalone',{get:()=>true});
+            window.sessionStorageAtLaunch=sessionStorage.length;""")
+        return ctx
+
+    def signin(ctx, role):
+        page = ctx.new_page()
+        page.set_default_timeout(5000)
+        page.goto(origin + "/?login=1&profile=" + role)
+        page.locator("#mobile").wait_for(state="visible")
+        page.fill("#mobile", "09000000000")
+        page.fill("#pass", "synthetic test passphrase")
+        page.check("#rememberDevice")
+        page.click("#enter")
+        page.wait_for_function("role=>t?.role===role", arg=role)
+        page.locator("#app").wait_for(state="visible")
+        return page
+
+    saved_by_role = {}
+    for role in ("passenger", "driver"):
+        ctx = context()
+        page = signin(ctx, role)
+        saved = ctx.storage_state()
+        cookie = next(c for c in saved["cookies"] if c["name"] == "__Host-mw-" + selectors[role][4:])
+        assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
+        assert cookie["expires"] > time.time() + 23 * 60 * 60
+        saved_by_role[role] = saved
+        ctx.close()
+        reopened = context(saved)
+        page = reopened.new_page()
+        page.set_default_timeout(5000)
+        page.goto(origin + "/")
+        page.wait_for_function("role=>t?.role===role", arg=role)
+        assert page.evaluate("sessionStorageAtLaunch") == 0
+        assert not page.locator("#auth").is_visible()
+        assert ("get", role) in state["requests"]
+        # A temporary storage read error on foregrounding must not be treated
+        # as a sign-out from another tab. The current API cookie remains valid.
+        page.evaluate("""() => {
+            const storage=localStorage;
+            Object.defineProperty(window,'localStorage',{configurable:true,
+                get(){throw new DOMException('Temporarily blocked','SecurityError')}});
+            document.dispatchEvent(new Event('visibilitychange'));
+            Object.defineProperty(window,'localStorage',{configurable:true,get:()=>storage});
+        }""")
+        page.wait_for_function("role=>t?.role===role&&!busy", arg=role)
+        assert not page.locator("#auth").is_visible()
+        assert page.evaluate("role=>portalSessions.read(role)", role) == selectors[role]
+        reopened.close()
+
+    # Old installations have no last-role hint; a driver-only remembered
+    # session must still be found when the unified manifest starts at '/'.
+    legacy = saved_by_role["driver"]
+    for item in legacy["origins"]:
+        item["localStorage"] = [entry for entry in item["localStorage"] if entry["name"] != "mw.lastRole"]
+    ctx = context(legacy)
+    page = ctx.new_page()
+    page.goto(origin + "/")
+    page.wait_for_function("()=>t?.role==='driver'")
+    ctx.close()
+
+    # With both valid roles, return to the one the person last signed into.
+    # Deliberate sign-out must not silently open the other saved account.
+    ctx = context()
+    signin(ctx, "passenger").close()
+    page = signin(ctx, "driver")
+    saved = ctx.storage_state()
+    ctx.close()
+    ctx = context(saved)
+    page = ctx.new_page()
+    page.goto(origin + "/")
+    page.wait_for_function("()=>t?.role==='driver'")
+    page.locator('#dock [aria-label="Profile"]').click()
+    page.locator("#sheet").get_by_role("button", name="Sign out", exact=True).click()
+    page.locator("#mobile").wait_for(state="visible")
+    signed_out = ctx.storage_state()
+    ctx.close()
+    ctx = context(signed_out)
+    page = ctx.new_page()
+    page.goto(origin + "/")
+    page.locator("#mwBoot").wait_for(state="detached")
+    assert not page.locator("#app").is_visible()
+    assert page.evaluate("token") == ""
+    ctx.close()
+
+    # Explicit login/profile selection must not be overridden by saved state.
+    for query in ("?login=1", "?login=1&profile=passenger", "?profile=passenger"):
+        ctx = context(saved_by_role["driver"])
+        page = ctx.new_page()
+        before = len(state["requests"])
+        page.goto(origin + "/" + query)
+        page.locator("#mwBoot").wait_for(state="detached")
+        assert urlsplit(page.url).path == "/"
+        assert not page.locator("#app").is_visible()
+        assert state["requests"][before:] == []
+        ctx.close()
+
+    # Reconnection preserves the existing credential; a real 401 clears it.
+    for role in ("passenger", "driver"):
+        state["failure"] = "network"
+        ctx = context(saved_by_role[role])
+        page = ctx.new_page()
+        page.goto(origin + "/")
+        page.wait_for_function("()=>typeof busy!=='undefined'&&!busy&&syncFailures>0")
+        assert page.evaluate("role=>portalSessions.read(role)", role) == selectors[role]
+        assert not page.locator("#auth").is_visible()
+        assert page.locator("#mwBoot").is_visible()
+        state["failure"] = None
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.wait_for_function("role=>t?.role===role", arg=role)
+        state["failure"] = "revoked"
+        page.reload()
+        page.wait_for_function("()=>document.querySelector('#authError').textContent.includes('again')")
+        assert not page.locator("#app").is_visible()
+        assert page.evaluate("role=>portalSessions.read(role)", role) == ""
+        ctx.close()
+        state["failure"] = None
+    print("PWA remembered Passenger/Driver sessions survive cold reopen; explicit sign-out and server validation PASS")
 
 
 def run(engine, name):
@@ -181,6 +369,7 @@ def run(engine, name):
     browser = engine.launch(**({"executable_path": binary} if binary else {}))
     trusted_device(browser)
     session_tabs(browser)
+    pwa_session_reopen(browser)
     ctx = browser.new_context(viewport={"width": 390, "height": 844},
                               is_mobile=True, has_touch=True)
     ctx.add_init_script("sessionStorage.setItem('mwPilot:passenger','synthetic-old-session')")

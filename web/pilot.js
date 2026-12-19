@@ -29,13 +29,16 @@ const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
 const forApp=payload=>appRole?{...payload,role:appRole}:payload
 if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
+const launchRole=portalSessions.launchRole(appRole)
+const redirectingSession=!!launchRole&&launchRole!==appRole
+if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
  portalSessions.remove(appRole,token)
  portalSessions.tab.removeItem(sessionName)
  portalSessions.tab.removeItem(proofKey)
 }
 function restoreSession(){
- if(explicitLogin)return ''
+ if(explicitLogin||!launchRole||redirectingSession)return ''
  const shared=portalSessions.read(appRole)
  const tab=portalSessions.tab.getItem(sessionName)||''
  if(shared&&tab!==shared)portalSessions.tab.removeItem('mwModeProof')
@@ -695,6 +698,11 @@ function syncDelay(state,idle,failures){
  return Math.min(60000,(idle>=60000?30000:10000)*2**Math.min(3,failures))
 }
 let callInFlight=null,cancelPending=null
+function completeStartup(){
+ window.mwAppResourcesReady=true
+ $('mwBoot')?.remove()
+ window.mwBootComplete?.()
+}
 function expirePortalSession(){
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
  clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
@@ -704,6 +712,7 @@ function expirePortalSession(){
  document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
  if($('welcome'))$('welcome').hidden=true
  setMode('signin');$('authError').textContent='Please sign in again.'
+ completeStartup()
 }
 async function call(op,extra={}){
  if(op==='get')extra={...(t?.trip?.invoice&&t.trip.s<5?{focus:t.trip.id}:{}),...extra,...matchingFields()}
@@ -721,6 +730,7 @@ async function call(op,extra={}){
  if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t))expirePortalSession();throw Error(data.error||'Try again')}
  // A restored portal may only render a state for its own authenticated role.
  if(op==='get'&&appRole&&data?.role!==appRole){expirePortalSession();throw Error('Session could not be verified. Please sign in again.')}
+ if(op==='get')completeStartup()
  syncFailures=0
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
@@ -728,6 +738,7 @@ async function call(op,extra={}){
  if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
  portalSessions.tab.setItem(sessionName,token)
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
+ if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
  if(JSON.stringify(t)!==JSON.stringify(data)){
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){draft=null;stamp++}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
@@ -735,7 +746,14 @@ async function call(op,extra={}){
  }
  syncMatchingWatch()
  return true
- }catch(e){if(op==='get')syncFailures++;$('alert').textContent=e.message;$('conn').textContent='Retrying…';if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}}finally{
+ }catch(e){
+  if(op==='get')syncFailures++
+  if(token&&$('mwBoot'))$('mwBoot').querySelector('span').textContent=navigator.onLine===false
+   ?'You are offline. Reconnect to restore your sign-in.'
+   :'Reconnecting to your account… You can retry loading below.'
+  $('alert').textContent=e.message;$('conn').textContent='Retrying…'
+  if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}
+ }finally{
   if(callInFlight===currentCall){callInFlight=null;busy=false}
   finishCall()
  }
@@ -753,6 +771,7 @@ function openMode(data){
  if(data.proof)portalSessions.tab.setItem(proofKey,data.proof)
  if(token)portalSessions.remove(appRole,token)
  portalSessions.put(role,data.token)
+ portalSessions.activate(role)
  portalSessions.tab.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
@@ -1435,11 +1454,14 @@ if(token.length===32){
 // account stylesheet/script and all role-specific controls are ready.
 $('enter').disabled=true
 document.addEventListener('DOMContentLoaded',()=>{
- if(!window.mwAuthReady||!passengerReady)return
+ if(redirectingSession||!window.mwAuthReady||!passengerReady)return
  $('enter').disabled=false
- $('mwBoot')?.remove()
+ window.mwAppResourcesReady=true
  window.mwBootComplete?.()
- if(token)call('get')
+ if(token){
+  if($('mwBoot'))$('mwBoot').querySelector('span').textContent='Restoring your sign-in…'
+  call('get')
+ }else completeStartup()
 },{once:true})
 function refreshSession(){if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication))&&!document.hidden)call('get')}
 // Keep booking and live ride latency independent of the previous idle interval.
