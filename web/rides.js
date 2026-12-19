@@ -220,16 +220,16 @@ async function bookChoice(car){
  if(bookingPending||t.trip)return
  if(busy&&callInFlight?.op!=='get'){alert('Another action is still processing. Please try again.');return}
  if(!draft&&$('a').value===$('b').value)return alert('Choose different stops first.')
- if(+$('n').value>[4,1,2][choice])return alert('Select a vehicle with enough seats.')
+ if(+$('n').value>seatLimit[choice])return alert('Select a vehicle with enough seats.')
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
  const favorite=!!car&&favoriteMode, approvedFare=currentFare()
  if((fareVersion||t.tariffVehicles?.includes(choice))&&!approvedFare){alert('Check the current road fare first.');return}
- if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (driver may differ from preview)')+' for ₱'+approvedFare.fare.toFixed(2)+'? This test fare is locked for the ride.'))return
+ if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (driver may differ from preview)')+' for ₱'+approvedFare.fare.toFixed(2)+' total? '+partySummary({...selection(choice),fare:approvedFare.fare})))return
  if(!approvedFare&&car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
  if(!approvedFare&&!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
  const session=token,route=fareRoute(),vehicle=choice
- const intent={...selection(),v:vehicle,pin:draft?draft.slice():null,method,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
+ const intent={...selection(vehicle),pin:draft?draft.slice():null,method,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
  bookingPending=true
  const status=$('rdBookingStatus')
  status.textContent='Submitting your ride request…'
@@ -407,7 +407,7 @@ let choice=0,previewIntent=new URLSearchParams(location.search).get('details')==
 const fav=()=>Number(portalSessions.tab.getItem('mwRideFavorite')??-1)
 let fareNotice=null
 let previewSeq=0,latestPhoto=null,fareOffer=null,fareVersion=null,fareRevision=null,fareBusy=false
-const fareRoute=()=>JSON.stringify({...selection(),v:choice,pin:draft})
+const fareRoute=()=>JSON.stringify({...selection(choice),pin:draft})
 function currentFare(){return fareOffer&&fareOffer.session===token&&fareOffer.route===fareRoute()&&fareOffer.priceQuote.version===fareVersion&&fareOffer.priceQuote.rev===fareRevision&&fareOffer.priceQuote.expires>Date.now()?fareOffer:null}
 function paintFare(){
  const active=!!fareVersion, offer=currentFare(), breakdown=$('rdFareBreakdown'), check=$('rdFareCheck')
@@ -422,7 +422,18 @@ function paintFare(){
  }
  if(offer?.tariff.model==="road"){
   const r=offer.tariff
-  breakdown.textContent=(r.meters/1000).toFixed(3)+' km by road · '+r.minutes+' min · Base '+money(r.baseCents/100)+' + distance '+money(r.extraCents/100)+' + time '+money(r.timeCents/100)+' · Per ride'
+  breakdown.textContent=(r.meters/1000).toFixed(3)+' km by road · '+r.minutes+' min · Base '+money(r.baseCents/100)+' + distance '+money(r.extraCents/100)+' + time '+money(r.timeCents/100)
+  if(r.sizeCents)breakdown.textContent+=' + 6-seater ('+r.premiumPercent+'%) '+money(r.sizeCents/100)
+  breakdown.textContent+=' · Per ride'
+ }
+ if(offer||!active){
+  const ride=selection(choice)
+  const fare=offer?.fare??(draft?customFare(draft,ride.b,choice,ride.n):quote(ride.a,ride.b,choice,ride.n)).fare
+  const summary=partySummary({...ride,fare})
+  if(summary){
+   breakdown.hidden=false
+   breakdown.textContent=(offer?breakdown.textContent+' · ':'')+summary
+  }
  }
  if(active){$('rdCost').textContent=offer?'₱'+offer.fare.toFixed(2):'Check fare';$('rdTime').textContent=offer?offer.minutes+' min':'—'}
  if(active){$('rdBook').disabled=bookingPending||!offer||!confirmedCar;$('anyDriver').disabled=bookingPending||!offer}else $('anyDriver').disabled=bookingPending
@@ -432,7 +443,7 @@ $('rdFareCheck').onclick=async()=>{
  const route=fareRoute(),session=token,version=fareVersion,revision=fareRevision
  fareNotice=null;fareBusy=true;paintFare()
  try{
-  const result=await fleetAPI('fareQuote',{...selection(),v:choice,pin:draft,consent:true})
+  const result=await fleetAPI('fareQuote',{...selection(choice),pin:draft,consent:true})
   if(session!==token||route!==fareRoute()||!$('rideDetails').open||version!==fareVersion||revision!==fareRevision)return
   if(result.priceQuote?.version!==version||result.priceQuote.rev!==revision)throw Error('Fare changed. Refresh and check again.')
   fareOffer={...result,route,session}
@@ -506,7 +517,7 @@ async function updateAvailable(j,count){
  $('rdName').textContent='Checking '+vehicles[j].toLowerCase()+' availability'
  $('rdAbout').textContent='Searching for vehicles that can serve your trip.'
  try{
-  const result=await fleetAPI('preview',{...selection(),v:j,n:count,pin:draft,target:wanted,known:latestPhoto?.tag,...(requestedFavorite?{favorite:true}:{})})
+  const result=await fleetAPI('preview',{...selection(j),n:count,pin:draft,target:wanted,known:latestPhoto?.tag,...(requestedFavorite?{favorite:true}:{})})
   if(seq!==previewSeq||requestToken!==token||!$('rideDetails').open)return
   fareVersion=result.tariffVersion||null;fareRevision=result.tariffRev??null
   if(!currentFare())fareOffer=null
@@ -554,14 +565,14 @@ function displayRide(i){
  if(bookingPending)return
  $('rdBookingStatus').textContent=''
  choice=(i+3)%3
- const j=choice,cap=[4,1,2][j],count=Math.min(cap,+$('n').value||1),from=+$('a').value,to=+$('b').value
+ const j=choice,cap=seatLimit[j],count=Math.min(cap,+$('n').value||1),from=+$('a').value,to=+$('b').value
  const q=draft?customFare(draft,to,j,count):quote(from,to,j,count)
  const invalid=!draft&&from===to
  $('rideHeading').textContent=vehicles[j]+' details'
  $('rdName').textContent=['City car','Motorcycle','Pedicab'][j]
  if(!t?.approved)$('rdPhoto').src=artwork[j]
  $('rdPhoto').alt=vehicles[j]+' illustration'
- $('rdAbout').textContent=['A private ride for small groups, with space for up to four passengers.','A compact ride for one passenger on short trips around Mati.','A compact three-wheeler with a covered passenger bench for short trips around Mati.'][j]
+ $('rdAbout').textContent=['Exclusive 4- or 6-seater · One fare for your group.','A compact ride for one passenger on short trips around Mati.','A compact three-wheeler with a covered passenger bench for short trips around Mati.'][j]
  $('rdSeats').textContent=cap+(cap===1?' seat':' seats')
  $('rdTime').textContent=invalid?'—':q.minutes+' min'
  $('rdPay').textContent=method

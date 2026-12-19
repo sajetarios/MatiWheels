@@ -1,6 +1,6 @@
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
 import { matiTile } from "./mati-tiles.js";
-import {approved,online,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
+import {validateParty,approved,online,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
 import {sampleCapacity,capacity} from "./capacity.js";
 import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
 import { refreshFuel } from "./mati-fuel.js";
@@ -9,7 +9,7 @@ import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
 import { discoveryPolicy, recordCompletedRating, sponsoredSelection } from "./discovery.js";
 import { requestRoute, routingSnapshot, routingUsage, requestFareDistance } from "./routing.js";
-import { pilotPolicy, validatePilotPolicy, activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
+import { carClassPolicy, pilotPolicy, validatePilotPolicy, activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
 
 const DAY = 86400000;
 // Browser clients send a random selector as Bearer. The other half stays
@@ -29,12 +29,12 @@ const xy = [
   [90, 76],
   [68, 40],
 ];
-function quote({ a, b, v, n, pin: loc }) {
+function quote(q) {
+  validateParty(q);
+  const { a, b, v, n, pin: loc } = q;
   check(
     integer(a, 0, points.length - 1) &&
       integer(b, 0, points.length - 1) &&
-      integer(v, 0, 2) &&
-      integer(n, 1, [4, 1, 2][v]) &&
       (loc == null ? a !== b : pin(loc)),
   );
   const km = loc || !xy[a] || !xy[b]
@@ -42,7 +42,7 @@ function quote({ a, b, v, n, pin: loc }) {
     : Math.hypot(xy[a][0] - xy[b][0], xy[a][1] - xy[b][1]) / 12;
   return {
     fare:
-      5 * Math.round(([55, 26, 23][v] + km * [14, 9, 7][v] + 5 * (n - 1)) / 5),
+      5 * Math.round(([55, 26, 23][v] + km * [14, 9, 7][v]) / 5) * (v === 2 ? n : v===0 && (n>4 || q.carSeats===6) ? 1.2 : 1),
     minutes: Math.ceil(3 + km * [2.6, 2.8, 3.2][v]),
   };
 }
@@ -669,9 +669,10 @@ class Pilot {
     check(q.favorite == null || typeof q.favorite === "boolean");
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
     const legacy = quote(q);
+    if(q.v===0 && q.carSeats===undefined) q={...q,carSeats:q.n>4?6:4};
     if(this.roadFares && q.v===2 && ["preview","discover","fareQuote"].includes(q.op)) await refreshFuel(this.db);
     const saved = await activeTariff(this.db,q.v);
-    const policy=this.roadFares?pilotPolicy(q.v,saved):saved;
+    const policy=carClassPolicy(this.roadFares ? pilotPolicy(q.v,saved) : saved,q);
     if (q.op === "fareQuote") {
       check(policy,"No approved tariff is active for this vehicle.");
       check(q.consent===true,"Confirm road-distance calculation first.");
@@ -717,6 +718,8 @@ class Pilot {
       b,
       v,
       n,
+      ...(v === 0 ? {exclusive:true, carSeats:q.carSeats} : {}),
+      ...(v === 2 ? {payMode:q.payMode ?? "group"} : {}),
       method,
       receiptCode,
       pin: q.pin || null,

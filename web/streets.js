@@ -3,7 +3,7 @@ function inside(p){return Array.isArray(p)&&p.length===2&&p.every(Number.isFinit
 function rounded(p){return p.map(z=>Math.round(z*10000)/10000)}
 function customFare(pin,b,v,n){
  const km=Math.hypot((pin[0]-stops[b][0])*111,(pin[1]-stops[b][1])*110.4)*1.25
- return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v]+(n-1)*5)/5)*5,minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
+ return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v])/5)*5*(v===2?n:v===0&&(n>4||carSeats===6)?1.2:1),minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
 }
 
 // Pure route calculations are shared by the PWA and native WebView.

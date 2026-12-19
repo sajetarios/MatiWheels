@@ -161,7 +161,7 @@ def run(engine, name, origin):
                 route.fulfill(status=503, json={"error": "Synthetic availability outage"})
                 return
             vehicle = body.get("v", 0)
-            car = {**CAR, "v": vehicle, "seats": [4, 1, 2][vehicle],
+            car = {**CAR, "v": vehicle, "seats": [body.get("carSeats", 4), 1, 5][vehicle],
                    "model": ["Everywagon", "Motorcycle", "Pedicab"][vehicle]}
             if mode["state"] == "no-photo":
                 car.pop("tag")
@@ -274,8 +274,27 @@ def run(engine, name, origin):
         # Vehicle selection still changes the real preview request and capacity.
         page.locator("#cars").get_by_role("button", name="Motorcycle", exact=True).click()
         page.wait_for_function("$('carName').textContent === 'Motorcycle' && homeRequest === ''")
-        assert page.locator("#n option").count() == 1
+        assert page.locator("#n option").count() == 6
         assert any(r.get("op") == "preview" and r.get("v") == 1 for r in requests)
+        page.select_option("#n", "6")
+        page.wait_for_function("v === 0 && homeRequest === '' && homeList[0]?.seats === 6")
+        assert page.locator("#partyMode").input_value() == "6"
+        assert page.locator("#cars button").nth(2).is_disabled()
+        page.locator("#rideJump").click()
+        page.wait_for_function("confirmedCar?.seats === 6")
+        assert "Exclusive car" in page.locator("#rdFareBreakdown").inner_text()
+        page.locator("#rdBack").click()
+        page.select_option("#n", "5")
+        page.locator("#cars").get_by_role("button", name="Pedicab", exact=True).click()
+        page.select_option("#partyMode", "each")
+        assert page.locator("#methods button:disabled").count() == 3
+        page.locator("#rideJump").click()
+        page.wait_for_function("confirmedCar?.seats === 5")
+        assert "Pay each" in page.locator("#rdFareBreakdown").inner_text()
+        page.locator("#rdBack").click()
+        page.select_option("#partyMode", "group")
+        assert page.locator("#methods button:disabled").count() == 0
+        page.select_option("#n", "1")
         page.locator("#cars").get_by_role("button", name="Car", exact=True).click()
         page.wait_for_function("$('carName').textContent === 'Everywagon' && homeRequest === ''")
         page.locator("#rideJump").click()

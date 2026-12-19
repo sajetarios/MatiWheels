@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id),places=globalThis.matiLocations?.map(row
 function quote(a,b,v,n){
  if(!xy[a]||!xy[b])return customFare(stops[a],b,v,n)
  const [x,y]=xy[a],[u,w]=xy[b],km=Math.hypot(x-u,y-w)/12
- return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v]+(n-1)*5)/5)*5, minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
+ return {fare:Math.round(([55,26,23][v]+km*[14,9,7][v])/5)*5*(v===2?n:v===0&&(n>4||carSeats===6)?1.2:1), minutes:Math.ceil(3+km*[2.6,2.8,3.2][v])}
 }
 
 const appRole=document.documentElement.dataset.role||''
@@ -140,10 +140,34 @@ window.addEventListener('pagehide',stopMatchingWatch)
 const note=s=>$('note').textContent=s
 for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
 $('b').value=1
-function capacity(){let old=+$('n').value||1;$('n').innerHTML='';for(let i=1;i<=[4,1,2][v];i++)$('n').add(new Option(i+' passenger'+(i>1?'s':''),i));$('n').value=Math.min(old,[4,1,2][v])}
-capacity();$('n').onchange=()=>paint()
-function selection(){return {a:+$('a').value,b:+$('b').value,n:+$('n').value,v}}
-
+const seatLimit=[6,1,5]
+let carSeats=0,payMode='group'
+function capacity(){
+ const n=+$('n').value||1
+ if(n>seatLimit[v])v=0
+ if(n>4&&carSeats===4)carSeats=0
+ if(n===1||v!==2)payMode='group'
+}
+for(let i=1;i<=6;i++)$('n').add(new Option(i+' passenger'+(i>1?'s':''),i))
+$('n').setAttribute('aria-label','Passengers')
+$('n').onchange=()=>{capacity();paint(true)}
+function selection(type=v){
+ const n=+$('n').value
+ const options=type===0?{carSeats:n>4?6:carSeats||4}:type===2?{payMode:n>1?payMode:'group'}:{}
+ return {a:+$('a').value,b:+$('b').value,n,v:type,...options}
+}
+function partySummary(ride,receipt=false){
+ const {v,n,fare,payMode}=ride
+ if(v===1||!n||v===2&&n<2)return ''
+ const cents=Math.round(fare*100),low=Math.floor(cents/n),extra=cents%n
+ const shares=extra?extra+' × '+money((low+1)/100)+' + '+(n-extra)+' × '+money(low/100):money(low/100)+' each'
+ if(v===0){
+  const seats=ride.carSeats||ride.vehicleCard?.seats||ride.receipt?.vehicle?.seats
+  const label='Exclusive car'+(seats?' · '+seats+'-seater':'')+' · One fare for '+n+(n===1?' passenger':' passengers')
+  return label+(n>1?' · If split: '+shares:'')
+ }
+ return payMode==='each'?'Pay each · '+shares+(receipt?'':' · Confirm once after everyone pays'):'Pay as group · One payment of '+money(fare)
+}
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
 function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
@@ -157,13 +181,31 @@ function paymentPanel(edit,tr){
  const prod=!!t?.productionMode
  if(edit){
   panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Verified':'Test only')+'</b></div><div id=methods></div><small>'+(prod?'Cash or e-wallet/QRPh verified by driver receipt and HMAC code.':'No real cash or transfers. QR codes contain sample text only.')+'</small>'
+  const n=+$('n').value
+  if(v===0||v===2&&n>1){
+   const label=document.createElement('label')
+   label.textContent=v===0?'Exclusive car · One fare':'Pedicab payment'
+   const select=document.createElement('select')
+   select.id='partyMode'
+   const options=v===0?(n>4?[[6,'6-seater · +20%']]:[[4,'4-seater'],[6,'6-seater · +20%']]):[['group','Pay as group'],['each','Pay each · Cash']]
+   for(const [value,text] of options)select.add(new Option(text,value))
+   select.value=v===0?selection(0).carSeats:payMode
+   select.onchange=()=>{
+    if(v===0)carSeats=+select.value
+    else {payMode=select.value;if(payMode==='each')method='Cash'}
+    paint(true)
+   }
+   label.append(select);panel.insertBefore(label,$('methods'))
+  }
   for(const option of ['Cash','GCash','Maya','QRPh']){
    const choice=add($('methods'),methodLabel(option),()=>{method=option;paymentPanel(true,null)})
+   choice.disabled=v===2&&payMode==='each'&&option!=='Cash'
    choice.className=option===method?'on':'';choice.setAttribute('aria-pressed',String(option===method))
   }
  }else if(tr){
   const due=tr.s===5
   panel.innerHTML='<div class=split><strong>'+methodLabel(tr.method)+'</strong><b>'+(prod?'Verified':'Test only')+'</b></div>'
+  if(partySummary(tr))add(panel,partySummary(tr))
   if(!due)return
   add(panel,money(tr.fare)+' · Ride '+tr.id.slice(0,8)+(tr.receiptCode?' · Code '+tr.receiptCode:''))
   if(tr.paymentRef)add(panel,'Payment ref · '+tr.paymentRef)
@@ -203,7 +245,7 @@ function appSpec(data){
   ['Vehicle details',[
    ['type','Vehicle type','Car',kind],['make','Manufacturer','Toyota'],['model','Model','Vios'],['year','Year','2023','year'],['color','Color','Silver'],
    ['number',ped?'Body number':'Plate number',ped?'MT-124':'ABC 1234','ref'],
-   ['seats','Passenger seats','',Array.from({length:[4,1,2][v]||4},(_,i)=>String(i+1))],
+   ['seats','Passenger seats','',[['4','6'],['1'],['1','2','3','4','5']][v]||['4','6']],
    ['ownership','Ownership','Owned',['Owned','Rented','Borrowed']]]],
   ['Supporting documents',[
    ['receipt','Official receipt (OR)','OR-2409','ref'],['registration','Registration (CR)','CR-3982','ref'],
@@ -221,7 +263,7 @@ function demoApplication(type,now=Date.now()){
  const result={type,ownership:'Owned'}
  for(const [,fields] of appSpec(result).groups)for(const [key,,hint] of fields)result[key]=hint
  const until=new Date(now+180*86400000).toISOString().slice(0,10)
- Object.assign(result,{type,make:['Toyota','Honda','Mati Works'][v],model:['Vios','Click','City'][v],color:['Silver','Orange','Green'][v],seats:['4','1','2'][v],expiry:until,insuredUntil:until})
+ Object.assign(result,{type,make:['Toyota','Honda','Mati Works'][v],model:['Vios','Click','City'][v],color:['Silver','Orange','Green'][v],seats:['4','1','5'][v],expiry:until,insuredUntil:until})
  if(v===2)result.permitUntil=until
  return result
 }
@@ -588,7 +630,7 @@ function paint(force){
  if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
  $('swap').disabled=!!draft
  $('cars').innerHTML=vehicles.map((x,i)=>'<button aria-pressed="'+(v===i)+'" class="'+(v===i?'on':'')+'"><img alt="" src="'+artwork[i]+'">'+x+'</button>').join('')
- Array.from($('cars').children).forEach((el,i)=>el.onclick=()=>{v=i;capacity();paint()})
+ Array.from($('cars').children).forEach((el,i)=>{el.disabled=+$('n').value>seatLimit[i];el.onclick=()=>{v=i;capacity();paint(true)}})
 
  const q=s?tr:pin?customFare(pin,b,v,+$('n').value):quote(a,b,v,+$('n').value)
  const official=edit&&t.tariffVehicles?.includes(v)
@@ -1323,7 +1365,7 @@ function renderExtras(s,edit,tr){
    if(appRole==='passenger'&&!t.trip)add(body,'Favorite drivers & past rides',previousDrivers)
    if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
    saved.forEach((r,index)=>{
-    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;capacity();$('n').value=r.n;$('sheet').close();paint(true)}).disabled=!!t.trip
+    add(body,places[r.a]+' → '+places[r.b]+' · '+vehicles[r.v],()=>{if(t.trip)return;draft=null;stamp++;$('a').value=r.a;$('b').value=r.b;v=r.v;$('n').value=r.n;carSeats=r.carSeats||0;payMode=method==='Cash'?r.payMode||'group':'group';capacity();$('sheet').close();paint(true)}).disabled=!!t.trip
     add(body,'Remove route',()=>{saved.splice(index,1);$('sheet').close();btn.click()})
    });return
   }

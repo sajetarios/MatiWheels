@@ -34,13 +34,25 @@ export async function tariffReport(db,now=Date.now(),usePilot=false) {
   const entries=rows.map(r=>({...JSON.parse(r.detail),version:r.target,at:r.at,status:r.action==="tariffDraft"?"draft":(JSON.parse(r.detail).effectiveAt>now?"scheduled":"approved")}));
   return {usePilot,active:usePilot?active.map((row,i)=>pilotPolicy(i,row)):active.filter(Boolean),drafts:entries.filter(r=>r.status==="draft"&&!approved.has(r.version)),history:entries.filter(r=>r.status!=="draft")};
 }
+// Apply once to the complete car trip, independent of the payment mode.
+export function carClassPolicy(policy,q) {
+  if(policy?.vehicle!==0 || policy.model!=="road" ||
+     (q.n<=4 && q.carSeats!==6)) return policy;
+  const premiumPercent=20;
+  return {...policy,premiumPercent,version:policy.version+"-6seat-"+premiumPercent};
+}
 export function priceFor(policy, meters, riders, rate, minutes) {
   const breakdown=policy.model==="road" ? matrix.roadQuote(policy,meters,minutes) : matrix.quote(policy.fuelCents,meters,{basis:policy.basis,rounding:policy.rounding,riders,matrix:policy.matrix});
   check(breakdown,"The approved tariff does not cover this trip.");
+  if(policy.premiumPercent){
+    breakdown.premiumPercent=policy.premiumPercent;
+    breakdown.sizeCents=Math.round(breakdown.fareCents*policy.premiumPercent/100);
+    breakdown.fareCents+=breakdown.sizeCents;
+  }
   return {fare:breakdown.fareCents/100,minutes,feeCents:Math.round(breakdown.fareCents*rate/100),
     tariff:{...breakdown,version:policy.version,vehicle:policy.vehicle,fuelCents:policy.fuelCents,basis:policy.basis,rounding:policy.rounding,meters,effectiveAt:policy.effectiveAt}};
 }
-const payload=(session,q,offer)=>JSON.stringify(["mw-fare-v1",session,q.a,q.b,q.v,q.n,q.pin||null,offer.version,offer.rev,offer.meters,offer.minutes,offer.expires]);
+const payload=(session,q,offer)=>JSON.stringify(["mw-fare-v1",session,q.a,q.b,q.v,q.n,q.carSeats??null,q.payMode??null,q.pin||null,offer.version,offer.rev,offer.meters,offer.minutes,offer.expires]);
 export async function makeFareOffer(secret,session,q,policy,rev,meters,minutes,now=Date.now()) {
   const offer={version:policy.version,rev,meters,minutes,expires:now+180000};
   offer.sig=await sign(secret,payload(session,q,offer));
