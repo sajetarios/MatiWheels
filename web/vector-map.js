@@ -33,8 +33,8 @@ window.mwVectorMap = (() => {
    features.push({type:'Feature',properties:{color,kind},geometry:points.length===1?
     {type:'Point',coordinates:lngLat(points[0])}:{type:'LineString',coordinates:points.map(lngLat)}})
   }
-  if(s.passedPoints?.length>=2)segment(s.passedPoints,'#5b6675','passed')
-  segment(s.points,s.weak?'#8492a2':s.state==='clear'?'#c0f635':'#219aff','route')
+  if(s.passedPoints?.length>=2)segment(s.passedPoints,'#64748b','passed')
+  segment(s.points,s.weak?'#5da8ff':s.state==='clear'?'#a3e635':'#0a84ff','route')
   for(const section of (s.trafficSections||[]))segment(section.points,colors[section.magnitude],'incident')
   return {type:'FeatureCollection',features}
  }
@@ -46,28 +46,41 @@ window.mwVectorMap = (() => {
   return {version:8,sources:{streets:source('display','street-light',18),traffic:source('traffic/flow','light',16)},
    layers:[{id:'streets',type:'raster',source:'streets'},{id:'traffic',type:'raster',source:'traffic'}]}
  }
- function add3DBuildings(map,reduced){
-  if(reduced)return
+ function setup3DBuildings(map,enabled){
+  const ids=[]
   try{
    const style=map.getStyle()
-   if(!style?.layers||map.getLayer('mw-3d-buildings'))return
-   const sourceEntry=Object.entries(style.sources||{}).find(([,src])=>src?.type==='vector')
-   if(!sourceEntry)return
-   const [sourceId]=sourceEntry
-   const labelLayer=style.layers.find(l=>l.type==='symbol'&&l.layout?.['text-field'])?.id
-   const hasBuildingLayer=style.layers.some(l=>l['source-layer']==='building')
-   if(!hasBuildingLayer)return
-   map.addLayer({
-    id:'mw-3d-buildings',source:sourceId,'source-layer':'building',type:'fill-extrusion',minzoom:14.5,
-    filter:['!=',['get','hide_3d'],true],
-    paint:{
-     'fill-extrusion-color':['interpolate',['linear'],['zoom'],14.5,'#2c333d',17,'#3c4654'],
-     'fill-extrusion-height':['coalesce',['get','render_height'],['get','height'],8],
-     'fill-extrusion-base':['coalesce',['get','render_min_height'],['get','min_height'],0],
-     'fill-extrusion-opacity':0.78
+   if(!style?.layers)return ids
+   for(const layer of style.layers){
+    if(layer.type==='fill-extrusion'&&layer['source-layer']==='building')ids.push(layer.id)
+   }
+   if(!ids.length){
+    const sourceEntry=Object.entries(style.sources||{}).find(([,src])=>src?.type==='vector')
+    const hasBuildingLayer=style.layers.some(l=>l['source-layer']==='building')
+    if(sourceEntry&&hasBuildingLayer){
+     const [sourceId]=sourceEntry
+     const labelLayer=style.layers.find(l=>l.type==='symbol'&&l.layout?.['text-field'])?.id
+     map.addLayer({
+      id:'mw-3d-buildings',source:sourceId,'source-layer':'building',type:'fill-extrusion',minzoom:14.5,
+      filter:['!=',['get','hide_3d'],true],
+      paint:{
+       'fill-extrusion-color':['interpolate',['linear'],['zoom'],14.5,'#d4dce6',17,'#bac7d6'],
+       'fill-extrusion-height':['coalesce',['get','render_height'],['get','height'],8],
+       'fill-extrusion-base':['coalesce',['get','render_min_height'],['get','min_height'],0],
+       'fill-extrusion-opacity':0.82
+      }
+     },labelLayer)
+     ids.push('mw-3d-buildings')
     }
-   },labelLayer)
+   }
+   apply3D(map,ids,enabled)
   }catch{}
+  return ids
+ }
+ function apply3D(map,ids,enabled){
+  for(const id of ids){
+   try{if(map.getLayer(id))map.setLayoutProperty(id,'visibility',enabled?'visible':'none')}catch{}
+  }
  }
  function allowedDirectStyle(raw){
   if(typeof raw!=='string')return defaultStyle
@@ -123,7 +136,7 @@ window.mwVectorMap = (() => {
   const protocol='mwtrip'+(++serial),controller=new AbortController(),flow=[]
   const recent=new Map()
   let gl,map,s,removed=false,ready=false,raf,timer,seenBase=!isTomTom,seenFlow=false,failedFlow=false
-  let markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D
+  let markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,buildingLayers=[]
   function fail(error){
    if(removed)return
    remove()
@@ -250,20 +263,26 @@ window.mwVectorMap = (() => {
    }
    map=new gl.Map(mapOptions)
    map.on('webglcontextlost',()=>fail(Error('WebGL lost')))
-   if(!isTomTom)map.on('error',e=>{if(!ready&&!removed)fail(e?.error||Error('Map load failed'))})
+   if(!isTomTom){
+    map.on('styleimagemissing',()=>{})
+    map.on('error',e=>{if(!ready&&!removed)fail(e?.error||Error('Map load failed'))})
+   }
    map.once('load',()=>{
     if(removed||!seenBase)return fail()
     clearTimeout(timeout)
     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-    if(!isTomTom)add3DBuildings(map,reduced)
-    map.addSource('mw-path',{type:'geojson',data:geometry(s)})
-    for(const [id,color,width] of [['passed','#5b6675',6],['outline','#101d30',13],['line',['get','color'],8]]){
-     const filter=id==='passed'?['==',['get','kind'],'passed']:['all',['==','$type','LineString'],['!=',['get','kind'],'passed']]
-     map.addLayer({id:'mw-'+id,type:'line',source:'mw-path',filter,
-      layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':color,'line-width':width}})
-    }
-    map.addLayer({id:'mw-incident',type:'circle',source:'mw-path',filter:['==','$type','Point'],
-     paint:{'circle-color':['get','color'],'circle-radius':7,'circle-stroke-width':2,'circle-stroke-color':'white'}})
+    if(!isTomTom)buildingLayers=setup3DBuildings(map,use3D&&!reduced)
+    try{
+     map.addSource('mw-path',{type:'geojson',data:geometry(s)})
+     for(const [id,color,width] of [['passed','#64748b',6],['outline','#0b1a2e',14],['line',['get','color'],8.5]]){
+      const filter=id==='passed'?['==',['get','kind'],'passed']:['all',['==',['geometry-type'],'LineString'],['!=',['get','kind'],'passed']]
+      map.addLayer({id:'mw-'+id,type:'line',source:'mw-path',filter,
+       layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':color,'line-width':width}})
+     }
+     map.addLayer({id:'mw-incident',type:'circle',source:'mw-path',filter:['==',['geometry-type'],'Point'],
+      paint:{'circle-color':['get','color'],'circle-radius':7,'circle-stroke-width':2,'circle-stroke-color':'white'}})
+    }catch(error){return fail(error)}
+    if(removed)return
     markers=['A','B',''].map((label,i)=>{
      const element=document.createElement('div')
      element.className='mw-vector-pin pin-'+i;element.textContent=label
@@ -290,7 +309,14 @@ window.mwVectorMap = (() => {
   init().catch(fail)
   return {
    remove,
-   set3D(next){use3D=!!next;schedule()},
+   set3D(next){
+    use3D=!!next
+    if(ready&&map&&!isTomTom){
+     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
+     apply3D(map,buildingLayers,use3D&&!reduced)
+    }
+    schedule()
+   },
    update(state){s=state;if(s.offline)remove();else schedule()}
   }
  }

@@ -402,3 +402,45 @@ test("verifyProduction rejects Cloudflare Access redirects on /static/* assets",
     },
   }), /not directly reachable/);
 });
+
+test("v0.49: vector-map uses modern MapLibre expression filters, guards removed, and streets.js accepts ORS/Geoapify/Valhalla", async () => {
+  const vmSrc = readFileSync("web/vector-map.js", "utf8");
+  assert.ok(!vmSrc.includes("'$type'"), "vector-map.js must not mix legacy $type filters with modern expressions");
+  assert.ok(vmSrc.includes("['geometry-type']"), "vector-map.js must use ['geometry-type'] expressions");
+  assert.ok(vmSrc.includes("if(removed)return"), "vector-map.js must guard removed before flipping data-vector=on");
+  assert.ok(vmSrc.includes("styleimagemissing"), "vector-map.js must silence missing OpenFreeMap sprite icon warnings");
+
+  const streetsSrc = readFileSync("web/streets.js", "utf8");
+  const vm = await import("node:vm");
+  const nav = vm.runInNewContext(streetsSrc.match(/const mwNavigation=\(\(\)=>\{[\s\S]*?\}\)\(\)/)[0] + ";mwNavigation");
+  const now = Date.now();
+  const baseRoute = {
+    code: "Ok",
+    routes: [{
+      distance: 1000,
+      duration: 180,
+      geometry: { type: "LineString", coordinates: [[126.21, 6.95], [126.219, 6.95]] },
+      legs: [{
+        steps: [
+          { distance: 1000, duration: 180, name: "National Hwy", maneuver: { type: "depart", location: [126.21, 6.95] } },
+          { distance: 0, duration: 0, name: "Market", maneuver: { type: "arrive", location: [126.219, 6.95] } },
+        ],
+      }],
+    }],
+  };
+  for (const [provider, expected] of [
+    ["ors", "OpenRouteService road estimate · No live traffic"],
+    ["geoapify", "Geoapify road estimate · No live traffic"],
+    ["valhalla", "Valhalla road estimate · No live traffic"],
+    ["osrm", "OSRM road estimate · No live traffic"],
+  ]) {
+    const snap = nav.snapshot({
+      status: "ready", provider, revision: "r1",
+      generatedAt: now - 1000, freshUntil: now + 60000, expiresAt: now + 180000,
+      route: baseRoute,
+    }, now);
+    assert.ok(snap, `${provider} snapshot must be accepted`);
+    const ind = nav.trafficIndicator(snap, now, false, false);
+    assert.equal(ind.text, expected);
+  }
+});

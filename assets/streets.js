@@ -127,7 +127,10 @@ const mwNavigation=(()=>{
  }
  function trafficIndicator(road,now,offline,passenger,loading=false){
   if(!road)return {state:'pending',fresh:false,text:offline?'Traffic unavailable offline':loading?'Checking route traffic':passenger?'Waiting for driver route · Traffic pending':'Start navigation for route traffic'}
-  if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:'OSRM road estimate · No live traffic'}
+  if(road.provider!=='tomtom'){
+   const label=road.provider==='ors'?'OpenRouteService':road.provider==='geoapify'?'Geoapify':road.provider==='valhalla'?'Valhalla':'OSRM'
+   return {state:'unknown',fresh:false,text:label+' road estimate · No live traffic'}
+  }
   if(offline||!road.trafficAware||now>=road.freshUntil||road.offRoute>=2)return {state:'stale',fresh:false,text:offline?'Traffic unavailable offline':'TomTom estimate · Traffic update pending'}
   const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
   // The trip delay is a route-wide estimate. Never assign it to a street.
@@ -139,7 +142,7 @@ const mwNavigation=(()=>{
   return {state,label,fresh:true,text:'TomTom traffic ETA · '+note}
  }
  function snapshot(value,now,trip){
-  if(value?.status!=='ready'||!['tomtom','osrm'].includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
+  if(value?.status!=='ready'||!['tomtom','osrm','ors','geoapify','valhalla'].includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
   if(!Number.isFinite(now)||![value.generatedAt,value.freshUntil,value.expiresAt].every(Number.isFinite)||value.generatedAt>now+5000||value.generatedAt<=0||value.freshUntil<value.generatedAt||value.expiresAt<=now||value.expiresAt<value.freshUntil||value.expiresAt-value.generatedAt>600000)return null
   if(trip&&(value.tripId&&value.tripId!==trip.id||value.stage!=null&&value.stage!==trip.s))return null
   const route=parse(value.route)
@@ -1010,6 +1013,12 @@ function streets(node,onPin,onNote,options={}){
   },Math.min(3600000,wait))
  }
  function progressRoad(previous){
+  if(mwNavigation.distance(gps,endpoints()[1])<=45){
+   road.offRoute=0
+   clearTimeout(retryTimer);retryTimer=0
+   road.progressAt=Math.min(fixAt,Date.now())
+   return
+  }
   if(!road.length){
    road.offRoute=mwNavigation.distance(gps,endpoints()[1])>Math.max(32,gpsAccuracy*1.6)?road.offRoute+1:0
    if(!road.offRoute)road.progressAt=Math.min(fixAt,Date.now())
