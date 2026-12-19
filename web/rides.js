@@ -127,7 +127,7 @@ function renderDiscovery(data,state='ready'){
   for(const car of list)discoveryCard(host,car,kind)
  }
  if(!paid.length)discoveryEmpty(sponsored,'No sponsored drivers nearby')
- if(!earned.length)discoveryEmpty(monthly,'No qualifying driver nearby')
+ if(!earned.length)discoveryEmpty(monthly,'No qualifying driver nearby. A full 30-day record of high ratings is required.')
  sponsored.scrollLeft=scroll[0];monthly.scrollLeft=scroll[1]
  if(focused){const card=Array.from($('driverDiscovery').querySelectorAll('.featuredDriver')).find(c=>c.dataset.driverRef===focused.ref&&c.closest('[data-placement]')?.dataset.placement===focused.placement);card?.querySelector('button')?.focus({preventScroll:true})}
 }
