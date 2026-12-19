@@ -97,9 +97,9 @@ export function routingConfig(env) {
 
 function providerOrder(config) {
   return [
+    config.valhallaConfigured && "valhalla",
     config.orsConfigured && "ors",
     config.geoapifyConfigured && "geoapify",
-    config.valhallaConfigured && "valhalla",
     config.tomtomConfigured && "tomtom",
     config.fallbackConfigured && "osrm",
   ].filter(Boolean);

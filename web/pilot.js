@@ -549,7 +549,7 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapStyleUrl:t?.mapStyleUrl,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
   if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})

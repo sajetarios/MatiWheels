@@ -537,10 +537,7 @@ def role_csp(browser, name, origin):
 
     def external(route):
         outbound.append(route.request.url)
-        if route.request.url.startswith("https://tile.openstreetmap.org/"):
-            route.fulfill(content_type="image/png", body=PNG)
-        else:
-            route.abort()
+        route.abort()
 
     ctx.route("https://**/*", external)
     ctx.route(origin + "/api/pilot", lambda route: route.fulfill(json={"ok": True}))
@@ -560,7 +557,7 @@ def role_csp(browser, name, origin):
             const bytes=Uint8Array.from(atob(encoded), c=>c.charCodeAt(0));
             const blob=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
             try {
-                for(const src of ['data:image/png;base64,'+encoded,blob,'https://tile.openstreetmap.org/0/0/0.png']){
+                for(const src of ['data:image/png;base64,'+encoded,blob]){
                     const image=new Image();image.src=src;await image.decode();
                     if(image.naturalWidth!==1)return false;
                 }
@@ -568,6 +565,12 @@ def role_csp(browser, name, origin):
             }finally{URL.revokeObjectURL(blob)}
         }""", encoded)
         assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
+        assert page.evaluate("""async()=>{const image=new Image();image.src='/mati/14/13936/7874.svg';
+            await image.decode();return image.naturalWidth===256}""")
+        assert page.evaluate("""async()=>{const img=new Image();img.src='https://tile.openstreetmap.org/0/0/0.png';
+            try{await img.decode();return false}catch{return true}}""")
+        until(page, lambda: page.evaluate("cspViolations.includes('img-src')"))
+        assert not any("tile.openstreetmap.org" in url for url in outbound)
         assert page.evaluate("async()=>{try{await fetch('https://blocked.invalid/routing');return false}catch{return true}}")
         until(page, lambda: page.evaluate("cspViolations.includes('connect-src')"))
         assert not any("blocked.invalid" in url for url in outbound), "The browser must block direct provider connections before network dispatch"

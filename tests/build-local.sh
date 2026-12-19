@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 D=$(mktemp -d)
 trap 'rm -rf -- "$D"' EXIT
 cp -r Main.java driver LiveService.java PilotAccess.java RideActions.java assets res build.sh "$D/"
+cp -r out/pages/mati "$D/assets/"
 python3 - "$D" <<'PY'
 from pathlib import Path
 import sys

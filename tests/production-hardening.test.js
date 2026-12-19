@@ -359,9 +359,12 @@ test("Option 1 routing adapters normalize ORS, Geoapify, and Valhalla and cache 
   });
   assert.equal(Math.round(val.route.routes[0].distance), 1200);
 
-  // Fallback chain: ORS 500 -> Geoapify 200, and fare_distance_cache prevents duplicate call
+  // Fallback chain: Valhalla 503 -> ORS 500 -> Geoapify 200, and fare_distance_cache prevents duplicate call
   const db = createDB();
   const env = makeEnv(db, {
+    VALHALLA_BASE_URL: "https://routing.example.org",
+    VALHALLA_FREE_PLAN_CONFIRMED: "true",
+    VALHALLA_COMMERCIAL_USE_CONFIRMED: "true",
     ORS_API_KEY: "ors_test_key_1234567890",
     GEOAPIFY_API_KEY: "geo_test_key_1234567890",
   });
@@ -373,6 +376,11 @@ test("Option 1 routing adapters normalize ORS, Geoapify, and Valhalla and cache 
   let calls = 0;
   const fetcher = async (url) => {
     calls++;
+    if (calls === 1) {
+      assert.equal(url, "https://routing.example.org/route");
+      return new Response("unavailable",{status:503});
+    }
+    if (calls === 2) assert.match(url,/openrouteservice/);
     if (url.includes("openrouteservice")) return new Response("err", { status: 500 });
     return Response.json({
       features: [{
@@ -383,10 +391,10 @@ test("Option 1 routing adapters normalize ORS, Geoapify, and Valhalla and cache 
   };
   const q1 = await requestFareDistance(db, env, { owner: "p1", session: "sess1", from: [6.95, 126.21], to: [6.9568, 126.20755], vehicle: 2 }, now, fetcher);
   assert.equal(q1.meters, 1500);
-  assert.equal(calls, 2); // ORS failed, Geoapify succeeded
+  assert.equal(calls, 3); // ORS failed, Geoapify succeeded
   const q2 = await requestFareDistance(db, env, { owner: "p1", session: "sess1", from: [6.95, 126.21], to: [6.9568, 126.20755], vehicle: 2 }, now + 1000, fetcher);
   assert.equal(q2.meters, 1500);
-  assert.equal(calls, 2); // Served from fare_distance_cache
+  assert.equal(calls, 3); // Served from fare_distance_cache
   db.sqlite.close();
 });
 

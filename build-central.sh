@@ -5,6 +5,7 @@ cd "$(dirname "$0")"
 D=$(mktemp -d)
 trap 'rm -rf -- "$D"' EXIT
 cp -r Main.java driver LiveService.java PilotAccess.java RideActions.java assets res build.sh "$D/"
+cp -r out/pages/mati "$D/assets/"
 cp web/vector-map.js "$D/assets/"
 mkdir -p "$D/assets/maplibre-5.24.2"
 cp node_modules/maplibre-gl/dist/{maplibre-gl-csp.js,maplibre-gl-csp-worker.js,maplibre-gl.css,LICENSE.txt} "$D/assets/maplibre-5.24.2/"

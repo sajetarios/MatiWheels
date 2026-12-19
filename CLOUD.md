@@ -84,9 +84,10 @@ Protect **only** `/admin*` (e.g., `/admin/`, `/admin/*`, `/admin/placements`).
 **Never** put Cloudflare Access in front of `/*`, `/`, `/driver/`, `/passenger/`, or `/static/*`. Redirecting public JS/CSS bundles to `*.cloudflareaccess.com` triggers the strict CSP (`script-src 'self'`, `style-src 'self'`) and leaves users stuck on `Loading MatiWheels…`.
 `cloud/verify-production.js` now explicitly verifies that `/` , `/driver/`, and every referenced `/static/*` asset return HTTP 200 without redirecting to `cloudflareaccess.com`.
 
-### Free Option 1 maps & optional R2 PMTiles
-- Default vector basemap: **OpenFreeMap** (`https://tiles.openfreemap.org/styles/liberty`) rendered directly by MapLibre GL 5.24.2 with 3D building extrusions, 60°/44° driving tilt, `3D`/`2D` toggle, circular bearing smoothing, speed-adaptive zoom, GPS-to-route snapping, and zero Worker/D1 hits per tile.
-- Self-hosted option: upload a Mati City / Davao Oriental `.pmtiles` archive + style JSON to a **Cloudflare R2** bucket and set `MW_MAP_STYLE_URL=https://<your-r2-domain>/style.json`.
+### Mati basemap
+MapLibre renders the checked-in OpenFreeMap extract for booking and navigation. The Pages build expands it to same-origin vector tiles and a local SVG street layer for Leaflet. Android packages those assets. MapLibre uses device fonts. A failed archive switches to OpenFreeMap Liberty. A failed renderer leaves the local street layer available. No public OSM tile requests are needed.
+
+For optional R2 delivery, upload the exact checked archive from `maps/mati.pmtiles` as `mati.pmtiles` in a dedicated private bucket and bind it to Pages production as `MATI_MAPS`. Check request allowances before enabling this path. The Worker serves bounded vector tiles at `/api/mati/{z}/{x}/{y}.pbf` without exposing the bucket. Compare a tile such as 14/13936/7874 with the static build before enabling traffic. Removing the binding and republishing returns to static delivery. No R2 subscription or routing account is created by a build.
 - Legacy TomTom proxy mode stays available only when `MW_MAP_PROVIDER=tomtom`, `MW_NAVIGATION_MAP_READY=true`, and `TOMTOM_API_KEY` are all explicitly set.
 
 ### Additive migration `0003-production-hardening.sql`
