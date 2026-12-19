@@ -30,7 +30,7 @@ const forApp=payload=>appRole?{...payload,role:appRole}:payload
 if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
 const launchRole=portalSessions.launchRole(appRole)
-const redirectingSession=!!launchRole&&launchRole!==appRole
+const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
 if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
  portalSessions.remove(appRole,token)
@@ -117,8 +117,8 @@ function matchingFields(){
 }
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement.')){
-  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft})
+ if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement. With push enabled, you stay available here for 30 minutes even if you close the app. Go offline before leaving.')){
+  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft,fixedShift:true})
  }
 }
 async function goOnlineGPS(){
@@ -175,7 +175,7 @@ function partySummary(ride,receipt=false){
 }
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
+function logout(){window.mwAlerts?.reset();stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
 let method='Cash'
 const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
 const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
@@ -602,6 +602,10 @@ function paint(force){
  $('app').dataset.stage=String(s)
  if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,t.approved?$('conn'):$('out'),(a,intent)=>{
+ if(intent&&t?.trip?.id===a.target&&t.trip.s===1)call(intent,{id:a.target,s:1})
+ else {call('get',{focus:a.target});$('title')?.scrollIntoView({block:'center'})}
+ },tr)
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
@@ -715,6 +719,7 @@ function completeStartup(){
  window.mwBootComplete?.()
 }
 function expirePortalSession(){
+ window.mwAlerts?.reset()
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
  clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
  token='';t=null;draft=null;stamp++;storedTag='';storedJPEG=''
@@ -786,10 +791,10 @@ function openMode(data){
  portalSessions.tab.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
-   location.replace(role==='passenger'?'/':'/driver/')
+   location.replace((role==='passenger'?'/':'/driver/')+(location.hash.startsWith('#alert=')?location.hash:''))
    return true
  }
- if(explicitLogin)history.replaceState(null,"",location.pathname)
+ if(explicitLogin)history.replaceState(null,"",location.pathname+location.hash)
  token=data.token
  return false
 }

@@ -258,7 +258,7 @@ def pwa_session_reopen(browser):
         page.fill("#pass", "synthetic test passphrase")
         page.check("#rememberDevice")
         page.click("#enter")
-        page.wait_for_function("role=>t?.role===role", arg=role)
+        page.wait_for_function("role=>typeof t!=='undefined' && t?.role===role", arg=role)
         page.locator("#app").wait_for(state="visible")
         return page
 

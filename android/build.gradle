@@ -1,0 +1,62 @@
+plugins { id 'com.android.application' version '8.9.2' }
+def releaseInfo = new groovy.json.JsonSlurper().parse(file('../release.json'))
+def generated = layout.buildDirectory.dir('generated/unified')
+tasks.register('unifiedSources', Sync) {
+    into generated
+    from('..') { include 'Main.java','RideActions.java','PilotAccess.java','LiveService.java','driver/Modes.java' }
+    from('../driver') {
+        include 'Main.java'
+        rename 'Main.java','OtherMain.java'
+        filter { line -> line.replaceAll(/\b(Main|PilotAccess|RideActions)\b/, 'Other$1') }
+    }
+    from('..') {
+        include 'PilotAccess.java','RideActions.java'
+        rename '(.+).java','Other$1.java'
+        filter { line -> line.replaceAll(/\b(Main|PilotAccess|RideActions)\b/, 'Other$1') }
+    }
+}
+android {
+    namespace 'ph.matiwheels'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ph.matiwheels.pilot.passenger'
+        minSdk 26
+        targetSdk 35
+        versionCode releaseInfo.androidVersionCode
+        versionName releaseInfo.version
+        ['google_app_id':'MW_FIREBASE_APP_ID','google_api_key':'MW_FIREBASE_CLIENT_KEY',
+         'gcm_defaultSenderId':'MW_FIREBASE_SENDER','project_id':'MW_FIREBASE_PROJECT'].each { name, key ->
+            resValue 'string',name,System.getenv(key) ?: ''
+        }
+    }
+    sourceSets.main {
+        java.srcDir generated
+        res.srcDir '../res'
+        assets.srcDirs = ['../assets','build/mapAssets']
+    }
+    signingConfigs {
+        production {
+            if(System.getenv('KEY')){
+                storeFile file(System.getenv('KEY'))
+                storePassword System.getenv('MW_SIGN_PASSWORD')
+                keyAlias System.getenv('MW_SIGN_ALIAS')
+                keyPassword System.getenv('MW_SIGN_PASSWORD')
+            }
+        }
+    }
+    buildTypes.release { signingConfig signingConfigs.production }
+}
+tasks.register('mapAssets', Sync) {
+    into 'build/mapAssets'
+    from('../out/pages') { include 'mati/**','maplibre-5.24.2/**','vector-map.js' }
+}
+preBuild.dependsOn unifiedSources,mapAssets
+tasks.configureEach {
+    if(name == 'preReleaseBuild')doFirst {
+        ['MW_FIREBASE_APP_ID','MW_FIREBASE_CLIENT_KEY','MW_FIREBASE_SENDER','MW_FIREBASE_PROJECT','KEY','MW_SIGN_PASSWORD','MW_SIGN_ALIAS'].each{
+            if(!System.getenv(it)) throw new GradleException("Missing "+it)
+        }
+        if(!file('../out/pages/mati').exists())throw new GradleException('Run npm run build first')
+    }
+}
+dependencies { implementation 'com.google.firebase:firebase-messaging:24.1.2' }

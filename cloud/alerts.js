@@ -1,0 +1,524 @@
+import { buildPushPayload } from "@block65/webcrypto-web-push";
+import { check, sign, id } from "./security.js";
+import "../web/locations.js";
+const day = 86400000,
+  encode = (s) => new TextEncoder().encode(s);
+const b64 = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+const raw = (s) =>
+  Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
+    c.charCodeAt(0),
+  );
+
+export async function vault(env, device, value, open = false) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    await crypto.subtle.digest("SHA-256", encode("push-v1:" + env.MW_MEDIA)),
+    "AES-GCM",
+    false,
+    ["encrypt", "decrypt"],
+  );
+  const bytes = open ? raw(value) : null;
+  const iv = open
+    ? bytes.slice(0, 12)
+    : crypto.getRandomValues(new Uint8Array(12));
+  const opts = { name: "AES-GCM", iv, additionalData: encode(device) };
+  if (open)
+    return JSON.parse(
+      new TextDecoder().decode(
+        await crypto.subtle.decrypt(opts, key, bytes.slice(12)),
+      ),
+    );
+  return b64([
+    ...iv,
+    ...new Uint8Array(
+      await crypto.subtle.encrypt(opts, key, encode(JSON.stringify(value))),
+    ),
+  ]);
+}
+export function notify(
+  p,
+  owner,
+  kind,
+  target,
+  title,
+  body,
+  stage = null,
+  expires = Date.now() + day,
+  revision = "",
+) {
+  const event = [owner, kind, target, stage, revision].join("."),
+    now = Date.now();
+  p.add(
+    "INSERT OR IGNORE INTO alerts(event,owner,kind,target,title,body,created,expires,stage) VALUES(?,?,?,?,?,?,?,?,?)",
+    event,
+    owner,
+    kind,
+    target,
+    title,
+    body,
+    now,
+    expires,
+    stage,
+  );
+  p.add(
+    `INSERT OR IGNORE INTO alert_jobs(ticket,event,device,proof,due)
+ SELECT lower(hex(randomblob(24))),?,device,proof,? FROM alert_devices
+ WHERE owner=? AND until_ms>? AND (?!='update' OR NOT EXISTS(SELECT 1 FROM alert_preferences WHERE owner=? AND muted=1))`,
+    event,
+    now,
+    owner,
+    now,
+    kind,
+    owner,
+  );
+  p.wake = true;
+}
+export function offer(p, t) {
+  const name = (i) => globalThis.matiLocations[i]?.[0] || "Map pin";
+  const expires = t.direct ? t.expires : Math.min(t.expires, t.rotate);
+  notify(
+    p,
+    t.d,
+    "offer",
+    t.id,
+    "New ride request",
+    (t.pin ? "Pinned pickup near " + name(t.a) : name(t.a)) +
+      " → " +
+      name(t.b) +
+      " · ₱" +
+      t.fare +
+      " · " +
+      t.n +
+      " rider(s)" +
+      (t.groupId ? " · Car " + (t.carIndex + 1) + " of " + t.carCount : ""),
+    1,
+    expires,
+  );
+}
+export function status(p, t) {
+  const label = [
+    "",
+    "",
+    "Driver accepted",
+    "Driver waiting at pickup",
+    "Trip started",
+    "Trip finished · Payment due",
+    "Payment confirmed",
+    "Ride cancelled",
+  ][t.s];
+  if (!label) return;
+  for (const owner of [t.p, t.d])
+    if (owner !== p.actor)
+      notify(
+        p,
+        owner,
+        t.s === 3 ? "waiting" : "update",
+        t.id,
+        t.s === 3 && owner === t.d ? "At pickup" : label,
+        globalThis.matiLocations[t.a]?.[0] +
+          " → " +
+          globalThis.matiLocations[t.b]?.[0] +
+          " · ₱" +
+          t.fare,
+        t.s,
+      );
+}
+export function proximity(p, t, d, fix) {
+  const m = fix.routeProgress,
+    now = Date.now();
+  if (
+    !m ||
+    m.fixTime !== fix.time ||
+    fix.time < now - 15000 ||
+    fix.accuracy > 30 ||
+    m.stage !== t.s ||
+    !Number.isFinite(m.meters) ||
+    !Number.isFinite(m.seconds)
+  )
+    return;
+  let bands = [
+    [500, 240],
+    [200, 120],
+    [30, 35],
+  ];
+  try {
+    const custom = JSON.parse(p.env.MW_APPROACH_BANDS || "null");
+    if (
+      Array.isArray(custom) &&
+      custom.length === 3 &&
+      custom.every(
+        (b, i) =>
+          Array.isArray(b) &&
+          b.length === 2 &&
+          b.every((v) => Number.isFinite(v) && v > 0) &&
+          b[0] <= bands[i][0] * 1.2,
+      )
+    )
+      bands = custom;
+  } catch {
+    console.warn("Invalid approach configuration");
+  }
+  let level = 0;
+  bands.forEach(([distance, eta], i) => {
+    if (
+      m.meters <= distance &&
+      m.seconds <= eta &&
+      (i < 2 || (fix.accuracy <= 20 && m.gap <= 20))
+    )
+      level = i + 1;
+  });
+  const key = "leg" + t.s;
+  const prev = t[key] || 0;
+  if (level <= prev) return;
+  t[key] = level;
+  if (t.s === 2) {
+    const car = d.check.vehicle;
+    notify(
+      p,
+      t.p,
+      "near",
+      t.id,
+      ["", "Driver approaching", "Driver is close", "Driver arriving"][level],
+      d.name +
+        " · " +
+        [car.color, car.make, car.model, car.number].filter(Boolean).join(" ") +
+        " · " +
+        Math.round(m.meters) +
+        " m · " +
+        Math.ceil(m.seconds / 60) +
+        " min",
+      2,
+      now + 60000,
+      level,
+    );
+  }
+  return { level, stage: t.s, meters: m.meters };
+}
+export function validateSubscription(s) {
+  const u = new URL(s.endpoint);
+  check(
+    u.protocol === "https:" &&
+      !u.port &&
+      !u.username &&
+      !u.password &&
+      !u.hash &&
+      u.pathname.length > 2 &&
+      s.endpoint.length < 2048 &&
+      /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|([a-z0-9-]+\.)?push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/.test(
+        u.hostname,
+      ) &&
+      /^[\w-]{87}$/.test(s.keys?.p256dh) &&
+      /^[\w-]{22}$/.test(s.keys?.auth),
+  );
+}
+export async function center(p, q, owner, role, session, expiry) {
+  const now = Date.now(),
+    env = p.env;
+  if (q.op === "alerts") {
+    const items = await p.all(
+      "SELECT * FROM alerts WHERE owner=? AND cleared=0 ORDER BY created DESC,rowid DESC LIMIT 80",
+      owner,
+    );
+    const prefs = await p.first(
+      "SELECT muted FROM alert_preferences WHERE owner=?",
+      owner,
+    );
+    const admin =
+      role === "admin"
+        ? await p.first(
+            `SELECT count(*) pending FROM accounts WHERE role='driver' AND json_extract(profile,'$.check.state')='pending'`,
+          )
+        : {};
+    if (role === "admin")
+      admin.delivery = await p.first(
+        "SELECT count(*) queued,MAX(0,COALESCE(?-MIN(due),0)) delay,(SELECT count(*) FROM alert_jobs WHERE state='failed') failures FROM alert_jobs WHERE state='queued'",
+        now,
+      );
+    return {
+      items,
+      muted: !!prefs?.muted,
+      ...admin,
+      publicKey: (env.VAPID_PRIVATE_KEY && env.VAPID_PUBLIC_KEY) || "",
+      registered: !!(await p.first(
+        "SELECT 1 FROM alert_devices WHERE session=? AND until_ms>?",
+        session,
+        now,
+      )),
+    };
+  }
+  if (q.op === "alertRegister") {
+    const native = q.channel === "android",
+      s = q.subscription;
+    if (native)
+      check(
+        env.FCM_SERVICE_ACCOUNT &&
+          role !== "admin" &&
+          typeof s === "string" &&
+          /^[\w:-]{40,2048}$/.test(s),
+        "Android alerts are unavailable.",
+        503,
+      );
+    else {
+      check(
+        env.VAPID_PRIVATE_KEY && env.VAPID_PUBLIC_KEY,
+        "Web Push is unavailable.",
+        503,
+      );
+      validateSubscription(s);
+    }
+    const device = await sign(
+      env.MW_PEPPER,
+      "device:" + (native ? s : s.endpoint),
+    );
+    const secret = id() + id(),
+      proof = await sign(env.MW_PEPPER, "proof:" + secret);
+    p.add(
+      "DELETE FROM alert_devices WHERE session=? AND channel=?",
+      session,
+      native ? "android" : "web",
+    );
+    p.add(
+      "INSERT OR REPLACE INTO alert_devices VALUES(?,?,?,?,?,?,?,?)",
+      device,
+      owner,
+      role,
+      session,
+      native ? "android" : "web",
+      await vault(env, device, s),
+      proof,
+      Math.min(expiry, now + 30 * day),
+    );
+    await p.commit();
+    return { secret };
+  }
+  if (q.op === "alertRemove")
+    p.add("DELETE FROM alert_devices WHERE session=?", session);
+  else if (q.op === "alertMute")
+    p.add(
+      "INSERT OR REPLACE INTO alert_preferences VALUES(?,?)",
+      owner,
+      q.muted === true ? 1 : 0,
+    );
+  else if (q.op === "alertRead" || q.op === "alertClear") {
+    check(q.event === null || typeof q.event === "string");
+    p.add(
+      "UPDATE alerts SET seen=1,cleared=MAX(cleared,?) WHERE owner=? AND (? IS NULL OR event=?)",
+      q.op === "alertClear" ? 1 : 0,
+      owner,
+      q.event,
+      q.event,
+    );
+  } else check(false);
+  await p.commit();
+  return {};
+}
+// Provider messages contain only an opaque ticket. Resolve it against the
+// current registration, live session and assignment even after offline delay.
+const valid = ` FROM alert_jobs j JOIN alerts a ON a.event=j.event
+ JOIN alert_devices d ON d.device=j.device AND d.proof=j.proof AND d.owner=a.owner
+ LEFT JOIN rides r ON r.id=a.target
+ WHERE a.expires>?1 AND d.until_ms>?1 AND a.cleared=0 AND a.seen=0 AND (a.kind!='update' OR NOT EXISTS(SELECT 1 FROM alert_preferences WHERE owner=a.owner AND muted=1))
+ AND ((d.role='admin' AND EXISTS(SELECT 1 FROM owners WHERE digest=d.session AND expires>?1))
+ OR EXISTS(SELECT 1 FROM sessions s JOIN accounts u ON u.id=s.owner WHERE s.digest=d.session AND s.owner=d.owner AND s.expires>?1 AND u.role=d.role AND COALESCE(json_extract(u.profile,'$.disabled'),0)=0))
+ AND (a.stage IS NULL OR (r.stage=a.stage AND (r.d=d.owner OR r.p=d.owner)))
+ AND (a.kind!='offer' OR (r.d=d.owner AND json_extract(r.data,'$.extra') IS NULL))
+ AND (a.kind!='near' OR (json_extract(r.data,'$.live.time')>?1-30000 AND NOT EXISTS(SELECT 1 FROM alerts newer WHERE newer.target=a.target AND newer.kind='near' AND newer.created>a.created)))
+ AND (a.kind!='application' OR EXISTS(SELECT 1 FROM accounts u WHERE u.id=a.target AND json_extract(u.profile,'$.check.state')='pending'))`;
+export async function resolveTicket(p, q) {
+  check(
+    /^[a-f0-9]{48}$/.test(q.ticket) && /^[a-f0-9]{64}$/.test(q.secret),
+    "Expired alert",
+    403,
+  );
+  const now = Date.now();
+  const row = await p.first(
+    `SELECT a.*,d.role,CASE WHEN a.kind='near' THEN json_extract(r.data,'$.live.pos') END AS location` +
+      valid +
+      " AND j.ticket=?2 AND d.proof=?3 AND j.fetched IS NULL",
+    now,
+    q.ticket,
+    await sign(p.env.MW_PEPPER, "proof:" + q.secret),
+  );
+  check(row, "Expired alert", 410);
+  check(
+    await p.first(
+      "UPDATE alert_jobs SET fetched=? WHERE ticket=? AND fetched IS NULL RETURNING ticket",
+      now,
+      q.ticket,
+    ),
+    "Expired alert",
+    410,
+  );
+  return row;
+}
+let auth;
+async function fcm(account, token, ticket, ttl) {
+  const config = JSON.parse(account),
+    now = Math.floor(Date.now() / 1000);
+  if (!auth || auth.email !== config.client_email || auth.until < now) {
+    const url = "https://oauth2.googleapis.com/token";
+    const jwt = [
+      { alg: "RS256", typ: "JWT" },
+      {
+        iss: config.client_email,
+        scope: "https://www.googleapis.com/auth/firebase.messaging",
+        aud: url,
+        iat: now,
+        exp: now + 3600,
+      },
+    ]
+      .map((v) => b64(encode(JSON.stringify(v))))
+      .join(".");
+    const key = await crypto.subtle.importKey(
+      "pkcs8",
+      raw(config.private_key.replace(/-----[^-]+-----|\s/g, "")),
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const assertion =
+      jwt +
+      "." +
+      b64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, encode(jwt)));
+    const result = await fetch(url, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion,
+      }),
+    });
+    if (!result.ok) throw Error("FCM authentication");
+    auth = {
+      email: config.client_email,
+      until: now + 3300,
+      token: (await result.json()).access_token,
+    };
+  }
+  return fetch(
+    "https://fcm.googleapis.com/v1/projects/" +
+      encodeURIComponent(config.project_id) +
+      "/messages:send",
+    {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        Authorization: "Bearer " + auth.token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message: {
+          token,
+          data: { ticket },
+          android: { priority: "high", ttl: ttl + "s" },
+        },
+      }),
+    },
+  );
+}
+export async function drain(env) {
+  const db = env.DB,
+    now = Date.now();
+  const jobs = await db
+    .prepare(
+      `UPDATE alert_jobs SET attempts=attempts+1,due=? WHERE ticket IN (SELECT ticket FROM alert_jobs WHERE state='queued' AND due<=? ORDER BY due LIMIT 8) RETURNING ticket,attempts`,
+    )
+    .bind(now + 30000, now)
+    .all();
+  await Promise.all(
+    jobs.results.map(async ({ ticket, attempts }) => {
+      const row = await db
+        .prepare("SELECT d.*,a.expires" + valid + " AND j.ticket=?2")
+        .bind(Date.now(), ticket)
+        .first();
+      let status = 0,
+        state = "obsolete",
+        dead = false;
+      if (row)
+        try {
+          const sub = await vault(env, row.device, row.sealed, true),
+            ttl = Math.max(1, Math.floor((row.expires - Date.now()) / 1000));
+          let res;
+          if (row.channel === "web") {
+            validateSubscription(sub);
+            const payload = await buildPushPayload(
+              { data: JSON.stringify({ ticket }), options: { ttl } },
+              sub,
+              {
+                subject:
+                  env.VAPID_SUBJECT || "https://matiwheels-pilot.pages.dev",
+                privateKey: env.VAPID_PRIVATE_KEY,
+                publicKey: env.VAPID_PUBLIC_KEY,
+              },
+            );
+            const headers = new Headers(payload.headers);
+            headers.set("Urgency", "high");
+            res = await fetch(sub.endpoint, {
+              ...payload,
+              headers,
+              redirect: "error",
+              signal: AbortSignal.timeout(5000),
+            });
+            dead = [404, 410].includes(res.status);
+          } else {
+            res = await fcm(env.FCM_SERVICE_ACCOUNT, sub, ticket, ttl);
+            dead =
+              res.status === 404 && (await res.text()).includes("UNREGISTERED");
+          }
+          status = res.status;
+          state = res.ok
+            ? "accepted"
+            : dead
+              ? "gone"
+              : status === 429 || status >= 500 || status === 408
+                ? "queued"
+                : "failed";
+        } catch {
+          state = "queued";
+        }
+      if (attempts >= 6 && state === "queued") state = "failed";
+      if (dead)
+        await db
+          .prepare("DELETE FROM alert_devices WHERE device=? AND proof=?")
+          .bind(row.device, row.proof)
+          .run();
+      await db
+        .prepare(
+          "UPDATE alert_jobs SET state=?,status=?,sent=?,due=? WHERE ticket=? AND attempts=?",
+        )
+        .bind(
+          state,
+          status,
+          state === "accepted" ? Date.now() : null,
+          Date.now() + Math.min(300000, 2000 * 2 ** attempts),
+          ticket,
+          attempts,
+        )
+        .run();
+      if (state === "failed" || state === "queued")
+        console.warn("Push delivery", state, status, attempts);
+    }),
+  );
+}
+export async function cleanup(db) {
+  const now = Date.now();
+  await db.batch([
+    db
+      .prepare(
+        "DELETE FROM alert_devices WHERE until_ms<=? OR (session NOT IN (SELECT digest FROM owners) AND session NOT IN (SELECT digest FROM sessions))",
+      )
+      .bind(now),
+    db
+      .prepare(
+        "DELETE FROM alert_jobs WHERE event IN (SELECT event FROM alerts WHERE created<?)",
+      )
+      .bind(now - 30 * day),
+    db.prepare("DELETE FROM alerts WHERE created<?").bind(now - 30 * day),
+  ]);
+}

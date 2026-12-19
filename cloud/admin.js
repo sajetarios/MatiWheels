@@ -199,6 +199,7 @@ function updateRoutingFreshness() {
 }
 setInterval(updateRoutingFreshness, 1000);
 function closeConsole() {
+  window.mwAlerts?.reset();
   clearTimeout(timer);
   portalSessions.remove("admin",key);
   key = "";
@@ -210,6 +211,7 @@ function closeConsole() {
   location.reload();
 }
 async function lock() {
+  window.mwAlerts?.reset();
   const session = key;
   // Remove access locally immediately, even when offline.
   portalSessions.remove("admin",session);
@@ -364,6 +366,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     const refreshRoutingView = isRead && tab === "Routing & usage" && data.routingUsage;
     if ((presenceOnly || requestMain !== main) && !focusNext && !refreshRoutingView) updatePresence(data);
     else { draw(data, isRead); restoreFocus(); }
+    if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin("Drivers",a.target));
     readSucceeded = op === "list";
   } catch (e) {
     if (key && key === requestSession && isRead) routingReadFailed = true;

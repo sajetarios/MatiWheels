@@ -50,8 +50,9 @@ public class Main extends Activity {
   h.postDelayed(this,1000);
  }};
  int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
+ protected void onNewIntent(Intent i){super.onNewIntent(i);Modes.tap(i);if(t!=null&&!busy)send("get",key);}
  public void onCreate(Bundle state){
-  super.onCreate(state);
+  super.onCreate(state);Modes.tap(getIntent());
   loadLocations();
   driver=true;
   if(driver)initNavigationSpeech();
@@ -71,8 +72,8 @@ public class Main extends Activity {
   }
   drawPage();
  }
- protected void onResume(){super.onResume();active=true;if(web!=null)web.onResume();access.showIfNeeded();if(pendingStart)beginLive();if(wantMatchingStart)startMatchingWatch();else syncMatchingWatch();h.post(refreshLive);h.removeCallbacks(polling);lastPoll=-60000;h.post(polling);}
- protected void onPause(){active=false;getWindow().getDecorView().setKeepScreenOn(false);stopNavigationSpeech();js("map.track(null)");if(web!=null)web.onPause();h.removeCallbacks(refreshLive);stopMatchingWatch();stopGps();h.removeCallbacks(polling);super.onPause();}
+ protected void onResume(){super.onResume();active=true;LiveService.visible=true;if(web!=null)web.onResume();access.showIfNeeded();if(pendingStart)beginLive();if(wantMatchingStart)startMatchingWatch();else syncMatchingWatch();h.post(refreshLive);h.removeCallbacks(polling);lastPoll=-60000;h.post(polling);}
+ protected void onPause(){active=false;LiveService.visible=false;getWindow().getDecorView().setKeepScreenOn(false);stopNavigationSpeech();js("map.track(null)");if(web!=null)web.onPause();h.removeCallbacks(refreshLive);stopMatchingWatch();stopGps();h.removeCallbacks(polling);super.onPause();}
  void initNavigationSpeech(){
   navigationSpeech=new TextToSpeech(getApplicationContext(),status->h.post(()->{
    if(status!=TextToSpeech.SUCCESS||navigationSpeech==null||isDestroyed())return;
@@ -95,7 +96,7 @@ public class Main extends Activity {
  synchronized boolean speakNavigation(String message,String rideId,int stage){
   JSONObject state=t;
   if(!active||!driver||state==null||rideId==null||!rideId.equals(state.optString("id"))||stage<2||stage>4||stage!=state.optInt("s")||!navigationSpeechReady||navigationSpeech==null||message==null||message.isEmpty()||message.length()>300)return false;
-  try{return navigationSpeech.speak(message,TextToSpeech.QUEUE_FLUSH,null,"matiwheels-navigation")==TextToSpeech.SUCCESS;}catch(Exception ignored){return false;}
+  try{Bundle opts=new Bundle();opts.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,LiveService.volume);return navigationSpeech.speak(message,TextToSpeech.QUEUE_FLUSH,opts,"matiwheels-navigation")==TextToSpeech.SUCCESS;}catch(Exception ignored){return false;}
  }
  TextView text(LinearLayout host,String value,int size,int color,boolean bold){
   TextView e=new TextView(this);e.setText(value);e.setTextSize(size);e.setTextColor(color);e.setGravity(Gravity.CENTER_VERTICAL);
@@ -607,6 +608,7 @@ public class Main extends Activity {
    authForm();
    return;
   }
+  if(Modes.alerts!=null)Modes.alerts.mount(this,root,key,driver?"driver":"passenger",t);
   if(t.optInt("approved")!=1)verification();
   else{
    navigation();
@@ -686,7 +688,7 @@ public class Main extends Activity {
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){modeProof="";wantMatchingStart=false;stopMatchingWatch();rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=2;drawPage();}
+ void logout(){if(Modes.alerts!=null)Modes.alerts.forget(this);modeProof="";wantMatchingStart=false;stopMatchingWatch();rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=2;drawPage();}
  LinearLayout inset(LinearLayout host,int color){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setBackground(round(color,22));box.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -861,6 +863,7 @@ public class Main extends Activity {
    if(Arrays.asList("request","approvePickup","offerPayment","confirmPayment","promote").contains(op))q.put("idempotencyKey","mw_"+UUID.randomUUID().toString().replace("-",""));
    if(driver&&matchingSample!=null&&System.currentTimeMillis()-matchingSample.optLong("time")<=30000&&
      ((op.equals("online")&&useMatchingFix)||(op.equals("get")&&active&&t!=null&&t.optInt("s")==0&&t.optBoolean("online")&&"gps".equals(t.optString("matchingSource"))&&matchingSample.optLong("time")>t.optLong("matchingAt"))))q.put("matchingFix",matchingSample);
+   if(op.equals("online")&&!useMatchingFix)q.put("fixedShift",true);
    useMatchingFix=false;
    q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a).put("locationCount",places.length);
 
@@ -895,6 +898,13 @@ public class Main extends Activity {
      if(t==null||t.optInt("s")!=next.optInt("s")||op.equals("online")||op.equals("offline")){stopGps();draft=null;}
      if(t!=null&&t.optInt("s")==5&&next.optInt("s")!=5)toast("Test payment confirmed");
      key=id;t=next;
+     if(driver&&next.optInt("s")==1&&next.optString("id").equals(Modes.alertTarget)){
+      String action=Modes.intent,alertRide=Modes.alertTarget;Modes.alertTarget="";
+      if("Accept".equals(action)||"Decline".equals(action))new AlertDialog.Builder(this)
+       .setMessage(action+" this ride?").setPositiveButton(action,(x,w)->{
+        if(t!=null&&alertRide.equals(t.optString("id"))&&t.optInt("s")==1)send("Accept".equals(action)?"accept":"skip",key);
+       }).setNegativeButton("Cancel",null).show();
+     }
      syncMatchingWatch();
      if(driver&&(!liveTrip()||!LiveService.ride.equals(t.optString("id")))&&!LiveService.ride.isEmpty())stopLive();
      validUntil=0;
@@ -1059,6 +1069,11 @@ public class Main extends Activity {
     @JavascriptInterface public void note(String message){runOnUiThread(()->{if(note!=null)note.setText(message);});}
     @JavascriptInterface public void route(String requestId,String payload){runOnUiThread(()->requestRouting(requestId,payload));}
     @JavascriptInterface public boolean voiceAvailable(){return navigationSpeechReady;}
+    @JavascriptInterface public void configureVoice(boolean enabled,float volume,String rideId){
+     if(t!=null&&t.optString("id").equals(rideId)){LiveService.voiceRide=enabled?rideId:"";LiveService.volume=Math.max(.1f,Math.min(1f,volume));}
+    }
+    @JavascriptInterface public void arrivalSpoken(String leg,int level){LiveService.spoken.put(leg,level);}
+    @JavascriptInterface public boolean speaking(){return navigationSpeech!=null&&navigationSpeech.isSpeaking();}
     @JavascriptInterface public boolean speak(String message,String rideId,int stage){return speakNavigation(message,rideId,stage);}
     @JavascriptInterface public void stopSpeaking(){stopNavigationSpeech();}
     @JavascriptInterface public boolean startNavigation(){
@@ -1112,7 +1127,7 @@ public class Main extends Activity {
  int matchingTicket;
  void chooseMatchingMode(){
   if(busy||!editable())return;
-  new AlertDialog.Builder(this).setTitle("Go online").setMessage("Use current GPS for nearby ride matching while this screen is open. Your exact idle location is not shown to passengers. A fixed location will not follow your movement.")
+  new AlertDialog.Builder(this).setTitle("Go online").setMessage("Use current GPS for nearby ride matching while this screen is open. Your exact idle location is not shown to passengers. With push enabled, a fixed location keeps you available there for 30 minutes after closing. Go offline before leaving.")
    .setPositiveButton("Use current GPS",(dialog,which)->{wantMatchingStart=true;startMatchingWatch();})
    .setNeutralButton("Use selected location",(dialog,which)->{wantMatchingStart=false;stopMatchingWatch();useMatchingFix=false;if(editable())send("online",key);})
    .setNegativeButton("Cancel",null).show();
@@ -1188,6 +1203,7 @@ public class Main extends Activity {
  }
  public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
   super.onRequestPermissionsResult(code,permissions,results);
+  if(code==71){if(results.length>0&&results[0]==0&&Modes.alerts!=null)Modes.alerts.register(this,key,driver?"driver":"passenger");else toast("Enable alerts in Android settings.");return;}
   if(code==27){if(checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0){if(active)startMatchingWatch();}else matchingUnavailable();return;}
   if(code==20){if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0)checkNotifications();else toast("Precise GPS permission needed to share.");return;}
   if(code==21){beginLive();return;}

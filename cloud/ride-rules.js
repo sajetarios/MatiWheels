@@ -35,7 +35,7 @@ const unpack = (row) => ({
 });
 const approved = (d) =>
   !d.disabled && d.check.state === "approved" && d.check.expires > Date.now();
-const online = (d) => approved(d) && d.online && d.seen > Date.now() - 90000;
+const online = (d) => approved(d) && d.online && (d.seen > Date.now() - 90000 || (d.matchingSource==="manual" && d.availableUntil>Date.now()));
 const MATCH_FRESH = 60000;
 // Heartbeats alone must never refresh a GPS location. Explicit fixed pins
 // and legacy clients remain supported for controlled pilot tests.

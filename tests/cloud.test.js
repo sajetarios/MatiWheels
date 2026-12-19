@@ -225,6 +225,10 @@ test("Pages Worker and persistent D1", async (t) => {
       const submit = { step: 4, revision: 1, application, attest: true };
       await d("saveApplication", submit);
       await d("submitCheck", submit);
+      const inbox=await owner("alerts");
+      assert.equal(inbox.pending,1);
+      assert.equal(inbox.items[0].kind,"application");
+      assert.equal((await api(pk,passenger,"alerts")).items.length,0);
       driverId = (await owner("list")).drivers[0].id;
       await owner("correction", {
         id: driverId,
@@ -234,6 +238,7 @@ test("Pages Worker and persistent D1", async (t) => {
       await d("submitCheck", { ...submit, revision: 2 });
       await owner("verify", { id: driverId, revision: 2 }, 409);
       await owner("verify", { id: driverId, revision: 3 });
+      assert.equal((await d("alerts")).items.filter(a=>a.kind==="decision").length,2);
       await d("vehiclePhoto", { revision: 3, share: true, jpeg: "bad" }, 409);
     },
   );
@@ -631,7 +636,12 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.equal((await d("get")).trip.a, undefined);
     await owner("rate", { rate: 12, rev: 0 });
     await d("message", { id: ride, text: "Too early" }, 409);
+    const offers=(await d("alerts")).items.filter(a=>a.target===ride);
+    assert.equal(offers.length,1);
+    assert.match(offers[0].body,/₱/);
+    assert.equal((await p("alerts")).items.some(a=>a.kind==="offer"),false);
     await d("accept", { id: ride });
+    assert.equal((await p("alerts")).items[0].title,"Driver accepted");
   });
   await t.test("private ride chat and opt-in contact", async () => {
     const id = ride;
