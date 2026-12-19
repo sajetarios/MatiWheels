@@ -1,4 +1,4 @@
-import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup} from './alerts.js';
+import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
 import { matiTile } from "./mati-tiles.js";
@@ -203,7 +203,7 @@ class Pilot {
     this.jobs = [];
     if(this.wake && this.ctx?.waitUntil){
       this.wake=false;
-      this.ctx.waitUntil(drain(this.env).catch(()=>console.error("Push drain failed")));
+      this.ctx.waitUntil(dispatch(this.env).catch(()=>console.error("Push drain failed")));
     }
   }
   audit(action, target, detail = {}) {
@@ -1414,12 +1414,12 @@ class Pilot {
             this.add("INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at) VALUES(?,?,?,'manual',?,?,'pending','{}',?,?)",
              id(),peer.id,peer.method,Math.round(peer.fare*100),peer.receiptCode,Date.now(),Date.now());
           }
-          this.store(peer); status(this,peer);
+          this.store(peer); status(this,peer,d);
         }
       }
       const prevStage = t.s;
       const result = transition(t, d, driver, q);
-      if(t.s!==prevStage)status(this,t);
+      if(t.s!==prevStage)status(this,t,d);
       if (op === "approvePickup") {
         t.receiptCode = await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
       }
@@ -1901,6 +1901,7 @@ class Pilot {
           "UPDATE owners SET expires=MAX(expires,?) WHERE digest=? AND expires>? RETURNING expires",
           now + 900000,digest,now);
         check(renewed,"Unlock the console again.",403);
+        await this.sql("UPDATE alert_devices SET until_ms=? WHERE session=?",renewed.expires,digest).run();
         return {remaining:renewed.expires-now};
       }
       const owner = token.length === 64 && await this.first(

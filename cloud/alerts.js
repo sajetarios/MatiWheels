@@ -99,7 +99,7 @@ export function offer(p, t) {
     expires,
   );
 }
-export function status(p, t) {
+export function status(p, t, driver) {
   const label = [
     "",
     "",
@@ -119,7 +119,19 @@ export function status(p, t) {
         t.s === 3 ? "waiting" : "update",
         t.id,
         t.s === 3 && owner === t.d ? "At pickup" : label,
-        globalThis.matiLocations[t.a]?.[0] +
+        (t.s === 3 && driver
+          ? driver.name +
+            " · " +
+            [
+              driver.check.vehicle.color,
+              driver.check.vehicle.make,
+              driver.check.vehicle.number,
+            ]
+              .filter(Boolean)
+              .join(" ") +
+            " · "
+          : "") +
+          globalThis.matiLocations[t.a]?.[0] +
           " → " +
           globalThis.matiLocations[t.b]?.[0] +
           " · ₱" +
@@ -325,9 +337,13 @@ const valid = ` FROM alert_jobs j JOIN alerts a ON a.event=j.event
  AND ((d.role='admin' AND EXISTS(SELECT 1 FROM owners WHERE digest=d.session AND expires>?1))
  OR EXISTS(SELECT 1 FROM sessions s JOIN accounts u ON u.id=s.owner WHERE s.digest=d.session AND s.owner=d.owner AND s.expires>?1 AND u.role=d.role AND COALESCE(json_extract(u.profile,'$.disabled'),0)=0))
  AND (a.stage IS NULL OR (r.stage=a.stage AND (r.d=d.owner OR r.p=d.owner)))
- AND (a.kind!='offer' OR (r.d=d.owner AND json_extract(r.data,'$.extra') IS NULL))
+ AND (a.kind!='offer' OR (r.d=d.owner AND json_extract(r.data,'$.extra') IS NULL AND EXISTS(
+ SELECT 1 FROM accounts u WHERE u.id=r.d AND json_extract(u.profile,'$.online')=1
+ AND json_extract(u.profile,'$.check.state')='approved' AND json_extract(u.profile,'$.check.expires')>?1
+ AND (json_extract(u.profile,'$.seen')>?1-90000 OR json_extract(u.profile,'$.availableUntil')>?1))))
  AND (a.kind!='near' OR (json_extract(r.data,'$.live.time')>?1-30000 AND NOT EXISTS(SELECT 1 FROM alerts newer WHERE newer.target=a.target AND newer.kind='near' AND newer.created>a.created)))
- AND (a.kind!='application' OR EXISTS(SELECT 1 FROM accounts u WHERE u.id=a.target AND json_extract(u.profile,'$.check.state')='pending'))`;
+ AND (a.kind!='application' OR EXISTS(SELECT 1 FROM accounts u WHERE u.id=a.target AND json_extract(u.profile,'$.check.state')='pending'
+ AND a.event LIKE '%.'||json_extract(u.profile,'$.check.revision')))`;
 export async function resolveTicket(p, q) {
   check(
     /^[a-f0-9]{48}$/.test(q.ticket) && /^[a-f0-9]{64}$/.test(q.secret),
@@ -336,7 +352,7 @@ export async function resolveTicket(p, q) {
   );
   const now = Date.now();
   const row = await p.first(
-    `SELECT a.*,d.role,CASE WHEN a.kind='near' THEN json_extract(r.data,'$.live.pos') END AS location` +
+    `SELECT a.*,d.role,CASE WHEN a.kind IN ('near','waiting') AND json_extract(r.data,'$.live.time')>?1-30000 THEN json_extract(r.data,'$.live.pos') END AS location` +
       valid +
       " AND j.ticket=?2 AND d.proof=?3 AND j.fetched IS NULL",
     now,
@@ -386,7 +402,7 @@ async function fcm(account, token, ticket, ttl) {
       b64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, encode(jwt)));
     const result = await fetch(url, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(5000),
       body: new URLSearchParams({
         grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -406,7 +422,7 @@ async function fcm(account, token, ticket, ttl) {
       "/messages:send",
     {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(5000),
       headers: {
         Authorization: "Bearer " + auth.token,
@@ -431,6 +447,7 @@ export async function drain(env) {
     )
     .bind(now + 30000, now)
     .all();
+  let retry = false;
   await Promise.all(
     jobs.results.map(async ({ ticket, attempts }) => {
       const row = await db
@@ -462,7 +479,7 @@ export async function drain(env) {
             res = await fetch(sub.endpoint, {
               ...payload,
               headers,
-              redirect: "error",
+              redirect: "manual",
               signal: AbortSignal.timeout(5000),
             });
             dead = [404, 410].includes(res.status);
@@ -501,10 +518,18 @@ export async function drain(env) {
           attempts,
         )
         .run();
+      if (state === "queued" && attempts === 1) retry = true;
       if (state === "failed" || state === "queued")
         console.warn("Push delivery", state, status, attempts);
     }),
   );
+  return retry;
+}
+export async function dispatch(env) {
+  if (await drain(env)) {
+    await new Promise((resolve) => setTimeout(resolve, 4200));
+    await drain(env);
+  }
 }
 export async function cleanup(db) {
   const now = Date.now();

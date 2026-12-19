@@ -12,7 +12,7 @@ export default {
           "Content-Type": "application/json",
           Authorization: "Bearer " + token,
         },
-        redirect: "error",
+        redirect: "manual",
         body: JSON.stringify({ op: "alertClock", time }),
       },
     );

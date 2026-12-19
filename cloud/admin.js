@@ -325,6 +325,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     if (key !== requestSession) return;
     if (!res.ok) {
       if (res.status === 403) {
+        window.mwAlerts?.reset();
         portalSessions.remove("admin",key);
         deadline = 0;
         key = "";

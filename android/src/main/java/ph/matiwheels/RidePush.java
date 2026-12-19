@@ -28,6 +28,10 @@ public final class RidePush extends FirebaseMessagingService {
    try(Scanner in=new Scanner(c.getInputStream(),"UTF-8")){return new JSONObject(in.useDelimiter("\\A").next());}
   }finally{c.disconnect();}
  }
+ static String fingerprint(String session){
+  try{return android.util.Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(session.getBytes("UTF-8")),android.util.Base64.NO_WRAP);}
+  catch(Exception e){throw new IllegalStateException(e);}
+ }
  static void forget(Context c){
   prefs(c).edit().clear().apply();
   c.getSystemService(NotificationManager.class).cancelAll();
@@ -42,7 +46,7 @@ public final class RidePush extends FirebaseMessagingService {
     try{
      JSONObject data=post(new JSONObject().put("op","alertRegister").put("role",role).put("channel","android").put("subscription",token),key);
      if(a.isDestroyed())return;
-     prefs(a).edit().putString("secret",data.getString("secret")).apply();
+     prefs(a).edit().putString("secret",data.getString("secret")).putString("session",fingerprint(key)).remove("renew").apply();
      toast(a,"Ride notifications enabled.");
     }catch(Exception e){toast(a,"Could not enable alerts. Check connection and retry.");}
    }).start()).addOnFailureListener(a,e->toast(a,"Check Google Play services and retry."));
@@ -77,6 +81,13 @@ public final class RidePush extends FirebaseMessagingService {
   }).start();
  }
  static void mount(Activity a,LinearLayout root,String key,String role,JSONObject state){
+  SharedPreferences store=prefs(a);
+  String current=fingerprint(key);
+  if(!current.equals(store.getString("session",current)))forget(a);
+  if(store.getBoolean("renew",false)){
+   store.edit().remove("renew").apply();
+   if(Build.VERSION.SDK_INT<33||a.checkSelfPermission("android.permission.POST_NOTIFICATIONS")==0)register(a,key,role);
+  }
   Button b=new Button(a);b.setText("Notifications");b.setAllCaps(false);
   b.setOnClickListener(v->inbox(a,key,role,"alerts",false));root.addView(b);
   long remaining=state.optLong("offerUntil")-System.currentTimeMillis();
@@ -110,7 +121,7 @@ public final class RidePush extends FirebaseMessagingService {
     n.setWhen(a.getLong("expires")).setUsesChronometer(true).setChronometerCountDown(true);
     for(String action:new String[]{"Accept","Decline"})n.addAction(new Notification.Action.Builder(0,action,tap(a,action)).build());
    }
-   nm.notify(a.getString("event"),1,n.build());
+   nm.notify("near".equals(a.optString("kind"))?"near-"+a.optString("target"):a.getString("event"),1,n.build());
   }catch(Exception e){android.util.Log.w("MatiWheels","Alert expired or unavailable");}
  }
  PendingIntent tap(JSONObject a,String action){

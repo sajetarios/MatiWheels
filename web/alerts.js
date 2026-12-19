@@ -6,8 +6,20 @@
     parent.append(node);
     return node;
   };
+  async function fingerprint(value) {
+    const hash = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(value),
+    );
+    return btoa(String.fromCharCode(...new Uint8Array(hash)));
+  }
+  async function closeAlerts() {
+    const sw = await navigator.serviceWorker?.getRegistration("/");
+    if (sw) for (const alert of await sw.getNotifications()) alert.close();
+  }
   function reset() {
     if (!active) return;
+    closeAlerts().catch(() => {});
     active.dialog.remove();
     active.button.remove();
     clearInterval(active.timer);
@@ -123,7 +135,9 @@
           }));
         const cache = await caches.open("mw-device-v1");
         const result = await api("alertRegister", { subscription });
+        await closeAlerts();
         await cache.put("/.mw-device", new Response(result.secret));
+        await cache.put("/.mw-account", new Response(await fingerprint(token)));
         await refresh();
       }
       function render() {
@@ -203,6 +217,22 @@
         try {
           const result = await api("alerts");
           if (id !== sequence) return;
+          if (window.caches && window.crypto?.subtle) {
+            const cache = await caches.open("mw-device-v1");
+            const selector = await (await cache.match("/.mw-account"))?.text();
+            const current = await fingerprint(token);
+            if (selector && selector !== current) {
+              await cache.delete("/.mw-device");
+              await cache.delete("/.mw-account");
+              await closeAlerts();
+            }
+            result.registered =
+              result.registered &&
+              selector === current &&
+              !!(await cache.match("/.mw-device")) &&
+              window.Notification?.permission === "granted";
+          }
+          if (id !== sequence || active !== state) return;
           data = result;
           items = data.items;
           tick();

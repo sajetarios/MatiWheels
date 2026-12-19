@@ -598,6 +598,7 @@ function streets(node,onPin,onNote,options={}){
    return true
   }
   if(!repeat&&(display.kind==='arrive'||display.continuation)&&arrivalLevels.has(arrivalKey))return false
+  if(!repeat&&arrival&&speechDirection)return false
   const cue=mwNavigation.voiceCue(display)
   if(!cue)return false
   const key=leg+':'+road.loadedAt+':'+cue.key
