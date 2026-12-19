@@ -367,7 +367,7 @@ def run(engine, name, index):
         assert api(pk, op="get", role="passenger")["trip"]["live"]["accuracy"] == 15
         api(dk, op="liveStop", **args)
         assert "live" not in api(pk, op="get", role="passenger")["trip"]
-        a.get_by_text("Rides", exact=True).click()
+        a.locator("#admin-section").select_option("Rides")
         a.get_by_text("Refresh", exact=True).click()
         a.locator("section").filter(has_text="Accepted").first.wait_for()
         for s in [3, 4, 5]:
