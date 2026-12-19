@@ -60,7 +60,16 @@ function historyPage(body,filter=0){
  $('sheet').dataset.page='history'
  const rows=t.history
  const hero=part(body,'div','rideSummary')
- part(hero,'small','eyebrow','Test fares · Last 10 rides')
+ part(hero,'small','eyebrow',rows.some(r=>r.monetized)?'Fares · Last 10 rides':'Test fares · Last 10 rides')
+ if(t.productionMode){
+  const spot=part(body,'div','')
+  fleetAPI('partnerSpot').then(({label})=>{
+   if(!label||!spot.isConnected)return
+   spot.className='rideSummary'
+   part(spot,'small','eyebrow','Sponsored · Local partner')
+   part(spot,'strong','',label)
+  }).catch(()=>spot.remove())
+ }
  part(hero,'strong','',money(fees(rows)))
  part(hero,'span','',rows.filter(h=>h.s===6).length+' completed')
  if(!rows.length){
@@ -151,7 +160,7 @@ function walletPage(body){
  const completed=rows.filter(h=>h.s===6).length;
  const intro=part(body,'div','mwWalletIntro');
  part(intro,'span','mwTestTag','TEST WALLET');
- part(intro,'p','','Track your commission credits and ride earnings.');
+ part(intro,'p','',t.service?'Pilot credits are separate from paid service credits.':'Track your commission credits and ride earnings.');
  const hero=part(body,'section','mwWalletHero');
  const head=part(hero,'div','mwWalletHeroTop');
  part(head,'span','','Commission credit');
@@ -161,6 +170,7 @@ function walletPage(body){
  part(hero,'strong','mwWalletBalance',money(t.balance/100)).id='walletBalance';
  part(hero,'p','','Available for pilot commission fees and sponsored placement.');
  const rate=part(hero,'div','mwWalletRate');
+ rate.hidden=!!t.service;
  part(rate,'span','','Commission rate · New requests');
  part(rate,'strong','',t.currentRate+'%').id='walletRate';
  walletBreakdown(body,gross,cost,completed);
@@ -192,7 +202,7 @@ function walletPage(body){
  const info=part(notice,'span','mwWalletNoticeIcon','i');info.setAttribute('aria-hidden','true');
  const copy=part(notice,'div','');
  part(copy,'strong','','Pilot credits only');
- part(copy,'p','','Ask Super Admin for test credits. No real payments, transfers or withdrawals.');
+ part(copy,'p','',t.service?'Sponsored placements use only test credits.':'Ask Super Admin for test credits. No real payments, transfers or withdrawals.');
 }
 function driverEarningsPage(body){
  $('sheet').dataset.page='earnings';

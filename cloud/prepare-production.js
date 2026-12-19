@@ -76,7 +76,7 @@ export function assertProjectTarget(project, target, requireNavigation = false) 
     throw new Error("Production D1 binding does not match; refusing deployment.");
   if (production?.env_vars?.TOMTOM_API_KEY?.type !== "secret_text")
     throw new Error("Production TOMTOM_API_KEY must be a Cloudflare secret before deployment.");
-  for (const name of ["ORS_API_KEY", "GEOAPIFY_API_KEY", "PAYMONGO_WEBHOOK_SECRET", "XENDIT_CALLBACK_TOKEN"]) {
+  for (const name of ["ORS_API_KEY", "GEOAPIFY_API_KEY", "PAYMONGO_SECRET_KEY", "PAYMONGO_WEBHOOK_SECRET", "XENDIT_CALLBACK_TOKEN"]) {
     if (production?.env_vars?.[name] && production.env_vars[name].type !== "secret_text")
       throw new Error(`Production ${name} must be a Cloudflare secret before deployment.`);
   }
@@ -108,11 +108,12 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, hardening = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = [
     ...validateRoutingMigration(migration),
     ...(hardening ? validateHardeningMigration(hardening) : []),
+    ...(revenue ? validateRevenueMigration(revenue) : []),
   ];
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.account}`;
   async function api(path, body) {
@@ -161,7 +162,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update(hardening ? migration + "\n" + hardening : migration).digest("hex");
+  const digest = createHash("sha256").update([migration,hardening,revenue].filter(Boolean).join("\n")).digest("hex");
   log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
 }
@@ -171,7 +172,13 @@ const HARDENING_TABLES = new Set([
   "routing_v2_usage", "routing_v2_state", "fare_distance_cache",
 ]);
 
+export function validateRevenueMigration(sql) {
+  return validateTables(sql, new Set(["revenue_config","revenue_entries","revenue_offers","revenue_orders"]));
+}
 export function validateHardeningMigration(sql) {
+  return validateTables(sql, HARDENING_TABLES);
+}
+function validateTables(sql, tables) {
   if (typeof sql !== "string" || !sql.trim() || Buffer.byteLength(sql) > 32768)
     throw new Error("Hardening migration is empty or oversized; refusing deployment.");
   const statements = [];
@@ -186,12 +193,12 @@ export function validateHardeningMigration(sql) {
   const objects = [];
   for (const parts of statements) {
     let type, name, table;
-    if (parts.slice(0, 5).join(" ") === "create table if not exists" && HARDENING_TABLES.has(parts[5]) && parts[6] === "(" && parts.at(-1) === ")") {
+    if (parts.slice(0, 5).join(" ") === "create table if not exists" && tables.has(parts[5]) && parts[6] === "(" && parts.at(-1) === ")") {
       type = "table";
       name = table = parts[5];
     } else if (
-      (parts.slice(0, 5).join(" ") === "create index if not exists" && parts[6] === "on" && HARDENING_TABLES.has(parts[7])) ||
-      (parts.slice(0, 6).join(" ") === "create unique index if not exists" && parts[7] === "on" && HARDENING_TABLES.has(parts[8]))
+      (parts.slice(0, 5).join(" ") === "create index if not exists" && parts[6] === "on" && tables.has(parts[7])) ||
+      (parts.slice(0, 6).join(" ") === "create unique index if not exists" && parts[7] === "on" && tables.has(parts[8]))
     ) {
       const unique = parts[1] === "unique";
       type = "index";
@@ -203,7 +210,7 @@ export function validateHardeningMigration(sql) {
     if (objects.some((object) => object.name === name)) throw new Error("Hardening migration repeats an object.");
     objects.push({ type, name, tbl_name: table, sql: parts.join(" ") });
   }
-  if (objects.filter((object) => object.type === "table").length !== HARDENING_TABLES.size)
+  if (objects.filter((object) => object.type === "table").length !== tables.size)
     throw new Error("Hardening migration must contain all reviewed hardening tables.");
   return objects;
 }
@@ -218,7 +225,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const hardening = await readFile(new URL("migrations/0003-production-hardening.sql", import.meta.url), "utf8");
     // Any release from v0.41 onward contains the navigation migration.
     const [major, minor] = release.version.split(".").map(Number);
-    await prepareProduction({ migration, hardening, requireNavigation: major > 0 || minor >= 41 });
+    const revenue = await readFile(new URL("migrations/0004-revenue.sql", import.meta.url), "utf8");
+    await prepareProduction({ migration, hardening, revenue, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

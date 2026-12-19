@@ -50,16 +50,17 @@ const matchingReady = (d, now = Date.now()) =>
 const ad = (d) =>
   d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
 
-export function matchDrivers(rows, q, fee, price) {
+export function matchDrivers(rows, q, fee, price, paid=false) {
   const choices = [];
   for (const r of rows) {
     const d = unpack(r);
+    const waived = paid && d.passUntil > Date.now();
     if (
       Math.max(q.a,q.b) >= (d.locationCount || 6) ||
       !matchingReady(d) ||
       d.vehicle !== q.v ||
       d.check.vehicle.seats < q.n ||
-      d.balance < fee
+      (paid ? !waived && (d.serviceCents||0)<fee : d.balance < fee)
     )
       continue;
     const km = distance(q.pin || points[q.a], d.pin || points[d.zone]);
@@ -84,6 +85,7 @@ export function matchDrivers(rows, q, fee, price) {
       performance = monthlyPerformance(d);
     const badge = performance.monthlyTopRated ? "Top rated · 30 days" : "";
     choices.push({
+      waived,
       d,
       km,
       card: {
@@ -146,7 +148,7 @@ export function transition(t, d, driver, q, now = Date.now()) {
       !t.extra
     ) {
       check(
-        integer(q.amount, 1, 100) && d.balance >= (t.fare + q.amount) * t.rate,
+        integer(q.amount, 1, 100) && (t.waived || (t.monetized ? d.serviceCents||0 : d.balance) >= (t.fare + q.amount) * t.rate),
       );
       t.extra = q.amount;
     } else if (

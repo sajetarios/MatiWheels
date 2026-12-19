@@ -183,6 +183,12 @@ def monitor(browser, name, origin):
         requests.append(op)
         expected = UNLOCK if op == "unlock" else SESSION
         assert route.request.all_headers().get("authorization") == "Bearer " + expected
+        if op == "finance":
+            assert body["action"] == "report"
+            assert set(body) == {"op","action","page","offerPage","start","end"}
+            route.fulfill(json=dict(summary=[],rows=[],drivers=[],pending=[],offers=[],discrepancies=[],
+                                    rate=10,rev=0,enabled=False,ready=False,**{"pass":0}))
+            return
         assert body == {"op": op}, "Admin reads must not carry provider credentials or locations"
         if state["expired"] and op != "unlock":
             route.fulfill(status=403, json={"error": "Session expired"})
@@ -259,7 +265,16 @@ def monitor(browser, name, origin):
     refresh()
     expect(page.get_by_text("Includes ₱25 pickup")).to_be_visible()
     initial_list_count = requests.count("list")
-    assert page.locator("nav button").count() == 10
+    assert page.locator("nav button").count() == 11
+    page.get_by_role("button", name="Revenue", exact=True).click()
+    expect(page.get_by_text("Pilot · charges off")).to_be_visible()
+    for panel in ["Summary", "Rates & credits", "Partners & codes", "Ledger"]:
+        page.get_by_role("button", name=panel, exact=True).click()
+        if panel == "Rates & credits":
+            expect(page.get_by_role("button", name="Enable monetization")).to_be_disabled()
+        for width in [320,390,1280]:
+            page.set_viewport_size({"width":width,"height":900})
+            no_overflow(page,width)
     before_sim = requests.copy()
     page.set_viewport_size({"width": 320, "height": 844})
     page.get_by_role("button", name="Simulation", exact=True).click()

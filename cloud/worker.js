@@ -1,3 +1,4 @@
+import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
 import { matiTile } from "./mati-tiles.js";
 import {approved,online,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
 import {sampleCapacity,capacity} from "./capacity.js";
@@ -569,7 +570,8 @@ class Pilot {
         } : {}),
         ad: ad(u),
         sponsorship: this.sponsorshipSummary(vehicle, u.id, await this.sponsorshipRows(vehicle)),
-        currentRate: this.rate,
+        currentRate: this.enabled && u.passUntil>Date.now() ? 0 : this.rate,
+        ...(this.enabled ? {service:{cents:u.serviceCents||0,pass:this.pass,until:u.passUntil||0}} : {}),
         favoriteRequests: u.favoriteRequests !== false,
         approved: +valid,
         check:
@@ -646,6 +648,7 @@ class Pilot {
       }
       if ([2, 4].includes(t.s)) view.routing = await routingSnapshot(this.db, this.env, t);
       if ([2, 3, 4].includes(t.s) && (configuredMapProvider(this.env) === "openfreemap" || navigationReady(this.env))) view.vectorMap = true;
+      if (t.waived) {view.rate=0;view.feeCents=0;}
       out.trip = view;
     }
     return out;
@@ -659,7 +662,8 @@ class Pilot {
    AND NOT EXISTS (SELECT 1 FROM rides WHERE d=a.id AND stage<6)`,
         u.id,
       );
-    return matchDrivers(rows, q, fee, price);
+    const paid = price.id ? price.monetized : this.enabled;
+    return matchDrivers(rows, q, fee, price, paid);
   }
   async book(u, q) {
     check(q.favorite == null || typeof q.favorite === "boolean");
@@ -719,6 +723,7 @@ class Pilot {
       custom: !!q.pin,
       ...price,
       rate: this.rate,
+      ...(this.enabled ? {monetized:true,waived:pick.waived} : {}),
       direct: !!q.target,
       ...(q.favorite === true ? { favorite: true } : {}),
       km: pick.km,
@@ -753,9 +758,16 @@ class Pilot {
     const now = Date.now();
     const closed = closedRide(t, d, paid, passenger);
     if (paid) {
-      const commissionCents = feeFor(t);
-      this.money(d, -commissionCents, "Ride commission", t.id);
-      this.save(d);
+      const commissionCents = t.monetized && t.waived ? 0 : feeFor(t);
+      if(t.monetized){
+        closed.monetized=true;
+        closed.feeCents=commissionCents;
+        if(t.waived) closed.rate=0;
+        serviceFee(this,d,t,commissionCents);
+      }else{
+        this.money(d, -commissionCents, "Ride commission", t.id);
+        this.save(d);
+      }
       this.add(
         "INSERT INTO links(p,d,link) VALUES(?,?,?) ON CONFLICT(p,d) DO NOTHING",
         t.p,
@@ -773,7 +785,7 @@ class Pilot {
           extra: t.extra || 0,
           commissionCents,
           driverNetCents: t.fare * 100 - commissionCents,
-          rate: t.rate,
+          rate: closed.rate,
           method: t.method,
           tariffVersion: t.tariff?.version || null,
         },
@@ -799,7 +811,7 @@ class Pilot {
     if (!t.direct && t.expires > Date.now() && !t.extra) {
       const skipped = [...(t.skipped || []), t.d];
       const candidate = (await this.choices({ id: t.p }, t, t, t.rate)).find(
-        (r) => !skipped.includes(r.d.id) && r.d.balance >= feeFor(t),
+        (r) => !skipped.includes(r.d.id) && (t.monetized ? r.waived || (r.d.serviceCents||0)>=feeFor(t) : r.d.balance >= feeFor(t)),
       );
       if (candidate) {
         candidate.d.lastOfferedAt = Date.now();
@@ -807,6 +819,7 @@ class Pilot {
         this.store({
           ...t,
           d: candidate.d.id,
+          ...(t.monetized ? {waived:candidate.waived} : {}),
           skipped,
           km: candidate.km,
           rotate: Date.now() + 45000,
@@ -891,6 +904,13 @@ class Pilot {
     check(
       q.role === u.role || (op.startsWith("live") && q.role == null && driver),
     );
+    if(op==="partnerSpot"){
+      check(!driver);
+      if(!this.enabled)return {};
+      const spot=await this.first("SELECT label FROM revenue_offers WHERE kind='Partner' AND active=1 AND used>0 AND ends>? ORDER BY random() LIMIT 1",Date.now());
+      return {label:spot?.label||""};
+    }
+    if (["buyCredit","verifyCredit","subscribe","redeem"].includes(op)) return driverRevenue(this,u,q);
     if (op === "switchMode") {
       const result = await this.switchMode(u,q,ip,row.sessionExpiry);
       if (!this.browser) return result;
@@ -1313,7 +1333,7 @@ class Pilot {
       },
     );
     const totals = await this.first(
-      "SELECT count(*) AS n, coalesce(sum(json_extract(data,'$.fare')),0) AS gross,coalesce(sum(coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate')))),0) AS fees FROM rides WHERE stage=6",
+      "SELECT count(*) AS n, coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE json_extract(data,'$.fare') END),0) AS gross,coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate'))) END),0) AS fees FROM rides WHERE stage=6",
     );
     const generatedAt = Date.now();
     const today = Math.floor((generatedAt + PHT_OFFSET) / DAY);
@@ -1375,6 +1395,7 @@ class Pilot {
       passengers,
       active: rides.length,
       rate: this.rate,
+      monetization: this.enabled,
       rev: this.settingRev,
       totals: [totals.n, totals.gross, totals.fees],
       recent,
@@ -1385,12 +1406,13 @@ class Pilot {
   }
   async admin(q) {
     const { op, id: k } = q;
+    if (op === "finance") return finance(this,q);
     if (op === "routingUsage") return { routingUsage: await this.usage() };
     if (op === "ledgerExport") {
       const rows = await this.all(
         `SELECT pi.id,pi.ride,pi.method,pi.provider,pi.provider_ref,pi.amount_cents,pi.receipt_code,pi.status,pi.created_at,pi.updated_at,
-         COALESCE(w.delta,0) AS commission_delta_cents
-         FROM payment_intents pi LEFT JOIN wallet w ON w.event=pi.ride
+         COALESCE(w.delta,e.credit,0) AS commission_delta_cents
+         FROM payment_intents pi LEFT JOIN wallet w ON w.event=pi.ride LEFT JOIN revenue_entries e ON e.event=pi.ride
          ORDER BY pi.updated_at DESC LIMIT 500`,
       );
       const escape = (v) => {
@@ -1732,8 +1754,10 @@ class Pilot {
     if (path === "/api/pilot" && ["previewMap","navigationMap","liveFix","liveCheck","liveStop","liveStart","route"].includes(q.op))
       return this.act(token,q,ip);
     const settings = await this.first(
-      "SELECT rate,rev FROM settings WHERE id=1",
+      "SELECT s.rate,s.rev,r.enabled,r.pass FROM settings s LEFT JOIN revenue_config r ON r.id=s.id WHERE s.id=1",
     );
+    this.enabled = settings.enabled === 1;
+    this.pass = settings.pass || 0;
     this.rate = settings.rate;
     this.settingRev = settings.rev;
     if (path !== "/admin/placements") return this.act(token, q, ip);
@@ -1770,6 +1794,15 @@ async function handlePaymentWebhook(request, env, headers) {
     const expected = await sign(secret, `${parts.t}.${rawBody}`);
     const supplied = parts.li || parts.te || parts.v1 || "";
     check(supplied && equal(expected, supplied), "Invalid webhook signature.", 401);
+    if(parsed?.data?.attributes?.type==="checkout_session.payment.paid"){
+      const session=parsed.data.attributes.data?.id;
+      if(typeof session==="string" && await env.DB.prepare("SELECT 1 FROM revenue_orders WHERE session=?").bind(session).first()){
+        const p=new Pilot(env);
+        p.actor="paymongo";
+        return Response.json(await verifyOrder(p,session),{headers});
+      }
+      return Response.json({ignored:true},{headers});
+    }
     provider = "paymongo";
     eventId = String(parsed?.data?.id || "");
     const attrs = parsed?.data?.attributes?.data?.attributes || {};
