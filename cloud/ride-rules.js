@@ -50,12 +50,13 @@ const matchingReady = (d, now = Date.now()) =>
 const ad = (d) =>
   d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
 
-export function validateParty({v,n,carSeats,payMode,method,op}) {
+export function validateParty({v,n,carSeats,payMode,method,op,pedicab}) {
   check(integer(v,0,2) && integer(n,1,[6,1,5][v]), "Select a vehicle with enough seats.");
   check(carSeats === undefined || (v===0 && [4,6].includes(carSeats) && n<=carSeats),
     "Choose a 4- or 6-seater that fits your group.");
   check(payMode === undefined || (v===2 && ["each","group"].includes(payMode)),
     "Choose how to pay for the pedicab.");
+  check(pedicab===undefined || v===2 && ["shared","exclusive"].includes(pedicab),"Choose shared or exclusive.");
   if(payMode==="each") check(n>1 && (op!=="request" || method==="Cash"),
     "Use cash for separate payments or choose one group payment.");
 }
@@ -97,6 +98,7 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
     const badge = performance.monthlyTopRated ? "Top rated · 30 days" : "";
     choices.push({
       waived,
+      pool:r.pool,
       d,
       km,
       card: {
@@ -110,6 +112,7 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
         year,
         color,
         seats,
+        ...(q.pedicab==="shared"?{remaining:seats-(r.reserved||0)}:{}),
         rating,
         sponsored,
         badge,
@@ -220,6 +223,9 @@ export function closedRide(t, d, paid, passenger) {
     rate,
     custom,
     offered,
+    ...(t.groupId ? {groupId:t.groupId,carIndex:t.carIndex,carCount:t.carCount,
+      groupPercent:t.groupPercent,discountCents:t.discountCents,fullCents:t.fullCents} : {}),
+    ...(t.pedicab ? {pedicab:t.pedicab} : {}),
     ...(t.exclusive ? {exclusive:true,carSeats:t.carSeats} : {}),
     ...(t.payMode ? {payMode:t.payMode} : {}),
     ...(favorite === true ? { favorite: true } : {}),

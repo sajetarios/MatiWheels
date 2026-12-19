@@ -642,3 +642,139 @@ test("Service credits, PayMongo verification, incentives, ride charges and recon
   );
   assert.equal((await d("buyCredit", order)).status, 409);
 });
+
+import {points as dispatchStops} from "../cloud/ride-rules.js";
+import {allocate} from "../cloud/dispatch.js";
+
+async function dispatchFixture(t,vehicles){
+  const db=createDB(),now=Date.now();
+  const env=makeEnv(db,{MW_ROAD_FARES:"true",ORS_API_KEY:"synthetic-ors-key-test"});
+  t.mock.method(globalThis,"fetch",async()=>new Response("",{status:503}));
+  t.after(()=>db.sqlite.close());
+  const users={};
+  for(const [index,name] of ["p1","p2","p3",...Object.keys(vehicles)].entries()){
+    const token=(index+1).toString(16).repeat(64);
+    const role=vehicles[name]?"driver":"passenger";
+    const profile={name,ref:name,vehicle:vehicles[name]===5?2:0,zone:0,online:true,seen:now,balance:50000,
+      check:{state:"approved",expires:now+600000,vehicle:{seats:vehicles[name]||1,model:"Test"}}};
+    db.sqlite.prepare("INSERT INTO accounts VALUES(?,?,?,?,?,?,0)").run(name,role,name,"salt","verify",JSON.stringify(profile));
+    db.sqlite.prepare("INSERT INTO sessions VALUES(?,?,?)").run(await sign(env.MW_PEPPER,"session:"+token),name,now+600000);
+    users[name]=async(op,args={},status=200)=>{
+      const r=await api(env,{op,role,...args},{token});
+      assert.equal(r.status,status,name+" "+op+" "+JSON.stringify(r.data.error));
+      return r.data;
+    };
+  }
+  for(const v of [0,2]){
+    const key=dispatchStops[0].map(x=>x.toFixed(4)).join(",")+":1:"+v;
+    db.sqlite.prepare("INSERT INTO fare_distance_cache VALUES(?,?,?,?,?)").run(key,"ors",5000,10,now+120000);
+  }
+  const book=async(user,fields,status=200)=>{
+    const q={a:0,b:1,method:"Cash",...fields};
+    const {priceQuote,groupPlan}=await user("fareQuote",{...q,consent:true});
+    return user("request",{...q,priceQuote,groupPlan},status);
+  };
+  return {db,env,book,...users};
+}
+
+test("Group Ride reserves together, blocks early departure and settles one discounted invoice",async t=>{
+  const {db,book,p1,p2,d1,d2}=await dispatchFixture(t,{d1:4,d2:4});
+  const request={v:0,n:8};
+  const state=await book(p1,request);
+  assert.equal(state.trip.invoice.total,30400);
+  assert.equal(state.trip.invoice.discount,1600);
+  await p2("fareQuote",{...request,a:0,b:1,consent:true},409);
+  const a=(await d1("get")).trip.id,b=(await d2("get")).trip.id;
+  await d1("accept",{id:a});
+  await d1("advance",{id:a,s:2},409);
+  await d2("accept",{id:b});
+  for(const [d,id] of [[d1,a],[d2,b]]){
+    for(const s of [2,3,4])await d("advance",{id,s});
+    await p1("offerPayment",{id});
+    const closed=await d("confirmPayment",{id});
+    assert.equal(closed.balance,49200);
+  }
+  const receipt=await p1("get");
+  assert.equal(receipt.history.length,1);
+  assert.equal(receipt.history[0].invoice.complete,true);
+  assert.equal(receipt.history[0].fare,304);
+  assert.equal(db.sqlite.prepare("SELECT sum(amount_cents) paid FROM payment_intents WHERE status='settled'").get().paid,30400);
+  assert.equal(db.sqlite.prepare("SELECT sum(delta) cents FROM wallet WHERE reason='Group Ride discount credit'").get().cents,1600);
+});
+
+test("Group rejection releases every reserved car without charging",async t=>{
+  const {db,book,p1,d1,d2}=await dispatchFixture(t,{d1:4,d2:6});
+  await book(p1,{v:0,n:10});
+  await d1("accept",{id:(await d1("get")).trip.id});
+  await d2("skip",{id:(await d2("get")).trip.id});
+  assert.equal((await p1("get")).trip,undefined);
+  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides WHERE stage=7").get().n,2);
+  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM wallet").get().n,0);
+});
+
+test("Shared pedicab joins only compatible bookings, protects seats and settles separately",async t=>{
+  const {book,p1,p2,p3,d1}=await dispatchFixture(t,{d1:5});
+  const q={v:2,n:2,pedicab:"shared"};
+  const a=(await book(p1,q)).trip.id;
+  await d1("accept",{id:a});
+  const b=(await book(p2,q)).trip.id;
+  await book(p3,q,409);
+  await book(p3,{...q,n:1,pedicab:"exclusive"},409);
+  assert.equal((await p3("preview",{...q,n:1,a:0,b:2})).available,null);
+  await d1("accept",{id:b});
+  const id=(await d1("get")).trip.id;
+  for(const s of [2,3])await d1("advance",{id,s});
+  const joined=await d1("roadside",{id,delta:1,previous:0});
+  assert.equal(joined.trip.occupied,5);
+  await d1("roadside",{id,delta:1,previous:1},409);
+  await d1("advance",{id,s:4});
+  for(const [p,ride] of [[p1,a],[p2,b]]){
+    const state=await p("get");
+    assert.equal(state.trip.s,5);
+    assert.equal(state.trip.manifest,undefined);
+    await p("offerPayment",{id:ride});
+    await d1("confirmPayment",{id:ride});
+  }
+  const exclusive=(await book(p3,{...q,n:1,pedicab:"exclusive"})).trip;
+  assert.equal(exclusive.fare,130);
+  await book(p2,q,409);
+});
+
+test("Group allocation optimizes available seats, rounds once and supports disabling the discount",()=>{
+  for(let n=7;n<=24;n++){
+    const plan=allocate(n,{4:6,6:4},{4:16013,6:19216},5);
+    assert.equal(plan.cars.reduce((sum,c)=>sum+c.passengers,0),n);
+    assert.ok(plan.cars.every(c=>c.passengers>0&&c.passengers<=c.size));
+    assert.equal(plan.discount,Math.round(plan.gross*0.05));
+  }
+  assert.equal(allocate(8,{4:2,6:2},{4:16000,6:19200},0).total,32000);
+  assert.throws(()=>allocate(8,{4:0,6:1},{4:16000,6:19200},5));
+});
+
+test("Super Admin sets the Group Ride rate and the platform funds it without reducing earnings",async t=>{
+  const {db,env,book,p1,d1,d2}=await dispatchFixture(t,{d1:4,d2:4});
+  const path="/admin/placements";
+  const {token}=(await api(env,{op:"unlock"},{path,token:env.MW_ADMIN_KEY})).data;
+  const settings={op:"finance",action:"settings",rev:0,rate:10,pass:0,enabled:false};
+  assert.equal((await api(env,{...settings,groupPercent:110},{path,token})).status,409);
+  assert.equal((await api(env,{...settings,groupPercent:7},{path,token})).status,200);
+  db.sqlite.exec("UPDATE revenue_config SET enabled=1; UPDATE accounts SET profile=json_set(profile,'$.serviceCents',50000) WHERE role='driver'");
+  const state=await book(p1,{v:0,n:8});
+  assert.equal(state.trip.invoice.total,29760);
+  const cars=[d1,d2],ids=[];
+  for(const d of cars){
+    const id=(await d("get")).trip.id;
+    ids.push(id);
+    await d("accept",{id});
+  }
+  for(const [i,d] of cars.entries()){
+    const id=ids[i];
+    for(const s of [2,3,4])await d("advance",{id,s});
+    await p1("offerPayment",{id});
+    const settled=await d("confirmPayment",{id});
+    assert.equal(settled.service.cents,50000+1120-1600);
+    assert.equal(settled.service.cents-50000+14880,14400);
+  }
+  assert.equal(db.sqlite.prepare("SELECT sum(cost) cost FROM revenue_entries").get().cost,2240);
+  assert.equal(db.sqlite.prepare("SELECT sum(income) income FROM revenue_entries").get().income,3200);
+});

@@ -1,3 +1,4 @@
+import {prepareDispatch} from "../cloud/dispatch.js";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -155,6 +156,9 @@ test("Pages Worker and persistent D1", async (t) => {
     for (const query of sql.replace(/^--.*$/gm, "").split(";"))
       if (query.trim()) await db.prepare(query).run();
   }
+  await prepareDispatch({db,first:sql=>db.prepare(sql).first()});
+  await prepareDispatch({db,first:sql=>db.prepare(sql).first()});
+  assert.equal((await db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'protect_assignment_%'").first()).n,2);
   async function api(token, role, op, fields = {}, status = 200) {
     const body = JSON.stringify({ role, op, ...fields });
     const path = role === "admin" ? "/admin/placements" : "/api/pilot";

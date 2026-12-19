@@ -6,7 +6,7 @@ SELECT COUNT(*) AS wallet_entries, SUM(delta) AS centavos FROM wallet;
 SELECT COUNT(*) AS incorrect_balances FROM accounts a WHERE role='driver' AND
  json_extract(profile,'$.balance') <> COALESCE((SELECT SUM(delta) FROM wallet WHERE driver=a.id),0);
 SELECT COUNT(*) AS incorrect_commissions FROM rides r LEFT JOIN wallet w ON r.id=w.event
- WHERE (r.stage=6 AND (w.event IS NULL OR w.driver<>r.d OR w.delta<>-json_extract(data,'$.fare')*json_extract(data,'$.rate')))
+ WHERE (r.stage=6 AND coalesce(json_extract(data,'$.monetized'),0)=0 AND (w.event IS NULL OR w.driver<>r.d OR w.delta<>-coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate')))))
  OR (r.stage<>6 AND w.event IS NOT NULL);
 SELECT COUNT(*) AS invalid_pairings FROM rides r JOIN accounts p ON r.p=p.id JOIN accounts d ON r.d=d.id WHERE p.role<>'passenger' OR d.role<>'driver';
 SELECT COUNT(*) AS orphan_photos FROM media m LEFT JOIN accounts a ON a.id=m.driver WHERE m.tag IS NOT json_extract(a.profile,'$.photoTag');
@@ -20,3 +20,7 @@ SELECT COUNT(*) AS mismatched_payment_intents FROM payment_intents pi JOIN rides
  OR pi.amount_cents<>json_extract(r.data,'$.fare')*100;
 SELECT COUNT(*) AS orphan_payment_intents FROM payment_intents pi LEFT JOIN rides r ON pi.ride=r.id WHERE r.id IS NULL;
 SELECT provider, COUNT(*) AS webhook_events FROM payment_webhook_events GROUP BY provider;
+SELECT COUNT(*) AS incorrect_group_credits FROM rides r LEFT JOIN wallet w ON w.event='group-'||r.id
+ WHERE r.stage=6 AND coalesce(json_extract(data,'$.monetized'),0)=0
+ AND coalesce(json_extract(data,'$.discountCents'),0)>0 AND
+ (w.driver IS NOT r.d OR w.delta IS NOT json_extract(data,'$.discountCents'));

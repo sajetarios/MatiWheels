@@ -173,6 +173,10 @@ def run(engine, name, origin):
             rows = [] if mode["state"] == "empty" else [car]
             route.fulfill(json={"available": rows[0] if rows else None,
                                 "choices": rows, "sponsored": [], "monthlyTopRated": []})
+        elif body["op"] == "fareQuote" and body.get("n") == 8:
+            route.fulfill(json={"invoice": {"cars": [{"size": 4, "passengers": 4, "cents": 15200}]*2,
+                              "gross": 32000, "percent": 5, "discount": 1600, "total": 30400},
+                              "groupPlan": "demo", "priceQuote": {"expires": 9999999999999}})
         elif body["op"] == "request":
             route.fulfill(json={**account, "trip": {**body, "id": "layout-request", "s": 1,
                                 "fare": 100, "minutes": 7}})
@@ -274,8 +278,13 @@ def run(engine, name, origin):
         # Vehicle selection still changes the real preview request and capacity.
         page.locator("#cars").get_by_role("button", name="Motorcycle", exact=True).click()
         page.wait_for_function("$('carName').textContent === 'Motorcycle' && homeRequest === ''")
-        assert page.locator("#n option").count() == 6
+        assert page.locator("#n option").count() == 24
         assert any(r.get("op") == "preview" and r.get("v") == 1 for r in requests)
+        page.select_option("#n", "8")
+        page.get_by_role("button", name="Check cars & total").click()
+        page.get_by_role("button", name="Book 2 cars · ₱304").wait_for()
+        assert "₱16" in page.locator("#sheet").inner_text()
+        page.locator("#close").click()
         page.select_option("#n", "6")
         page.wait_for_function("v === 0 && homeRequest === '' && homeList[0]?.seats === 6")
         assert page.locator("#partyMode").input_value() == "6"
@@ -286,6 +295,10 @@ def run(engine, name, origin):
         page.locator("#rdBack").click()
         page.select_option("#n", "5")
         page.locator("#cars").get_by_role("button", name="Pedicab", exact=True).click()
+        page.select_option("#pedicabMode", "exclusive")
+        page.wait_for_function("selection().pedicab === 'exclusive' && homeRequest === ''")
+        assert any(r.get("pedicab") == "exclusive" for r in requests)
+        page.select_option("#pedicabMode", "shared")
         page.select_option("#partyMode", "each")
         assert page.locator("#methods button:disabled").count() == 3
         page.locator("#rideJump").click()

@@ -57,6 +57,8 @@ export function priceFor(policy, meters, riders, rate, minutes) {
 function payload(session,q,offer) {
   const fields=["mw-fare-v1",session,q.a,q.b,q.v,q.n,q.pin||null,offer.version,offer.rev,offer.meters,offer.minutes,offer.expires];
   if(q.carSeats===6 || q.payMode==="each") fields.push(q.carSeats??null,q.payMode??null);
+  if(q.pedicab) fields.push("pedicab",q.pedicab);
+  if(q.groupPlan) fields.push("cars",q.groupPlan);
   return JSON.stringify(fields);
 }
 export async function makeFareOffer(secret,session,q,policy,rev,meters,minutes,now=Date.now()) {
@@ -71,7 +73,7 @@ export async function verifyFareOffer(secret,session,q,policy,rev,rate,now=Date.
     typeof o.sig==="string" && /^[a-f0-9]{64}$/.test(o.sig) &&
     equal(o.sig,await sign(secret,payload(session,q,o))),
     "Check the current fare before booking. The price may have changed; update the app if needed.");
-  return priceFor(policy,o.meters,q.n,rate,o.minutes);
+  return priceFor(policy,o.meters,q.pedicab==="exclusive"?5:q.n,rate,o.minutes);
 }
 export const feeFor=t=>Number.isSafeInteger(t.feeCents)?t.feeCents:Math.round(t.rate*t.fare);
 
