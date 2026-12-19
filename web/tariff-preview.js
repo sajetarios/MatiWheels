@@ -28,7 +28,7 @@
     // Calculate in integer centavos, with the explicitly approved distance rule.
     const rounding = rules.rounding || "prorate", basis = rules.basis || "trip", riders = rules.riders ?? 1;
     if (!["prorate","started-km","completed-km"].includes(rounding) ||
-        !["trip","passenger"].includes(basis) || !Number.isInteger(riders) || riders < 1 || riders > 4) return null;
+        !["trip","passenger"].includes(basis) || !Number.isInteger(riders) || riders < 1 || riders > 5) return null;
     const units = rounding === "started-km" ? Math.ceil(extraMeters/1000) :
       rounding === "completed-km" ? Math.floor(extraMeters/1000) : extraMeters/1000;
     const extraCents = Math.round(units * perKmCents);

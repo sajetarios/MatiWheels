@@ -280,3 +280,7 @@ html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer 
 #placeSearch .placeResults button { text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid #404841; overflow-wrap: anywhere; }
 #placeSearch .placeResults button small { padding: 3px 0 0; }
 #placeSearch .placeResults button:is(:hover,:focus) { background: #374139; }
+
+#pay label:has(#partyMode) { display: grid; gap: 4px; margin: 8px 0; color: #d6e4b8; font-size: 13px; }
+#pay #partyMode { width: 100%; min-width: 0; margin: 0; min-height: 44px; font-size: 16px; font-weight: 600; color: #f2f5ec; background: #303b28; border-radius: 10px; padding: 6px; }
+#explore #cars button:disabled, #methods button:disabled { opacity: .5; }

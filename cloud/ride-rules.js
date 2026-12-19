@@ -50,6 +50,16 @@ const matchingReady = (d, now = Date.now()) =>
 const ad = (d) =>
   d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
 
+export function validateParty({v,n,carSeats,payMode,method,op}) {
+  check(integer(v,0,2) && integer(n,1,[6,1,5][v]), "Select a vehicle with enough seats.");
+  check(carSeats === undefined || (v===0 && [4,6].includes(carSeats) && n<=carSeats),
+    "Choose a 4- or 6-seater that fits your group.");
+  check(payMode === undefined || (v===2 && ["each","group"].includes(payMode)),
+    "Choose how to pay for the pedicab.");
+  if(payMode==="each") check(n>1 && (op!=="request" || method==="Cash"),
+    "Use cash for separate payments or choose one group payment.");
+}
+
 export function matchDrivers(rows, q, fee, price, paid=false) {
   const choices = [];
   for (const r of rows) {
@@ -59,7 +69,8 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
       Math.max(q.a,q.b) >= (d.locationCount || 6) ||
       !matchingReady(d) ||
       d.vehicle !== q.v ||
-      d.check.vehicle.seats < q.n ||
+      !integer(d.check.vehicle.seats, q.n, [6,1,5][q.v]) ||
+      (q.carSeats != null && d.check.vehicle.seats !== q.carSeats) ||
       (paid ? !waived && (d.serviceCents||0)<fee : d.balance < fee)
     )
       continue;
@@ -209,6 +220,8 @@ export function closedRide(t, d, paid, passenger) {
     rate,
     custom,
     offered,
+    ...(t.exclusive ? {exclusive:true,carSeats:t.carSeats} : {}),
+    ...(t.payMode ? {payMode:t.payMode} : {}),
     ...(favorite === true ? { favorite: true } : {}),
     ...(tariff ? { tariff, feeCents } : {}),
     // Freeze display fields at settlement. Never retain pins, GPS or documents.
