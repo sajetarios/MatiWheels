@@ -516,7 +516,13 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,onStartNavigation:startLiveNavigation,requestRoute:driver?requestRouting:undefined})
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapResource:async(id,resource,signal)=>{
+  if(!token||t?.trip?.id!==id)throw Error('Trip ended')
+  const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+   body:JSON.stringify(forApp({op:'navigationMap',id,resource})),signal,cache:'no-store'})
+  if(!response.ok)throw Error('Map unavailable '+response.status)
+  return response
+ },onStartNavigation:startLiveNavigation,requestRoute:driver?requestRouting:undefined})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value

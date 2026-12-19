@@ -215,6 +215,12 @@ function streets(node,onPin,onNote,options={}){
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
+ let vector=null
+ function syncVector(r){
+  if(!r.vectorMap||offline||navigator.onLine===false){vector?.remove();vector=null;return}
+  if(!vector&&options.mapResource&&window.mwVectorMap)
+   vector=window.mwVectorMap(stage,m,tiles,(resource,signal)=>options.mapResource(r.id,resource,signal))
+ }
  const spokenCues=new Set()
  tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
 
@@ -564,6 +570,7 @@ function streets(node,onPin,onNote,options={}){
   finally{if(operation===startVersion){starting=false;if(leg===startLeg)updateGuide()}}
  }
  function clearGuidance(){
+  vector?.remove();vector=null
   stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
   clearTimeout(panTimer);manualView=false
   startVersion++;starting=false
@@ -586,6 +593,7 @@ function streets(node,onPin,onNote,options={}){
   if(key===leg){
    const stageChanged=r.s!==tripInfo.s
    tripInfo=r
+   syncVector(r)
    acceptRouting(r.routing)
    if(stageChanged&&r.s===4&&road&&gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35)progressRoad(gps)
    if(stageChanged&&r.s===4&&gps)setFollowing(true)
@@ -668,6 +676,7 @@ function streets(node,onPin,onNote,options={}){
    else if(details.open){details.open=false;details.querySelector('summary').focus()}
   })
   if(m.getZoom()==null)m.setView(r.pin||stops[r.a],15,{animate:false})
+  syncVector(r)
   routeLayer=L.layerGroup().addTo(m)
   acceptRouting(r.routing)
   if(r.s!==3&&gps)setFollowing(true)
@@ -686,6 +695,7 @@ function streets(node,onPin,onNote,options={}){
   const display=road?mwNavigation.guidance(road):null
   const direct=inside(from)?m.distance(from,to):null
   const offlineNow=offline||navigator.onLine===false
+  if(offlineNow&&vector){vector.remove();vector=null}
   const offRoute=road?.offRoute>=2
   const liveEta=!!display&&goodGps&&!offlineNow&&r.s!==3&&!request&&road.offRoute===0
   const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':road.geometryOnly?'Road ETA only':'Guidance ready'):passenger&&!road?(hasGps?'GPS only':'No live GPS'):'Route preview'
@@ -804,9 +814,14 @@ function streets(node,onPin,onNote,options={}){
    Array.from(list.children).forEach((item,i)=>{if(i===display.index)item.setAttribute('aria-current','step');else item.removeAttribute('aria-current')})
   }
   routeLayer.clearLayers();departure?.remove();departure=null
-  if(!inside(from)&&!road){if(fit&&!following)m.fitBounds([start,end],{padding:[48,50],maxZoom:17,animate:false});return}
+  const renderVector=points=>vector?.update({start,end,points,trafficSections,state:traffic.state,
+   weak:!!road?.offRoute,position:hasGps?gps:null,heading:carHeading,offline:offlineNow,
+   drive:!!cameraViewport&&goodGps&&cameraViewport.dataset.driveView!=='waiting',
+   angle:cameraAngle,speed:localSpeed,distance:display?.nextDistance})
+  if(!inside(from)&&!road){renderVector([]);if(fit&&!following)m.fitBounds([start,end],{padding:[48,50],maxZoom:17,animate:false});return}
   const projection=road?mwNavigation.project(road,inside(from)?from:road.start,road.progress,road.progress):null
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
+  renderVector(road?points:[])
   if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
   // Only verified zero delay gets a lime route. Blue is the neutral route.
   if(road)for(const [color,weight] of [['#132b47',14],[traffic.state==='clear'?'#c0f635':'#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)

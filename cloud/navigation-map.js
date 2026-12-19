@@ -24,7 +24,7 @@ export function navigationResource(raw){
   }
   let kind,type;
   const p=url.pathname;
-  const tile=p.match(/^\/maps\/orbis\/(?:display\/(?:vector|raster)\/tile|traffic\/flow\/(?:vector|raster)\/tile|traffic\/tile\/flow)\/(\d{1,2})\/(\d{1,8})\/(\d{1,8})(?:\.pbf)?$/);
+  const tile=p.match(/^\/maps\/orbis\/(?:map-display\/tile|display\/(?:vector|raster)\/tile|traffic\/flow\/(?:vector|raster)\/tile|traffic\/tile\/flow)\/(\d{1,2})\/(\d{1,8})\/(\d{1,8})(?:\.pbf)?$/);
   if(tile){
     const [z,x,y]=tile.slice(1).map(Number),n=2**z;
     check(z>=8&&z<=22&&x<n&&y<n&&x>=tileX(126.09,z)&&x<=tileX(126.39,z)&&y>=tileY(7.05,z)&&y<=tileY(6.84,z),"Map tile outside the Mati service area.",403);
@@ -84,10 +84,14 @@ function scrubStyle(text,key){
   check(!safe.includes(key),"Map style contains unsafe credentials.",502);
   return safe;
 }
+export function navigationReady(env){
+  return typeof env.TOMTOM_API_KEY==="string" && env.TOMTOM_API_KEY.trim().length>=16 &&
+    env.MW_NAVIGATION_MAP_READY==="true" && env.MW_NAVIGATION_DISABLED!=="true";
+}
 export async function navigationMapResource(db,env,context,raw,fetcher=fetch,now=Date.now()){
   const resource=navigationResource(raw);
   const key=typeof env.TOMTOM_API_KEY==="string"?env.TOMTOM_API_KEY.trim():"";
-  check(key.length>=16&&env.MW_NAVIGATION_MAP_READY==="true"&&env.MW_NAVIGATION_DISABLED!=="true","TomTom map is not configured.",503);
+  check(navigationReady(env),"TomTom map is not configured.",503);
   await reserve(db,resource.kind,context.owner,context.session,context.ride,now);
   let response;
   try{response=await fetcher(resource.url.href,{method:"GET",headers:{"TomTom-Api-Key":key,"Accept-Language":"en-PH"},redirect:"error",signal:AbortSignal.timeout(8000)})}
