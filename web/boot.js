@@ -27,7 +27,7 @@
   const recovered = new URL(location.href).searchParams.has(key);
   let blocked = false;
   document.addEventListener('securitypolicyviolation', event => {
-    if (!screen.isConnected || !['script-src', 'script-src-elem', 'style-src', 'style-src-elem'].includes(event.effectiveDirective)) return;
+    if (window.mwAppResourcesReady || !screen.isConnected || !['script-src', 'script-src-elem', 'style-src', 'style-src-elem'].includes(event.effectiveDirective)) return;
     blocked = true;
     clearTimeout(timer);
     message.textContent = 'App resources were blocked (e.g. access login redirect). Retry below or ask the administrator to exclude public app assets from Access.';
@@ -44,4 +44,7 @@
       : 'MatiWheels could not start. Please retry. If the problem continues, contact support.';
   }, 8000);
   window.mwBootComplete = () => { clearTimeout(timer); finish(); };
+  // This async script can arrive after the account scripts. A remaining screen
+  // may be waiting for session verification, not missing application resources.
+  if (window.mwAppResourcesReady) window.mwBootComplete();
 })();
