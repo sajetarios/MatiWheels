@@ -204,6 +204,12 @@ def run(engine, name, index):
         assert not d.get_by_text("Request sponsored placement", exact=False).count()
         d.click("#close")
         p = page("passenger")
+        # Verify the GPS default before explicitly choosing the Baywalk route fixture.
+        p.wait_for_function("draft?.[0]===6.95 && draft?.[1]===126.21")
+        p.click("#placeFieldA")
+        p.fill("#placeSearch input", "Mati Baywalk")
+        p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
+        assert p.evaluate("draft===null && +$('a').value===0")
         p.locator("#suggestion").filter(has_text="Mika").wait_for()
         assert "Sponsored" not in p.locator("#suggestion").inner_text()
         p.locator("#sponsoredDrivers .featuredDriver").filter(has_text="Mika").wait_for()
