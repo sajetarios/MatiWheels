@@ -44,8 +44,9 @@ public class Main extends Activity {
   h.postDelayed(this,1000);
  }};
  int dp(int x){return Math.round(getResources().getDisplayMetrics().density*x);}
+ protected void onNewIntent(Intent i){super.onNewIntent(i);Modes.tap(i);if(t!=null&&!busy)send("get",key);}
  public void onCreate(Bundle state){
-  super.onCreate(state);
+  super.onCreate(state);Modes.tap(getIntent());
   loadLocations();
   driver=false;if(!driver)v=0;
   scroll=new ScrollView(this);
@@ -825,6 +826,7 @@ public class Main extends Activity {
    authForm();
    return;
   }
+  if(Modes.alerts!=null)Modes.alerts.mount(this,root,key,driver?"driver":"passenger",t);
   if(t.optInt("approved")!=1)verification();
   else{
    navigation();
@@ -885,7 +887,7 @@ public class Main extends Activity {
   button(root,"Sign out",false,x->{if(busy)return;send("logout",key);});
   text(root,"Test rides only · No paid rides.",13,muted,false);
  }
- void logout(){modeProof="";rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
+ void logout(){if(Modes.alerts!=null)Modes.alerts.forget(this);modeProof="";rides.resetMessages();access.clear();cachedPhoto=null;cachedTag="";rides.writing=false;mode="signin";methodIndex=0;saved.clear();stopLive();stopGps();draft=null;t=null;key="";alias="";a=0;b=1;n=1;v=driver?2:Math.max(0,favoriteRide);drawPage();}
  LinearLayout inset(LinearLayout host,int color){
   LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
   box.setBackground(round(color,22));box.setPadding(dp(16),dp(13),dp(16),dp(13));
@@ -1083,6 +1085,13 @@ public class Main extends Activity {
      if(t==null||t.optInt("s")!=next.optInt("s")||op.equals("online")||op.equals("offline")){stopGps();draft=null;}
      if(t!=null&&t.optInt("s")==5&&next.optInt("s")!=5)toast("Test payment confirmed");
      key=id;t=next;
+     if(driver&&next.optInt("s")==1&&next.optString("id").equals(Modes.alertTarget)){
+      String action=Modes.intent,alertRide=Modes.alertTarget;Modes.alertTarget="";
+      if("Accept".equals(action)||"Decline".equals(action))new AlertDialog.Builder(this)
+       .setMessage(action+" this ride?").setPositiveButton(action,(x,w)->{
+        if(t!=null&&alertRide.equals(t.optString("id"))&&t.optInt("s")==1)send("Accept".equals(action)?"accept":"skip",key);
+       }).setNegativeButton("Cancel",null).show();
+     }
      if(driver&&(!liveTrip()||!LiveService.ride.equals(t.optString("id")))&&!LiveService.ride.isEmpty())stopLive();
      validUntil=0;
      if(live!=null)try{t.put("live",live);validUntil=SystemClock.elapsedRealtime()+live.optLong("remaining");}catch(Exception ignored){}
@@ -1251,6 +1260,7 @@ public class Main extends Activity {
  }
  public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
   super.onRequestPermissionsResult(code,permissions,results);
+  if(code==71){if(results.length>0&&results[0]==0&&Modes.alerts!=null)Modes.alerts.register(this,key,driver?"driver":"passenger");else toast("Enable alerts in Android settings.");return;}
   if(code==20){if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0)checkNotifications();else toast("Precise GPS permission needed to share.");return;}
   if(code==21){beginLive();return;}
   if(code==7&&checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0)gps();else toast("Location unavailable. Tap the map or choose a landmark.");

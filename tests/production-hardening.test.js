@@ -18,7 +18,7 @@ import {
 } from "../cloud/routing.js";
 import { verifyProduction } from "../cloud/verify-production.js";
 
-function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql", "0004-revenue.sql"]) {
+function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql", "0004-revenue.sql","0005-alerts.sql"]) {
   const sqlite = new DatabaseSync(":memory:");
   for (const file of migrations) sqlite.exec(readFileSync("cloud/migrations/" + file, "utf8"));
   const make = (query, args = []) => ({
@@ -794,3 +794,61 @@ test("Concurrent organizers cannot reserve the same cars or reuse a changed grou
   assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides WHERE stage=1").get().n,2);
   assert.equal(db.sqlite.prepare("SELECT count(distinct p) n FROM rides WHERE stage=1").get().n,1);
 });
+
+test('push transport signs VAPID, encrypts capabilities and retries transient delivery failures',async t=>{
+ const {drain,notify,proximity}=await import('../cloud/alerts.js')
+ const db=createDB(),keyPair=async()=>crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify'])
+ const vapid=await keyPair(),client=await keyPair()
+ const pub=async k=>Buffer.from(await crypto.subtle.exportKey('raw',k.publicKey)).toString('base64url')
+ const env=makeEnv(db,{VAPID_PUBLIC_KEY:await pub(vapid),VAPID_PRIVATE_KEY:(await crypto.subtle.exportKey('jwk',vapid.privateKey)).d})
+ const token=(await api(env,{op:'signup',role:'passenger',phone:'09170000112',name:'Jane Rider',password:'synthetic rider passphrase'})).data.token
+ const owner=db.sqlite.prepare('SELECT id FROM accounts').get().id
+ const request=(op,fields={})=>api(env,{role:'passenger',op,...fields},{token})
+ const subscription={endpoint:'https://fcm.googleapis.com/fcm/send/example',keys:{p256dh:await pub(client),auth:Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url')}}
+ assert.equal((await request('alertRegister',{subscription:{...subscription,endpoint:'https://localhost/push'}})).status,409)
+ const registration=await request('alertRegister',{subscription})
+ assert.equal(registration.status,200)
+ assert.ok(!db.sqlite.prepare('SELECT sealed FROM alert_devices').get().sealed.includes('googleapis'))
+ const p={env,add:(sql,...args)=>db.sqlite.prepare(sql).run(...args)}
+ const event=i=>notify(p,owner,'decision','test'+i,'Private ride','Pickup details')
+ event(1);event(1)
+ assert.equal((await request('alerts')).data.items.length,1)
+ const sent=[],codes=[503,201,410]
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+ sent.push({url,options})
+ return new Response('',{status:codes.shift()})
+ })
+ const job=()=>db.sqlite.prepare('SELECT * FROM alert_jobs ORDER BY rowid DESC LIMIT 1').get()
+ await drain(env)
+ assert.equal(job().state,'queued')
+ assert.equal(sent.length,1)
+ assert.match(sent[0].options.headers.get('Authorization'),/^vapid t=/)
+ assert.equal(sent[0].options.headers.get('Content-Encoding'),'aes128gcm')
+ assert.ok(!Buffer.from(sent[0].options.body).toString().includes('Pickup details'))
+ await drain(env);assert.equal(sent.length,1)
+ db.sqlite.exec('UPDATE alert_jobs SET due=0')
+ await Promise.all([drain(env),drain(env)])
+ assert.equal(sent.length,2)
+ assert.equal(job().state,'accepted')
+ const read=secret=>api(env,{op:'resolveTicket',secret,ticket:job().ticket})
+ assert.equal((await read('f'.repeat(64))).status,410)
+ assert.equal((await read(registration.data.secret)).data.title,'Private ride')
+ assert.equal((await read(registration.data.secret)).status,410)
+ await request('alertRead',{event:null})
+ assert.equal((await request('alerts')).data.items[0].seen,1)
+ await request('alertClear',{event:null})
+ assert.equal((await request('alerts')).data.items.length,0)
+ event(2);await drain(env)
+ assert.equal(job().state,'gone')
+ assert.equal((await request('alerts')).data.registered,false)
+ const ride={p:owner,s:2,id:'ride1'},d={name:'Dana',check:{vehicle:{color:'Red',model:'Car'}}}
+ const fix=(meters,seconds=15,time=Date.now(),accuracy=10)=>proximity(p,ride,d,{time,accuracy,routeProgress:{stage:2,meters,seconds,gap:5,fixTime:time}})
+ assert.equal(fix(120,20,Date.now()-31000),undefined)
+ assert.equal(fix(120,500),undefined)
+ assert.equal(fix(490).level,1)
+ assert.equal(fix(499),undefined)
+ assert.equal(fix(195).level,2)
+ assert.equal(fix(199),undefined)
+ assert.equal(fix(19).level,3)
+ assert.equal(fix(10),undefined)
+})

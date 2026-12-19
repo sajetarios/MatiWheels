@@ -478,7 +478,12 @@ export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
     const reverse = !onForward && onRoad && previous-matched.along > Math.max(45,fix.accuracy*2);
     const consecutive = same && old.fixTime === trip.live.time && trip.live.accuracy <= 35 &&
       old.fixTime < fix.time && fix.time-old.fixTime < 30000;
+    const path=route.route.routes[0], coords=path.geometry.coordinates;
+    let length=0;
+    for(let i=1;i<coords.length;i++)length+=Math.hypot((coords[i][0]-coords[i-1][0])*Math.cos(fix.pos[0]*Math.PI/180),coords[i][1]-coords[i-1][1])*111195;
+    const fraction=length>0?Math.max(0,1-matched.along/length):1;
     return {revision:route.revision,stage:trip.s,fixTime:fix.time,
+      ...(onForward && matched.away<=30 && length>0 ? {meters:path.distance*fraction,seconds:path.duration*fraction,gap:matched.away}:{}),
       highWater:onForward?Math.max(previous,matched.along):previous,
       reverse:reverse?Math.min(2,(consecutive?old.reverse||0:0)+1):0};
   } catch { return null; }

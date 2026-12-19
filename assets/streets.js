@@ -75,6 +75,7 @@ const mwNavigation=(()=>{
  }
  function maneuverInstruction(step){
   if(!step)return {text:'Continue to your stop',kind:'straight'}
+  if(/^(?:unnamed(?: road| street)?|unknown|undefined|null|[-–—]+)$/i.test(step.name?.trim()))step={...step,name:''}
   const name=step.name?' onto '+step.name:'',modifier=String(step.modifier||'')
   const side=modifier.includes('left')?'left':modifier.includes('right')?'right':'straight'
   if(step.type==='arrive')return {text:'Your stop is ahead',kind:'arrive'}
@@ -191,6 +192,18 @@ const mwNavigation=(()=>{
  function voiceEligible(s){
   return s?.enabled===true&&[2,4].includes(s.stage)&&s.hasGps===true&&Number.isFinite(s.accuracy)&&s.accuracy<=35&&s.accuracy>=0&&Number.isFinite(s.fixExpiresAt)&&Number.isFinite(s.now)&&s.fixExpiresAt>s.now&&s.routeReady===true&&s.offRoute===0&&!s.routing&&!s.hidden&&!s.offline
  }
+ const arrivalPhrases={en:{
+  2:['You are approaching the passenger pickup location.','Your passenger pickup point is approximately 200 meters ahead.','You have arrived at the pickup location.'],
+  4:['You are approaching your destination.','Your destination is approximately 200 meters ahead.','You have arrived at your destination.']
+ }}
+ function arrivalCue(stage,display,gap,accuracy,previous=0,locale='en'){
+  if(![2,4].includes(stage)||!display||!Number.isFinite(gap)||!Number.isFinite(accuracy)||accuracy>30||gap>display.remaining+40)return null
+  if(!['straight','arrive'].includes(display.kind)&&display.nextDistance<=100)return null
+  const level=display.remaining<=30&&gap<=35&&accuracy<=20?3:display.remaining<=210?2:display.remaining<=500?1:0
+  if(level<=previous||!level)return null
+  const phrase=(arrivalPhrases[locale]||arrivalPhrases.en)[stage][level-1]
+  return {level,text:level===2&&display.remaining<155?phrase.replace('200',String(Math.max(10,Math.round(display.remaining/10)*10))):phrase}
+ }
  function voiceCue(display){
   if(!display||typeof display.text!=='string'||!display.text.trim()||!Number.isFinite(display.nextDistance)||display.nextDistance<0)return null
   const distance=display.nextDistance
@@ -243,7 +256,7 @@ const mwNavigation=(()=>{
  function canSnap(accuracy,away){
   return accuracy<=20&&away<=Math.min(15,Math.max(5,accuracy*1.2))
  }
- return {deviationGap,deviationThreshold,filterPosition,course,canSnap,distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
+ return {deviationGap,deviationThreshold,filterPosition,course,canSnap,distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,arrivalCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
 })()
 
 function streets(node,onPin,onNote,options={}){
@@ -271,7 +284,11 @@ function streets(node,onPin,onNote,options={}){
    vector=window.mwVectorMap(stage,m,tiles,options.mapResource?(resource,signal)=>options.mapResource(r.id,resource,signal):null,{provider,archive:options.mapArchive||"local",styleUrl:r.mapStyleUrl||options.mapStyleUrl})
   }
  }
- const spokenCues=new Set()
+ const spokenCues=new Set(),arrivalLevels=new Map()
+ let voiceVolume=1
+ function syncVoice(){
+  window.Mati?.configureVoice?.(voiceEnabled,voiceVolume,tripInfo?.id||'')
+ }
  tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
 
  const stopNames=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
@@ -546,7 +563,7 @@ function streets(node,onPin,onNote,options={}){
    if(nativeVoice())return window.Mati.speak(text,tripInfo?.id||'',tripInfo?.s||0)!==false
    const utterance=new window.SpeechSynthesisUtterance(text)
    currentUtterance=utterance
-   utterance.lang='en-PH';utterance.rate=.96;utterance.pitch=1;utterance.volume=1
+   utterance.lang='en-PH';utterance.rate=.96;utterance.pitch=1;utterance.volume=voiceVolume
    const voices=window.speechSynthesis.getVoices?.()||[]
    const english=voices.filter(voice=>/^en(?:-|_)/i.test(voice.lang||''))
    const chosen=english.find(voice=>voice.localService&&/^en[-_]PH$/i.test(voice.lang))||english.find(voice=>voice.localService)||english.find(voice=>/^en[-_]PH$/i.test(voice.lang))||english[0]
@@ -572,7 +589,17 @@ function streets(node,onPin,onNote,options={}){
  }
  function speakDirection(repeat=false){
   if(!canSpeak()){if(speechDirection)stopSpeech();return false}
-  const cue=mwNavigation.voiceCue(mwNavigation.guidance(road))
+  const display=mwNavigation.guidance(road)
+  const arrivalKey=tripInfo.id+':'+tripInfo.s
+  const arrival=!repeat&&mwNavigation.arrivalCue(tripInfo.s,display,mwNavigation.distance(gps,endpoints()[1]),gpsAccuracy,arrivalLevels.get(arrivalKey))
+  if(arrival&&(!speechDirection||nativeVoice()&&window.Mati.speaking?.()===false)&&Date.now()-lastSpeechAt>=2500&&say(arrival.text,true)){
+   arrivalLevels.set(arrivalKey,arrival.level);lastSpeechAt=Date.now();activeSpeechCue='arrival'
+   window.Mati?.arrivalSpoken?.(arrivalKey,arrival.level)
+   return true
+  }
+  if(!repeat&&(display.kind==='arrive'||display.continuation)&&arrivalLevels.has(arrivalKey))return false
+  if(!repeat&&arrival&&speechDirection)return false
+  const cue=mwNavigation.voiceCue(display)
   if(!cue)return false
   const key=leg+':'+road.loadedAt+':'+cue.key
   if(speechDirection&&activeSpeechCue&&activeSpeechCue!==key)stopSpeech()
@@ -700,6 +727,7 @@ function streets(node,onPin,onNote,options={}){
    <div class="mw-primary-actions"><button class="mw-start" type="button"></button></div>
    ${passenger?'':'<button class="mw-voice" type="button" aria-pressed="false">Voice off</button>'}
    <details class="mw-options"><summary>Route details</summary><div class="mw-options-content">
+    ${passenger?'':'<label>Voice volume <input class="mw-volume" type="range" min="0.1" max="1" step="0.1" value="1"></label>'}
     <button class="mw-road" type="button">Road route</button><p class="mw-navnotice" role="status"></p>
     <div class="mw-traffic-legend" hidden><strong>Reported incidents on this route</strong><span data-level="1">Minor</span><span data-level="2">Moderate</span><span data-level="3">Major</span><span data-level="4">Closure / indefinite</span><span data-level="0">Unknown</span></div>
     <details class="mw-steps" hidden><summary>Route steps</summary><ol></ol></details>
@@ -742,6 +770,11 @@ function streets(node,onPin,onNote,options={}){
    }
   }
   panel.querySelector('.mw-start').onclick=startNavigation
+  if(!passenger){
+   const volume=panel.querySelector('.mw-volume')
+   volume.value=String(voiceVolume)
+   volume.oninput=()=>{voiceVolume=Number(volume.value);syncVoice()}
+  }
   if(!passenger)panel.querySelector('.mw-voice').onclick=()=>{if(voiceEnabled){voiceEnabled=false;voiceFault='';stopSpeech()}else enableVoice();updateGuide()}
   panel.querySelector('.mw-repeat').onclick=()=>{speakDirection(true);updateGuide()}
   panel.addEventListener('keydown',event=>{
@@ -873,7 +906,7 @@ function streets(node,onPin,onNote,options={}){
   startButton.disabled=!!request||starting||offlineNow||(!road&&goodGps&&consentLeg===leg&&cooldown>0)
   panel.querySelector('.mw-primary-actions').hidden=!canRoute||passenger||r.s===3||!!road&&hasGps&&!voiceFault
   if(!passenger){
-   speakDirection()
+   syncVoice();speakDirection()
    const voiceButton=panel.querySelector('.mw-voice')
    voiceButton.textContent=voiceEnabled?'Voice on':'Voice off'
    voiceButton.setAttribute('aria-pressed',String(voiceEnabled))
@@ -1081,7 +1114,7 @@ function streets(node,onPin,onNote,options={}){
   const projected=mwNavigation.project(road,gps,Math.max(0,road.progress-30),limit)
   if(!projected)return
   if(projected.away>mwNavigation.deviationThreshold(gpsAccuracy)){
-   road.offRoute++
+   road.offRoute+=gpsAccuracy<=12&&projected.away>85?2:1
    if(road.offRoute>=2)scheduleReroute()
    return
   }
