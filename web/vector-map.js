@@ -322,6 +322,8 @@ window.mwVectorMap = (() => {
      center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(10,leaflet.getZoom()-1),
      maxBounds:[[126.09,6.84],[126.39,7.05]],renderWorldCopies:false}
    }
+   // Bound the cost of the high-DPI driving canvas while keeping labels sharp.
+   if(!preview&&window.devicePixelRatio>2)mapOptions.pixelRatio=2
    map=new gl.Map(mapOptions)
    function activate(){
     // A style or GeoJSON route can load without a usable street tile. Keep

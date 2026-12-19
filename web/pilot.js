@@ -959,6 +959,20 @@ function stopSharing(message=''){
  renderLive()
  if(message)$('liveStatus').textContent=message
 }
+// Some phones omit speed even in motion. Use displacement only for
+// upload scheduling, never as a replacement GPS position or speed reading.
+function movingFix(p,previous){
+ if(Number.isFinite(p.speed)&&p.speed>=1.5)return true
+ if(!previous||p.accuracy>35||previous.accuracy>35)return false
+ const metres=Math.hypot((p.pos[0]-previous.pos[0])*111000,(p.pos[1]-previous.pos[1])*110400)
+ return metres>=Math.max(6,p.accuracy,previous.accuracy)
+}
+function needsNavigationFix(s,now){
+ if(s.pending||now-s.requested<3000)return false
+ if(!s.fix||now-s.fix.time>=3000)return true
+ // A new timestamp alone does not establish that the coordinates changed.
+ return now-s.changedAt>=3000
+}
 function holdStationary(s,p,now){
  if(!s.delivered||s.weakReported||now-s.sent>=15000||p.speed>1||p.accuracy<s.delivered.accuracy*.6)return false
  const [lat,lon]=s.delivered.pos
@@ -968,7 +982,7 @@ async function stream(s){
  if(s!==sharing||s.sending||!s.started)return
  const p=s.fix
  if(!p||Date.now()-p.time>24000||p.time<=s.sent){if(p&&Date.now()-p.time>24000){liveMsg='Waiting for fresh GPS…';renderLive()}return}
- const moving=Number.isFinite(p.speed)&&p.speed>=1.5
+ const moving=movingFix(p,s.delivered)
  const cadence=moving?3000:8000
  if(Date.now()-s.last<cadence||holdStationary(s,p,Date.now()))return
  s.sending=true;s.last=Date.now()
@@ -1028,6 +1042,7 @@ async function startLiveNavigation(){
     s.fix=null;liveMsg='Waiting for fresh GPS…';refreshLive();return
    }
    if(s.fix&&time<=s.fix.time)return
+   if(!s.fix||pos[0]!==s.fix.pos[0]||pos[1]!==s.fix.pos[1])s.changedAt=time
    s.fix={pos,time,accuracy:p.coords.accuracy}
    if(Number.isFinite(p.coords.heading)&&p.coords.heading>=0&&p.coords.heading<360)s.fix.heading=p.coords.heading
    if(Number.isFinite(p.coords.speed)&&p.coords.speed>=0)s.fix.speed=p.coords.speed
@@ -1041,24 +1056,31 @@ async function startLiveNavigation(){
   }
   const options={enableHighAccuracy:true,maximumAge:0,timeout:10000}
   s.watch=gps.watchPosition(accept,failed,options)
-  // A stationary phone can stop firing watchPosition. Request a genuine
-  // new reading before expiry without re-stamping the previous coordinates.
+  // Recover a stalled watch independently of network sharing. Keep only
+  // one short-lived high-accuracy request outstanding.
   s.requested=Date.now()
   s.tick=()=>{
    if(sharing!==s||document.hidden||trackingTrip()?.id!==s.id)return
    const now=Date.now()
-   if(gps.getCurrentPosition&&!s.pending&&now-s.requested>=12000&&(!s.fix||now-s.fix.time>=12000)){
+   if(s.fix&&now-s.fix.time>=5000&&now-s.fix.time<24000){
+    $('liveStatus').textContent='Waiting for GPS · Last fix '+Math.floor((now-s.fix.time)/1000)+' s ago'
+   }
+   if(gps.getCurrentPosition&&needsNavigationFix(s,now)){
     s.pending=true;s.requested=now
+    const prior=s.fix
     const finish=fn=>value=>{
      s.pending=false
-     if(sharing===s&&!document.hidden&&trackingTrip()?.id===s.id&&(!s.fix||s.fix.time<=now))fn(value)
+     if(sharing===s&&!document.hidden&&trackingTrip()?.id===s.id&&(fn!==failed||s.fix===prior))fn(value)
     }
-    try{gps.getCurrentPosition(finish(accept),finish(failed),options)}
+    try{gps.getCurrentPosition(finish(p=>{
+     const at=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+     if(Number.isFinite(at)&&at>=now-1000&&at>(s.fix?.time??prior?.time??0))accept(p)
+    }),finish(failed),{...options,timeout:2800})}
     catch{finish(failed)({code:2})}
    }
    stream(s)
   }
-  s.timer=setInterval(s.tick,1500)
+  s.timer=setInterval(s.tick,1000)
   keepNavigationVisible(s)
   return true
  }catch(e){if(s===sharing)stopSharing('Could not start GPS. Try again.');return false}

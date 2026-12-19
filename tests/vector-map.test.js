@@ -72,7 +72,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
  }
  const library={Map:FakeMap,Marker,setWorkerUrl(url){this.workerUrl=url},
   addProtocol(name,handler){protocols.set(name,handler)},removeProtocol(name){protocols.delete(name)}}
- const window={location:{origin:'https://mati.example'},maplibregl:missingRenderer?undefined:library}
+ const window={devicePixelRatio:3,location:{origin:'https://mati.example'},maplibregl:missingRenderer?undefined:library}
  const layers=new Set(),leafletListeners=new Set()
  const leaflet={getCenter:()=>({lng:126.21,lat:6.95}),getZoom:()=>17,hasLayer:layer=>layers.has(layer),
   removeLayer(layer){layers.delete(layer);this.removals++},removals:0,
@@ -363,6 +363,7 @@ for(const archive of ['local','r2'])test(archive+' Mati source validates and fai
 test('camera-only redraw skips marker work and the next driver fix moves promptly',async t=>{
  const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
  const marker=h.markers[2],initial=marker.position
+ assert.equal(h.maps[0].options.pixelRatio,2)
  h.observers[0].callback();h.draw()
  assert.equal(marker.position,initial)
  h.mount.update({...trip,position:[6.951,126.211]});h.draw()
