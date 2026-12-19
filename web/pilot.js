@@ -5,6 +5,24 @@ function quote(a,b,v,n){
 }
 
 const appRole=document.documentElement.dataset.role||''
+// Space out initial tile bursts. A cancelled pan or a trip change discards
+// queued work before it reaches the Worker or consumes the shared allowance.
+const scheduleTile=(()=>{
+ const pending=[]
+ let active=0,timer=null
+ function pump(){
+  if(timer||active>=3)return
+  while(pending.length){
+   const job=pending.shift()
+   if(job.signal.aborted){job.reject(new DOMException('Cancelled','AbortError'));continue}
+   active++
+   timer=setTimeout(()=>{timer=null;pump()},125)
+   job.task().then(job.resolve,job.reject).finally(()=>{active--;pump()})
+   break
+  }
+ }
+ return (signal,task)=>new Promise((resolve,reject)=>{pending.push({signal,task,resolve,reject});pump()})
+})()
 const homePath=appRole?'/'+appRole+'/':'/pilot'
 const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
 const forApp=payload=>appRole?{...payload,role:appRole}:payload
@@ -516,13 +534,13 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapResource:async(id,resource,signal)=>{
-  if(!token||t?.trip?.id!==id)throw Error('Trip ended')
+ if(!view&&window.L)view=streets($('map'),p=>{draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+  if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
-   body:JSON.stringify(forApp({op:'navigationMap',id,resource})),signal,cache:'no-store'})
+   body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
   if(!response.ok)throw Error('Map unavailable '+response.status)
   return response
- },onStartNavigation:startLiveNavigation,requestRoute:driver?requestRouting:undefined})
+ }),onStartNavigation:startLiveNavigation,requestRoute:driver?requestRouting:undefined})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -533,7 +551,7 @@ function paint(force){
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
- view?.guide(displayMap&&navigation?tr:null)
+ view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap))
  if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force)
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){

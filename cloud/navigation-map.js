@@ -51,12 +51,16 @@ function quotaBuckets(kind,owner,now){
   ];
 }
 async function reserve(db,kind,owner,session,ride,now){
+  // Preview draws from the same counters, reserving the last two thirds for rides.
   const buckets=quotaBuckets(kind,owner,now);
+  if(ride===null)for(const bucket of buckets)bucket[2]=Math.floor(bucket[2]/3);
   const sql=(statement,...values)=>db.prepare(statement).bind(...values);
   try{
     // D1 executes the entire batch atomically. Expired sessions, changed rides
     // and exhausted quotas cannot consume upstream requests.
     await db.batch([
+      ride===null ?
+      sql("INSERT INTO routing_abort SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE digest=? AND owner=? AND expires>?) OR EXISTS (SELECT 1 FROM rides WHERE (p=? OR d=?) AND stage BETWEEN 2 AND 5)",session,owner,now,owner,owner) :
       sql("INSERT INTO routing_abort SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sessions s JOIN rides r ON (r.p=s.owner OR r.d=s.owner) WHERE s.digest=? AND s.owner=? AND s.expires>? AND r.id=? AND r.stage IN (2,3,4))",session,owner,now,ride),
       ...buckets.map(([bucket,,limit])=>sql("INSERT INTO routing_abort SELECT 1 WHERE EXISTS(SELECT 1 FROM attempts WHERE bucket=? AND hits>=?)",bucket,limit)),
       ...buckets.map(([bucket,until])=>sql("INSERT INTO attempts(bucket,until_ms,hits) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1",bucket,until))
@@ -90,6 +94,15 @@ export function navigationReady(env){
 }
 export async function navigationMapResource(db,env,context,raw,fetcher=fetch,now=Date.now()){
   const resource=navigationResource(raw);
+  if(context.ride===null){
+    const isFlow=resource.kind==="flow";
+    const prefix="/maps/orbis/"+(isFlow?"traffic/flow":"display")+"/raster/tile/";
+    const zoom=Number(resource.url.pathname.slice(prefix.length).split("/")[0]);
+    check(resource.type==="png" && resource.url.pathname.startsWith(prefix) &&
+      zoom>=10 && zoom<=(isFlow?16:18) &&
+      resource.url.search==="?apiVersion=2&tileSize=512&style="+(isFlow?"light":"street-light"),
+      "Only Mati street and traffic preview tiles are available.",403);
+  }
   const key=typeof env.TOMTOM_API_KEY==="string"?env.TOMTOM_API_KEY.trim():"";
   check(navigationReady(env),"TomTom map is not configured.",503);
   await reserve(db,resource.kind,context.owner,context.session,context.ride,now);

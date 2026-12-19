@@ -34,6 +34,7 @@ test('Worker authenticates both roles, strips keys and enforces ride and quota b
  const provider=t.mock.method(globalThis,'fetch',async(url,opts)=>{
   assert.equal(opts.headers['TomTom-Api-Key'],env.TOMTOM_API_KEY)
   assert.ok(!url.includes(env.TOMTOM_API_KEY))
+  if(url.includes('/raster/'))return new Response(new Uint8Array([137,80,78,71]),{headers:{'Content-Type':'image/png'}})
   if(url.includes('/styles/'))return Response.json({version:8,sources:{map:{tiles:[tile+'&key='+env.TOMTOM_API_KEY]}},layers:[]})
   return new Response(new Uint8Array([8,1]),{headers:{'Content-Type':'application/x-protobuf'}})
  })
@@ -52,4 +53,49 @@ test('Worker authenticates both roles, strips keys and enforces ride and quota b
  db.exec('UPDATE rides SET stage=5')
  assert.equal((await call('passenger','style')).status,403)
  assert.equal(provider.mock.callCount(),2)
+ const preview=resource=>worker.fetch(new Request('https://matiwheels-pilot.pages.dev/api/pilot',{
+  method:'POST',headers:{Authorization:'Bearer '+'p'.repeat(64),'Content-Type':'application/json'},
+  body:JSON.stringify({op:'previewMap',role:'passenger',resource})}),env)
+ const street=root+'display/raster/tile/14/13936/7874?apiVersion=2&tileSize=512&style=street-light'
+ assert.equal((await preview(street)).status,403)
+ db.exec('UPDATE rides SET stage=6')
+ assert.equal((await preview(tile)).status,403)
+ assert.equal((await preview(street)).status,200)
+ const traffic=street.replace('display','traffic/flow').replace('street-light','light')
+ assert.equal((await preview(traffic)).headers.get('X-MW-Map-Resource'),'flow')
+ db.exec("UPDATE attempts SET hits=200 WHERE bucket LIKE 'mw-map:map:u:passenger:%'")
+ assert.equal((await preview(street)).status,429)
+ db.exec('DELETE FROM sessions')
+ assert.equal((await preview(street)).status,401)
+ assert.equal(provider.mock.callCount(),4)
+})
+
+test('style failure switches once to metered TomTom street and flow sources, then cleans up',async()=>{
+ const {runInNewContext}=await import('node:vm')
+ const nodes=new Set()
+ const createElement=()=>({setAttribute(){},remove(){nodes.delete(this)}})
+ const stage={dataset:{},append(...items){items.forEach(item=>nodes.add(item))}}
+ const leaflet={getCenter:()=>({lng:126.21,lat:6.95}),getZoom:()=>15,hasLayer:()=>true,on(){},off(){}}
+ let style,removed=0,calls=0
+ const window={maplibregl:{setWorkerUrl(){},addProtocol(){},removeProtocol(){},
+  Map:class{constructor(options){style=options.style}on(){}once(){}remove(){removed++}}}}
+ const document={createElement,head:{append(css,script){script.onload()}}}
+ runInNewContext(readFileSync('web/vector-map.js','utf8'),{window,document,AbortController,
+  setTimeout,clearTimeout,clearInterval,cancelAnimationFrame(){},ResizeObserver:class{observe(){}disconnect(){}}})
+ const mount=window.mwVectorMap(stage,leaflet,{},async resource=>{
+  assert.equal(resource,'style');calls++;throw Error('Map unavailable 502')
+ })
+ try{
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(calls,1)
+  for(const [id,kind] of [['streets','map'],['traffic','flow']]){
+   const raw=style.sources[id].tiles[0].replace('{z}/{x}/{y}','14/13936/7874')
+   const resource=navigationResource(raw)
+   assert.equal(resource.kind,kind)
+   assert.equal(resource.type,'png')
+   assert.equal(resource.url.searchParams.has('key'),false)
+  }
+ }finally{mount.remove()}
+ assert.equal(removed,1)
+ assert.equal(nodes.size,0)
 })

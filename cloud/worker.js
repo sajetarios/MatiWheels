@@ -491,6 +491,7 @@ class Pilot {
       key = driver ? "d" : "p",
       t = knownTrip === undefined ? await this.active(u) : knownTrip;
     const out = { name: u.name, role: u.role, approved: 1, discoveryPolicy };
+    if(navigationReady(this.env))out.previewMap=true;
     if (!driver && !t) out.tariffVehicles=this.roadFares?[0,1,2]:(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
       const { balance, vehicle, photoTag } = u;
@@ -876,6 +877,10 @@ class Pilot {
       return this.bindBrowser(result, this.browser.persistent, row.sessionExpiry - Date.now());
     }
     let t = await this.active(u);
+    if (op === "previewMap") {
+      check((!t || t.s===1) && (!driver || approved(u)), "Map preview unavailable.",403);
+      return navigationMapResource(this.db,this.env,{owner:u.id,session:this.session,ride:null},q.resource);
+    }
     if (op === "navigationMap") {
       check(t && t.id === q.id && [2,3,4].includes(t.s), "Active ride required.", 403);
       return navigationMapResource(this.db, this.env,
@@ -1658,7 +1663,7 @@ class Pilot {
       }
       check(token.length === 64, "Sign in again.", 401);
     }
-    if (path === "/api/pilot" && ["navigationMap","liveFix","liveCheck","liveStop","liveStart","route"].includes(q.op))
+    if (path === "/api/pilot" && ["previewMap","navigationMap","liveFix","liveCheck","liveStop","liveStart","route"].includes(q.op))
       return this.act(token,q,ip);
     const settings = await this.first(
       "SELECT rate,rev FROM settings WHERE id=1",
