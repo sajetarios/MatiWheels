@@ -211,8 +211,16 @@ def run(engine, name, index):
         assert "Sponsored · Ad" in p.locator("#sponsoredDrivers").inner_text()
         assert p.evaluate("!!($('monthlyDrivers').compareDocumentPosition($('sponsoredDrivers')) & Node.DOCUMENT_POSITION_FOLLOWING)")
         assert p.locator("#monthlyDrivers .featuredDriver").count() == 0
-        assert "full 30-day record" in p.locator("#monthlyDrivers").inner_text()
-        assert "at least 10 verified" in p.locator("#monthlyRules").text_content()
+        assert p.locator('[data-placement="monthly"]').is_hidden()
+        assert p.locator('[data-placement="sponsored"]').is_visible()
+        # Empty shelves stay out of the booking flow, while the earned-badge
+        # requirements remain available through the visible disclosure.
+        p.locator("#discoveryRules summary").click()
+        assert p.locator("#monthlyRules").is_visible()
+        monthly_rules = p.locator("#monthlyRules").inner_text()
+        assert "at least 10 verified" in monthly_rules
+        assert "30 consecutive days" in monthly_rules
+        p.locator("#discoveryRules summary").click()
         p.click("#methods button:nth-child(2)")
         go(p)
         p.wait_for_function('() => confirmedCar?.driver==="Mika"')
@@ -392,7 +400,8 @@ def run(engine, name, index):
                 assert "No live location" in p.inner_text("#liveStatus")
                 if name == "webkit":
                     # Desktop Chromium driver to mobile WebKit passenger.
-                    desktop = pw.chromium.launch()
+                    desktop_binary = os.environ.get("MW_CHROME")
+                    desktop = pw.chromium.launch(**({"executable_path": desktop_binary} if desktop_binary else {}))
                     try:
                         pc = desktop.new_context(
                             permissions=["geolocation"],
@@ -446,7 +455,7 @@ def run(engine, name, index):
         p.get_by_text("No active chat").wait_for()
         assert not p.locator("#sheet input, #sheet a, #rideChat").count()
         p.click("#close")
-        p.get_by_text("Rate completed ride", exact=False).click()
+        p.get_by_role("button", name="Rate your last ride", exact=True).click()
         p.get_by_text("5/5", exact=False).click()
         p.wait_for_function("() => t.history[0].stars===5")
         p.locator("#dock [aria-label=Profile]").click()
