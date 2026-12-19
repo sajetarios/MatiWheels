@@ -205,7 +205,7 @@ def run(engine, name, index):
         d.click("#close")
         p = page("passenger")
         # Verify the GPS default before explicitly choosing the Baywalk route fixture.
-        p.wait_for_function("draft?.[0]===6.95 && draft?.[1]===126.21")
+        p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
         p.click("#placeFieldA")
         p.fill("#placeSearch input", "Mati Baywalk")
         p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
