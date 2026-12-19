@@ -52,7 +52,13 @@ export function priceFor(policy, meters, riders, rate, minutes) {
   return {fare:breakdown.fareCents/100,minutes,feeCents:Math.round(breakdown.fareCents*rate/100),
     tariff:{...breakdown,version:policy.version,vehicle:policy.vehicle,fuelCents:policy.fuelCents,basis:policy.basis,rounding:policy.rounding,meters,effectiveAt:policy.effectiveAt}};
 }
-const payload=(session,q,offer)=>JSON.stringify(["mw-fare-v1",session,q.a,q.b,q.v,q.n,q.carSeats??null,q.payMode??null,q.pin||null,offer.version,offer.rev,offer.meters,offer.minutes,offer.expires]);
+// Standard bookings retain the existing signed format. Bind non-default
+// choices to the quote so it cannot be reused for a different booking.
+function payload(session,q,offer) {
+  const fields=["mw-fare-v1",session,q.a,q.b,q.v,q.n,q.pin||null,offer.version,offer.rev,offer.meters,offer.minutes,offer.expires];
+  if(q.carSeats===6 || q.payMode==="each") fields.push(q.carSeats??null,q.payMode??null);
+  return JSON.stringify(fields);
+}
 export async function makeFareOffer(secret,session,q,policy,rev,meters,minutes,now=Date.now()) {
   const offer={version:policy.version,rev,meters,minutes,expires:now+180000};
   offer.sig=await sign(secret,payload(session,q,offer));
