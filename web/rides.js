@@ -15,27 +15,120 @@ $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
 $('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
 function installPlaceSearch(){
- const index=globalThis.matiPlaceSearch.create(),box=document.createElement('details')
+ let index=globalThis.mwLocationIndex||(globalThis.mwLocationIndex=globalThis.matiPlaceSearch.create())
+ const RECENT_KEY='mwRecentPlaces',FAV_KEY='mwFavoritePlaces'
+ const loadIds=key=>{try{const a=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(a)?a.filter(Number.isInteger):[]}catch{return []}}
+ const saveIds=(key,list)=>{try{localStorage.setItem(key,JSON.stringify(list))}catch{}}
+ let recents=loadIds(RECENT_KEY),favorites=loadIds(FAV_KEY)
+ const box=document.createElement('details')
  box.id='placeSearch'
  box.innerHTML=`<summary>Close search</summary>
  <div class="placeTabs" role="group" aria-label="Choose pickup or destination"><button type="button">Pickup</button><button type="button">Destination</button></div>
- <input type="search" aria-label="Search Mati locations" placeholder="Place, street, area or landmark" autocomplete="off">
+ <input type="search" aria-label="Search Mati locations" placeholder="Place, street, barangay or landmark" autocomplete="off">
+ <div class="placeToolbar">
+  <select class="placeBarangay" aria-label="Filter by barangay"></select>
+  <button type="button" class="placePinBtn">Set on map</button>
+  <button type="button" class="placeFavBtn" aria-label="Save place to favorites">☆ Save</button>
+ </div>
  <div class="placeFilters" role="group" aria-label="Filter places"></div>
+ <div class="placeQuick" hidden></div>
  <small role="status" aria-live="polite"></small><div class="placeResults"></div>
- <small class="placeSource">Check the pin before booking. Area and street pins are approximate. © OpenStreetMap contributors</small>`
+ <div class="placeSourceRow"><small class="placeSource">Check the pin before booking. Area and street pins are approximate. © OpenStreetMap contributors</small><button type="button" class="placeSuggestBtn">Suggest place</button></div>`
  $('form').prepend(box)
+
+ const noteBox=document.createElement('div')
+ noteBox.id='pickupNoteBox'
+ noteBox.innerHTML='<input id="pickupNote" type="text" maxlength="160" aria-label="Pickup instructions" placeholder="Pickup instructions (gate, landmark, building…)" autocomplete="off">'
+ $('form').append(noteBox)
+ $('pickupNote').addEventListener('input',e=>{pickupNoteValue=e.target.value})
+
+ const suggestDialog=document.createElement('dialog')
+ suggestDialog.id='suggestPlaceDialog'
+ suggestDialog.setAttribute('aria-label','Suggest a missing place in Mati City')
+ suggestDialog.innerHTML=`<h3>Suggest a Mati City place</h3>
+  <p>Submit a verified landmark, purok, street or business for Super Admin review. Uses your current pickup/map pin.</p>
+  <label>Place name<input name="name" type="text" maxlength="100" required placeholder="e.g. Purok Santan Hall"></label>
+  <label>Category<select name="category"><option>Landmark</option><option>Barangay Hall</option><option>Neighbourhood</option><option>Street · approximate</option><option>School</option><option>Clinic</option><option>Resort</option><option>Restaurant</option><option>Convenience</option><option>Place of worship</option></select></label>
+  <label>Address / Barangay hint<input name="address" type="text" maxlength="140" placeholder="Purok, street or barangay"></label>
+  <label>Notes<input name="note" type="text" maxlength="200" placeholder="Entrance or road access details"></label>
+  <small data-suggest-coords></small>
+  <div data-suggest-status role="status" aria-live="polite"></div>
+  <div class="suggestActions"><button type="button" data-suggest-cancel>Cancel</button><button type="button" data-suggest-submit class="primary">Submit for review</button></div>`
+ document.body.append(suggestDialog)
+ const suggestStatus=suggestDialog.querySelector('[data-suggest-status]')
+ const suggestCoords=suggestDialog.querySelector('[data-suggest-coords]')
+ let suggestPoint=null
+ suggestDialog.querySelector('[data-suggest-cancel]').onclick=()=>suggestDialog.close()
+ suggestDialog.querySelector('[data-suggest-submit]').onclick=async()=>{
+  if(!t?.approved||!token){suggestStatus.textContent='Sign in first to suggest a location.';return}
+  const name=suggestDialog.querySelector('[name=name]').value.trim()
+  const category=suggestDialog.querySelector('[name=category]').value
+  const address=suggestDialog.querySelector('[name=address]').value.trim()
+  const noteText=suggestDialog.querySelector('[name=note]').value.trim()
+  if(name.length<2){suggestStatus.textContent='Enter a location name.';return}
+  if(!suggestPoint){suggestStatus.textContent='Choose a pin inside Mati City first.';return}
+  const btn=suggestDialog.querySelector('[data-suggest-submit]')
+  btn.disabled=true;suggestStatus.textContent='Submitting…'
+  try{
+   const res=await fleetAPI('suggestLocation',{name,category,address,note:noteText,lat:suggestPoint[0],lon:suggestPoint[1]})
+   suggestStatus.textContent='Submitted for review'+(res.barangay?' ('+res.barangay+')':'')+'.'
+   suggestDialog.querySelector('[name=name]').value=''
+   suggestDialog.querySelector('[name=address]').value=''
+   suggestDialog.querySelector('[name=note]').value=''
+   setTimeout(()=>{if(suggestDialog.open)suggestDialog.close()},1100)
+  }catch(e){suggestStatus.textContent=e.message||'Could not submit suggestion.'}
+  finally{btn.disabled=false}
+ }
+
  const input=box.querySelector('input'),status=box.querySelector('[role=status]'),results=box.querySelector('.placeResults')
  const tabs=[...box.querySelectorAll('.placeTabs button')],filters=box.querySelector('.placeFilters'),fields={}
- let field,category='all'
- const origin=()=>field==='b'?(draft||globalThis.matiLocations[+$('a').value]?.slice(1,3)):null
+ const brgySelect=box.querySelector('.placeBarangay'),pinBtn=box.querySelector('.placePinBtn'),favBtn=box.querySelector('.placeFavBtn'),quick=box.querySelector('.placeQuick')
+ let field,category='all',barangay='all'
+
+ function populateBarangays(){
+  const prev=brgySelect.value||'all'
+  brgySelect.replaceChildren(new Option('All 26 barangays','all'))
+  for(const b of index.barangays()){
+   brgySelect.add(new Option(b.name+' ('+b.count+')',String(b.id)))
+  }
+  brgySelect.value=[...brgySelect.options].some(o=>o.value===prev)?prev:'all'
+ }
+ populateBarangays()
+
+ const origin=()=>field==='b'?(draft||stops[+$('a').value]||globalThis.matiLocations[+$('a').value]?.slice(1,3)):(gpsPin||draft||null)
+ function activePlaceId(){return field?+$(field).value:null}
+ function syncFavBtn(){
+  const id=activePlaceId()
+  const saved=Number.isInteger(id)&&favorites.includes(id)
+  favBtn.textContent=saved?'★ Saved':'☆ Save'
+  favBtn.setAttribute('aria-pressed',String(saved))
+ }
+ function selectEntry(entry,targetField=field){
+  if(t?.trip||driver||!targetField)return
+  if(targetField==='b')destDraft=null
+  $(targetField).value=entry.id
+  $(targetField).dispatchEvent(new Event('change',{bubbles:true}))
+  recents=[entry.id,...recents.filter(x=>x!==entry.id)].slice(0,6)
+  saveIds(RECENT_KEY,recents)
+  refresh();box.open=false
+  fields[targetField].focus({preventScroll:true})
+  $('form').scrollIntoView({block:'center'})
+ }
  function refresh(){
   for(const id of ['a','b']){
-   const entry=index.get($(id).value),custom=id==='a'&&draft,button=fields[id]
-   button.querySelector('strong').textContent=custom?pickupLabel():entry?.name||places[+$(id).value]
-   button.querySelector('small').textContent=custom?[globalThis.matiArea.name(draft),draft===gpsPin?'GPS ±'+gpsMeters+' m':'Selected pin'].filter(Boolean).join(' · '):[entry?.area,entry?.detail].filter(Boolean).join(' · ')
+   const entry=index.get($(id).value)
+   const customA=id==='a'&&draft
+   const customB=id==='b'&&destDraft
+   const button=fields[id]
+   button.querySelector('strong').textContent=customA?pickupLabel():customB?destLabel():entry?.name||places[+$(id).value]||''
+   button.querySelector('small').textContent=customA
+    ?[readablePinAddress(draft),draft===gpsPin?'GPS ±'+gpsMeters+' m':'Selected pin'].filter(Boolean).join(' · ')
+    :customB?[readablePinAddress(destDraft),'Selected pin'].filter(Boolean).join(' · ')
+    :[entry?.barangay?'Brgy. '+entry.barangay:'',entry?.area&&entry.area!==entry.barangay?entry.area:'',entry?.detail].filter(Boolean).join(' · ')
    button.disabled=!!t?.trip||driver
-   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(custom?pickupLabel():entry?.label||places[+$(id).value])+'. Search to change')
+   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(customA?pickupLabel():customB?destLabel():entry?.label||places[+$(id).value])+'. Search to change')
   }
+  if($('pickupNote'))$('pickupNote').disabled=!!t?.trip||driver
  }
  for(const id of ['a','b']){
   const select=$(id),button=document.createElement('button')
@@ -50,38 +143,92 @@ function installPlaceSearch(){
   fields[id]=button
  }
  globalThis.refreshPlaceFields=refresh
+ globalThis.mwOnLocationsUpdated=overrides=>{
+  index=globalThis.mwLocationIndex||globalThis.matiPlaceSearch.create(globalThis.matiLocations||[],{overrides})
+  populateBarangays()
+  if(box.open)render()
+  refresh()
+ }
  for(const option of index.categories){
   const button=document.createElement('button')
   button.type='button';button.textContent=option.label;button.dataset.category=option.id
   button.onclick=()=>{category=option.id;render()}
   filters.append(button)
  }
+ brgySelect.onchange=()=>{barangay=brgySelect.value;render()}
+ pinBtn.onclick=()=>{
+  if(t?.trip||driver||!field)return
+  const target=field
+  box.open=false
+  view?.pinMode?.(target)
+  pickupNotice=target==='b'?'Tap or drag the B pin on the map to set your destination.':'Tap or drag the A pin on the map to set your pickup.'
+  note(pickupNotice)
+  $('mapStage')?.scrollIntoView({block:'start'})
+ }
+ favBtn.onclick=()=>{
+  const id=activePlaceId()
+  if(!Number.isInteger(id))return
+  if(favorites.includes(id))favorites=favorites.filter(x=>x!==id)
+  else favorites=[id,...favorites].slice(0,10)
+  saveIds(FAV_KEY,favorites)
+  syncFavBtn();renderQuick()
+ }
+ box.querySelector('.placeSuggestBtn').onclick=()=>{
+  suggestPoint=draft||destDraft||stops[+$('a').value]||[6.95196,126.21626]
+  const addr=readablePinAddress(suggestPoint)
+  suggestCoords.textContent='Pin: '+suggestPoint[0].toFixed(5)+', '+suggestPoint[1].toFixed(5)+(addr?' · '+addr:'')
+  suggestStatus.textContent=''
+  suggestDialog.showModal()
+ }
+ function renderQuick(){
+  quick.replaceChildren()
+  if(input.value.trim()||category!=='all'||barangay!=='all'){quick.hidden=true;return}
+  const from=origin()
+  const sections=[]
+  const favEntries=favorites.map(id=>index.get(id)).filter(Boolean).slice(0,5)
+  if(favEntries.length)sections.push(['★ Favorites',favEntries])
+  const recEntries=recents.map(id=>index.get(id)).filter(Boolean).slice(0,4)
+  if(recEntries.length)sections.push(['Recent',recEntries])
+  if(from){
+   const nearEntries=index.nearby(from,4)
+   if(nearEntries.length)sections.push(['Nearby landmarks',nearEntries])
+  }
+  quick.hidden=!sections.length
+  for(const [title,list] of sections){
+   const row=document.createElement('div');row.className='placeQuickGroup'
+   const lbl=document.createElement('span');lbl.className='placeQuickTitle';lbl.textContent=title
+   const chips=document.createElement('div');chips.className='placeQuickChips'
+   for(const entry of list){
+    const chip=document.createElement('button')
+    chip.type='button';chip.className='placeChip'
+    const d=from?index.distanceText(entry,from):''
+    chip.textContent=entry.name+(d?' · '+d:'')
+    chip.onclick=()=>selectEntry(entry)
+    chips.append(chip)
+   }
+   row.append(lbl,chips);quick.append(row)
+  }
+ }
  function render(){
-  const from=origin(),{matches,similar}=index.search(input.value,{category,origin:from})
+  const from=origin(),{matches,similar}=index.search(input.value,{category,barangay,origin:from})
   for(const button of filters.children)button.setAttribute('aria-pressed',String(button.dataset.category===category))
+  syncFavBtn()
+  renderQuick()
   results.replaceChildren();results.scrollTop=0
   let offset=0
   function more(){
    for(const entry of matches.slice(offset,offset+20)){
-    const button=document.createElement('button'),detail=document.createElement('small')
+    const button=document.createElement('button'),title=document.createElement('strong'),detail=document.createElement('small')
     button.type='button';button.dataset.placeId=entry.id
-    button.textContent=entry.name
+    title.textContent=entry.name
     detail.textContent=index.subtitle(entry,from)
-    button.append(detail)
+    button.append(title,detail)
     if(entry.ids.includes(+$(field).value))button.setAttribute('aria-current','true')
-    button.onclick=()=>{
-     if(t?.trip||driver)return
-     const selectedField=field
-     $(selectedField).value=entry.id
-     $(selectedField).dispatchEvent(new Event('change',{bubbles:true}))
-     refresh();box.open=false
-     fields[selectedField].focus({preventScroll:true})
-     $('form').scrollIntoView({block:'center'})
-    }
+    button.onclick=()=>selectEntry(entry)
     results.append(button)
    }
    offset=Math.min(offset+20,matches.length)
-   status.textContent=matches.length?(similar?'Similar names · ':'')+'Showing '+offset+' of '+matches.length+' '+(matches.length===1?'place':'places'):'No matching place in this catalog. Try another spelling, category or nearby landmark.'
+   status.textContent=matches.length?(similar?'Similar names · ':'')+'Showing '+offset+' of '+matches.length+' '+(matches.length===1?'place':'places'):'No matching place in this catalog. Try another spelling, barangay, category or tap Set on map.'
    if(offset<matches.length){
     const next=document.createElement('button')
     next.type='button';next.className='placeMore'
@@ -94,8 +241,9 @@ function installPlaceSearch(){
  }
  function openField(id){
   if(t?.trip||driver)return
-  input.placeholder='Place, street, area or landmark'
-  field=id;category='all'
+  input.placeholder=id==='a'?'Search pickup: place, street or barangay':'Where to? Place, street, barangay or landmark'
+  pinBtn.textContent=id==='a'?'Set pickup on map':'Set destination on map'
+  field=id;category='all';barangay='all';brgySelect.value='all'
   for(const key of ['a','b'])fields[key].setAttribute('aria-expanded',String(id===key))
   tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===(id==='a'?0:1))))
   box.open=true;input.value='';render()
@@ -465,7 +613,7 @@ function paintFare(){
  }
  if(offer||!active){
   const ride=selection(choice)
-  const fare=offer?.fare??(draft?customFare(draft,ride.b,choice,ride.n):quote(ride.a,ride.b,choice,ride.n)).fare
+  const fare=offer?.fare??((draft||destDraft)?customFare(draft||stops[ride.a],destDraft||ride.b,choice,ride.n):quote(ride.a,ride.b,choice,ride.n)).fare
   const summary=partySummary({...ride,fare})
   if(summary){
    breakdown.hidden=false
@@ -539,7 +687,7 @@ async function updateAvailable(j,count){
  function empty(msg){
   photo.removeAttribute('src');photo.hidden=true;notice.hidden=false;notice.textContent=msg
  }
- if(t?.approved&&((!draft&&$('a').value===$('b').value)||+$('n').value>count)){
+ if(t?.approved&&((!draft&&!destDraft&&$('a').value===$('b').value)||+$('n').value>count)){
   setDetailState('invalid');$('anyDriver').hidden=true;empty('Check trip details')
   statusInfo(+$('n').value>count?'Not enough seats. Choose another vehicle.':'Choose different stops.')
   $('rdBook').firstElementChild.textContent='Unavailable';return
@@ -603,8 +751,8 @@ function displayRide(i){
  $('rdBookingStatus').textContent=''
  choice=(i+3)%3
  const j=choice,cap=seatLimit[j],count=Math.min(cap,+$('n').value||1),from=+$('a').value,to=+$('b').value
- const q=draft?customFare(draft,to,j,count):quote(from,to,j,count)
- const invalid=!draft&&from===to
+ const q=(draft||destDraft)?customFare(draft||stops[from],destDraft||to,j,count):quote(from,to,j,count)
+ const invalid=!draft&&!destDraft&&from===to
  $('rideHeading').textContent=vehicles[j]+' details'
  $('rdName').textContent=['City car','Motorcycle','Pedicab'][j]
  if(!t?.approved)$('rdPhoto').src=artwork[j]
@@ -613,7 +761,7 @@ function displayRide(i){
  $('rdSeats').textContent=cap+(cap===1?' seat':' seats')
  $('rdTime').textContent=invalid?'—':q.minutes+' min'
  $('rdPay').textContent=method
- $('rdRoute').textContent=(draft?pickupLabel():places[from])+' → '+places[to]+' · '+count+(count===1?' rider':' riders')
+ $('rdRoute').textContent=(draft?pickupLabel():places[from])+' → '+(destDraft?destLabel():places[to])+' · '+count+(count===1?' rider':' riders')
  $('rdCost').textContent=invalid?'Set route':t?.tariffVehicles?.includes(j)?'Checking fare rules…':'₱'+q.fare
  $('rdFareCheck').hidden=true;$('rdFareBreakdown').hidden=true;$('anyDriver').disabled=true;$('rdFareLabel').textContent=t?.tariffVehicles?.includes(j)?'Approved test fare':'Estimated test fare'
  $('rdHeart').textContent=fav()===j?'♥':'♡'
@@ -640,7 +788,7 @@ async function groupQuote(){
  if(!t?.approved||t.trip||bookingPending)return
  const session=token,request={...selection(),pin:draft?draft.slice():null,method:'Cash'}
  if(request.n<7||request.v!==0)return
- if(!request.pin&&request.a===request.b)return alert('Choose different stops first.')
+ if(!request.pin&&!request.destPin&&request.a===request.b)return alert('Choose different stops first.')
  if(!confirm('Calculate one road fare for your group using the pickup and destination?'))return
  const body=sheet('Group Ride')
  const status=part(body,'p','','Checking available cars…')
@@ -649,7 +797,7 @@ async function groupQuote(){
  try{
   const {invoice,groupPlan,priceQuote}=await fleetAPI('fareQuote',{...request,consent:true})
   if(!current())return
-  status.textContent=(draft?pickupLabel():places[request.a])+' → '+places[request.b]
+  status.textContent=(draft?pickupLabel():places[request.a])+' → '+(destDraft?destLabel():places[request.b])
   const card=part(body,'article','journey')
   part(card,'strong','',request.n+' passengers · '+invoice.cars.length+' private cars')
   for(const [i,line] of invoice.cars.entries()){

@@ -104,6 +104,25 @@ public final class NativeChecks {
   check(RideActions.navigationUrl(RideActions.fields("s",2,"id","current","pin",new org.json.JSONArray().put(0).put(0)),stops).isEmpty());
   check(RideActions.navigationUrl(RideActions.fields("s",2,"id","current","pin",new org.json.JSONArray().put("https://attacker.invalid").put(126.22)),stops).isEmpty());
   check(RideActions.navigationUrl(RideActions.fields("s",4,"id","current","a",0,"b",1,"pin",new org.json.JSONArray().put(6.95).put(126.22)),stops).equals(destination));
+  check(RideActions.navigationUrl(RideActions.fields("s",4,"id","current","a",0,"b",1,"destPin",new org.json.JSONArray().put(6.8707).put(126.3118)),stops)
+    .equals("https://waze.com/ul?ll=6.8707%2C126.3118&navigate=yes&utm_source=matiwheels"));
+  check(RideActions.navigationUrl(RideActions.fields("s",4,"id","current","a",0,"b",1,"destPin",new org.json.JSONArray().put(0).put(0)),stops).isEmpty());
   System.out.println("Native Waze handoff uses only the current accepted ride leg.");
+  String locSource=new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("assets/locations.js")),"UTF-8");
+  org.json.JSONArray parsed=RideActions.parseLocations(locSource);
+  check(parsed.length()==685);
+  check("Mati Baywalk".equals(parsed.getJSONArray(0).getString(0)));
+  boolean foundBobon=false;
+  for(int i=0;i<parsed.length();i++){
+   org.json.JSONArray row=parsed.getJSONArray(i);
+   check(RideActions.inMati(row.getDouble(1),row.getDouble(2)));
+   if(row.getString(0).contains("Bobon"))foundBobon=true;
+  }
+  check(foundBobon);
+  check("Strong".equals(RideActions.gpsQuality(8f)));
+  check("Good".equals(RideActions.gpsQuality(25f)));
+  check("Fair".equals(RideActions.gpsQuality(50f)));
+  check("Weak".equals(RideActions.gpsQuality(90f)));
+  System.out.println("Native locations.js parser loaded "+parsed.length()+" verified Mati locations.");
  }
 }

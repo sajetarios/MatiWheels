@@ -11,8 +11,9 @@ import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
 import { discoveryPolicy, recordCompletedRating, sponsoredSelection } from "./discovery.js";
-import { requestRoute, selectAlternativeRoute, routingSnapshot, routingUsage, requestFareDistance, routeProgressForFix } from "./routing.js";
+import { requestRoute, selectAlternativeRoute, routingSnapshot, routingUsage, requestFareDistance, routeProgressForFix, routingConfig } from "./routing.js";
 import { carClassPolicy, pilotPolicy, validatePilotPolicy, activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
+import { adminLocationsReport, handleAdminLocationOp, publicLocationsDelta, recordNavTelemetry, resolveLocationPoint, submitLocationSuggestion } from "./locations-store.js";
 
 const DAY = 86400000;
 // Browser clients send a random selector as Bearer. The other half stays
@@ -34,14 +35,19 @@ const xy = [
 ];
 function quote(q) {
   validateParty(q);
-  const { a, b, v, n, pin: loc } = q;
+  const { a, b, v, n, pin: loc, destPin, pickupPos, destPos } = q;
+  const fromPos = loc || pickupPos || points[a];
+  const toPos = destPin || destPos || points[b];
   check(
-    integer(a, 0, points.length - 1) &&
-      integer(b, 0, points.length - 1) &&
-      (loc == null ? a !== b : pin(loc)),
+    (integer(a, 0, points.length - 1) || (integer(a, 10000, 999999) && !!pickupPos)) &&
+      (integer(b, 0, points.length - 1) || (integer(b, 10000, 999999) && !!destPos)) &&
+      (loc == null || pin(loc)) &&
+      (destPin == null || pin(destPin)) &&
+      (loc == null && destPin == null ? a !== b : true) &&
+      pin(fromPos) && pin(toPos),
   );
-  const km = loc || !xy[a] || !xy[b]
-    ? distance(loc || points[a], points[b]) * 1.25
+  const km = loc || destPin || pickupPos || destPos || !xy[a] || !xy[b]
+    ? distance(fromPos, toPos) * 1.25
     : Math.hypot(xy[a][0] - xy[b][0], xy[a][1] - xy[b][1]) / 12;
   return {
     fare:
@@ -647,6 +653,8 @@ class Pilot {
         if (driver) {
           delete view.a;
           delete view.pin;
+          delete view.pickupPos;
+          delete view.pickupNote;
           view.km = Math.round(t.km * 10) / 10;
         } else {
           const { number, ...details } = car.check.vehicle;
@@ -731,15 +739,39 @@ class Pilot {
   async book(u, q) {
     check(q.favorite == null || typeof q.favorite === "boolean");
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
+    const pickupNote = typeof q.pickupNote === "string"
+      ? q.pickupNote.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 160) : "";
+    check(q.pickupNote == null || typeof q.pickupNote === "string", "Enter readable pickup instructions.");
+    let resolvedA = null, resolvedB = null;
+    if (Number.isInteger(q.a) && q.a >= 10000) {
+      resolvedA = await resolveLocationPoint(this.db, q.a);
+      check(resolvedA, "Selected pickup location is unavailable.");
+    }
+    if (Number.isInteger(q.b) && q.b >= 10000) {
+      resolvedB = await resolveLocationPoint(this.db, q.b);
+      check(resolvedB, "Selected destination location is unavailable.");
+    }
+    const pickupPos = q.pin || resolvedA?.point || points[q.a];
+    const destPos = q.destPin || resolvedB?.point || points[q.b];
+    if (q.pin != null) check(pin(q.pin), "Pickup location is outside Mati City.");
+    if (q.destPin != null) check(pin(q.destPin), "Destination is outside Mati City.");
+    const enrichedQ = {
+      ...q,
+      ...(resolvedA ? { pickupPos: resolvedA.point } : {}),
+      ...(resolvedB ? { destPos: resolvedB.point } : {}),
+    };
     const group=q.v===0&&integer(q.n,7,24);
-    const legacy = quote(group?{...q,n:1}:q);
-    check(this.serves(q.pin || points[q.a]),"Pickups are paused in this barangay. Choose another pickup.");
-    check(this.serves(points[q.b]),"Drop-offs are paused in this barangay. Choose another destination.");
+    const legacy = quote(group?{...enrichedQ,n:1}:enrichedQ);
+    check(pin(pickupPos), "Pickup location is outside Mati City.");
+    check(pin(destPos), "Destination is outside Mati City.");
+    check(this.serves(pickupPos),"Pickups are paused in this barangay. Choose another pickup.");
+    check(this.serves(destPos),"Drop-offs are paused in this barangay. Choose another destination.");
     if(q.op==="request")this.guardArea();
     if(group)check(!q.target&&!q.favorite&&!q.carSeats&&["fareQuote","request"].includes(q.op),"Check the Group Ride fare first.");
     if(q.pedicab==="shared")check(!q.pin,"Choose a named pickup for a shared pedicab.");
     check(!q.groupPlan||group);
-    if(!group && q.v===0 && q.carSeats===undefined) q={...q,carSeats:q.n>4?6:4};
+    if(!group && q.v===0 && q.carSeats===undefined) q={...enrichedQ,carSeats:q.n>4?6:4};
+    else q = enrichedQ;
     if(this.roadFares && q.v===2 && ["preview","discover","fareQuote"].includes(q.op)) await refreshFuel(this.db);
     const saved = await activeTariff(this.db,q.v);
     const basePolicy=this.roadFares ? pilotPolicy(q.v,saved) : saved;
@@ -748,7 +780,7 @@ class Pilot {
     if (q.op === "fareQuote") {
       check(policy,"No approved tariff is active for this vehicle.");
       check(q.consent===true,"Confirm road-distance calculation first.");
-      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:q.pin||points[q.a],to:points[q.b],vehicle:q.v});
+      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:pickupPos,to:destPos,vehicle:q.v,destId:q.b});
       if(group){
         const {invoice}=await planGroup(this,u,q,policy,road);
         const groupPlan=JSON.stringify(invoice);
@@ -774,7 +806,12 @@ class Pilot {
         const data={...standard,groupId,carIndex,carCount:legs.length,groupPercent:invoice.percent,
           fullCents:standard.tariff.fareCents,discountCents:car.subsidy,fare,
           a:q.a,b:q.b,v:0,n:car.passengers,carSeats:car.size,exclusive:true,
-          method:"Cash",pin:q.pin||null,custom:!!q.pin,rate:this.rate,km:pick.km,
+          method:"Cash",pin:q.pin||null,custom:!!q.pin,
+          ...(q.destPin ? { destPin: q.destPin } : {}),
+          ...(resolvedA ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
+          ...(resolvedB ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
+          ...(pickupNote ? { pickupNote } : {}),
+          rate:this.rate,km:pick.km,
           receiptCode:await receiptCodeFor(this.env.MW_PEPPER,tid,fare,"Cash"),
           ...(this.enabled?{monetized:true,waived:pick.waived}:{}),direct:true,expires:now+120000};
         pick.d.lastOfferedAt=now;
@@ -792,6 +829,7 @@ class Pilot {
         card.jpeg = await this.readPhoto(pick.d);
       // Include the selected exterior once; each shelf reuses its public card.
       const cards = choices.map(({ card: { jpeg, ...card } }) => card);
+      const rcfg = routingConfig(this.env);
       return {
         available: card || null,
         choices: cards,
@@ -799,6 +837,13 @@ class Pilot {
         monthlyTopRated: cards.filter((c) => c.monthlyTopRated).sort((a, b) =>
           b.monthlyRating - a.monthlyRating || b.monthlyVotes - a.monthlyVotes),
         discoveryPolicy,
+        eligibility: {
+          pickupBarangay: globalThis.matiArea.name(pickupPos) || "",
+          destBarangay: globalThis.matiArea.name(destPos) || "",
+          locationEligible: true,
+          driverAvailable: !!card,
+          routingAvailable: !!(rcfg.enabled && (rcfg.primaryConfigured || rcfg.fallbackConfigured)),
+        },
         ...(policy ? { tariffVersion:policy.version,tariffRev:this.settingRev } : {}),
       };
     }
@@ -830,6 +875,10 @@ class Pilot {
       receiptCode,
       pin: q.pin || null,
       custom: !!q.pin,
+      ...(q.destPin ? { destPin: q.destPin } : {}),
+      ...(resolvedA ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
+      ...(resolvedB ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
+      ...(pickupNote ? { pickupNote } : {}),
       ...price,
       rate: this.rate,
       ...(this.enabled ? {monetized:true,waived:pick.waived} : {}),
@@ -1024,6 +1073,8 @@ class Pilot {
       q.role === u.role || (op.startsWith("live") && q.role == null && driver),
     );
     if(op==="submitVerification") return submitReview(this,u,q);
+    if(op==="locations") return publicLocationsDelta(this.db);
+    if(op==="suggestLocation") return submitLocationSuggestion(this,u,q);
     if(op==="partnerSpot"){
       check(!driver);
       if(!this.enabled)return {};
@@ -1365,7 +1416,10 @@ class Pilot {
               const dt = (q.time - t.live.time) / 1000;
               const distMeters = distance(t.live.pos, roundedPos) * 1000;
               const maxAllowed = Math.max(120, dt * 45 + q.accuracy + (t.live.accuracy || 0) + 40);
-              check(distMeters <= maxAllowed, "GPS jump rejected. Waiting for steady signal.");
+              if (distMeters > maxAllowed) {
+                await recordNavTelemetry(this.db, "gps", "jump_rejected", now);
+                check(false, "GPS jump rejected. Waiting for steady signal.");
+              }
               if (dt <= 15 && q.accuracy <= 30 && (t.live.accuracy || 100) <= 30 && distMeters >= 8) {
                 const lat1 = t.live.pos[0] * Math.PI / 180, lat2 = roundedPos[0] * Math.PI / 180;
                 const dLon = (roundedPos[1] - t.live.pos[1]) * Math.PI / 180;
@@ -1393,6 +1447,7 @@ class Pilot {
             t.live = nextFix;
             delete t.weakGps;
             t.lastFix = q.time;
+            await recordNavTelemetry(this.db, "gps", q.accuracy <= 15 ? "strong" : q.accuracy <= 35 ? "good" : "weak", now);
           } else {
             check(op === "liveCheck");
             if (q.weak !== true || t.weakGps) return {};
@@ -1400,6 +1455,7 @@ class Pilot {
             t.weakGps = true;
             this.store(t);
             await this.commit();
+            await recordNavTelemetry(this.db, "gps", "weak_flag", Date.now());
             return {};
           }
         }
@@ -1607,6 +1663,7 @@ class Pilot {
       rideActivity,
       generatedAt,
       routingUsage: await this.usage(),
+      ...(await adminLocationsReport(this.db)),
     };
   }
   async admin(q) {
@@ -1619,6 +1676,9 @@ class Pilot {
     if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);
     if (op === "finance") return finance(this,q);
     if (op === "routingUsage") return { routingUsage: await this.usage() };
+    if (["saveLocation", "toggleLocation", "verifyLocation", "reviewSuggestion", "exportLocations", "importLocations", "saveNavConfig", "restoreRevision"].includes(op)) {
+      return handleAdminLocationOp(this, q);
+    }
     if (op === "ledgerExport") {
       const rows = await this.all(
         `SELECT pi.id,pi.ride,pi.method,pi.provider,pi.provider_ref,pi.amount_cents,pi.receipt_code,pi.status,pi.created_at,pi.updated_at,
@@ -1658,10 +1718,16 @@ class Pilot {
         new Set(q.paused).size===q.paused.length && q.paused.every(id=>ids.has(id)),
         "Choose valid barangays and leave at least one active.");
       this.guardArea();
+      const beforePaused = [...this.paused];
       this.add("INSERT INTO service_area(id,paused,rev) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET paused=excluded.paused,rev=excluded.rev",
         JSON.stringify(q.paused),this.areaRev+1);
-      this.audit("coverage","Mati",{before:[...this.paused],after:q.paused});
+      this.audit("coverage","Mati",{before:beforePaused,after:q.paused});
       await this.commit();
+      try {
+        await this.db.prepare(
+          "INSERT INTO location_revisions(id,kind,summary,snapshot_json,actor,created_at) VALUES(?,?,?,?,?,?)",
+        ).bind(id(), "coverage", `Updated service area (${ids.size - q.paused.length}/${ids.size} active)`, json({ paused: beforePaused }), this.actor || "admin", Date.now()).run();
+      } catch {}
       this.paused=new Set(q.paused);
       this.areaRev++;
       return this.report();
@@ -2102,6 +2168,20 @@ export default {
     const url = new URL(request.url),
       path = url.pathname;
     if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
+    if (path === "/api/locations") {
+      if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
+      if (url.hostname.endsWith(".pages.dev") && url.origin !== "https://matiwheels-pilot.pages.dev")
+        return Response.json({ error: "Preview access disabled." }, { status: 403 });
+      const data = await publicLocationsDelta(env.DB);
+      return Response.json(data, {
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+        },
+      });
+    }
     if (!["/api/pilot", "/api/pilot/photo", "/api/pilot/verification", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {

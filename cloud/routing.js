@@ -1,6 +1,7 @@
 // Routing stays in the authenticated Worker. No provider key, provider URL,
 // raw response or passenger identity is returned to the browser or audit log.
 import { check, id, sign } from "./security.js";
+import { loadNavConfig, loadNavTelemetry, recordNavTelemetry } from "./locations-store.js";
 
 const DAY = 86400000;
 export const ROUTE_FRESH_MS = 90000;
@@ -119,20 +120,26 @@ function validHeading(value) {
   return Number.isFinite(value) && value >= 0 && value < 360 ? Math.round(value) % 360 : null;
 }
 
-export function providerOrder(config, preferTraffic = false) {
-  return (preferTraffic ? [
-    config.tomtomConfigured && "tomtom",
-    config.valhallaConfigured && "valhalla",
-    config.orsConfigured && "ors",
-    config.geoapifyConfigured && "geoapify",
-    config.fallbackConfigured && "osrm",
-  ] : [
-    config.valhallaConfigured && "valhalla",
-    config.orsConfigured && "ors",
-    config.geoapifyConfigured && "geoapify",
-    config.tomtomConfigured && "tomtom",
-    config.fallbackConfigured && "osrm",
-  ]).filter(Boolean);
+export function providerOrder(config, preferTraffic = false, navConfig = null) {
+  const configured = {
+    tomtom: !!config.tomtomConfigured,
+    valhalla: !!config.valhallaConfigured,
+    ors: !!config.orsConfigured,
+    geoapify: !!config.geoapifyConfigured,
+    osrm: !!config.fallbackConfigured,
+  };
+  let ordered;
+  if (navConfig && Array.isArray(navConfig.providerOrder) && navConfig.providerOrder.length && navConfig.rev > 0) {
+    ordered = navConfig.providerOrder.filter((p) => configured[p]);
+    if (navConfig.fallbackEnabled === false && ordered.length > 1) ordered = ordered.slice(0, 1);
+  } else {
+    ordered = (preferTraffic
+      ? ["tomtom", "valhalla", "ors", "geoapify", "osrm"]
+      : ["valhalla", "ors", "geoapify", "tomtom", "osrm"]
+    ).filter((p) => configured[p]);
+    if (navConfig && navConfig.fallbackEnabled === false && ordered.length > 1) ordered = ordered.slice(0, 1);
+  }
+  return ordered;
 }
 
 function roadName(value) {
@@ -340,6 +347,17 @@ export function validateRouteEndpoints(candidate, start, target) {
   const endDist = haversineM(target, [coords.at(-1)[1], coords.at(-1)[0]]);
   if (startDist > MAX_SNAP_METERS || endDist > MAX_SNAP_METERS)
     throw Error("Invalid geometry");
+  const pickupSnapMeters = Math.round(startDist);
+  const destSnapMeters = Math.round(endDist);
+  candidate.roadAccess = {
+    pickupSnapMeters,
+    destSnapMeters,
+    warning: destSnapMeters > 120
+      ? `Destination is ${destSnapMeters} m from the nearest drivable road. Confirm exact drop-off.`
+      : pickupSnapMeters > 120
+        ? `Pickup is ${pickupSnapMeters} m from the nearest drivable road.`
+        : "",
+  };
   return candidate;
 }
 
@@ -852,7 +870,9 @@ async function outcome(db, provider, ok, at, cooldownUntil = 0, reason = "") {
 
 async function providerRequest(provider, env, context, fetcher, compact = false) {
   const { trip } = context, start = trip.live.pos.map(n => +n.toFixed(5));
-  const target = trip.s === 2 ? trip.pin || stops[trip.a] : stops[trip.b];
+  const target = context.target || (trip.s === 2
+    ? (trip.pin || trip.pickupPos || stops[trip.a])
+    : (trip.destPin || trip.destPos || stops[trip.b]));
   const heading = !context.quote && !compact
     ? (validHeading(context.heading) ?? validHeading(trip.live?.heading) ?? validHeading(trip.live?.course))
     : null;
@@ -1064,10 +1084,15 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
     consent === true && typeof session === "string" && typeof trip.sid === "string" &&
     ["start", "refresh", "off-route"].includes(reason), "Start navigation for the active ride.", 409);
   if (!config.enabled) return { routing: envelope(config, "routing-disabled") };
-  if (!within(trip.live?.pos) || !nonnegative(trip.live.accuracy) || trip.live.accuracy > 35 ||
+  const navConfig = await loadNavConfig(db);
+  const maxNavAcc = navConfig.navMaxAccuracyM || 35;
+  const routeTarget = trip.s === 2
+    ? (trip.pin || trip.pickupPos || stops[trip.a])
+    : (trip.destPin || trip.destPos || stops[trip.b]);
+  if (!within(trip.live?.pos) || !nonnegative(trip.live.accuracy) || trip.live.accuracy > maxNavAcc ||
       !Number.isFinite(trip.live.at) || trip.live.at <= now - 30000 || trip.live.at > now + 5000 ||
       !Number.isFinite(trip.live.time) || trip.live.time <= now - 30000 || trip.live.time > now + 5000 ||
-      !within(trip.s === 2 ? trip.pin || stops[trip.a] : stops[trip.b]))
+      !within(routeTarget))
     return { routing: envelope(config, "fresh-gps-required", 2000) };
   const cached = await routingSnapshot(db, env, trip, now);
   if (cached?.reason === "usage-storage-unavailable") return { routing: cached };
@@ -1109,9 +1134,12 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
       ? cached?.route ? { ...cached, reason: "request-throttled" } : envelope(config, "route-pending", 2000)
       : { ...envelope(config, "usage-storage-unavailable"), status: "unavailable" } };
   }
-  const routeContext = { ...context, previousRoute: cached?.route || null };
+  const routeContext = { ...context, target: routeTarget, previousRoute: cached?.route || null };
+  const activeProviders = providerOrder(config, true, navConfig);
+  const adaptiveRefreshMs = Math.max(30000, Math.min(300000, (navConfig.trafficRefreshMovingS || 90) * 1000));
+  const idleRefreshMs = Math.max(60000, Math.min(600000, (navConfig.trafficRefreshIdleS || 240) * 1000));
   let failure = "provider-not-configured", attempted = false;
-  for (const provider of providerOrder(config, true)) {
+  for (const provider of activeProviders) {
     const at = Math.max(now, Date.now());
     const blocked = await reserveProvider(db, provider, config, routeContext, lease, at);
     if (blocked) {
@@ -1131,12 +1159,13 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
         trafficSource, trafficOptimized,
         trafficUpdatedAt: trafficSource === "live" ? generatedAt : null,
         tripId: trip.id, stage: trip.s,
-        trafficStale: false, generatedAt, freshUntil: generatedAt + ROUTE_FRESH_MS,
+        trafficStale: false, generatedAt, freshUntil: generatedAt + adaptiveRefreshMs,
         expiresAt: generatedAt + ROUTE_RETENTION_MS, revision: lease,
         reason: provider === "tomtom" && trafficSource !== "historical" ? "traffic-aware" : "fallback-no-live-traffic",
         attribution: providerAttribution(provider),
         primaryConfigured: config.primaryConfigured, fallbackConfigured: config.fallbackConfigured,
-        retryAfterMs: ROUTE_FRESH_MS };
+        retryAfterMs: adaptiveRefreshMs,
+        adaptiveRefreshMs, idleRefreshMs };
       let serialized = JSON.stringify(value);
       if (serialized.length > 500000 && Array.isArray(value.alternatives)) {
         // Keep the selected route even when detailed alternatives are large.
@@ -1164,6 +1193,7 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
         sql(db, "UPDATE routing_jobs SET until_ms=0,reason=?,next_at=? WHERE ride=? AND lease=?",
           value.reason, generatedAt + DEVIATION_GAP_MS, trip.id, lease),
       ]);
+      await recordNavTelemetry(db, "traffic", trafficSource, generatedAt);
       return { routing: value };
     } catch (error) {
       // A failed post-fetch guard must not start a fallback for a changed ride.
@@ -1176,14 +1206,15 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
       failure = failureCategory(error);
       if (failure === "provider-request-rejected" && error.status === 400 && provider === "tomtom" && !compact)
         failure = "provider-retry-compact";
+      await recordNavTelemetry(db, "route_fail", `${provider}:${failure}`, at);
       try { await outcome(db, provider, false, at, cooldown, failure); }
       catch { failure = "usage-storage-unavailable"; break; }
     }
   }
+  if (!attempted && failure !== "ride-changed") await recordNavTelemetry(db, "route_fail", failure, now);
   let retryAfterMs = !attempted && failure === "request-throttled" ? 1500 : REQUEST_GAP_MS;
   if (["provider-cooldown","provider-configuration-required"].includes(failure)) {
-    const order = providerOrder(config, true);
-    const checkProvider = order.at(-1) || "tomtom";
+    const checkProvider = activeProviders.at(-1) || "tomtom";
     const state = await sql(db, `SELECT cooldown_until FROM ${stateTable(checkProvider)} WHERE provider=?`,
       checkProvider).first().catch(()=>null);
     retryAfterMs = Math.max(retryAfterMs, (state?.cooldown_until || 0) - Date.now());
@@ -1250,17 +1281,28 @@ async function providerUsage(db, provider, limits, now) {
     provider, rollingStart, month).all()).results;
   const today = rows.find(r => r.kind === "day" && r.period === day),
     monthly = rows.find(r => r.kind === "month" && r.period === month),
-    rolling = rows.filter(r => r.kind === "day").reduce((sum, row) => sum + row.used, 0),
+    dailyRows = rows.filter(r => r.kind === "day"),
+    rolling = dailyRows.reduce((sum, row) => sum + row.used, 0),
     state = await sql(db, `SELECT cooldown_until,reason FROM ${st} WHERE provider=?`, provider).first();
   const used = Math.max(monthly?.used || 0, rolling) + limits.externalReserve;
+  const nowDate = new Date(now);
+  const dayOfMonth = Math.max(1, nowDate.getUTCDate());
+  const daysInMonth = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() + 1, 0)).getUTCDate();
+  const monthPrefix = month + "-";
+  const monthDaysUsed = dailyRows.filter((r) => r.period.startsWith(monthPrefix)).reduce((s, r) => s + r.used, 0);
+  const monthBasis = Math.max(monthly?.used || 0, monthDaysUsed);
+  const dailyAverage = Math.round((monthBasis / dayOfMonth) * 10) / 10;
+  const projectedMonthly = Math.round(dailyAverage * daysInMonth) + limits.externalReserve;
+  const projectedPercent = limits.monthlyLimit ? Math.min(999, Math.round((projectedMonthly / limits.monthlyLimit) * 100)) : 100;
   return { provider, dailyLimit: limits.dailyLimit, monthlyLimit: limits.monthlyLimit,
     dailyUsed: today?.used || 0, monthlyUsed: monthly?.used || 0, rollingUsed: rolling,
     externalReserve: limits.externalReserve, dailyRemaining: Math.max(0, limits.dailyLimit - (today?.used || 0)),
     monthlyRemaining: Math.max(0, limits.monthlyLimit - used),
     success: monthly?.success || 0, failures: monthly?.failures || 0,
     percent: limits.monthlyLimit ? Math.min(100, Math.round(used / limits.monthlyLimit * 100)) : 100,
+    dailyAverage, projectedMonthly, projectedPercent,
     cooldownUntil: state?.cooldown_until || 0, reason: state?.cooldown_until > now ? state.reason : "",
-    daily: rows.filter(r => r.kind === "day").map(r => ({ date: r.period, used: r.used, success: r.success, failures: r.failures })) };
+    daily: dailyRows.map(r => ({ date: r.period, used: r.used, success: r.success, failures: r.failures })) };
 }
 
 export async function routingUsage(db, env, now = Date.now()) {
@@ -1270,32 +1312,47 @@ export async function routingUsage(db, env, now = Date.now()) {
   if (config.geoapifyConfigured) listed.push("geoapify");
   if (config.valhallaConfigured) listed.push("valhalla");
   try {
-    const providers = await Promise.all(listed.map(provider => providerUsage(db, provider, config[provider], now)));
+    const [providers, navConfig, navTelemetry] = await Promise.all([
+      Promise.all(listed.map(provider => providerUsage(db, provider, config[provider], now))),
+      loadNavConfig(db),
+      loadNavTelemetry(db, now),
+    ]);
     const isConfigured = (p) => p === "tomtom" ? config.tomtomConfigured : p === "osrm" ? config.fallbackConfigured : config[p + "Configured"];
-    return { storageReady: true, ...config, providers, generatedAt: now, day, month, timezone: "UTC",
+    return { storageReady: true, ...config, providers, navConfig, navTelemetry, generatedAt: now, day, month, timezone: "UTC",
       basis: "MatiWheels outbound request reservations; includes errors and timeouts. External keys are not measured.",
       protection: "Daily, calendar-month and rolling 31-day hard stops; reservations are atomic before provider calls.",
       accountUsageRealtime: false, paidOveragesEnabled: false,
       alerts: providers.filter(p => isConfigured(p.provider))
-        .flatMap(p => [p.percent >= 90 ? { provider: p.provider, level: "critical", message: "90% of routing budget reserved" } :
-          p.percent >= 75 ? { provider: p.provider, level: "warning", message: "75% of routing budget reserved" } :
-          p.percent >= 50 ? { provider: p.provider, level: "notice", message: "50% of routing budget reserved" } : null,
-          !p.dailyRemaining || !p.monthlyRemaining ? { provider: p.provider, level: "protected", message: "Provider calls paused at the free-plan safety limit" } : null].filter(Boolean)) };
+        .flatMap(p => {
+          const out = [];
+          if (p.percent >= 100 || !p.dailyRemaining || !p.monthlyRemaining) {
+            out.push({ provider: p.provider, level: "protected", threshold: 100, message: "100% of free routing budget reached — provider calls paused at the free-plan safety limit" });
+          } else if (p.percent >= 90) {
+            out.push({ provider: p.provider, level: "critical", threshold: 90, message: "90% of routing budget reserved" });
+          } else if (p.percent >= 75) {
+            out.push({ provider: p.provider, level: "warning", threshold: 75, message: "75% of routing budget reserved" });
+          } else if (p.percent >= 50) {
+            out.push({ provider: p.provider, level: "notice", threshold: 50, message: "50% of routing budget reserved" });
+          }
+          return out;
+        }) };
   } catch { return { storageReady: false, ...config, providers: [], generatedAt: now, day, month,
     timezone: "UTC", paidOveragesEnabled: false, reason: "Routing is paused because usage storage is unavailable.", alerts: [] }; }
 }
 
  // Explicit passenger fare checks share the exact same daily, monthly, rolling and
  // provider pacing budget as navigation. No road geometry or coordinates are stored.
-export async function requestFareDistance(db,env,{owner,session,from,to,vehicle},now=Date.now(),fetcher=fetch) {
+export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null},now=Date.now(),fetcher=fetch) {
   const config=routingConfig(env);
-  const order=providerOrder(config);
+  const navConfig = await loadNavConfig(db);
+  const order=providerOrder(config, false, navConfig);
   check(config.enabled&&order.length>0&&within(from)&&within(to),"Road pricing is unavailable. Try again when routing is available.",503);
   const bucket=await sign(env.MW_PEPPER,"fare-quote:"+owner);
-  const context={quote:true,owner,session,bucket,trip:{s:4,v:vehicle,live:{pos:from},b:stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1])}};
-  check(context.trip.b>=0,"Choose a valid destination.");
+  const staticDestIdx = stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1]);
+  const destKey = staticDestIdx >= 0 ? String(staticDestIdx) : `${to[0].toFixed(4)},${to[1].toFixed(4)}`;
+  const context={quote:true,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
   const useCache = env.MW_ENABLE_FARE_CACHE === "true" || order.some((p) => V2_PROVIDERS.has(p));
-  const cacheKey = `${from[0].toFixed(4)},${from[1].toFixed(4)}:${context.trip.b}:${vehicle}`;
+  const cacheKey = `${from[0].toFixed(4)},${from[1].toFixed(4)}:${destKey}:${vehicle}`;
   if (useCache) {
     try {
       const hit = await sql(db, "SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?", cacheKey, now).first();
@@ -1327,6 +1384,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle}
     } catch (error) {
       lastError = error;
       const cooldown = error?.status === 429 ? now + (error.retryMs || 300000) : [401, 403].includes(error?.status) ? now + DAY : now + 30000;
+      await recordNavTelemetry(db, "route_fail", `fare:${provider}:${failureCategory(error)}`, now);
       await outcome(db, provider, false, now, cooldown, failureCategory(error));
     }
   }

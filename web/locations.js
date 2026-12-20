@@ -423,14 +423,281 @@ globalThis.matiLocations = [
 ["Rizal Extension", 6.957493, 126.213014, "Street · approximate"],
 ["Rizal Street", 6.952914, 126.217166, "Street · approximate"],
 ["Limatoc Street", 6.950422, 126.223254, "Street · approximate"],
-["Purok Fairview · Riverside, Barangay Central", 6.9649875, 126.199140625, "Neighbourhood · approximate"]
+["Purok Fairview · Riverside, Barangay Central", 6.9649875, 126.199140625, "Neighbourhood · approximate"],
+["Badas Barangay Health Station",6.932984,126.180625,"Clinic"],
+["Dairy Box",6.94455,126.188275,"General"],
+["Everjoy Resort",6.940192,126.189877,"Resort"],
+["President Diosdado P. Macapagal Highway · Badas",6.939066,126.18719,"Street · approximate"],
+["24-Sea-7 Store",6.884087,126.31304,"Convenience"],
+["Alberto V. Ravelo Elementary School",6.872323,126.307698,"School"],
+["Aman Sinaya",6.885395,126.311628,"Resort"],
+["Bagong Silang · Bobon",6.839299,126.338801,"Neighbourhood"],
+["Banahaw",6.856168,126.335596,"Hamlet"],
+["Bangonay",6.882603,126.310273,"Hamlet"],
+["Blue Bless Beach Resort",6.875895,126.287982,"Resort"],
+["Bobon",6.868357,126.32643,"Village"],
+["Bobon Barangay Hall",6.869286,126.325708,"Townhall"],
+["Cinco Masao Resort",6.866398,126.297788,"Resort"],
+["Dahican-Lawigan Road · Bobon",6.882826,126.286363,"Street · approximate"],
+["Dita 1",6.870455,126.298989,"Hamlet"],
+["Dita 2",6.869462,126.29496,"Hamlet"],
+["Don Mariano",6.867787,126.328558,"Neighbourhood"],
+["Gregorio Beach Resort",6.867635,126.296554,"Resort"],
+["Kakomi",6.890682,126.304628,"Guest house"],
+["Kommunity Cafe",6.897271,126.295533,"Cafe"],
+["Kubo sa Dahican",6.902894,126.290254,"Resort"],
+["Kumintang",6.882617,126.315383,"Neighbourhood"],
+["Libodon",6.842515,126.337838,"Hamlet"],
+["Libodon Beach Resort",6.842656,126.346086,"Resort"],
+["Lower Cogon",6.871795,126.304321,"Hamlet"],
+["Madasigon",6.86968,126.326034,"Neighbourhood"],
+["Magooz Beach Resort",6.885064,126.313258,"Resort"],
+["Malinawon",6.86637,126.325959,"Neighbourhood"],
+["Manggahon",6.873509,126.319218,"Neighbourhood"],
+["Mangulibas-Lower Shanghay Road",6.862388,126.316008,"Street · approximate"],
+["Masao",6.866016,126.300209,"Hamlet"],
+["Nino's Beach House",6.897852,126.29528,"Resort"],
+["Panaghiusa · Bobon",6.870119,126.322995,"Neighbourhood"],
+["Pinanpanan Beach Resort",6.871687,126.291182,"Resort"],
+["Pitugo",6.879493,126.287059,"Hamlet"],
+["Polong's Campsite",6.897433,126.295868,"Guest house"],
+["Resurreccion Beach Resort",6.872648,126.290333,"Resort"],
+["Sand Beach Resort",6.906814,126.289941,"Resort"],
+["Subangan Tides Resort",6.899917,126.292429,"Resort"],
+["Surf's Up",6.897746,126.295418,"Guest house"],
+["The Amery Luxury Palm Villas",6.887302,126.3089,"Guest house"],
+["Tower 11",6.897352,126.295423,"Guest house"],
+["Wax Surf",6.883745,126.315474,"Cafe"],
+["Wind and Waves Beach Resort",6.882852,126.317111,"Guest house"],
+["Bangkal",7.006537,126.224778,"Hamlet"],
+["Buso",7.009917,126.236981,"Village"],
+["Buso Elementary School",7.007589,126.236078,"School"],
+["Buso National High School",7.008482,126.236745,"School"],
+["Casunogan",7.024958,126.258193,"Hamlet"],
+["Casunogan Elemenrary School",7.024882,126.257753,"School"],
+["Centro · Buso",7.008563,126.237599,"Neighbourhood"],
+["Madungganon",7.007556,126.222845,"Neighbourhood"],
+["Malipayon",6.991979,126.246918,"Neighbourhood"],
+["Mati-Maragusan Road · Buso",7.007731,126.232611,"Street · approximate"],
+["Panaghiusa · Buso",7.006748,126.226285,"Neighbourhood"],
+["Sampaguita · Buso",7.005084,126.237195,"Neighbourhood"],
+["Tagbinonga Road · Buso",7.011678,126.230019,"Street · approximate"],
+["Cabuaya",6.51918,126.215377,"Village"],
+["Cabuaya Integrated School",6.51887,126.216153,"School"],
+["Angel Funeral Homes",6.946305,126.226649,"General"],
+["Cebuana Lhuillier",6.956176,126.207494,"General"],
+["Don Enrique Lopez Street · Central",6.955682,126.215482,"Street · approximate"],
+["Lotto",6.957809,126.207681,"General"],
+["Mati Diversion Road · Central",6.961995,126.206059,"Street · approximate"],
+["MJL Tire Supply",6.957646,126.20859,"General"],
+["Pacifica Agrivet Supplies",6.956788,126.206673,"General"],
+["Palawan Pawnshop",6.956148,126.207171,"General"],
+["PMC Agrivet Supply",6.956192,126.207284,"General"],
+["President Diosdado P. Macapagal Highway · Central",6.96004,126.204234,"Street · approximate"],
+["RCHA",6.949842,126.22546,"Neighbourhood"],
+["Shellane",6.950631,126.222009,"General"],
+["Sherryton's Tailor",6.947686,126.225609,"General"],
+["Villa Funeraria",6.955843,126.214973,"General"],
+["Anaw",6.96422,126.163563,"Neighbourhood"],
+["Barobo",6.980496,126.158838,"Neighbourhood"],
+["Bulacan",6.987798,126.15113,"Hamlet"],
+["Culian Barangay Hall",6.971152,126.162675,"Townhall"],
+["Culian Covered Court",6.970911,126.162607,"Sports centre"],
+["Culian Integrated School",6.976289,126.162163,"School"],
+["Culian-Sanghay Road",6.985015,126.155813,"Street · approximate"],
+["Kandarong",6.978486,126.159036,"Hamlet"],
+["Mahogany",6.976075,126.160395,"Neighbourhood"],
+["Talisay · Culian",6.988794,126.151933,"Neighbourhood"],
+["Administration Building",6.932129,126.25526,"University"],
+["Airport Village",6.947531,126.263276,"Neighbourhood"],
+["Amihan sa Dahican",6.924052,126.280129,"Resort"],
+["Bahia Resort",6.883765,126.278584,"Resort"],
+["Bayview",6.94272,126.250885,"Neighbourhood"],
+["BITM Building",6.931849,126.253271,"University"],
+["Botona Beach Resort",6.920955,126.281212,"Resort"],
+["Casa Blanca Mati",6.885087,126.277771,"Resort"],
+["Cerati",6.942954,126.244761,"Neighbourhood"],
+["Ciudad de Dahican",6.939019,126.279559,"Neighbourhood"],
+["Civil Engineering",6.932658,126.253488,"University"],
+["Criminal Justice",6.93035,126.255173,"University"],
+["Dahican Surf Resort",6.92565,126.28067,"Resort"],
+["Davao Oriental State University",6.931631,126.254675,"University"],
+["DOrSU Hotel",6.930293,126.254766,"Landmark"],
+["Faculty of Agriculture and Life Sciences",6.931891,126.254284,"University"],
+["Faculty of Governance Business and Management",6.930143,126.254451,"University"],
+["Faculty of Nursing and Allied Health Sciences",6.93202,126.254054,"University"],
+["Graduate School",6.931021,126.25378,"University"],
+["Honorary Congressman Thelma Z. Almario Complex",6.930605,126.254097,"University"],
+["Information Technology",6.93214,126.25336,"University"],
+["Kanakbai",6.93089,126.283418,"Resort"],
+["La Cabaña Beachfront",6.921768,126.280981,"Resort"],
+["LNP Motor Parts",6.949149,126.258512,"General"],
+["Manghuinay",6.885514,126.279688,"Hamlet"],
+["Menzi Beach Park & Campsite",6.927485,126.280853,"Resort"],
+["Orchard View Estates",6.937211,126.272525,"Neighbourhood"],
+["President Diosdado P. Macapagal Highway · Dahican",6.943746,126.247129,"Street · approximate"],
+["Pujada Estates",6.944263,126.290842,"Neighbourhood"],
+["RaRa Beach Resort",6.934202,126.300103,"Resort"],
+["RB Apostol Agrivet Supply",6.949059,126.25841,"General"],
+["Sangguniang Panlalawigan Pickleball Court",6.946203,126.257606,"Sports centre"],
+["Somewhere in Dahican",6.93105,126.284069,"Resort"],
+["Tavio's Dahican",6.923715,126.28053,"Resort"],
+["Asuncion Rondina Perez Memorial School",6.920082,126.128465,"School"],
+["Danao",6.921055,126.128305,"Village"],
+["Bigue",6.907793,126.163859,"Hamlet"],
+["Brigido Rodriguez, Sr. Elementary School",6.907557,126.166964,"School"],
+["Dawan",6.899328,126.15106,"Village"],
+["Dawan Central Elementary School",6.914493,126.159633,"School"],
+["Dawan Central Elementary School · Mangga, Dawan",6.897684,126.150013,"School"],
+["Dawan National High School",6.896378,126.149157,"School"],
+["Dawan-Mamali Road",6.893825,126.155985,"Street · approximate"],
+["Libudon-Longcacob Road · Dawan",6.918697,126.152173,"Street · approximate"],
+["Nuestra Señora De La Guia Parish",6.897778,126.152604,"Place of worship"],
+["Paciano A. Genon Elementary Memorial School",6.893271,126.139083,"School"],
+["President Diosdado P. Macapagal Highway · Dawan",6.893161,126.134542,"Street · approximate"],
+["Santan · Dawan",6.895949,126.150003,"Neighbourhood"],
+["Tagamot",6.891271,126.138711,"Neighbourhood"],
+["Surigao-Davao Coastal Road · Don Enrique Lopez",6.96933,126.304486,"Street · approximate"],
+["Boy-Au Motoshop",6.946457,126.255297,"General"],
+["President Diosdado P. Macapagal Highway · Don Martin Marundan",6.944554,126.251636,"Street · approximate"],
+["Ridge Homes",6.97136,126.257664,"Neighbourhood"],
+["Surigao-Davao Coastal Road · Don Martin Marundan",6.962922,126.293496,"Street · approximate"],
+["Cangusan Elementary School",7.07755,126.257757,"School"],
+["Don Salvador Lopez Elementary School",7.0078,126.284493,"School"],
+["Don Salvador Lopez National High School",7.007207,126.285688,"School"],
+["Don Salvador Lopez Sr.",7.00869,126.284049,"Village"],
+["Santa Cruz · Don Salvador Lopez, Sr.",7.046298,126.259217,"Hamlet"],
+["Santa Cruz Elementary School",7.045993,126.258671,"School"],
+["Biao Beach",6.349254,126.19781,"Guest house"],
+["Cotcot",6.339374,126.198637,"Hamlet"],
+["Golden Beach Resort",6.343703,126.197676,"Guest house"],
+["Kojō Beach Resort",6.343079,126.197727,"Guest house"],
+["Lanca",6.355543,126.198621,"Village"],
+["Lanca Integrated School",6.35638,126.199002,"School"],
+["Langka-Luban-Cabuaya Road",6.34161,126.193974,"Street · approximate"],
+["Oriental Reef Beach Resort",6.35373,126.198022,"Guest house"],
+["Purok 1 · Langka",6.354971,126.198487,"Neighbourhood"],
+["Purok 2 · Langka",6.342608,126.197998,"Neighbourhood"],
+["Royal Infinity Ray's Resort",6.344415,126.197646,"Guest house"],
+["SRD Water Refilling Station",6.352094,126.197744,"General"],
+["7Up Suksukan Rock Formation",6.820123,126.347873,"Viewpoint"],
+["Antonino Vicentino Elementary School",6.801571,126.327491,"School"],
+["Batiano",6.812868,126.299725,"Hamlet"],
+["Capitol",6.802647,126.331357,"Neighbourhood"],
+["Dahican-Lawigan Road (6.8148, 126.2985)",6.814823,126.298466,"Street · approximate"],
+["Dama de Noche",6.801061,126.326308,"Neighbourhood"],
+["Dos",6.801016,126.32491,"Hamlet"],
+["Lawigan Barangay Hall",6.801066,126.331365,"Townhall"],
+["Lawigan Covered Court",6.801523,126.331251,"Sports centre"],
+["Lawigan National High School",6.808364,126.30123,"School"],
+["Logbook",6.831009,126.344208,"General"],
+["Magcaliwag",6.804938,126.310502,"Hamlet"],
+["Mangingisda",6.815516,126.298609,"Neighbourhood"],
+["Pedro Malintad Elementary School",6.819131,126.2955,"School"],
+["Prymm Beach Resort",6.814963,126.298161,"Resort"],
+["Francisco Hinayon Elementary School",6.942075,126.134268,"School"],
+["Libudon",6.94331,126.133333,"Village"],
+["Libudon National High School",6.940807,126.133761,"School"],
+["Libudon-Longcacob Road",6.942231,126.136197,"Street · approximate"],
+["San Francisco · Libudon",6.941734,126.133338,"Neighbourhood"],
+["Langka-Luban-Cabuaya Road (6.4357, 126.2103)",6.435665,126.210275,"Street · approximate"],
+["Luban",6.432661,126.220223,"Village"],
+["Luban Integrated School",6.433445,126.220001,"School"],
+["Talucanga",6.462065,126.215782,"Hamlet"],
+["Catmonan",6.794639,126.229792,"Hamlet"],
+["Catmonan Elementary School",6.792038,126.226794,"School"],
+["Dinnes Store",6.834331,126.195305,"Supermarket"],
+["Dylan Store",6.834493,126.195414,"Supermarket"],
+["Hidden Garden",6.70439,126.19993,"Viewpoint"],
+["Kasinihan",6.811811,126.213037,"Attraction"],
+["Lantawan Tres",6.712814,126.187178,"Viewpoint"],
+["Macambol",6.834046,126.195114,"Village"],
+["Macambol Elementary School",6.832979,126.193492,"School"],
+["Macambol National High School – Annex",6.832837,126.191514,"School"],
+["Macambol-Magum Road",6.793313,126.225497,"Street · approximate"],
+["Magum",6.77022,126.246428,"Hamlet"],
+["Magum Elementary School",6.769315,126.245812,"School"],
+["Magum-Cabuaya Road",6.724988,126.23225,"Street · approximate"],
+["Sakura Beach Resort",6.773603,126.244658,"Resort"],
+["Sapalo Resort",6.81395,126.20569,"Guest house"],
+["Silad",6.843913,126.188443,"Hamlet"],
+["Wagon",6.817955,126.206997,"Hamlet"],
+["Wagon Elementary School",6.816901,126.205018,"School"],
+["Dawan-Mamali Road (6.8842, 126.1648)",6.884194,126.164753,"Street · approximate"],
+["Gelacio G. Ytac Elementary School",6.881098,126.168439,"School"],
+["Mamali",6.878521,126.169572,"Village"],
+["Mamali-Macambol Road",6.872331,126.173441,"Street · approximate"],
+["Mati Diversion Road · Matiao",6.946328,126.239046,"Street · approximate"],
+["Matiao Barangay Health Center",6.945253,126.232864,"Clinic"],
+["Mayo",7.005218,126.334771,"Village"],
+["Mayo Bay Park",6.994981,126.327119,"Beach"],
+["Purok 2 · Mayo",7.006395,126.333375,"Neighbourhood"],
+["Surigao-Davao Coastal Road · Mayo",6.999894,126.324675,"Street · approximate"],
+["Tagabakid-Lucatan Road · Mayo",6.998754,126.328211,"Street · approximate"],
+["Lawaan Street · Sainz",6.955111,126.220898,"Street · approximate"],
+["Licop",7.019988,126.182403,"Hamlet"],
+["Licop Elementary School",7.020795,126.182947,"School"],
+["Licop Integrated School",7.020333,126.182807,"School"],
+["Licop Road",7.013176,126.193518,"Street · approximate"],
+["Onotan Daganio Elementary School",6.998815,126.219433,"School"],
+["Tagbobolo",6.998978,126.218684,"Hamlet"],
+["Culian-Sanghay Road (6.9793, 126.1435)",6.979276,126.143483,"Street · approximate"],
+["Don Mariano Marcos-San Isidro Road",6.993428,126.140369,"Street · approximate"],
+["Licupon 1",6.984201,126.147466,"Hamlet"],
+["Licupon 2",6.981132,126.145493,"Hamlet"],
+["Longcacob-Sanghay Road",6.968074,126.131903,"Street · approximate"],
+["Sanghay Elementary School",6.973651,126.137406,"School"],
+["Bogakan",7.024247,126.349286,"Hamlet"],
+["Bugakan Elementary School",7.02409,126.350552,"School"],
+["Calumpang",7.024511,126.3545,"Hamlet"],
+["Centro · Tagabakid",7.004728,126.348452,"Neighbourhood"],
+["Colilisi",7.022456,126.345464,"Hamlet"],
+["Surigao-Davao Coastal Road · Tagabakid",7.024506,126.350071,"Street · approximate"],
+["Tagabakid",7.005036,126.348798,"Village"],
+["Tagabakid Elementary School",7.005391,126.349854,"School"],
+["Tagabakid-Bogakan Road",7.014391,126.348697,"Street · approximate"],
+["Tagabakid-Lucatan Road",7.004671,126.350654,"Street · approximate"],
+["Casubucan",7.028408,126.229321,"Neighbourhood"],
+["Tagbinonga",7.033361,126.231494,"Village"],
+["Tagbinonga Elementary School",7.028022,126.229308,"School"],
+["Tagbinonga Road",7.017897,126.23002,"Street · approximate"],
+["Dahlia",7.015137,126.210754,"Neighbourhood"],
+["Gumamela · Taguibo",7.020777,126.211993,"Neighbourhood"],
+["Lower Waywayan",7.054341,126.197165,"Hamlet"],
+["Mahayahay · Taguibo",7.035967,126.20677,"Neighbourhood"],
+["Mapantad-Tagbobolo-Taguibo Road (7.0144, 126.2108)",7.014426,126.210842,"Street · approximate"],
+["Mati-Maragusan Road · Taguibo",7.047885,126.198635,"Street · approximate"],
+["Mauswagon",7.032807,126.207025,"Neighbourhood"],
+["Sampaguita · Taguibo",7.030403,126.208156,"Neighbourhood"],
+["Taguibo",7.034435,126.207403,"Village"],
+["Taguibo Barangay Hall",7.033835,126.206975,"Townhall"],
+["Bandera",6.841665,126.304693,"Hamlet"],
+["Capitol Hillside",6.843768,126.297381,"Neighbourhood"],
+["Cogon · Tamisan",6.857971,126.307026,"Hamlet"],
+["Dahican-Lawigan Road · Tamisan",6.85138,126.301311,"Street · approximate"],
+["Danao · Tamisan",6.826472,126.296927,"Neighbourhood"],
+["Gavino Dawang Elementary School",6.831834,126.292283,"School"],
+["Panaghiusa · Tamisan",6.84999,126.297742,"Neighbourhood"],
+["Pangig",6.85473,126.301081,"Neighbourhood"],
+["Taganilao",6.832176,126.290892,"Hamlet"],
+["Tamisan Barangay Hall",6.847988,126.298636,"Townhall"],
+["Tamisan Barangay Hall (6.8456, 126.2950)",6.845603,126.294956,"Townhall"],
+["Tamisan Covered Court",6.847895,126.29839,"Sports centre"],
+["Tamisan Covered Court (6.8457, 126.2951)",6.845716,126.295055,"Sports centre"],
+["Tamisan Elementary School",6.843535,126.298119,"School"]
 ];
 
 // Presentation/search only. Never reorder or remove persisted location IDs.
+globalThis.matiLocationAliases = {"President Diosdado P. Macapagal Highway · Badas":["Surigao-Davao Coastal Road","President Diosdado P. Macapagal National Highway"],"Bagong Silang · Bobon":["Purok Bagong Silang"],"Banahaw":["Sitio Banahaw","Purok Banahaw"],"Bangonay":["Sitio Bangonay"],"Bobon":["Barangay Bobon"],"Dita 1":["Sitio Dita","Purok Dita 1"],"Dita 2":["Sitio Dita","Purok Dita 2"],"Don Mariano":["Purok Don Mariano"],"Kumintang":["Purok Kumintang"],"Libodon":["Sitio Libodon"],"Lower Cogon":["Sitio Lower Cogon","Purok Lower Cogon"],"Madasigon":["Purok Madasigon"],"Malinawon":["Purok Malinawon"],"Manggahon":["Purok Manggahon"],"Masao":["Sitio Masao"],"Panaghiusa · Bobon":["Purok Panaghiusa"],"Pitugo":["Sitio Pitugo"],"Tower 11":["Tower 11 Mati Surf Hotel"],"Bangkal":["Sitio Bangkal"],"Buso":["Barangay Buso"],"Casunogan":["Casunugan","Sitio Casunogan"],"Centro · Buso":["Purok Centro"],"Madungganon":["Purok Madungganon"],"Malipayon":["Purok Malipayon"],"Panaghiusa · Buso":["Purok Panaghiusa"],"Sampaguita · Buso":["Purok Sampaguita"],"Cabuaya":["Barangay Cabuaya"],"Cabuaya Integrated School":["Cabuaya Elementary School"],"Cebuana Lhuillier":["Cebuana"],"Mati Diversion Road · Central":["Diversion Road"],"President Diosdado P. Macapagal Highway · Central":["Surigao-Davao Coastal Road","President Diosdado P. Macapagal National Highway"],"Anaw":["Purok Anaw"],"Barobo":["Purok Barobo"],"Culian Integrated School":["Culian Elementary School"],"Culian-Sanghay Road":["Badas-Culian-Sanghay Road"],"Kandarong":["Sitio Kandarong"],"Mahogany":["Purok Mahogany"],"Talisay · Culian":["Purok Talisay"],"Bayview":["Bayview Subdivision"],"Cerati":["Cerati Subdivision"],"Davao Oriental State University":["Davao Oriental State College of Science and Technology","DOrSU"],"Manghuinay":["Purok Manghuinay"],"President Diosdado P. Macapagal Highway · Dahican":["Surigao-Davao Coastal Road","President Diosdado P. Macapagal National Highway"],"Asuncion Rondina Perez Memorial School":["Danao Elementary School"],"Danao":["Barangay Danao"],"Bigue":["Sitio Bigue"],"Dawan":["Barangay Dawan"],"Dawan-Mamali Road":["Dawan-Mamali-Macambol-Magum-Cabuaya Road"],"Libudon-Longcacob Road · Dawan":["Libudon-Longcacob-Sanghay Road"],"Paciano A. Genon Elementary Memorial School":["Tagamot Elementary School"],"President Diosdado P. Macapagal Highway · Dawan":["Surigao-Davao Coastal Road","President Diosdado P. Macapagal National Highway"],"Santan · Dawan":["Purok Santan"],"Tagamot":["Sitio Tagamot"],"Surigao-Davao Coastal Road · Don Enrique Lopez":["President Diosdado P. Macapagal National Highway"],"President Diosdado P. Macapagal Highway · Don Martin Marundan":["Surigao-Davao Coastal Road","President Diosdado P. Macapagal National Highway"],"Ridge Homes":["Mati Ridge Homes"],"Surigao-Davao Coastal Road · Don Martin Marundan":["President Diosdado P. Macapagal National Highway"],"Don Salvador Lopez Sr.":["DSL","Barangay Don Salvador Lopez Sr.","Barangay Don Salvador Lopez, Sr."],"Santa Cruz · Don Salvador Lopez, Sr.":["Sitio Santa Cruz"],"Cotcot":["Sitio Cotcot"],"Lanca":["Langka","Barangay Lanca","Barangay Langka"],"Lanca Integrated School":["Lanca Elementary School"],"Antonino Vicentino Elementary School":["Lawigan Elementary School"],"Batiano":["Sitio Batiano"],"Capitol":["Purok Capitol"],"Dahican-Lawigan Road (6.8148, 126.2985)":["Dahican-Lawigan-Bobon-Dahican Circumferential Road"],"Dama de Noche":["Purok Dama de Noche"],"Dos":["Sitio Dos"],"Magcaliwag":["Sitio Magcaliwag"],"Mangingisda":["Purok Mangingisda"],"Francisco Hinayon Elementary School":["Libudon Elementary School"],"Libudon":["Barangay Libudon"],"Libudon-Longcacob Road":["Libudon-Longcacob-Sanghay Road"],"San Francisco · Libudon":["Purok 5","Purok San Francisco"],"Luban":["Barangay Luban"],"Luban Integrated School":["Luban Elementary School"],"Catmonan":["Sitio Catmonan"],"Macambol":["Macambong","Barangay Macambol"],"Macambol-Magum Road":["Dawan-Mamali-Macambol-Magum-Cabuaya Road"],"Magum":["Sitio Magum"],"Magum-Cabuaya Road":["Dawan-Mamali-Macambol-Magum-Cabuaya Road"],"Silad":["Sitio Silad"],"Wagon":["Sitio Wagon"],"Dawan-Mamali Road (6.8842, 126.1648)":["Dawan-Mamali-Macambol-Magum-Cabuaya Road"],"Gelacio G. Ytac Elementary School":["Mamali Elementary School"],"Mamali":["Barangay Mamali"],"Mamali-Macambol Road":["Dawan-Mamali-Macambol-Magum-Cabuaya Road"],"Mati Diversion Road · Matiao":["Diversion Road"],"Mayo":["Barangay Mayo"],"Surigao-Davao Coastal Road · Mayo":["President Diosdado P. Macapagal National Highway"],"Licop":["Sitio Licop"],"Onotan Daganio Elementary School":["Tagbobolo Elementary School"],"Tagbobolo":["Sitio Tagbobolo"],"Culian-Sanghay Road (6.9793, 126.1435)":["Badas-Culian-Sanghay Road"],"Licupon 1":["Purok 5;Purok Licupon 1","Purok 5 Licupon 1","Purok Licupon 1"],"Licupon 2":["Purok 9;Purok Licupon 2","Purok 9 Licupon 2","Purok Licupon 2"],"Longcacob-Sanghay Road":["Libudon-Longcacob-Sanghay Road"],"Bogakan":["Sitio Bogakan"],"Bugakan Elementary School":["Bogakan Elementary School"],"Calumpang":["Sitio Calumpang"],"Centro · Tagabakid":["Purok Centro"],"Colilisi":["Sitio Colilisi"],"Surigao-Davao Coastal Road · Tagabakid":["President Diosdado P. Macapagal National Highway"],"Tagabakid":["Barangay Tagabakid"],"Casubucan":["Purok Casubucan"],"Tagbinonga":["Barangay Tagbinonga"],"Dahlia":["Purok Dahlia"],"Gumamela · Taguibo":["Purok Gumamela"],"Lower Waywayan":["Sitio Lower Waywayan","Purok Lower Waywayan"],"Mahayahay · Taguibo":["Purok Mahayahay"],"Mauswagon":["Purok Mauswagon"],"Sampaguita · Taguibo":["Purok Sampaguita"],"Taguibo":["Barangay Taguibo"],"Bandera":["Sitio Bandera","Purok Bandera"],"Capitol Hillside":["Purok Capitol Hillside"],"Cogon · Tamisan":["Sitio Cogon;Upper Cogon","Purok Cogon"],"Dahican-Lawigan Road · Tamisan":["Dahican-Lawigan-Bobon-Dahican Circumferential Road"],"Danao · Tamisan":["Purok Danao"],"Panaghiusa · Tamisan":["Purok Panaghiusa"],"Pangig":["Purok Pangig"],"Taganilao":["Sitio Taganilao"]};
+
 globalThis.matiPlaceSearch = (() => {
   const normalize = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-    .replace(/\b(prk|brgy|rd|ave)\b/g, word => ({ prk: 'purok', brgy: 'barangay', rd: 'road', ave: 'avenue' })[word]);
+    .replace(/\b(prk|brgy|bgy|rd|ave|st|subd|natl|elem|hs|nhs)\b/g, word => ({
+      prk: 'purok', brgy: 'barangay', bgy: 'barangay', rd: 'road', ave: 'avenue',
+      st: 'street', subd: 'subdivision', natl: 'national', elem: 'elementary',
+      hs: 'high school', nhs: 'national high school',
+    })[word]);
   const metres = (a, b) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 110400);
   const valid = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
   const groups = [
@@ -440,12 +707,17 @@ globalThis.matiPlaceSearch = (() => {
     ['health', 'Health', /^(Hospital|Clinic|Doctors|Physician|Pharmacy|Chemist)/],
     ['food', 'Food', /^(Cafe|Restaurant|Fast food|Bar$|Bakery|Food court|Ice cream|Confectionery)/],
     ['shops', 'Shops', /^(Convenience|General|Supermarket|Market|Mall|Hardware|Doityourself|Clothes|Electronics|Stationery|Greengrocer|Car$|Motorcycle)/],
+    ['resorts', 'Beaches & resorts', /^(Beach|Resort|Hotel|Guest house|Chalet|Hostel)/],
+    ['streets', 'Streets', /^Street/],
     ['areas', 'Streets & areas', /^(Street|Neighbourhood|Village|Suburb|Quarter|Hamlet|City)/],
-    ['sights', 'Landmarks', /^(Museum|Park|Beach|Attraction|Viewpoint|Government|Townhall|Courthouse|Christian|Place of worship|Sports centre|Golf course|Theatre)/],
+    ['sights', 'Landmarks', /^(Museum|Park|Beach|Resort|Attraction|Viewpoint|Government|Townhall|Courthouse|Police|Christian|Place of worship|Sports centre|Community centre|Golf course|Theatre|Landmark)/],
   ];
-  const aliases = {
-    'City Hall': ['Mati City Hall'],
-    'Bus Terminal': ['Mati Bus Terminal', 'Bus station'],
+  const groupMap = new Map(groups.map(([id, label, re]) => [id, { id, label, re }]));
+  const baseAliases = {
+    'City Hall': ['Mati City Hall', 'Munisipyo'],
+    'Bus Terminal': ['Mati Bus Terminal', 'Bus station', 'Terminal'],
+    'Mati Public Market': ['Palengke', 'Merkado', 'Public Market'],
+    'Mati Baywalk': ['Baywalk', 'Park and Baywalk'],
     'DOrSU': ['Davao Oriental State University', 'DOSCST'],
     'Davao Oriental Provincial Medical Center': ['DOPMC', 'Provincial hospital'],
     'Davao Oriental Regional Science High School': ['DORSHS'],
@@ -455,27 +727,31 @@ globalThis.matiPlaceSearch = (() => {
     "D' Eternal Dormitel": ["D' Eternal"],
     '7-Eleven': ['711', '7Eleven', '7-11', 'Seven Eleven'],
     "McDonald's": ['McDo'],
-    'Mati Airport': ['MXI', 'RPMQ'],
+    'Mati Airport': ['MXI', 'RPMQ', 'Imelda R. Marcos Airport'],
+    'Sleeping Dinosaur Viewpoint': ['Sleeping Dinosaur', 'Dinosaur Island Viewpoint'],
   };
   const display = { 'City Hall': 'Mati City Hall', 'Bus Terminal': 'Mati Bus Terminal', 'Subangan': 'Subangan Museum' };
   // These two source records describe the same museum. Keep both IDs readable
   // for history, but use one pin when choosing a new booking (maps/README.md).
   const duplicateNames = { 'Davao Oriental Provincial Museum': 'Subangan' };
   const categoryWords = category => {
-    if (/^Street/.test(category)) return 'street road avenue st rd ave kalsada';
-    if (/^(Neighbourhood|Village|Suburb|Quarter|Hamlet)/.test(category)) return 'area neighborhood neighbourhood village barangay brgy purok';
-    if (/^(School|University|College|Kindergarten|Educational institution)/.test(category)) return 'school education campus';
+    if (/^Street/.test(category)) return 'street road avenue st rd ave kalsada dalan';
+    if (/^(Neighbourhood|Village|Suburb|Quarter|Hamlet)/.test(category)) return 'area neighborhood neighbourhood village barangay brgy purok sitio subdivision';
+    if (/^(School|University|College|Kindergarten|Educational institution)/.test(category)) return 'school education campus paaralan eskwelahan';
     if (/^Hospital/.test(category)) return 'hospital medical center';
-    if (/^(Clinic|Doctors|Physician)/.test(category)) return 'clinic doctor medical';
+    if (/^(Clinic|Doctors|Physician)/.test(category)) return 'clinic doctor medical health center';
     if (/^(Pharmacy|Chemist)/.test(category)) return 'pharmacy drugstore medicine botika';
-    if (/^(Cafe)/.test(category)) return 'cafe coffee';
-    if (/^(Restaurant|Fast food|Food court)/.test(category)) return 'food restaurant eatery';
-    if (/^(Convenience|General|Supermarket|Market|Mall|Hardware|Doityourself|Clothes|Electronics|Stationery|Greengrocer)/.test(category)) return 'shop store retail';
-    if (/^(Christian|Place of worship)/.test(category)) return 'church worship';
-    if (/^Fuel/.test(category)) return 'gas fuel petrol station';
-    if (/^(Government|Townhall|Office)/.test(category)) return 'government office';
-    if (/^(Atm|Bank)/.test(category)) return 'bank atm';
-    if (/^(Hotel|Guest house|Chalet|Hostel)/.test(category)) return 'hotel lodging accommodation';
+    if (/^(Cafe)/.test(category)) return 'cafe coffee kapehan';
+    if (/^(Restaurant|Fast food|Food court)/.test(category)) return 'food restaurant eatery kainan kan-anan';
+    if (/^(Market)/.test(category)) return 'market palengke merkado tiangge';
+    if (/^(Convenience|General|Supermarket|Mall|Hardware|Doityourself|Clothes|Electronics|Stationery|Greengrocer)/.test(category)) return 'shop store retail tindahan';
+    if (/^(Christian|Place of worship)/.test(category)) return 'church worship simbahan kapilya';
+    if (/^Fuel/.test(category)) return 'gas fuel petrol station gasolina';
+    if (/^(Government|Townhall|Office|Police)/.test(category)) return 'government office barangay hall hall';
+    if (/^(Atm|Bank)/.test(category)) return 'bank atm bangko';
+    if (/^(Beach|Resort)/.test(category)) return 'beach resort baybay dagat swimming tourist';
+    if (/^(Hotel|Guest house|Chalet|Hostel)/.test(category)) return 'hotel lodging accommodation inn homestay';
+    if (/^(Sports centre|Community centre)/.test(category)) return 'court gym covered court community';
     return '';
   };
   function oneEdit(a, b) {
@@ -496,16 +772,86 @@ globalThis.matiPlaceSearch = (() => {
     }
     return true;
   }
-  function create(rows = globalThis.matiLocations || []) {
-    const entries = rows.map(([raw, lat, lon, category = 'Landmark'], id) => {
+  function editDistanceMax2(a, b) {
+    if (Math.abs(a.length - b.length) > 2) return 3;
+    const n = a.length, m = b.length;
+    let prev = Array.from({ length: m + 1 }, (_, j) => j);
+    for (let i = 1; i <= n; i++) {
+      const curr = [i];
+      let rowMin = i;
+      for (let j = 1; j <= m; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+        curr.push(val);
+        if (val < rowMin) rowMin = val;
+      }
+      if (rowMin > 2) return 3;
+      prev = curr;
+    }
+    return prev[m];
+  }
+  function formatDistance(distance, suffix = 'away') {
+    if (!Number.isFinite(distance)) return '';
+    const text = distance < 1000 ? Math.round(distance / 10) * 10 + ' m' : (distance / 1000).toFixed(1) + ' km';
+    return suffix ? text + ' ' + suffix : text;
+  }
+  function create(rows = globalThis.matiLocations || [], { overrides = null, areaApi = null } = {}) {
+    const matiArea = areaApi || globalThis.matiArea || null;
+    const osmAliases = globalThis.matiLocationAliases || {};
+    const overrideMap = new Map();
+    const dynamicAdditions = [];
+    if (Array.isArray(overrides)) {
+      for (const item of overrides) {
+        if (!item || !Number.isInteger(item.id)) continue;
+        if (item.id < rows.length) overrideMap.set(item.id, item);
+        else if (item.active !== false) dynamicAdditions.push(item);
+      }
+    }
+    const rawEntries = [];
+    rows.forEach(([rawName, rawLat, rawLon, rawCat = 'Landmark'], id) => {
+      const ov = overrideMap.get(id);
+      if (ov && ov.active === false) return;
+      const raw = ov?.name || rawName;
+      const lat = Number.isFinite(ov?.lat) ? ov.lat : rawLat;
+      const lon = Number.isFinite(ov?.lon) ? ov.lon : rawLon;
+      const category = ov?.category || rawCat;
+      const extraAliases = Array.isArray(ov?.aliases) ? ov.aliases : [];
+      const addressHint = ov?.address || '';
+      rawEntries.push({ id, raw, lat, lon, category, extraAliases, addressHint, verified: ov ? !!ov.verified : true, dynamic: false });
+    });
+    for (const item of dynamicAdditions) {
+      if (!item.name || !Number.isFinite(item.lat) || !Number.isFinite(item.lon)) continue;
+      rawEntries.push({
+        id: item.id, raw: item.name, lat: item.lat, lon: item.lon,
+        category: item.category || 'Landmark',
+        extraAliases: Array.isArray(item.aliases) ? item.aliases : [],
+        addressHint: item.address || '',
+        verified: !!item.verified, dynamic: true,
+      });
+    }
+
+    const entries = rawEntries.map(({ id, raw, lat, lon, category, extraAliases, addressHint, verified, dynamic }) => {
       const parts = raw.split(' · '), base = parts[0];
       const area = parts.slice(1).join(' · ').replace(/\s*\(-?\d+(?:\.\d+)?,\s*-?\d+(?:\.\d+)?\)/g, '').trim();
       const name = display[raw] || base;
-      return { id, ids: [id], raw, name, category, point: [lat, lon],
+      const barangayId = matiArea ? matiArea.locate([lat, lon]) : null;
+      const barangay = matiArea ? (matiArea.name([lat, lon]) || '') : '';
+      const combinedAliases = [
+        ...(baseAliases[raw] || []),
+        ...(raw === base ? [] : baseAliases[base] || []),
+        ...(osmAliases[raw] || []),
+        ...extraAliases,
+      ];
+      const primaryGroup = groups.slice(1).find(g => g[0] !== 'streets' && g[0] !== 'resorts' && g[2].test(category))?.[0] ||
+        groups.slice(1).find(g => g[2].test(category))?.[0] || 'all';
+      return {
+        id, ids: [id], raw, name, category, point: [lat, lon],
         area: normalize(area) === normalize(base) ? '' : area,
-        aliases: [...(aliases[raw] || []), ...(raw === base ? [] : aliases[base] || [])],
-        group: groups.slice(1).find(g => g[2].test(category))?.[0] || 'all',
-        approximate: /approximate|Neighbourhood|Village|Suburb|Quarter|Hamlet|City/.test(category) };
+        barangay, barangayId, addressHint, verified, dynamic,
+        aliases: [...new Set(combinedAliases)],
+        group: primaryGroup,
+        approximate: /approximate|Neighbourhood|Village|Suburb|Quarter|Hamlet|City/.test(category),
+      };
     });
     const byId = new Map(entries.map(e => [e.id, e]));
     const kept = [];
@@ -528,7 +874,7 @@ globalThis.matiPlaceSearch = (() => {
     for (const entry of kept) {
       if (!entry.area) {
         const nearby = nearest(entry, areas, 900);
-        entry.area = nearby ? 'Near ' + nearby : 'Mati';
+        entry.area = nearby ? 'Near ' + nearby : (entry.barangay || 'Mati');
       }
     }
     for (const entry of kept) {
@@ -540,33 +886,143 @@ globalThis.matiPlaceSearch = (() => {
       } else entry.detail = '';
       entry.label = entry.name + (entry.area && entry.area !== 'Mati' ? ' · ' + entry.area : '') +
         (entry.detail ? ' · ' + entry.detail : '');
-      entry.key = normalize([entry.raw, entry.name, entry.area, entry.detail, entry.category,
-        categoryWords(entry.category), ...entry.aliases, 'Mati City Davao Oriental'].join(' '));
-      entry.tokens = entry.key.split(' ');
-      entry.nameKeys = [entry.name, entry.raw, ...entry.aliases].map(normalize);
+      const brgyText = entry.barangay ? 'Barangay ' + entry.barangay : '';
+      entry.address = entry.addressHint || [
+        entry.area && normalize(entry.area) !== normalize(entry.barangay) && entry.area !== 'Mati' ? entry.area : '',
+        brgyText,
+        'Mati City',
+      ].filter(Boolean).join(', ');
+      entry.key = normalize([entry.raw, entry.name, entry.area, entry.detail, entry.barangay, brgyText,
+        entry.addressHint, entry.category, categoryWords(entry.category), ...entry.aliases,
+        'Mati City Davao Oriental'].join(' '));
+      entry.tokens = entry.key.split(' ').filter(Boolean);
+      entry.nameKeys = [entry.name, entry.raw, ...entry.aliases].map(normalize).filter(Boolean);
     }
-    function search(value = '', { category = 'all', origin } = {}) {
+    function search(value = '', { category = 'all', barangay = 'all', origin } = {}) {
       const query = normalize(value), words = query.split(' ').filter(Boolean);
-      const pool = kept.filter(e => category === 'all' || e.group === category);
+      const grp = groupMap.get(category);
+      const brgyNorm = barangay && barangay !== 'all' ? normalize(barangay) : '';
+      const pool = kept.filter(e => {
+        if (category !== 'all') {
+          if (grp ? !grp.re.test(e.category) : e.group !== category) return false;
+        }
+        if (brgyNorm) {
+          if (String(e.barangayId || '') !== String(barangay) && normalize(e.barangay) !== brgyNorm) return false;
+        }
+        return true;
+      });
       let matches = pool.filter(e => words.every(word => e.tokens.some(token => token.startsWith(word))));
       let similar = false;
       if (!matches.length && words.some(word => word.length >= 4)) {
         matches = pool.filter(e => words.every(word => e.tokens.some(token => token.startsWith(word) ||
-          word.length >= 4 && token.length >= 4 && oneEdit(word, token))));
+          (word.length >= 4 && token.length >= 4 && oneEdit(word, token)) ||
+          (word.length >= 7 && token.length >= 7 && editDistanceMax2(word, token) <= 2))));
         similar = matches.length > 0;
       }
-      const score = e => query ? Math.max(...e.nameKeys.map(name => name === query ? 100 : name.startsWith(query) ? 75 : name.includes(query) ? 50 : 0)) : 0;
+      const score = e => {
+        if (!query) return 0;
+        let best = 0;
+        for (const name of e.nameKeys) {
+          if (name === query) best = Math.max(best, 100);
+          else if (name.startsWith(query)) best = Math.max(best, 75);
+          else if (name.includes(query)) best = Math.max(best, 55);
+        }
+        if (best < 40 && e.barangay && normalize(e.barangay) === query) best = 45;
+        else if (best < 30 && words.length > 1 && words.every(w => e.nameKeys.some(n => n.includes(w)))) best = 40;
+        if (best < 35 && words.length) {
+          const nameWords = (e.nameKeys[0] || '').split(' ').filter(Boolean);
+          const matchedExact = words.filter(w => nameWords.some(nw => nw.startsWith(w))).length;
+          const matchedFuzzy = words.filter(w => nameWords.some(nw => nw.startsWith(w) ||
+            (w.length >= 4 && nw.length >= 4 && oneEdit(w, nw)) ||
+            (w.length >= 7 && nw.length >= 7 && editDistanceMax2(w, nw) <= 2))).length;
+          if (matchedFuzzy === words.length) {
+            best = Math.max(best, (nameWords.length === words.length ? 36 : 32) + matchedExact);
+          } else if (matchedFuzzy > 0) {
+            best = Math.max(best, matchedFuzzy * 10 + matchedExact * 3);
+          }
+        }
+        return best;
+      };
       matches.sort((a, b) => score(b) - score(a) || (valid(origin) ? metres(a.point, origin) - metres(b.point, origin) :
         (a.id < 6 ? 0 : 1) - (b.id < 6 ? 0 : 1)) || a.name.localeCompare(b.name) || a.id - b.id);
       return { matches, similar };
     }
-    return { entries: kept, get: id => byId.get(Number(id)), search,
+    function nearby(pos, limit = 6) {
+      if (!valid(pos)) return kept.slice(0, limit);
+      return kept
+        .map(e => ({ entry: e, distance: metres(e.point, pos) }))
+        .sort((a, b) => a.distance - b.distance || a.entry.id - b.entry.id)
+        .slice(0, limit)
+        .map(x => x.entry);
+    }
+    function reverseGeocode(pos) {
+      if (!valid(pos)) return null;
+      const barangayId = matiArea ? matiArea.locate(pos) : null;
+      const barangay = matiArea ? (matiArea.name(pos) || '') : '';
+      let nearestRoad = null, nearestRoadDist = Infinity;
+      for (const r of roads) {
+        const d = metres(r.point, pos);
+        if (d < nearestRoadDist) { nearestRoadDist = d; nearestRoad = r; }
+      }
+      let nearestPlace = null, nearestPlaceDist = Infinity;
+      for (const e of kept) {
+        if (/^Street/.test(e.category)) continue;
+        const d = metres(e.point, pos);
+        if (d < nearestPlaceDist) { nearestPlaceDist = d; nearestPlace = e; }
+      }
+      const street = nearestRoad && nearestRoadDist <= 300 ? nearestRoad.name : '';
+      const landmark = nearestPlace && nearestPlaceDist <= 1500 ? nearestPlace.name : '';
+      const brgyLabel = barangay ? 'Barangay ' + barangay : '';
+      let label = '';
+      if (nearestPlace && nearestPlaceDist <= 60) {
+        label = [nearestPlace.name, brgyLabel || 'Mati City'].filter(Boolean).join(' · ');
+      } else if (street && brgyLabel) {
+        label = 'Near ' + street + ' · ' + brgyLabel;
+      } else if (landmark && brgyLabel) {
+        label = 'Near ' + landmark + ' · ' + brgyLabel;
+      } else if (brgyLabel) {
+        label = brgyLabel + ', Mati City';
+      } else {
+        label = 'Outside Mati City (' + pos[0].toFixed(4) + ', ' + pos[1].toFixed(4) + ')';
+      }
+      return {
+        label, street, landmark, barangay, barangayId,
+        distanceMeters: Number.isFinite(nearestPlaceDist) ? Math.round(nearestPlaceDist) : null,
+        inServiceArea: barangayId !== null,
+        approximate: true,
+      };
+    }
+    function barangays() {
+      const counts = new Map();
+      if (matiArea) {
+        for (const b of matiArea.barangays()) counts.set(b.name, { id: b.id, name: b.name, count: 0 });
+      }
+      for (const e of kept) {
+        if (!e.barangay) continue;
+        const row = counts.get(e.barangay) || { id: e.barangayId, name: e.barangay, count: 0 };
+        row.count++;
+        counts.set(e.barangay, row);
+      }
+      return Array.from(counts.values()).sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return {
+      entries: kept,
+      get: id => byId.get(Number(id)),
+      search,
+      nearby,
+      reverseGeocode,
+      barangays,
       categories: groups.map(([id, label]) => ({ id, label })),
+      distanceText(entry, origin) {
+        return valid(origin) ? formatDistance(metres(entry.point, origin), 'away') : '';
+      },
       subtitle(entry, origin) {
         const distance = valid(origin) ? metres(entry.point, origin) : null;
-        const suffix = distance == null ? '' : distance < 1000 ? Math.round(distance / 10) * 10 + ' m from pickup' : (distance / 1000).toFixed(1) + ' km from pickup';
-        return [entry.category, entry.area, entry.detail, suffix].filter(Boolean).join(' · ');
-      } };
+        const suffix = distance == null ? '' : formatDistance(distance, 'from pickup');
+        const brgy = entry.barangay && !normalize(entry.area).includes(normalize(entry.barangay)) ? 'Brgy. ' + entry.barangay : '';
+        return [entry.category, entry.area, brgy, entry.detail, suffix].filter(Boolean).join(' · ');
+      },
+    };
   }
-  return { create, normalize };
+  return { create, normalize, formatDistance };
 })();

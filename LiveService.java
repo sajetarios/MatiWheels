@@ -56,13 +56,28 @@ public class LiveService extends Service implements LocationListener {
  private long lastGpsTime=0;
  public void onLocationChanged(Location p){
   if(p==null)return;
+  double lat=p.getLatitude(),lon=p.getLongitude();
+  long now=System.currentTimeMillis(),at=p.getTime();
+  if(!Double.isFinite(lat)||!Double.isFinite(lon)||!p.hasAccuracy()||!Float.isFinite(p.getAccuracy())||p.getAccuracy()<0||p.getAccuracy()>150)return;
+  if(at<now-30000||at>now+5000)return;
   boolean isGps=LocationManager.GPS_PROVIDER.equals(p.getProvider());
-  if(!isGps&&lastGpsTime>0&&p.getTime()-lastGpsTime<12000&&(!p.hasAccuracy()||p.getAccuracy()>45))return;
-  if(isGps)lastGpsTime=p.getTime();
-  if(last==null||p.getTime()>last.getTime()){last=new Location(p);navigationFix=new Location(p);}
+  if(!isGps&&lastGpsTime>0&&at-lastGpsTime<12000&&p.getAccuracy()>45)return;
+  if(last!=null){
+   if(at<=last.getTime())return;
+   double dt=Math.max(0.5,(at-last.getTime())/1000.0);
+   float dist=p.distanceTo(last);
+   double maxJump=Math.max(120.0,dt*45.0+p.getAccuracy()+last.getAccuracy()+40.0);
+   if(dist>maxJump&&dt<12.0)return;
+  }
+  if(isGps)lastGpsTime=at;
+  last=new Location(p);navigationFix=new Location(p);
  }
  public void onStatusChanged(String p,int status,Bundle extras){}
- public void onProviderEnabled(String p){}
+ public void onProviderEnabled(String p){
+  if(ended||lm==null||!("gps".equals(p)||"network".equals(p)))return;
+  if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=PackageManager.PERMISSION_GRANTED)return;
+  try{lm.requestLocationUpdates(p,1000,0,this,Looper.getMainLooper());}catch(Exception ignored){}
+ }
  public void onProviderDisabled(String p){}
  final Runnable pulse=new Runnable(){public void run(){
   if(ended)return;
@@ -90,7 +105,7 @@ public class LiveService extends Service implements LocationListener {
      if(code==401||code==403||code==409){stopSelf();return;}
      if(code!=200){message=code==400?"Waiting for GPS…":"GPS update delayed";return;}
      started=true;success=SystemClock.elapsedRealtime();
-     if(op.equals("liveFix")){delivered=p;sentTime=p.getTime();message="Sharing GPS · ±"+Math.round(p.getAccuracy())+" m";}
+     if(op.equals("liveFix")){delivered=p;sentTime=p.getTime();message="Sharing GPS ("+RideActions.gpsQuality(p.getAccuracy())+") · ±"+Math.round(p.getAccuracy())+" m";}
      if(op.equals("liveStart")){ui.removeCallbacks(pulse);ui.post(pulse);}
     });
    });

@@ -53,10 +53,26 @@ final class RideActions {
   String rating=car.optInt("votes")>0?"★ "+car.optString("rating")+" ("+car.optInt("votes")+")":"New driver";
   return value(car,"driver")+"  ·  "+rating+"  ·  Online"+(flag(car,"preferred")?"  ·  Preferred":flag(car,"previous")?"  ·  Previous driver":"");
  }
+ static JSONArray parseLocations(String source) throws JSONException {
+  int start=source.indexOf('[');
+  if(start<0)throw new JSONException("Missing locations array");
+  int nlEnd=source.indexOf("\n];",start);
+  int close=nlEnd>=0?nlEnd+1:source.indexOf("];",start);
+  if(close<0)close=source.lastIndexOf(']');
+  if(close<=start)throw new JSONException("Unterminated locations array");
+  return new JSONArray(source.substring(start,close+1));
+ }
+ static String gpsQuality(float accuracy){
+  if(!Float.isFinite(accuracy)||accuracy<0)return "Weak";
+  if(accuracy<=15f)return "Strong";
+  if(accuracy<=35f)return "Good";
+  if(accuracy<=65f)return "Fair";
+  return "Weak";
+ }
  static String navigationUrl(JSONObject trip,double[][] stops){
   if(trip==null||value(trip,"id").isEmpty()||trip.optInt("s")<2||trip.optInt("s")>4)return "";
   boolean pickup=trip.optInt("s")==2;
-  org.json.JSONArray point=pickup?trip.optJSONArray("pin"):null;
+  org.json.JSONArray point=pickup?trip.optJSONArray("pin"):trip.optJSONArray("destPin");
   int index=trip.optInt(pickup?"a":"b",-1);
   double lat,lon;
   if(point!=null){

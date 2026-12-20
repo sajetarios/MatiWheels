@@ -59,6 +59,7 @@ function payload(session,q,offer) {
   if(q.carSeats===6 || q.payMode==="each") fields.push(q.carSeats??null,q.payMode??null);
   if(q.pedicab) fields.push("pedicab",q.pedicab);
   if(q.groupPlan) fields.push("cars",q.groupPlan);
+  if(q.destPin) fields.push("destPin",q.destPin);
   return JSON.stringify(fields);
 }
 export async function makeFareOffer(secret,session,q,policy,rev,meters,minutes,now=Date.now()) {

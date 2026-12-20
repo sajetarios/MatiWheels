@@ -216,6 +216,12 @@ const actionNames = {
   "finance.settings": "Updated revenue settings", "finance.reconcile": "Reconciled a payment",
   "finance.offer": "Saved a partner or promotion", "finance.toggle": "Changed promotion availability",
   "finance.manual": "Recorded a financial entry", "finance.expense": "Recorded an expense",
+  saveLocation: "Saved a map location", toggleLocation: "Changed location active status",
+  verifyLocation: "Updated location verification", suggestLocation: "Submitted a location suggestion",
+  approveSuggestion: "Approved a location suggestion", rejectSuggestion: "Rejected a location suggestion",
+  importLocations: "Imported locations dataset", saveNavConfig: "Updated routing & navigation policy",
+  restoreLocations: "Restored location database revision", restoreNavConfig: "Restored navigation policy revision",
+  restoreCoverage: "Restored service area revision",
 };
 function readableKey(value) {
   return String(value ?? "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]/g, " ");
@@ -748,40 +754,560 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
   scroll.scrollLeft = tableScroll;
 }
 
+let coverageSubtab = "service";
+const locFilter = { query: "", barangay: "", status: "all", page: 0, zoomBarangay: "" };
+let locEditDraft = { id: "", name: "", category: "Landmark", lat: "", lon: "", address: "", aliases: "", verified: true, active: true };
+
+function mergedAdminLocations(data) {
+  const base = Array.isArray(globalThis.matiLocations) ? globalThis.matiLocations : [];
+  const overrides = Array.isArray(data?.locationsCatalog?.overrides) ? data.locationsCatalog.overrides : [];
+  const ovMap = new Map(overrides.map((o) => [o.id, o]));
+  const rows = [];
+  base.forEach(([name, lat, lon, category], id) => {
+    const ov = ovMap.get(id);
+    const rLat = ov?.lat ?? lat, rLon = ov?.lon ?? lon;
+    const brgy = globalThis.matiArea?.name([rLat, rLon]) || "";
+    rows.push({
+      id,
+      name: ov?.name || name,
+      lat: rLat,
+      lon: rLon,
+      category: ov?.category || category || "Landmark",
+      barangay: brgy,
+      address: ov?.address || "",
+      aliases: Array.isArray(ov?.aliases) ? ov.aliases : [],
+      verified: ov ? Boolean(ov.verified) : true,
+      active: ov ? Boolean(ov.active) : true,
+      override: Boolean(ov),
+      source: ov?.source || "osm-static",
+    });
+  });
+  for (const ov of overrides) {
+    if (ov.id >= base.length) {
+      rows.push({
+        id: ov.id,
+        name: ov.name,
+        lat: ov.lat,
+        lon: ov.lon,
+        category: ov.category || "Landmark",
+        barangay: ov.barangay || globalThis.matiArea?.name([ov.lat, ov.lon]) || "",
+        address: ov.address || "",
+        aliases: Array.isArray(ov.aliases) ? ov.aliases : [],
+        verified: Boolean(ov.verified),
+        active: Boolean(ov.active),
+        override: true,
+        source: ov.source || "admin",
+      });
+    }
+  }
+  return rows;
+}
+
+function drawMatiSvgMap(host, rows, selectedPos, zoomBarangay, onPickPoint, onPickLocation) {
+  const wrap = el(host, "div", "", "locMapWrap");
+  const head = el(wrap, "div", "", "adminToolbar");
+  el(head, "small", "Interactive Mati City boundary & location map · Click a pin to edit or click the map to set coordinates.");
+  const outlines = typeof globalThis.matiArea?.outlines === "function" ? globalThis.matiArea.outlines() : [];
+  let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+  const expand = (lat, lon) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+  };
+  const zoomedRows = zoomBarangay ? rows.filter((r) => r.barangay === zoomBarangay) : [];
+  if (zoomBarangay && zoomedRows.length) {
+    for (const r of zoomedRows) expand(r.lat, r.lon);
+    minLat -= 0.012; maxLat += 0.012; minLon -= 0.014; maxLon += 0.014;
+  } else if (outlines.length) {
+    for (const ring of outlines) for (const [lat, lon] of ring) expand(lat, lon);
+  } else {
+    minLat = 6.30; maxLat = 7.12; minLon = 126.08; maxLon = 126.40;
+  }
+  const W = 680, H = 360, pad = 16;
+  const dLon = Math.max(0.015, maxLon - minLon), dLat = Math.max(0.015, maxLat - minLat);
+  const scale = Math.min((W - pad * 2) / dLon, (H - pad * 2) / dLat);
+  const ox = (W - dLon * scale) / 2, oy = (H - dLat * scale) / 2;
+  const toX = (lon) => +(ox + (lon - minLon) * scale).toFixed(2);
+  const toY = (lat) => +(oy + (maxLat - lat) * scale).toFixed(2);
+
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "locMapSvg");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Mati City 26-barangay coordinate review map");
+  const node = (tag, attrs) => {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    svg.append(n);
+    return n;
+  };
+  for (const ring of outlines) {
+    if (ring.length < 3) continue;
+    let d = "";
+    for (let i = 0; i < ring.length; i += Math.max(1, Math.floor(ring.length / 180))) {
+      const [lat, lon] = ring[i];
+      d += (i === 0 ? "M" : "L") + toX(lon) + " " + toY(lat);
+    }
+    d += "Z";
+    node("path", { d, fill: "#1b2824", stroke: "#4f6c52", "stroke-width": "1" });
+  }
+  const visiblePins = rows.slice(0, 400);
+  for (const r of visiblePins) {
+    const cx = toX(r.lon), cy = toY(r.lat);
+    if (cx < -10 || cx > W + 10 || cy < -10 || cy > H + 10) continue;
+    const fill = !r.active ? "#7d8890" : r.verified ? "#74d962" : "#f5b84c";
+    const c = node("circle", { cx, cy, r: zoomBarangay ? 4.2 : 2.8, fill, stroke: "#101112", "stroke-width": "0.8" });
+    c.style.cursor = "pointer";
+    const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    t.textContent = `${r.name} (#${r.id} · ${r.barangay || "Mati"})`;
+    c.append(t);
+    c.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      onPickLocation(r);
+    });
+  }
+  if (selectedPos && Number.isFinite(selectedPos[0]) && Number.isFinite(selectedPos[1])) {
+    const sx = toX(selectedPos[1]), sy = toY(selectedPos[0]);
+    node("circle", { cx: sx, cy: sy, r: 8, fill: "none", stroke: "#ebff68", "stroke-width": "2" });
+    node("circle", { cx: sx, cy: sy, r: 3.5, fill: "#ebff68", stroke: "#101112", "stroke-width": "1" });
+  }
+  svg.addEventListener("click", (ev) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const sx = ((ev.clientX - rect.left) / rect.width) * W;
+    const sy = ((ev.clientY - rect.top) / rect.height) * H;
+    const lon = +(minLon + (sx - ox) / scale).toFixed(6);
+    const lat = +(maxLat - (sy - oy) / scale).toFixed(6);
+    onPickPoint([lat, lon]);
+  });
+  wrap.append(svg);
+  const legend = el(wrap, "small", "Legend: Green = Verified active · Amber = Unverified · Gray = Deactivated · Lime ring = Selected coordinates");
+  legend.style.display = "block";
+  legend.style.marginTop = "6px";
+}
+
 function drawCoverage(data) {
   const area = data.serviceArea;
-  const panel = el(main,"section","","overviewPanel");
-  el(panel,"h2","Mati City service area");
-  if (!area) { el(panel,"p","Refresh to load the coverage settings."); return; }
-  el(panel,"p","Checked barangays accept new rides. Pausing one stops new pickups, destinations and driver matching there. Active trips keep their GPS.");
-  const stamp = el(panel,"p","");
-  stamp.setAttribute("aria-live","polite");
-  const grid = el(panel,"div","");
-  grid.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px;margin:16px 0";
-  const boxes = area.barangays.map(({id,name})=>{
-    const label=el(grid,"label","");
-    label.style.cssText="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #85988766;border-radius:12px;cursor:pointer";
-    const box=el(label,"input","");
-    box.type="checkbox";box.checked=!area.paused.includes(id);
-    box.style.cssText="width:20px;height:20px;flex:none;accent-color:#32754a";
-    box.onchange=refresh;
-    el(label,"span",name);
-    return {box,id,name};
-  });
-  const changes=()=>boxes.filter(({box,id})=>box.checked===area.paused.includes(id));
-  function refresh(){
-    const count=boxes.filter(({box})=>box.checked).length;
-    stamp.textContent=count+" of "+boxes.length+" barangays active"+(!count?" · Keep at least one active.":"");
-    save.disabled=!count||!changes().length;
+  const catalog = data.locationsCatalog || null;
+  const suggestions = Array.isArray(data.locationSuggestions) ? data.locationSuggestions : [];
+  const revisions = Array.isArray(data.locationRevisions) ? data.locationRevisions : [];
+  const pendingSuggestions = suggestions.filter((s) => s.status === "pending").length;
+  const panel = el(main, "section", "", "overviewPanel");
+  el(panel, "h2", "Mati City maps & service area");
+  if (!area) { el(panel, "p", "Refresh to load the coverage settings."); return; }
+
+  const tabs = el(panel, "div", "", "locTabs");
+  const subtabs = [
+    ["service", "Service area"],
+    ["locations", "Locations & Map"],
+    ["suggestions", pendingSuggestions ? `Suggestions (${pendingSuggestions})` : "Suggestions"],
+    ["quality", "Quality & Duplicates"],
+    ["history", "Import / Export & History"],
+  ];
+  for (const [id, label] of subtabs) {
+    const btn = button(tabs, label, () => {
+      coverageSubtab = id;
+      draw(latestData);
+    }, coverageSubtab === id);
+    btn.setAttribute("aria-pressed", String(coverageSubtab === id));
   }
-  button(panel,"Enable all",()=>{for(const {box} of boxes)box.checked=true;refresh()});
-  const save=button(panel,"Save coverage",async()=>{
-    const paused=boxes.filter(({box})=>!box.checked).map(({id})=>id);
-    if(!confirm("Apply to both passengers and drivers?\n"+changes().map(({box,name})=>(box.checked?"Enable ":"Pause ")+name).join("\n")))return;
-    await run("coverage",{paused,rev:area.rev});
-    if(latestData?.serviceArea?.rev===area.rev+1 && tab==="Coverage") $("#notice").textContent="Coverage saved.";
-  },true);
-  refresh();
+
+  if (coverageSubtab === "service") {
+    el(panel, "p", "Checked barangays accept new rides. Pausing one stops new pickups, destinations and driver matching there. Active trips keep their GPS.");
+    const countsById = new Map((catalog?.barangayCounts || []).map((b) => [b.id, b.count]));
+    if (!countsById.size && Array.isArray(globalThis.matiLocations) && globalThis.matiArea) {
+      for (const [, lat, lon] of globalThis.matiLocations) {
+        const bid = globalThis.matiArea.locate([lat, lon]);
+        if (bid) countsById.set(bid, (countsById.get(bid) || 0) + 1);
+      }
+    }
+    const stamp = el(panel, "p", "");
+    stamp.setAttribute("aria-live", "polite");
+    const grid = el(panel, "div", "");
+    grid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:8px;margin:16px 0";
+    const boxes = area.barangays.map(({ id, name }) => {
+      const card = el(grid, "div", "", "locBarangayCard");
+      const label = el(card, "label", "");
+      const box = el(label, "input", "");
+      box.type = "checkbox";
+      box.checked = !area.paused.includes(id);
+      box.style.cssText = "width:20px;height:20px;flex:none;accent-color:#32754a";
+      box.onchange = refresh;
+      el(label, "span", name);
+      if (countsById.has(id)) el(card, "small", countsById.get(id) + " places");
+      return { box, id, name };
+    });
+    const changes = () => boxes.filter(({ box, id }) => box.checked === area.paused.includes(id));
+    function refresh() {
+      const count = boxes.filter(({ box }) => box.checked).length;
+      stamp.textContent = count + " of " + boxes.length + " barangays active" + (!count ? " · Keep at least one active." : "");
+      save.disabled = !count || !changes().length;
+    }
+    button(panel, "Enable all", () => { for (const { box } of boxes) box.checked = true; refresh(); });
+    const save = button(panel, "Save coverage", async () => {
+      const paused = boxes.filter(({ box }) => !box.checked).map(({ id }) => id);
+      if (!confirm("Apply to both passengers and drivers?\n" + changes().map(({ box, name }) => (box.checked ? "Enable " : "Pause ") + name).join("\n"))) return;
+      await run("coverage", { paused, rev: area.rev });
+      if (latestData?.serviceArea?.rev === area.rev + 1 && tab === "Coverage") $("#notice").textContent = "Coverage saved.";
+    }, true);
+    refresh();
+    return;
+  }
+
+  if (coverageSubtab === "locations") {
+    const allRows = mergedAdminLocations(data);
+    el(panel, "p", `Manage all ${allRows.length} Mati City locations live without redeployment. Changes sync to passengers and drivers automatically.`);
+    const filterBar = el(panel, "div", "", "adminListTools");
+    const qInput = el(filterBar, "input", "");
+    Object.assign(qInput, { type: "search", placeholder: "Search name, barangay, category or ID", value: locFilter.query });
+    qInput.setAttribute("aria-label", "Search locations");
+    const bSel = el(filterBar, "select", "");
+    bSel.setAttribute("aria-label", "Filter by barangay");
+    el(bSel, "option", "All 26 barangays").value = "";
+    const brgyNames = [...new Set(allRows.map((r) => r.barangay).filter(Boolean))].sort();
+    for (const name of brgyNames) el(bSel, "option", name).value = name;
+    bSel.value = locFilter.barangay;
+    const sSel = el(filterBar, "select", "");
+    sSel.setAttribute("aria-label", "Filter by status");
+    for (const [v, lbl] of [["all", "All statuses"], ["active", "Active"], ["inactive", "Deactivated"], ["override", "Admin overrides / added"], ["unverified", "Unverified"]])
+      el(sSel, "option", lbl).value = v;
+    sSel.value = locFilter.status;
+
+    const matchRows = () => {
+      const q = locFilter.query.trim().toLowerCase();
+      return allRows.filter((r) => {
+        if (locFilter.barangay && r.barangay !== locFilter.barangay) return false;
+        if (locFilter.status === "active" && !r.active) return false;
+        if (locFilter.status === "inactive" && r.active) return false;
+        if (locFilter.status === "override" && !r.override) return false;
+        if (locFilter.status === "unverified" && r.verified) return false;
+        if (q && !`${r.id} ${r.name} ${r.barangay} ${r.category} ${r.address} ${r.aliases.join(" ")}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+    };
+
+    const mapHost = el(panel, "div", "");
+    const formBox = el(panel, "div", "", "locForm");
+    const formTitle = el(formBox, "b", "", "locFormFull");
+    const fField = (label, keyName, type = "text", placeholder = "") => {
+      const wrap = el(formBox, "label", label);
+      const inp = el(wrap, "input", "");
+      inp.type = type;
+      if (type === "number") inp.step = "any";
+      inp.placeholder = placeholder;
+      inp.value = locEditDraft[keyName] ?? "";
+      inp.oninput = () => { locEditDraft[keyName] = inp.value; updateDetected(); };
+      return inp;
+    };
+    const nameIn = fField("Location name", "name", "text", "e.g. Bobon Barangay Hall");
+    const catIn = fField("Category", "category", "text", "Landmark, School, Resort, Street");
+    const latIn = fField("Latitude", "lat", "number", "6.870700");
+    const lonIn = fField("Longitude", "lon", "number", "126.311800");
+    const addrIn = fField("Address / street note", "address", "text", "Purok, street or landmark");
+    const aliasIn = fField("Aliases (comma-separated)", "aliases", "text", "Local names, abbreviations");
+    const detected = el(formBox, "small", "", "locFormFull");
+    const checks = el(formBox, "div", "", "locCheckRow");
+    const vLbl = el(checks, "label", "");
+    const vChk = el(vLbl, "input", ""); vChk.type = "checkbox"; vChk.checked = locEditDraft.verified;
+    vChk.onchange = () => { locEditDraft.verified = vChk.checked; };
+    el(vLbl, "span", "Verified coordinates");
+    const aLbl = el(checks, "label", "");
+    const aChk = el(aLbl, "input", ""); aChk.type = "checkbox"; aChk.checked = locEditDraft.active;
+    aChk.onchange = () => { locEditDraft.active = aChk.checked; };
+    el(aLbl, "span", "Active in search");
+    const formActions = el(formBox, "div", "", "adminActions locFormFull");
+    const loadDraftIntoForm = () => {
+      formTitle.textContent = locEditDraft.id !== "" ? `Editing location #${locEditDraft.id}` : "Add new Mati City location (auto ID ≥ 10000)";
+      nameIn.value = locEditDraft.name;
+      catIn.value = locEditDraft.category;
+      latIn.value = locEditDraft.lat;
+      lonIn.value = locEditDraft.lon;
+      addrIn.value = locEditDraft.address;
+      aliasIn.value = locEditDraft.aliases;
+      vChk.checked = locEditDraft.verified;
+      aChk.checked = locEditDraft.active;
+      updateDetected();
+    };
+    const updateDetected = () => {
+      const lat = Number(locEditDraft.lat), lon = Number(locEditDraft.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && locEditDraft.lat !== "" && locEditDraft.lon !== "") {
+        const brgy = globalThis.matiArea?.name([lat, lon]);
+        detected.textContent = brgy ? `Validated inside Barangay ${brgy}, Mati City` : "Outside Mati City boundaries — adjust coordinates inside one of the 26 barangays.";
+        detected.style.color = brgy ? "#c8f48c" : "#ffb49b";
+      } else {
+        detected.textContent = "Click anywhere on the map above or enter Mati City coordinates.";
+        detected.style.color = "#aebaa8";
+      }
+    };
+    button(formActions, "Save location", async () => {
+      const payload = {
+        name: locEditDraft.name.trim(),
+        category: locEditDraft.category.trim() || "Landmark",
+        lat: Number(locEditDraft.lat),
+        lon: Number(locEditDraft.lon),
+        address: locEditDraft.address.trim(),
+        aliases: locEditDraft.aliases,
+        verified: locEditDraft.verified,
+        active: locEditDraft.active,
+      };
+      if (locEditDraft.id !== "") payload.locId = Number(locEditDraft.id);
+      await run("saveLocation", payload);
+      if (tab === "Coverage") $("#notice").textContent = "Location saved and published live.";
+    }, true);
+    button(formActions, "New blank location", () => {
+      locEditDraft = { id: "", name: "", category: "Landmark", lat: "", lon: "", address: "", aliases: "", verified: true, active: true };
+      loadDraftIntoForm();
+      renderFiltered();
+    });
+
+    const countEl = el(panel, "p", "", "adminListCount");
+    const listHost = el(panel, "div", "", "adminList");
+    const pager = el(panel, "div", "", "adminPagination");
+    const prevBtn = button(pager, "Previous", () => { locFilter.page--; renderFiltered(); });
+    const pageLbl = el(pager, "span", "");
+    const nextBtn = button(pager, "Next", () => { locFilter.page++; renderFiltered(); });
+
+    function renderFiltered() {
+      const rows = matchRows();
+      const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+      locFilter.page = Math.max(0, Math.min(locFilter.page, totalPages - 1));
+      const start = locFilter.page * pageSize;
+      countEl.textContent = rows.length ? `${start + 1}–${Math.min(start + pageSize, rows.length)} of ${rows.length} matching locations` : "No matching locations.";
+      mapHost.replaceChildren();
+      const selLat = Number(locEditDraft.lat), selLon = Number(locEditDraft.lon);
+      const selectedPos = locEditDraft.lat !== "" && locEditDraft.lon !== "" && Number.isFinite(selLat) && Number.isFinite(selLon) ? [selLat, selLon] : null;
+      drawMatiSvgMap(mapHost, rows, selectedPos, locFilter.barangay, ([lat, lon]) => {
+        locEditDraft.lat = String(lat);
+        locEditDraft.lon = String(lon);
+        loadDraftIntoForm();
+        renderFiltered();
+      }, (row) => {
+        locEditDraft = {
+          id: String(row.id), name: row.name, category: row.category,
+          lat: String(row.lat), lon: String(row.lon), address: row.address,
+          aliases: row.aliases.join(", "), verified: row.verified, active: row.active,
+        };
+        loadDraftIntoForm();
+        renderFiltered();
+      });
+      listHost.replaceChildren();
+      for (const r of rows.slice(start, start + pageSize)) {
+        const card = el(listHost, "section", "", "adminRecord");
+        const info = el(card, "div", "");
+        el(info, "b", `${r.name} (#${r.id})`);
+        const badges = el(info, "p", "");
+        el(badges, "span", r.barangay || "Unassigned", "locBadge");
+        el(badges, "span", r.category, "locBadge");
+        el(badges, "span", r.verified ? "Verified" : "Unverified", "locBadge " + (r.verified ? "ok" : "warn"));
+        el(badges, "span", r.active ? "Active" : "Deactivated", "locBadge " + (r.active ? "ok" : "off"));
+        if (r.override) el(badges, "span", "Override", "locBadge");
+        el(info, "small", `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}` + (r.address ? ` · ${r.address}` : ""));
+        const acts = el(card, "div", "", "adminActions");
+        button(acts, "Inspect / Edit", () => {
+          locEditDraft = {
+            id: String(r.id), name: r.name, category: r.category,
+            lat: String(r.lat), lon: String(r.lon), address: r.address,
+            aliases: r.aliases.join(", "), verified: r.verified, active: r.active,
+          };
+          loadDraftIntoForm();
+          renderFiltered();
+          formBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
+        button(acts, r.verified ? "Unverify" : "Verify", () => run("verifyLocation", { locId: r.id, verified: !r.verified }));
+        button(acts, r.active ? "Deactivate" : "Activate", () => run("toggleLocation", { locId: r.id, active: !r.active }));
+      }
+      prevBtn.disabled = locFilter.page === 0;
+      nextBtn.disabled = locFilter.page >= totalPages - 1;
+      pageLbl.textContent = `Page ${locFilter.page + 1} of ${totalPages}`;
+      pager.hidden = totalPages === 1;
+    }
+
+    qInput.oninput = () => { locFilter.query = qInput.value; locFilter.page = 0; renderFiltered(); };
+    bSel.onchange = () => { locFilter.barangay = bSel.value; locFilter.page = 0; renderFiltered(); };
+    sSel.onchange = () => { locFilter.status = sSel.value; locFilter.page = 0; renderFiltered(); };
+    loadDraftIntoForm();
+    renderFiltered();
+    return;
+  }
+
+  if (coverageSubtab === "suggestions") {
+    el(panel, "p", "Passenger and driver location suggestions. Inspect coordinates on the map before approving into the live Mati City catalog.");
+    if (!suggestions.length) {
+      el(panel, "p", "No location suggestions submitted yet.", "overviewEmpty");
+      return;
+    }
+    for (const s of suggestions) {
+      const card = el(panel, "section", "", "adminRecord");
+      const info = el(card, "div", "");
+      el(info, "b", `${s.name} · ${s.barangay || "Mati City"}`);
+      const badges = el(info, "p", "");
+      el(badges, "span", s.status.toUpperCase(), "locBadge " + (s.status === "approved" ? "ok" : s.status === "pending" ? "warn" : "off"));
+      el(badges, "span", s.role || "user", "locBadge");
+      el(badges, "span", s.category || "Landmark", "locBadge");
+      el(info, "small", `${Number(s.lat).toFixed(5)}, ${Number(s.lon).toFixed(5)}` + (s.address ? ` · ${s.address}` : "") + (s.note ? ` · Note: ${s.note}` : ""));
+      if (s.createdAt) el(info, "small", "Submitted " + placementTime(s.createdAt));
+      const acts = el(card, "div", "", "adminActions");
+      button(acts, "Inspect on map", () => {
+        locEditDraft = { id: "", name: s.name, category: s.category || "Landmark", lat: String(s.lat), lon: String(s.lon), address: s.address || "", aliases: "", verified: true, active: true };
+        locFilter.barangay = s.barangay || "";
+        coverageSubtab = "locations";
+        draw(latestData);
+      });
+      if (s.status === "pending") {
+        button(acts, "Approve & add", async () => {
+          if (!confirm(`Approve "${s.name}" (${s.barangay || "Mati"}) and publish live?`)) return;
+          await run("reviewSuggestion", { id: s.id, decision: "approve" });
+        }, true);
+        button(acts, "Reject", async () => {
+          const note = prompt("Optional reason for rejecting this suggestion:", "");
+          if (note === null) return;
+          await run("reviewSuggestion", { id: s.id, decision: "reject", note });
+        });
+      }
+    }
+    return;
+  }
+
+  if (coverageSubtab === "quality") {
+    el(panel, "p", "Automated quality check across all 26 Mati City barangays: coverage counts, near-duplicate detection, and boundary validation.");
+    const stats = el(panel, "div", "", "locStats");
+    const metricItems = catalog ? [
+      ["Static OSM records", catalog.staticCount],
+      ["Active locations", catalog.activeCount],
+      ["Admin overrides", catalog.overrideCount],
+      ["Deactivated", catalog.deactivatedCount],
+      ["Unverified", catalog.unverifiedCount],
+      ["Duplicate candidates", catalog.duplicates?.length || 0],
+      ["Outside boundary", catalog.outside?.length || 0],
+    ] : [["Static OSM records", globalThis.matiLocations?.length || 0]];
+    for (const [lbl, val] of metricItems) {
+      const box = el(stats, "article", "");
+      el(box, "small", lbl);
+      el(box, "b", String(val));
+    }
+    el(panel, "h3", "Potential duplicates (" + (catalog?.duplicates?.length || 0) + ")");
+    if (!catalog?.duplicates?.length) {
+      el(panel, "p", "No near-duplicate locations detected.", "adminHelp");
+    } else {
+      for (const dup of catalog.duplicates) {
+        const row = el(panel, "section", "", "adminRecord");
+        const info = el(row, "div", "");
+        el(info, "b", `${dup.nameA} (#${dup.a}) ↔ ${dup.nameB} (#${dup.b})`);
+        el(info, "small", `${dup.distanceMeters} m apart`);
+        const acts = el(row, "div", "", "adminActions");
+        button(acts, `Inspect #${dup.b}`, () => {
+          locFilter.query = String(dup.b);
+          locFilter.barangay = "";
+          locFilter.status = "all";
+          coverageSubtab = "locations";
+          draw(latestData);
+        });
+      }
+    }
+    el(panel, "h3", "Outside Mati City boundary (" + (catalog?.outside?.length || 0) + ")");
+    if (!catalog?.outside?.length) {
+      el(panel, "p", "All active locations fall inside validated Mati City barangay boundaries.", "adminHelp");
+    } else {
+      for (const item of catalog.outside) {
+        const row = el(panel, "section", "", "adminRecord");
+        el(row, "b", `${item.name} (#${item.id}) · ${item.lat}, ${item.lon}`);
+      }
+    }
+    el(panel, "h3", "Coverage per barangay (all 26)");
+    const wrap = el(panel, "div", "", "recentScroll");
+    const table = el(wrap, "table", "", "overviewTable");
+    const head = el(el(table, "thead", ""), "tr", "");
+    for (const h of ["Barangay", "Active places", "Verified"]) el(head, "th", h).scope = "col";
+    const body = el(table, "tbody", "");
+    const bRows = catalog?.barangayCounts || (area.barangays || []).map((b) => ({ name: b.name, count: 0, verified: 0 }));
+    for (const b of bRows) {
+      const tr = el(body, "tr", "");
+      el(tr, "th", b.name).scope = "row";
+      el(tr, "td", String(b.count));
+      el(tr, "td", String(b.verified));
+    }
+    return;
+  }
+
+  // Subtab 5: Import / Export & Change History
+  el(panel, "p", `Dataset version: ${data.navConfig?.datasetVersion || catalog?.datasetVersion || "osm-mati-26brgy-v0.53"} · Export, import validated batches, or restore previous configurations without redeployment.`);
+  const exportBar = el(panel, "div", "", "adminActions");
+  async function doExport(format) {
+    try {
+      $("#notice").textContent = "Preparing " + format.toUpperCase() + " export…";
+      const res = await safetyRequest("exportLocations", { format });
+      const blob = format === "csv"
+        ? new Blob([res.csv], { type: "text/csv;charset=utf-8" })
+        : new Blob([JSON.stringify(res.rows, null, 2)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = `MatiWheels-locations.${format}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      $("#notice").textContent = `Exported ${res.count} Mati City locations (${format.toUpperCase()}).`;
+    } catch {
+      $("#notice").textContent = "Could not export locations. Refresh and try again.";
+    }
+  }
+  button(exportBar, "Export JSON", () => doExport("json"), true);
+  button(exportBar, "Export CSV", () => doExport("csv"));
+
+  const importForm = el(panel, "div", "", "locForm");
+  el(importForm, "b", "Import validated JSON locations (1–200 records per batch)", "locFormFull");
+  const fileLbl = el(importForm, "label", "Load JSON file", "locFormFull");
+  const fileIn = el(fileLbl, "input", "");
+  fileIn.type = "file";
+  fileIn.accept = ".json,application/json";
+  const textLbl = el(importForm, "label", "JSON array ([{ name, lat, lon, category, address, aliases }])", "locFormFull");
+  const textArea = el(textLbl, "textarea", "");
+  textArea.placeholder = '[{"name":"Example Hall","lat":6.8707,"lon":126.3118,"category":"Barangay Hall"}]';
+  const importStatus = el(importForm, "small", "", "locFormFull");
+  fileIn.onchange = async () => {
+    const f = fileIn.files?.[0];
+    if (!f) return;
+    textArea.value = await f.text();
+    importStatus.textContent = `Loaded ${f.name} (${textArea.value.length} bytes).`;
+  };
+  const importActs = el(importForm, "div", "", "adminActions locFormFull");
+  button(importActs, "Import validated locations", async () => {
+    let parsed;
+    try {
+      parsed = JSON.parse(textArea.value);
+      if (parsed && Array.isArray(parsed.rows)) parsed = parsed.rows;
+    } catch {
+      importStatus.textContent = "Invalid JSON format.";
+      return;
+    }
+    if (!Array.isArray(parsed) || !parsed.length || parsed.length > 200) {
+      importStatus.textContent = "Provide a JSON array with 1 to 200 location entries.";
+      return;
+    }
+    if (!confirm(`Import ${parsed.length} locations into the live database? A snapshot will be saved automatically.`)) return;
+    await run("importLocations", { items: parsed });
+    if (tab === "Coverage") $("#notice").textContent = `Imported ${parsed.length} locations live.`;
+  }, true);
+
+  el(panel, "h3", "Configuration change history & restore");
+  if (!revisions.length) {
+    el(panel, "p", "No configuration changes recorded yet. Snapshots are created automatically before every update.", "adminHelp");
+  } else {
+    for (const rev of revisions) {
+      const card = el(panel, "section", "", "adminRecord");
+      const info = el(card, "div", "");
+      el(info, "b", rev.summary);
+      const meta = el(info, "p", "");
+      el(meta, "span", rev.kind, "locBadge");
+      el(info, "small", `${placementTime(rev.createdAt)} · ${rev.actor}`);
+      const acts = el(card, "div", "", "adminActions");
+      button(acts, "Restore snapshot", async () => {
+        if (!confirm(`Restore "${rev.summary}" (${rev.kind})? Current state will be saved as a snapshot first.`)) return;
+        await run("restoreRevision", { id: rev.id });
+        if (tab === "Coverage") $("#notice").textContent = "Previous configuration restored.";
+      });
+    }
+  }
 }
 
 function selectTab(title) {
@@ -1486,6 +2012,11 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
     const detail = el(budget, "div", "", "routingNumbers");
     el(detail, "span", number(record.monthlyUsed) + " this calendar month");
     el(detail, "span", number(record.rollingUsed) + " in the last 31 days");
+    if (Number.isFinite(record.projectedMonthly)) {
+      el(detail, "span", "Projected 30-day usage: ~" + number(record.projectedMonthly) +
+        (Number.isFinite(record.projectedPercent) ? " (" + record.projectedPercent + "%)" : "") +
+        (Number.isFinite(record.dailyAverage) ? " · " + number(record.dailyAverage) + "/day avg" : ""));
+    }
     if (record.externalReserve) el(detail, "span", number(record.externalReserve) + " reserved for other apps");
     el(detail, "span", number(record.success) + " successful · " + number(record.failures) + " failed this month");
     if (record.cooldownUntil > usage.generatedAt)
@@ -1603,10 +2134,86 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
     plot();
     el(history, "small", "Dates use UTC. Green: reserved requests · Orange: failed attempts · Dotted line: daily safety limit. Failures are included in the total.");
   }
+  const navTelemetry = latestData?.navTelemetry;
+  const telemetryBox = routingDisclosure(host, "GPS accuracy, routing failures & traffic telemetry (7 days)", "nav-telemetry", "routingTelemetry");
+  const telemetryPanel = el(telemetryBox, "section", "", "routingNotes");
+  if (!navTelemetry) {
+    el(telemetryPanel, "p", "Anonymous GPS, routing, and traffic telemetry appears here as live trips run.");
+  } else {
+    const bucketSummary = (obj, labels) => {
+      const entries = Object.entries(obj || {}).filter(([, count]) => count > 0);
+      if (!entries.length) return "No samples recorded in the last 7 days.";
+      return entries.map(([k, v]) => `${labels[k] || k}: ${Number(v).toLocaleString("en-PH")}`).join(" · ");
+    };
+    el(telemetryPanel, "h3", "GPS signal quality");
+    el(telemetryPanel, "p", bucketSummary(navTelemetry.gps, {
+      strong: "Strong (≤15 m)", good: "Good (≤35 m)", fair: "Fair (≤65 m)", weak: "Weak (>65 m)", rejected: "Rejected / stale",
+    }));
+    el(telemetryPanel, "h3", "Routing failures");
+    el(telemetryPanel, "p", bucketSummary(navTelemetry.routingFailures, {
+      "quota-exhausted": "Quota protected", "provider-unavailable": "Provider unavailable",
+      "no-road-access": "No road access", "outside-mati": "Outside Mati", "timeout": "Timeout",
+    }));
+    el(telemetryPanel, "h3", "Traffic coverage & data honesty");
+    el(telemetryPanel, "p", bucketSummary(navTelemetry.traffic, {
+      live: "Verified live traffic", historical: "Historical / estimated", unavailable: "Traffic unavailable (shown gray)", incidents: "Incidents / closures",
+    }));
+    el(telemetryPanel, "small", "Counts are anonymous 7-day totals. Unavailable road traffic is never painted green.");
+  }
+
+  const navConfig = latestData?.navConfig;
+  if (navConfig) {
+    const policyBox = routingDisclosure(host, "Routing providers & navigation policy (live without redeploy)", "nav-policy", "routingPolicy");
+    const form = el(policyBox, "div", "", "locForm");
+    el(form, "p", "Updates take effect on the next route request without redeploying the app. A snapshot is saved automatically.", "locFormFull");
+    const providers = ["tomtom", "ors", "geoapify", "valhalla", "osrm"];
+    const orderDraft = Array.isArray(navConfig.providerOrder) ? [...navConfig.providerOrder] : ["tomtom", "ors", "geoapify", "valhalla", "osrm"];
+    const primarySel = el(el(form, "label", "Primary routing provider"), "select", "");
+    const backupSel = el(el(form, "label", "First backup provider"), "select", "");
+    for (const p of providers) {
+      el(primarySel, "option", routingProviderNames[p] || p).value = p;
+      el(backupSel, "option", routingProviderNames[p] || p).value = p;
+    }
+    primarySel.value = orderDraft[0] || "tomtom";
+    backupSel.value = orderDraft[1] || "ors";
+    const numField = (label, val, min, max) => {
+      const inp = el(el(form, "label", label), "input", "");
+      Object.assign(inp, { type: "number", min: String(min), max: String(max), value: String(val) });
+      return inp;
+    };
+    const movingIn = numField("Moving traffic refresh (30–300 s)", navConfig.trafficRefreshMovingS ?? 90, 30, 300);
+    const idleIn = numField("Idle traffic refresh (60–600 s)", navConfig.trafficRefreshIdleS ?? 240, 60, 600);
+    const gpsAccIn = numField("Booking GPS max accuracy (15–100 m)", navConfig.gpsMaxAccuracyM ?? 35, 15, 100);
+    const navAccIn = numField("Navigation GPS max accuracy (15–100 m)", navConfig.navMaxAccuracyM ?? 35, 15, 100);
+    const verIn = el(el(form, "label", "Location dataset version", "locFormFull"), "input", "");
+    verIn.value = navConfig.datasetVersion || "osm-mati-26brgy-v0.53";
+    const checks = el(form, "div", "", "locCheckRow");
+    const fbLbl = el(checks, "label", "");
+    const fbChk = el(fbLbl, "input", "");
+    fbChk.type = "checkbox";
+    fbChk.checked = navConfig.fallbackEnabled !== false;
+    el(fbLbl, "span", "Allow free fallback providers when primary reaches quota or fails");
+    const actions = el(form, "div", "", "adminActions locFormFull");
+    button(actions, "Save navigation policy", async () => {
+      const nextOrder = [primarySel.value, backupSel.value, ...providers].filter((v, i, arr) => arr.indexOf(v) === i);
+      await run("saveNavConfig", {
+        rev: navConfig.rev,
+        providerOrder: nextOrder,
+        fallbackEnabled: fbChk.checked,
+        trafficRefreshMovingS: Number(movingIn.value),
+        trafficRefreshIdleS: Number(idleIn.value),
+        gpsMaxAccuracyM: Number(gpsAccIn.value),
+        navMaxAccuracyM: Number(navAccIn.value),
+        datasetVersion: verIn.value.trim(),
+      });
+      if (tab === "Routing & usage") $("#notice").textContent = "Routing and navigation policy saved live.";
+    }, true);
+  }
+
   const help = routingDisclosure(host, "How usage limits work", "routing-help", "routingHelp");
   const notes = el(help, "section", "", "routingNotes");
   el(notes, "h3", "How the allowance is protected");
-  el(notes, "p", "Alerts appear at 50%, 75% and 90% of the protected monthly budget. Requests stop when any daily, monthly or rolling limit is reached. Driver movement and route freshness control refreshes; passenger map updates reuse the same route.");
+  el(notes, "p", "Alerts appear at 50%, 75%, 90% and 100% of the protected monthly budget. Requests stop when any daily, monthly or rolling limit is reached. Driver movement and route freshness control refreshes; passenger map updates reuse the same route.");
   el(notes, "p", "These are requests measured by MatiWheels, including uncertain attempts. Other applications may share the same service account. The provider's account totals can differ from these counters.");
   el(notes, "p", "Keep Cloudflare on Free and any active TomTom account on Freemium. Account limits remain authoritative. Service setup and budget changes are managed in the deployment settings.");
   el(notes, "p", "Failed attempts and timeouts count toward the safety limit. MatiWheels does not buy credits or upgrade a plan automatically.");

@@ -108,7 +108,7 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, locationsNav = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = [
     ...validateRoutingMigration(migration),
@@ -117,6 +117,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
     ...(safety ? validateTables(safety,new Set(["safety_cases"])) : []),
     ...(hardening ? validateHardeningMigration(hardening) : []),
     ...(revenue ? validateRevenueMigration(revenue) : []),
+    ...(locationsNav ? validateLocationsNavMigration(locationsNav) : []),
   ];
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.account}`;
   async function api(path, body) {
@@ -165,7 +166,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage].filter(Boolean).join("\n")).digest("hex");
+  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage,locationsNav].filter(Boolean).join("\n")).digest("hex");
   log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
 }
@@ -174,12 +175,18 @@ const HARDENING_TABLES = new Set([
   "idempotency_keys", "payment_intents", "payment_webhook_events",
   "routing_v2_usage", "routing_v2_state", "fare_distance_cache",
 ]);
+const LOCATIONS_NAV_TABLES = new Set([
+  "location_overrides", "location_suggestions", "location_revisions", "nav_config", "nav_telemetry",
+]);
 
 export function validateRevenueMigration(sql) {
   return validateTables(sql, new Set(["revenue_config","revenue_entries","revenue_offers","revenue_orders"]));
 }
 export function validateHardeningMigration(sql) {
   return validateTables(sql, HARDENING_TABLES);
+}
+export function validateLocationsNavMigration(sql) {
+  return validateTables(sql, LOCATIONS_NAV_TABLES);
 }
 function validateTables(sql, tables) {
   if (typeof sql !== "string" || !sql.trim() || Buffer.byteLength(sql) > 32768)
@@ -232,7 +239,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const safety = await readFile(new URL("migrations/0005-safety.sql", import.meta.url), "utf8");
     const reviews = await readFile(new URL("migrations/0006-driver-reviews.sql", import.meta.url), "utf8");
     const coverage = await readFile(new URL("migrations/0007-service-area.sql", import.meta.url), "utf8");
-    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, requireNavigation: major > 0 || minor >= 41 });
+    const locationsNav = await readFile(new URL("migrations/0008-locations-nav.sql", import.meta.url), "utf8");
+    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, locationsNav, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

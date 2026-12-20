@@ -24,8 +24,8 @@ window.mwVectorMap = (() => {
   return loader
  }
  const lngLat=p=>[p[1],p[0]]
- // 0: unknown, 1: minor delay, 2: moderate (orange), 3: heavy (red), 4: severe/closure (dark red)
- const colors=['#64748b','#f59e0b','#ff8529','#ff3048','#991b1b']
+ // 0: unavailable (gray), 1: moderate (yellow), 2: slow (orange), 3: heavy (red), 4: severe/closure (dark red)
+ const colors=['#64748b','#eab308','#f97316','#ff3048','#991b1b']
  const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
  const flowTileQuery='?apiVersion=2&tileSize=512&style=light'
  function shortestAngle(from,to){
@@ -128,7 +128,7 @@ window.mwVectorMap = (() => {
   dimToggle.type='button';dimToggle.className='mw-dim-toggle'
   dimToggle.textContent='3D';dimToggle.setAttribute('aria-pressed','true')
   dimToggle.title='Toggle 3D driving tilt / 2D overview'
-  let prefer3D=true,trafficVisible=options?.trafficEnabled!==false
+  let prefer3D=true,trafficVisible=options?.trafficEnabled!==false,themeMode=stage.dataset.navTheme||'day'
   if(!options.preview)stage.append(status,dimToggle)
   let attempt,state,disposed=false
   dimToggle.onclick=()=>{
@@ -156,6 +156,7 @@ window.mwVectorMap = (() => {
   return {
    update(value){state=value;attempt.update(value)},
    setTraffic(next){trafficVisible=!!next;attempt?.setTraffic?.(trafficVisible)},
+   setTheme(mode){themeMode=mode==='night'?'night':'day';stage.dataset.navTheme=themeMode},
    remove(){disposed=true;attempt.remove();status.remove();dimToggle.remove()}
   }
  }
@@ -183,10 +184,14 @@ window.mwVectorMap = (() => {
    onFailure(/429/.test(error?.message)?'limit':/webgl/i.test(error?.message)?'device':'unavailable')
   }
   const timeout=setTimeout(fail,raster?16000:11000)
-  const resize=new ResizeObserver(()=>{if(!removed){map?.resize();schedule()}})
+  let resizeRaf=0
+  const resize=new ResizeObserver(()=>{
+   if(removed||resizeRaf)return
+   resizeRaf=requestAnimationFrame(()=>{resizeRaf=0;if(!removed){map?.resize();schedule()}})
+  })
   function remove(){
    if(removed)return
-   removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf);cancelAnimationFrame(markerRaf)
+   removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf);cancelAnimationFrame(markerRaf);cancelAnimationFrame(resizeRaf)
    recent.clear();baseTiles.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',schedule)
    document.removeEventListener?.('visibilitychange',visibility)
    for(const [event,handler] of mapListeners)map?.off?.(event,handler)

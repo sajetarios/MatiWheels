@@ -132,8 +132,8 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 .mw-navigation .mw-traffic-status{display:flex;align-items:flex-start;gap:5px;margin:5px 0 0;font:650 11px/1.3 system-ui;color:#e1e9dc}
 .mw-navigation .mw-traffic-status::before{content:'';flex:none;width:8px;height:8px;margin-top:3px;border-radius:50%;background:#a3adb2}
 .mw-navigation .mw-traffic-status[data-traffic=clear]::before{background:#22c55e}
-.mw-navigation .mw-traffic-status[data-traffic=minor]::before{background:#f59e0b}
-.mw-navigation .mw-traffic-status[data-traffic=moderate]::before{background:#ff8529}
+.mw-navigation .mw-traffic-status[data-traffic=minor]::before{background:#eab308}
+.mw-navigation .mw-traffic-status[data-traffic=moderate]::before{background:#f97316}
 .mw-navigation .mw-traffic-status[data-traffic=major]::before{background:#ff3048}
 .mw-navigation .mw-traffic-status[data-traffic=historical]::before{background:#60a5fa}
 .mw-traffic-legend{display:block;margin:8px 0;color:#e1e9dc;font:11px/1.3 system-ui}
@@ -142,8 +142,8 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 .mw-traffic-legend span{display:inline-flex;align-items:center;gap:4px}
 .mw-traffic-legend span::before{content:'';display:inline-block;width:12px;height:4px;border-radius:2px;background:#64748b}
 .mw-traffic-legend [data-level="clear"]::before{background:#22c55e}
-.mw-traffic-legend [data-level="1"]::before{background:#f59e0b}
-.mw-traffic-legend [data-level="2"]::before{background:#ff8529}
+.mw-traffic-legend [data-level="1"]::before{background:#eab308}
+.mw-traffic-legend [data-level="2"]::before{background:#f97316}
 .mw-traffic-legend [data-level="3"]::before{background:#ff3048}
 .mw-traffic-legend [data-level="4"]::before{background:#991b1b}
 .mw-legend-note{display:block;margin-top:6px;font:10.5px/1.35 system-ui;color:#b8c7d9}
@@ -169,8 +169,8 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 /* Road guidance. The color cue is always paired with a written condition. */
 .mw-mapstage[data-navigation]{--flow:#aebccd;--ink:#10151f;--sky:#51baff;background:#141923;border:0;border-radius:22px}
 .mw-mapstage[data-flow=clear]{--flow:#22c55e}
-.mw-mapstage[data-flow=minor]{--flow:#f59e0b}
-.mw-mapstage[data-flow=moderate]{--flow:#ff8529}
+.mw-mapstage[data-flow=minor]{--flow:#eab308}
+.mw-mapstage[data-flow=moderate]{--flow:#f97316}
 .mw-mapstage[data-flow=major]{--flow:#ff3048}
 .mw-mapstage[data-flow=major][data-severe=yes]{--flow:#991b1b}
 .mw-mapstage[data-flow=historical]{--flow:#60a5fa}
@@ -351,3 +351,19 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
  background:#121a26f7;color:#eef5e9;border:1px solid #45566b;border-radius:14px;box-shadow:0 8px 24px #00112b55;z-index:1005
 }
 .mw-mapstage .mw-preview-traffic [hidden]{display:none!important}
+
+/* Route progress bar, GPS quality indicator, arrival highlight, and Day/Night modes. */
+.mw-navigation .mw-progress{position:absolute;top:0;left:0;right:0;height:3px;background:#263244;overflow:hidden;margin:0;pointer-events:none}
+.mw-navigation .mw-progress-fill{height:100%;width:0;background:linear-gradient(90deg,#22c55e,#ebff68);transition:width .25s ease-out}
+.mw-navigation .mw-status-row{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0}
+.mw-navigation .mw-gps-quality{display:inline-flex;align-items:center;gap:4px;font:650 10.5px/1.2 system-ui;color:#b9d4c4;white-space:nowrap}
+.mw-navigation .mw-gps-quality::before{content:"";width:7px;height:7px;border-radius:50%;background:#64748b;flex:none}
+.mw-navigation .mw-gps-quality[data-level=strong]::before{background:#22c55e}
+.mw-navigation .mw-gps-quality[data-level=good]::before{background:#ebff68}
+.mw-navigation .mw-gps-quality[data-level=weak]::before{background:#f97316}
+.mw-mapstage[data-arrived=yes] .mw-navhead{border:2px solid #22c55e;box-shadow:0 0 0 4px #22c55e33,0 6px 22px #0b152e42}
+.mw-mapstage[data-nav-theme=night] .leaflet-tile-pane{filter:brightness(.74) contrast(1.16) saturate(.75)}
+.mw-mapstage[data-nav-theme=night] .mw-vector canvas{filter:brightness(.76) contrast(1.14) saturate(.88)}
+.mw-mapstage[data-nav-theme=day] .leaflet-tile-pane{filter:saturate(.82) contrast(1.14) brightness(1.02)}
+.mw-mapstage[data-nav-theme=day] .mw-navhead{background:#122030;box-shadow:0 6px 22px #08122448}
+
