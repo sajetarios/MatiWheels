@@ -704,6 +704,17 @@ def exercise_layout(browser, name, base):
             assert map_box and map_box["height"] >= height * .55, (name, role, width, map_box)
             assert map_box["width"] <= width
             assert page.locator("#dock [aria-label=Messages]").is_visible()
+            shield = page.locator("#mapStage > #safetyShield")
+            shield.click(trial=True)
+            assert shield.evaluate("""button => {
+                const box=button.getBoundingClientRect(), map=button.parentElement.getBoundingClientRect();
+                return box.width>=44 && box.height>=44 && box.top>=map.top &&
+                    box.right<=map.right && map.right-box.right<18 && box.top-map.top<18 &&
+                    [...button.parentElement.querySelectorAll('.mw-navhead,.mw-speed,.mw-dim-toggle,.mw-map-actions')].every(el=>{
+                        const r=el.getBoundingClientRect();
+                        return !r.width || !r.height || r.right<=box.left || r.left>=box.right || r.bottom<=box.top || r.top>=box.bottom;
+                    })
+            }"""), (role,width,height,"Shield overlaps navigation")
             assert page.locator("#map .credit").is_visible()
             assert "invert" not in page.locator(".leaflet-tile-pane").evaluate("e=>getComputedStyle(e).filter")
             if width < height:

@@ -378,6 +378,38 @@ test("Pages Worker and persistent D1", async (t) => {
     }finally{await d("offline");await d("online",{zone:0});}
     assert.equal((await d("get")).matchingSource,"manual");
   });
+  await t.test("Closing the driver browser preserves online intent without matching stale devices", async () => {
+    const parked = async () => {
+      const ago = Date.now() - 3600000;
+      await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?) WHERE id=?")
+        .bind(ago,ago,ago,driverId).run();
+      const admin = (await owner("list")).drivers.find(row => row.id === driverId);
+      assert.equal(admin.online,true);
+      assert.equal(admin.reachable,false);
+      assert.equal((await api(pk,passenger,"preview",route)).available,null);
+    };
+    try {
+      await d("online",{zone:0,matchingFix:{pos:[6.951,126.216],accuracy:12,time:Date.now()}});
+      await parked();
+      const reopened = await d("get");
+      assert.equal(reopened.online,true);
+      assert.equal(reopened.matchingSource,"gps");
+      assert.equal(reopened.matchingReady,false);
+      assert.equal((await api(pk,passenger,"preview",route)).available,null);
+      const restored = await d("get",{matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
+      assert.equal(restored.matchingReady,true);
+      assert.ok((await api(pk,passenger,"preview",route)).available);
+      await d("offline");
+      assert.equal((await d("get")).online,false);
+      await d("online",{zone:0});
+      await parked();
+      const fixed = await d("get");
+      assert.equal(fixed.online,true);
+      assert.equal(fixed.matchingSource,"manual");
+      assert.equal(fixed.matchingReady,true);
+      assert.ok((await api(pk,passenger,"preview",route)).available);
+    } finally { await d("offline"); await d("online",{zone:0}); }
+  });
   await t.test("Discovery groups enforce month evidence, ad expiry and booking eligibility", async () => {
     const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
     const profile = JSON.parse(original);
@@ -675,7 +707,7 @@ test("Pages Worker and persistent D1", async (t) => {
     await d("shareNumber", { id, text: "09000000001" });
   });
   await t.test(
-    "Worker restart, fresh GPS only, no location in admin or closed records",
+    "Worker restart, private SOS, fresh GPS only in safety console, none in general reports or closed records",
     async () => {
       await mf.dispose();
       await start();
@@ -692,6 +724,36 @@ test("Pages Worker and persistent D1", async (t) => {
       };
       await d("liveFix", update);
       await d("liveFix", update, 409);
+      await api(who===pk?other:pk,passenger,"sos",{id:ride},403);
+      await api(pk,"admin","safety",{},403);
+      await p("sos",{id:ride});
+      await p("sos",{id:ride});
+      assert.equal((await d("get")).trip.safety,undefined);
+      await d("sos",{id:ride});
+      const incident=await owner("safety");
+      assert.deepEqual(incident.rides.find(r=>r.id===ride).gps.pos,update.pos);
+      assert.equal(incident.cases.length,2);
+      for(const c of incident.cases){
+        await owner("respond",{id:c.id,action:"ack"});
+        await owner("respond",{id:c.id,action:"resolve",outcome:"Verified safe"});
+      }
+      assert.equal((await owner("safety")).cases.length,0);
+      const report=await owner("compliance",{export:true});
+      assert.equal(report.cases.length,2);
+      assert.ok(!JSON.stringify(report).includes("126.21"));
+      await db.prepare("INSERT INTO safety_cases(id,ride,source,opened) VALUES(?,?,?,?)")
+        .bind("checkin",ride,"Long stop",Date.now()).run();
+      assert.equal((await p("get")).trip.safety.caseId,"checkin");
+      await d("safe",{id:ride,caseId:"checkin"},403);
+      assert.equal((await owner("safetyCount")).count,0);
+      await p("safe",{id:ride,caseId:"checkin"});
+      assert.equal((await p("get")).trip.safety,undefined);
+      await db.prepare("INSERT INTO safety_cases(id,ride,source,opened) VALUES(?,?,?,?)")
+        .bind("overdue",ride,"Off route",Date.now()-61000).run();
+      assert.equal((await owner("safetyCount")).count,1);
+      await p("safe",{id:ride,caseId:"overdue"},409);
+      await owner("respond",{id:"overdue",action:"ack"});
+      await owner("respond",{id:"overdue",action:"resolve",outcome:"Verified safe"});
       assert.deepEqual((await p("get")).trip.live.pos, update.pos);
       const receivedAt = Date.now(), observedAt = receivedAt - 20000;
       await db.prepare("UPDATE rides SET data=json_set(data,'$.live.at',?,'$.live.time',?) WHERE id=?")
@@ -1107,6 +1169,38 @@ test("real D1 outbox, encrypted admin Web Push and Android decision ticket with 
  const {message}=JSON.parse(requests[2].body)
  assert.deepEqual(message.data,{ticket:decision.ticket})
  assert.equal(message.android.priority,"high")
+ await t.test("parked driver receives an actionable offer via both providers after GPS and check-ins stop",async()=>{
+  const row=(await call("admin",admin,"list")).drivers.find(r=>r.id===alert.target)
+  await call("admin",admin,"credit",{id:row.id,rev:row.rev,amount:100,balance:row.balance})
+  const passenger=(await call("passenger","","signup",{name:"Passenger Test",phone:"09171111113",password})).token
+  const web=await call("driver",driver,"alertRegister",{subscription:{endpoint:"https://fcm.googleapis.com/fcm/send/second",keys:{p256dh:await pub(browser),auth:randomBytes(16).toString("base64url")}}})
+  const go=()=>call("driver",driver,"online",{zone:0,matchingFix:{pos:[6.951,126.216],accuracy:12,time:Date.now()}})
+  const idle=async()=>{const ago=Date.now()-300000
+   await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?) WHERE id=?").bind(ago,ago,ago,row.id).run()}
+  await go()
+  await idle()
+  await call("driver",driver,"park",{},409)
+  await go()
+  const parked=await call("driver",driver,"park")
+  assert.ok(parked.availableUntil>Date.now() && parked.availableUntil<=Date.now()+1800000)
+  await idle()
+  const ride=(await call("passenger",passenger,"request",route)).trip
+  await job("offer")
+  const jobs=(await db.prepare("SELECT j.ticket,j.state,d.channel FROM alert_jobs j JOIN alerts a ON j.event=a.event JOIN alert_devices d ON j.device=d.device WHERE a.target=? AND a.kind='offer'").bind(ride.id).all()).results
+  assert.deepEqual(jobs.map(j=>j.channel).sort(),["android","web"])
+  for(const j of jobs){
+   assert.equal(j.state,"accepted")
+   const secret=j.channel==="web"?web.secret:d.secret
+   await resolve(j.ticket,a.secret,410)
+   const offer=await resolve(j.ticket,secret)
+   assert.equal(offer.target,ride.id)
+   assert.match(offer.body,/Mati Baywalk.*Mati Public Market.*₱100/)
+   await resolve(j.ticket,secret,410)
+  }
+  await call("driver",driver,"accept",{id:ride.id})
+  const profile=JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(row.id).first()).profile)
+  assert.equal(profile.availableUntil,undefined)
+ })
  await call("driver",driver,"logout")
  await resolve(decision.ticket,d.secret,410)
 })

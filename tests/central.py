@@ -48,13 +48,21 @@ def run(engine, name, index):
             p.fill("#key", admin)
             p.click("form button")
             return p
-        # Start exactly where a new tester with no operator credentials starts.
+        # Verify the public signup routes separately from the welcome slider.
         p.goto(url + "/join/")
-        assert p.locator("a").count() == 2 and not p.locator("input, form").count()
+        assert p.locator("a").count() == 3 and not p.locator("input, form").count()
+        assert p.locator('a[href="/?login=1"]').count() == 1
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         path = "/" + role + "/"
-        p.locator(f'a[href="{path}"]').click()
-        p.wait_for_url(url + ("/" if role == "passenger" else path))
+        entry = "/" if role == "passenger" else path
+        p.locator(f'a[href="{entry}?signup=1"]').click()
+        p.wait_for_url(url + entry)
+        p.wait_for_selector("#registrationInfo")
+        assert p.input_value("#accountRole") == role
+        assert "fictional" not in p.locator("#auth").inner_text().lower()
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.evaluate("sessionStorage.clear()")
+        p.goto(url + entry)
         assert p.locator("html").get_attribute("data-role") == role
         manifest = p.locator('link[rel="manifest"]').get_attribute("href")
         assert manifest == path + "manifest.webmanifest"
@@ -86,10 +94,16 @@ def run(engine, name, index):
         p.locator("#display").wait_for(state="visible")
         assert slider.is_hidden()
         assert p.locator("#accountTitle").inner_text() == "Create an account"
-        p.fill("#mobile", mobile)
-        p.fill("#display", "Mika" if role == "driver" else "Pat")
         if role == "driver":
-            p.select_option("#carChoice", index=0)
+            # Existing simulator accounts still exercise the full sample review flow.
+            api("", op="signup", role="driver", name="Mika", phone=mobile, password=secret, v=0)
+            p.click("#switchAuth")
+            p.fill("#mobile", mobile)
+            p.fill("#pass", secret)
+            p.click("#enter")
+            return p
+        p.fill("#mobile", mobile)
+        p.fill("#display", "Pat")
         for field in ["#pass", "#repeat"]:
             p.fill(field, secret)
         p.click("#enter")
@@ -97,7 +111,7 @@ def run(engine, name, index):
 
     def api(key, status=200, **payload):
         r = ctx.request.post(
-            url + "/api/pilot", headers={"Authorization": "Bearer " + key}, data=payload
+            url + "/api/pilot", headers={"Authorization": "Bearer " + key} if key else {}, data=payload
         )
         assert r.status == status, (payload["op"], r.status, r.json().get("error"))
         return r.json()
@@ -113,6 +127,20 @@ def run(engine, name, index):
             action.click()
             return true
         }""")
+
+    def check_emergency_call(client, on_map=True):
+        shield = client.locator("#mapStage > #safetyShield" if on_map else "#app > #safetyShield")
+        shield.wait_for(state="visible")
+        assert client.locator("#safetyShield").count() == 1
+        assert shield.bounding_box()["width"] >= 44 and shield.bounding_box()["height"] >= 44
+        shield.click()
+        dialog = client.get_by_role("dialog", name="Ride safety")
+        call = dialog.get_by_role("link", name="Call 911")
+        assert call.is_visible() and call.get_attribute("href") == "tel:911"
+        assert not dialog.locator("[data-send]").is_visible()
+        assert not dialog.locator("[data-share]").is_visible()
+        assert not dialog.locator("[data-safe]").is_visible()
+        dialog.locator("[data-close]").click()
 
     def step(p, s):
         go(p)
@@ -154,6 +182,7 @@ def run(engine, name, index):
         a.get_by_text("approved", exact=True).last.wait_for()
         get(d)
         d.wait_for_selector("#app")
+        check_emergency_call(d)
         d.get_by_text("Add vehicle photo", exact=True).click()
         d.locator("input[type=file]").set_input_files(
             str(Path(__file__).resolve().parents[1] / "web/passenger/cityride.webp")
@@ -163,6 +192,10 @@ def run(engine, name, index):
         d.get_by_text("Go online using selected location", exact=True).click()
         d.wait_for_function("() => t.online")
         assert d.locator("#map").is_visible()
+        # A new document must recover the server shift without pressing Go online.
+        d.reload()
+        d.wait_for_function("() => window.mwAppResourcesReady && t?.online && t.matchingReady")
+        assert d.locator("#go").inner_text() == "Go offline"
         assert d.evaluate("t.matchingPoint.length === 2")
         assert d.evaluate("t.matchingSource === 'manual' || (t.matchingSource === 'gps' && t.matchingReady && t.matchingAccuracy <= 100)")
         assert d.get_by_text("Passenger browsing is private.", exact=False).count() >= 1
@@ -204,6 +237,13 @@ def run(engine, name, index):
         assert not d.get_by_text("Request sponsored placement", exact=False).count()
         d.click("#close")
         p = page("passenger")
+        # Verify the GPS default before explicitly choosing the Baywalk route fixture.
+        p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
+        check_emergency_call(p)
+        p.click("#placeFieldA")
+        p.fill("#placeSearch input", "Mati Baywalk")
+        p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
+        assert p.evaluate("draft===null && +$('a').value===0")
         p.locator("#suggestion").filter(has_text="Mika").wait_for()
         assert "Sponsored" not in p.locator("#suggestion").inner_text()
         p.locator("#sponsoredDrivers .featuredDriver").filter(has_text="Mika").wait_for()
@@ -236,6 +276,8 @@ def run(engine, name, index):
         get(d)
         assert not d.locator(".mw-guide").count()
         assert not d.locator("#map").is_visible()
+        check_emergency_call(d, on_map=False)
+        check_emergency_call(p)
         assert d.evaluate("!t.matchingPoint && !t.trip.pin && t.trip.a===undefined")
         for client in [p, d]:
             assert client.locator("#dock button").count() == 5
@@ -331,6 +373,21 @@ def run(engine, name, index):
         dk = d.evaluate("token")
         pk = p.evaluate("token")
         ride = d.evaluate("t.trip.id")
+        for client in [p,d]:
+            client.bring_to_front()
+            client.get_by_role("button", name="SOS", exact=True).click()
+            dialog = client.get_by_role("dialog", name="Ride safety")
+            assert dialog.locator("a").get_attribute("href") == "tel:911"
+            dialog.locator("[data-send]").click()
+            dialog.get_by_text("Server received your SOS", exact=False).wait_for()
+            dialog.locator("[data-close]").click()
+        a.bring_to_front()
+        a.locator("#admin-section").select_option("Safety")
+        a.get_by_text(f"{2+index*2} open alerts",exact=True).wait_for()
+        a.get_by_role("button", name="Acknowledge").first.click()
+        a.get_by_role("button", name="Resolve",exact=True).first.wait_for()
+        a.locator("#admin-section").select_option("Compliance")
+        a.get_by_text(f"{2+index*2} recorded",exact=False).wait_for()
         sid = secrets.token_hex(16)
         # Exercise the browser location provider, including WebKit timestamp units.
         ctx.set_geolocation({"latitude": 6.95, "longitude": 126.21, "accuracy": 15})
@@ -448,7 +505,8 @@ def run(engine, name, index):
         d.locator("#dock [aria-label=Earnings]").click()
         assert "Net" in d.locator(".journey").first.inner_text()
         d.click("#close")
-        p.click("#lastReceipt")
+        p.click('#dock [aria-label=History]')
+        p.get_by_role('button', name='View Receipt', exact=True).first.click()
         assert ride in p.locator(".paper").text_content()
         p.click("#close")
         p.click("#messagesTab")
@@ -479,6 +537,8 @@ def run(engine, name, index):
         a.locator("#admin-section").select_option("Drivers")
         a.locator("[data-driver-presence]").filter(has_text="Mika · Offline").wait_for(timeout=25000)
         p.bring_to_front()
+        # A fresh booking restores GPS, even after a manually selected pickup.
+        p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
         p.click("#go")
         p.wait_for_function("() => document.querySelector('#rideDetails').dataset.availability==='empty'")
         assert not p.locator("#rdVehicleDetails").is_visible()
@@ -496,12 +556,13 @@ def run(engine, name, index):
         p.wait_for_function("() => confirmedCar?.far")
         p.click("#rdBook")
         p.wait_for_function("() => t.trip?.s===1")
+        assert p.evaluate("t.trip.pin[0]===6.95 && t.trip.pin[1]===126.21 && t.trip.fare===70")
         get(d)
         d.get_by_text("Propose extra pickup fee").click()
         d.wait_for_function("() => t.trip?.extra===20")
         get(p)
         p.get_by_text("Approve total", exact=False).click()
-        p.wait_for_function("() => t.trip?.fare===120 && t.trip.s===2")
+        p.wait_for_function("() => t.trip?.fare===70+20 && t.trip.s===2")
         with p.expect_request(lambda r: r.url.endswith("/api/pilot")
                               and r.method == "POST"
                               and r.post_data_json.get("op") == "cancel"):
@@ -600,6 +661,22 @@ def run(engine, name, index):
         shared.locator("#dock [aria-label=Profile]").wait_for()
         assert not shared.evaluate("t.online")
         shared.close()
+        # A fresh public registration must never enter synthetic document review.
+        fresh = browser.new_page(viewport={"width": 375, "height": 812})
+        fresh.goto(url + "/join/")
+        fresh.locator('a[href="/driver/?signup=1"]').click()
+        fresh.fill("#display", "Alex")
+        fresh.fill("#mobile", "0910000000" + str(index))
+        fresh.select_option("#carChoice", index=0)
+        for field in ["#pass", "#repeat"]:
+            fresh.fill(field, secret)
+        fresh.click("#enter")
+        fresh.get_by_text("Driver registration saved", exact=True).wait_for()
+        assert not fresh.locator("#app").is_visible()
+        assert "sample" not in fresh.locator("#pending").inner_text().lower()
+        fresh.reload()
+        fresh.get_by_text("Driver registration saved", exact=True).wait_for()
+        fresh.close()
         assert not errors, errors
         print(name, "central PASS")
     except Exception:

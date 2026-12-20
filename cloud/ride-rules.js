@@ -3,6 +3,7 @@ import { monthlyPerformance, organicChoices } from "./discovery.js";
 export {
   approved,
   online,
+  reachable,
   matchingReady,
   points,
   pin,
@@ -35,13 +36,19 @@ const unpack = (row) => ({
 });
 const approved = (d) =>
   !d.disabled && d.check.state === "approved" && d.check.expires > Date.now();
-const online = (d) => approved(d) && d.online && (d.seen > Date.now() - 90000 || (d.matchingSource==="manual" && d.availableUntil>Date.now()));
+// A closed browser stops checking in. Keep the driver's shift preference
+// separate from the short window in which we can deliver a ride offer.
+const online = (d) => approved(d) && (d.online === true || d.online === 1);
+const parked = (d, now) => Number.isFinite(d.availableUntil) && d.availableUntil > now && !!d.parkProof;
+const reachable = (d, now = Date.now()) =>
+  online(d) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
+    parked(d, now));
 const MATCH_FRESH = 60000;
 // Heartbeats alone must never refresh a GPS location. Explicit fixed pins
 // and legacy clients remain supported for controlled pilot tests.
 const matchingReady = (d, now = Date.now()) =>
-  online(d) &&
-  (d.matchingSource !== "gps" ||
+  reachable(d, now) &&
+  (parked(d, now) || d.matchingSource !== "gps" ||
     (Number.isFinite(d.matchingAt) &&
       d.matchingAt > now - MATCH_FRESH &&
       pin(d.pin) &&

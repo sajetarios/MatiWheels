@@ -173,6 +173,20 @@ with sync_playwright() as pw:
         pg.set_default_timeout(140000)
         pg.on("dialog", lambda d: d.accept())
         pg.goto(url + "/" + role + "/")
+        if role == "driver":
+            # The ride exchange needs an existing simulator driver. Public
+            # registration is covered by central.py and cannot submit mock IDs.
+            fixture = ctx.request.post(
+                url + "/api/pilot",
+                data=dict(op="signup", role="driver", phone=mobile,
+                          name=name, password=secret, v=0),
+            )
+            assert fixture.ok, fixture.status
+            pg.click("#existing")
+            pg.fill("#mobile", mobile)
+            pg.fill("#pass", secret)
+            pg.click("#enter")
+            return pg
         pg.locator("#begin").press("End")
         pg.locator("#display").wait_for(state="visible")
         for field, value in [
@@ -182,8 +196,6 @@ with sync_playwright() as pw:
             ("repeat", secret),
         ]:
             pg.fill("#" + field, value)
-        if role == "driver":
-            pg.select_option("#carChoice", index=0)
         pg.click("#enter")
         return pg
 

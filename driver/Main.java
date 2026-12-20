@@ -621,6 +621,15 @@ public class Main extends Activity {
     text(root,online?"Ready for rides":"You’re offline",26,white,true);
     earningsCard();
     button(root,online?"Go offline":"Go online",!online,x->{if(online)send("offline",key);else chooseMatchingMode();});
+    if(online&&Modes.alerts!=null&&t.optBoolean("alertsAvailable")){
+     long until=t.optLong("availableUntil");
+     boolean parked=until>System.currentTimeMillis();
+     button(root,parked?"End parked alerts · until "+android.text.format.DateFormat.format("HH:mm",until):"Receive rides while parked · 30 min",false,x->{
+      if(parked)send("park",key,"stop",0);
+      else new AlertDialog.Builder(this).setMessage("Enable push in Alerts first. Stay at this location for up to 30 minutes. End parked alerts before moving.")
+       .setPositiveButton("Start",(dialog,which)->send("park",key)).setNegativeButton("Cancel",null).show();
+     });
+    }
     if(!online)button(root,"Location · "+(draft==null?places[a]:"Selected pin"),false,x->choose(true));
    }
    if(s>1||s==0&&(!online||t.has("matchingPoint")))mount();
@@ -863,6 +872,7 @@ public class Main extends Activity {
    if(Arrays.asList("request","approvePickup","offerPayment","confirmPayment","promote").contains(op))q.put("idempotencyKey","mw_"+UUID.randomUUID().toString().replace("-",""));
    if(driver&&matchingSample!=null&&System.currentTimeMillis()-matchingSample.optLong("time")<=30000&&
      ((op.equals("online")&&useMatchingFix)||(op.equals("get")&&active&&t!=null&&t.optInt("s")==0&&t.optBoolean("online")&&"gps".equals(t.optString("matchingSource"))&&matchingSample.optLong("time")>t.optLong("matchingAt"))))q.put("matchingFix",matchingSample);
+   if(op.equals("park"))q.put("stop","stop".equals(target));
    if(op.equals("online")&&!useMatchingFix)q.put("fixedShift",true);
    useMatchingFix=false;
    q.put("role",driver?"driver":"passenger").put("op",op).put("a",a).put("b",b).put("v",v).put("n",n).put("zone",a).put("locationCount",places.length);
@@ -930,7 +940,7 @@ public class Main extends Activity {
   if(!driver||!liveTrip())return;
   if(!LiveService.ride.isEmpty()){stopLive();toast("Stopping GPS sharing");return;}
   final String matched=t.optString("id");
-  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Your assigned passenger will see your GPS position during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
+  new AlertDialog.Builder(this).setTitle("Share live location?").setMessage("With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Your assigned passenger and MatiWheels safety staff will see your GPS position for live tracking and automatic safety checks during pickup and the trip, including while your screen is locked. Stop here or in the notification. Sharing ends when the ride finishes or is cancelled.")
    .setPositiveButton("Share GPS",(d,i)->{
     consentRide=matched;
     if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0)

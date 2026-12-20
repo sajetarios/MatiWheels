@@ -1,8 +1,9 @@
 import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
+import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js";
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
 import { matiTile } from "./mati-tiles.js";
-import {validateParty,approved,online,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
+import {validateParty,approved,online,reachable,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
 import {sampleCapacity,capacity} from "./capacity.js";
 import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
 import { refreshFuel } from "./mati-fuel.js";
@@ -111,8 +112,13 @@ function matchingFix(value, now = Date.now()) {
   return { pos: value.pos.map(x => Math.round(x * 10000) / 10000),
     accuracy: Math.ceil(value.accuracy), time: value.time };
 }
-function clearMatching(u) {
+function endParking(u) {
   delete u.availableUntil;
+  delete u.parkProof;
+  delete u.parkPoint;
+}
+function clearMatching(u) {
+  endParking(u);
   delete u.pin;
   delete u.matchingSource;
   delete u.matchingAt;
@@ -120,6 +126,7 @@ function clearMatching(u) {
   delete u.matchingWrittenAt;
 }
 function storeMatching(u, fix, now = Date.now()) {
+  if (u.parkPoint && distance(u.parkPoint,fix.pos) > 0.15) endParking(u);
   u.matchingSource = "gps";
   u.pin = fix.pos;
   u.matchingAt = fix.time;
@@ -350,7 +357,7 @@ class Pilot {
         check(false, "Check your sign-in details.", 401);
       }
       const usable = matches.filter(r => !r.disabled);
-      check(usable.length, "Account suspended. Contact the pilot coordinator.", 403);
+      check(usable.length, "Account suspended. Contact MatiWheels support.", 403);
       this.clearAuthFailures(acctBucket);
       // A fresh sign-in authenticates a profile independently. Only switchMode
       // rotates an existing session and requires both profiles to be idle.
@@ -377,16 +384,17 @@ class Pilot {
         "Check account details or sign in.",
       );
       const u = { name: q.name.trim() };
+      const launchDriver = role === "driver" && q.registration === "launch";
       if (role === "driver") {
         check(integer(v, 0, 2));
         Object.assign(u, {
           vehicle: v,
-          balance: 50000,
+          balance: launchDriver ? 0 : 50000,
           votes: 0,
           sum: 0,
           ref: id(),
           online: false,
-          check: { state: "new", revision: 1 },
+          check: { state: launchDriver ? "registered" : "new", revision: 1 },
         });
       }
       this.add(
@@ -398,7 +406,7 @@ class Pilot {
         verifier,
         json(u),
       );
-      if (role === "driver")
+      if (role === "driver" && !launchDriver)
         this.money(
           { balance: 0, id: this.actor },
           50000,
@@ -583,6 +591,7 @@ class Pilot {
           matchingPoint: u.pin || points[u.zone],
           matchingSource: u.matchingSource === "gps" ? "gps" : "manual",
           matchingReady: matchingReady(u),
+          ...(u.availableUntil>Date.now()?{availableUntil:u.availableUntil}:{}),
           ...(u.matchingSource === "gps" ? {
             matchingAt: u.matchingAt, matchingAccuracy: u.matchingAccuracy,
           } : {}),
@@ -665,7 +674,7 @@ class Pilot {
       // Keep the existing response fields; clients already honor remaining.
       const remaining = liveDeadline(live) - Date.now();
       if (remaining > 0 && t.s >= 2 && t.s <= 4) {
-        const {routeProgress, ...position} = live;
+        const {routeProgress, watch, ...position} = live;
         view.live = { ...position, remaining };
         if (!driver) view.gpsState = "live";
       }
@@ -697,6 +706,7 @@ class Pilot {
         view.capacity=car.check.vehicle.seats;
         if(driver)view.manifest=rides.map(r=>({ref:r.id.slice(0,8),n:r.n,s:r.s,offered:!!r.offered,fare:r.fare}));
       }
+      if(t.s>=2 && t.s<=5)view.safety=await participant(this,t,u.role);
       out.trip = view;
     }
     return out;
@@ -709,9 +719,13 @@ class Pilot {
         EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) busy FROM accounts a
    LEFT JOIN links l ON l.d=a.id AND l.p=?
    WHERE a.role='driver' AND json_extract(a.profile,'$.online')=1
+   AND (json_extract(a.profile,'$.seen')>? OR EXISTS (
+     SELECT 1 FROM alert_devices ad JOIN sessions s ON s.digest=ad.session AND s.owner=a.id
+     WHERE ad.owner=a.id AND ad.role='driver' AND ad.proof=json_extract(a.profile,'$.parkProof')
+       AND ad.until_ms>? AND s.expires>? AND json_extract(a.profile,'$.availableUntil')>?))
    AND (NOT EXISTS (SELECT 1 FROM rides WHERE d=a.id AND stage<6)
      ${shared?"OR EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6 AND json_extract(data,'$.pool') IS NOT NULL)":""})`,
-        u.id,
+        u.id, Date.now()-90000, Date.now(), Date.now(), Date.now(),
       );
     const paid = price.id ? price.monetized : this.enabled;
     const eligible=shared?await sharedAvailability(this,rows,q,fee):rows;
@@ -943,6 +957,7 @@ class Pilot {
   async application(u, q) {
     const c = u.check,
       draft = q.op === "saveApplication";
+    check(c.state !== "registered", "Driver verification is not open yet.");
     check(
       !online(u) &&
         c.state !== "pending" &&
@@ -1036,6 +1051,7 @@ class Pilot {
         if(selected?.groupId===t.groupId)t=selected;
       }
     }
+    if(op==="sos" || op==="safe")return raise(this,t,u,q);
     if (op === "previewMap") {
       check((!t || t.s===1) && (!driver || approved(u)), "Map preview unavailable.",403);
       return navigationMapResource(this.db,this.env,{owner:u.id,session:this.session,ride:null},q.resource);
@@ -1054,7 +1070,7 @@ class Pilot {
     }
     if(t?.groupId && !driver && op==="get"){
       const cars=await this.members(t);
-      for(const r of cars)if(r.s===1 && (r.expires<=Date.now() || !online(await this.user(r.d)))){
+      for(const r of cars)if(r.s===1 && (r.expires<=Date.now() || !reachable(await this.user(r.d)))){
         await this.cancelAssignment(r);
         await this.commit();
         t=null;
@@ -1064,7 +1080,7 @@ class Pilot {
     if (t?.s === 1) {
       const d = driver ? u : await this.user(t.d);
       if (
-        !online(d) ||
+        !reachable(d) ||
         t.expires <= Date.now() ||
         (!t.direct && t.rotate <= Date.now())
       ) {
@@ -1086,6 +1102,11 @@ class Pilot {
       if (driver && u.online) {
         const now = Date.now();
         let changed = false;
+        if(u.availableUntil && (u.availableUntil<=now || !await this.first(
+          "SELECT 1 FROM alert_devices WHERE owner=? AND proof=? AND until_ms>?",u.id,u.parkProof,now))){
+          endParking(u);
+          changed=true;
+        }
         if (!online(u)) {
           u.online = false;
           clearMatching(u);
@@ -1098,7 +1119,7 @@ class Pilot {
             u.locationCount = q.locationCount;
             changed = true;
           }
-          if (now - u.seen >= 30000) {
+          if (!Number.isFinite(u.seen) || now - u.seen >= 30000) {
             u.seen = now;
             changed = true;
           }
@@ -1156,6 +1177,7 @@ class Pilot {
       driver &&
       [
         "online",
+        "park",
         "offline",
         "vehiclePhoto",
         "ownPhoto",
@@ -1177,7 +1199,25 @@ class Pilot {
           "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
           u.id,
         );
-        if (op === "online") {
+        const park = async (required) => {
+          const now=Date.now();
+          const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
+          if(!device){
+            check(!required,"Enable push in Alerts on this device first.");
+            return;
+          }
+          u.parkProof=device.proof;
+          u.parkPoint=u.pin || points[u.zone];
+          u.availableUntil=Math.min(now+1800000,device.until_ms,row.sessionExpiry);
+        };
+        if(op==="park"){
+          check(online(u),"Go online first.");
+          if(q.stop===true)endParking(u);
+          else {
+            check(u.matchingSource==="manual" || matchingFix({pos:u.pin,time:u.matchingAt,accuracy:u.matchingAccuracy}),"Wait for a fresh GPS location and try again.");
+            await park(true);
+          }
+        } else if (op === "online") {
           check(integer(q.zone, 0, points.length - 1) && (q.pin == null || pin(q.pin)));
           const now = Date.now();
           const fix = q.matchingFix == null ? null : matchingFix(q.matchingFix, now);
@@ -1185,9 +1225,7 @@ class Pilot {
           clearMatching(u);
           Object.assign(u, { online: true, locationCount: integer(q.locationCount, 6, points.length) ? q.locationCount : 6, zone: q.zone, pin: q.pin || null,
             matchingSource: "manual", seen: now });
-          delete u.availableUntil;
-          if(!fix && q.fixedShift===true && await this.first("SELECT 1 FROM alert_devices WHERE session=? AND until_ms>?",this.session,now))
-            u.availableUntil=now+1800000;
+          if(!fix && q.fixedShift===true)await park(false);
           if (fix) storeMatching(u, fix, now);
         } else if (op === "offline") {
           u.online = false;
@@ -1365,6 +1403,8 @@ class Pilot {
             const routeProgress = await routeProgressForFix(this.db,t,nextFix,now);
             if (routeProgress) nextFix.routeProgress = routeProgress;
             cue=proximity(this,t,d,nextFix);
+            const reason=detect(t,nextFix,distance);
+            if(reason)record(this,t.id,reason,now);
             t.live = nextFix;
             delete t.weakGps;
             t.lastFix = q.time;
@@ -1419,6 +1459,10 @@ class Pilot {
       }
       const prevStage = t.s;
       const result = transition(t, d, driver, q);
+      if(prevStage===1 && t.s===2 && d.availableUntil){
+        endParking(d);
+        this.save(d);
+      }
       if(t.s!==prevStage)status(this,t,d);
       if (op === "approvePickup") {
         t.receiptCode = await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
@@ -1494,6 +1538,7 @@ class Pilot {
         vehicle: u.vehicle,
         sponsorship: this.sponsorshipSummary(u.vehicle, u.id, sponsorshipRows),
         online: online(u),
+        reachable: reachable(u),
       };
     });
     const rides = (await this.all("SELECT * FROM rides WHERE stage<6")).map(
@@ -1553,6 +1598,7 @@ class Pilot {
     const passengers = accounts.length - drivers.length;
     return {
       drivers, alertsAvailable:true,
+      safetyPending:await pending(this),
       discoveryPolicy,
       favoritePolicy: FAVORITE_POLICY,
       tariffPolicies: await tariffReport(this.db,Date.now(),this.roadFares),
@@ -1578,6 +1624,8 @@ class Pilot {
   }
   async admin(q) {
     const { op, id: k } = q;
+    if(op==="safetyCount")return {count:await pending(this)};
+    if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);
     if (op === "finance") return finance(this,q);
     if (op === "routingUsage") return { routingUsage: await this.usage() };
     if (op === "ledgerExport") {

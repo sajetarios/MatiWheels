@@ -266,9 +266,48 @@ final class RideActions {
    m.button(row,"SMS",false,v->launchContact(number,false));
   }
  }
+ String lastCheck="";
+ void reportSafety(String id,String check){
+  if(!id.equals(value(m.t,"id")))return;
+  boolean sos=check.isEmpty();
+  m.toast("Sending…");
+  m.fleet(sos?"sos":"safe",fields("id",id,"caseId",check),(reply,picture)->{
+   if(!flag(reply,"received")){
+    m.toast("Delivery unconfirmed. Retry or call 911 if in danger.");
+    return;
+   }
+   m.toast(sos?"Server received your SOS. Staff response is not guaranteed.":"Check-in received.");
+   if(!m.busy)m.send("get",m.key);
+  });
+ }
+ void safetyDialog(String id){
+  if(!id.equals(value(m.t,"id"))||m.isFinishing()||m.isDestroyed())return;
+  JSONObject info=m.t.optJSONObject("safety");
+  String check=value(info,"caseId");
+  String status=check.isEmpty()?value(info,"sos"):value(info,"reason")+" detected. Unanswered check-ins go to staff after one minute.";
+  AlertDialog.Builder box=new AlertDialog.Builder(m).setTitle(check.isEmpty()?"Ride safety":"Are you safe?")
+    .setMessage(status+"\nSOS sends your ride ID to MatiWheels. Call 911 for immediate help.")
+    .setPositiveButton("Send SOS",(d,i)->reportSafety(id,""))
+    .setNeutralButton("Call 911",(d,i)->launchContact("911",true));
+  if(check.isEmpty())box.setNegativeButton("Close",null);
+  else box.setNegativeButton("I'm safe",(d,i)->reportSafety(id,check));
+  box.show();
+ }
+ void safetyControls(JSONObject tr){
+  String id=value(tr,"id");
+  JSONObject info=tr.optJSONObject("safety");
+  String check=value(info,"caseId");
+  String label=check.isEmpty()?"SOS · Ride safety":"Check in · SOS";
+  m.button(m.root,label,false,x->safetyDialog(id));
+  if(!value(info,"sos").isEmpty())m.text(m.root,value(info,"sos"),14,m.lime,true);
+  if(!check.isEmpty()&&!check.equals(lastCheck)&&m.active){
+   lastCheck=check;
+   safetyDialog(id);
+  }
+ }
  boolean render(int stage){
   JSONObject tr=m.t;
-  if(stage>=2&&stage<=5)contactControls(tr);
+  if(stage>=2&&stage<=5){safetyControls(tr);contactControls(tr);}
   int base=tr.optInt("fare"),extra=tr.optInt("extra");
   if(stage>=2&&extra>0)m.text(m.root,"Includes approved pickup charge of "+m.money(extra),14,m.muted,false);
   if(stage!=1||!flag(tr,"direct"))return false;

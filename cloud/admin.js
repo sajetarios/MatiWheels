@@ -16,8 +16,121 @@ let main = shell,
   routingReadPending = false,
   overviewDays = 7,
   recentStatus = "all";
+async function safetyRequest(op,fields={}){
+ const session=key
+ if(!session)throw Error()
+ const res=await fetch('/admin/placements',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session,'X-MW-Browser':location.protocol==='https:'?'1':'0'},body:JSON.stringify({op,...fields}),signal:AbortSignal.timeout(9000)})
+ const data=await res.json()
+ if(key!==session)throw Error()
+ if(res.status===403)closeConsole()
+ if(!res.ok)throw Error()
+ return data
+}
+function safetyNotice(n){
+ const node=main.querySelector('.safetyNotice')
+ if(!node)return
+ node.hidden=!n
+ node.textContent=n>0?n+' safety alerts awaiting review · Open':n?'Safety updates unavailable · Retry':''
+}
+let checkingSafety=false,refreshSafety
+setInterval(async()=>{
+ if(checkingSafety || !key || document.hidden || !Number.isInteger(latestData?.safetyPending))return
+ if(tab==='Safety')return refreshSafety?.()
+ checkingSafety=true
+ const session=key
+ try{
+  const {count}=await safetyRequest('safetyCount')
+  if(latestData)latestData.safetyPending=count
+  safetyNotice(count)
+ }catch{if(session===key)safetyNotice(-1)}
+ finally{checkingSafety=false}
+},5000)
+function mountSafety(host,history){
+ el(host,'h2',history?'Regulatory & Compliance':'Safety & Emergency')
+ const when=ms=>new Date(ms).toLocaleString('en-PH',{timeZone:'Asia/Manila'})
+ el(host,'p',history?'Internal incident register · Government access disabled. Latest 500 cases, Philippine time. Reports exclude names and GPS.':'Keep this console open and unlocked. Contact emergency services directly if needed. No automatic dispatch.','overviewNote')
+ const sync=el(host,'p','Loading…','adminSync')
+ sync.setAttribute('role','status')
+ const feed=el(host,'div')
+ let loading=false
+ async function request(fields={}){
+  if(!host.isConnected||loading)return
+  loading=true
+  try{
+   if(fields.action)await safetyRequest('respond',fields)
+   if(!host.isConnected)return
+   const start=performance.now()
+   const {cases,rides,now}=await safetyRequest(history?'compliance':'safety',fields.export?{export:true}:{})
+   if(!host.isConnected)return
+   sync.textContent='Updated '+when(now)+(history?'':' · Refreshes every 5 seconds')
+   feed.replaceChildren()
+   if(history){
+    el(feed,'h3',cases.length+' recorded · '+cases.filter(c=>c.closed).length+' closed')
+    button(feed,'Download incident CSV',()=>request({export:true}))
+    if(fields.export){
+     const columns=['id','ride','source','opened','acknowledged','closed','outcome']
+     const rows=cases.map(c=>columns.map(k=>typeof c[k]==='number'?new Date(c[k]).toISOString():c[k]||'').join(','))
+     const link=document.createElement('a')
+     link.href=URL.createObjectURL(new Blob([[columns.join(','),...rows].join('\r\n')],{type:'text/csv'}))
+     link.download='MatiWheels-incidents-UTC.csv'
+     link.click()
+     setTimeout(()=>URL.revokeObjectURL(link.href),30000)
+    }
+   }else{
+    if(latestData)latestData.safetyPending=cases.filter(c=>!c.acknowledged).length
+    el(feed,'h3',cases.length?cases.length+' open alerts':'No open alerts')
+   }
+   const card=()=>{const row=el(feed,'article','','overviewPanel');row.style.cssText='margin:10px 0;overflow-wrap:anywhere';return row}
+   function vehicle(row,r){
+    el(row,'p',r.passenger+' · Driver '+r.driver+' · '+(r.plate||'Plate unavailable'))
+    const label=el(row,'small','No fresh shared GPS')
+    const ttl=r.gps?.remaining-(performance.now()-start)
+    if(ttl>0){
+     label.textContent='Vehicle near '+r.gps.near+' · '+r.gps.pos.join(', ')+' · ±'+Math.round(r.gps.accuracy)+' m'
+     setTimeout(()=>{label.textContent='GPS expired'},ttl)
+    }
+   }
+   for(const c of cases){
+    const row=card()
+    const kind=['driver','passenger'].includes(c.source)?'SOS · '+c.source:c.source
+    el(row,'strong',kind+' · '+(c.outcome|| (c.acknowledged?'Acknowledged':'Awaiting review'))).style.color=c.closed?'inherit':'#ffac93'
+    el(row,'p','Ride '+c.ride.slice(0,8)+' · '+when(c.opened))
+    if(c.acknowledged)el(row,'p','Acknowledged '+when(c.acknowledged))
+    if(c.closed)el(row,'p','Closed '+when(c.closed))
+    if(history)continue
+    const ride=rides.find(r=>r.id===c.ride)
+    if(ride)vehicle(row,ride)
+    else el(row,'p','Ride ended · Follow-up required')
+    const actions=el(row,'div','','adminActions')
+    if(!c.acknowledged)button(actions,'Acknowledge',()=>request({action:'ack',id:c.id}),true)
+    else button(actions,'Resolve',()=>{
+      const answers=['Verified safe','Referred to responders','False alarm','Lost contact']
+      const choice=prompt('Record the outcome for ride '+c.ride.slice(0,8)+'\n'+answers.map((s,i)=>(i+1)+' · '+s).join('\n'))
+      if(/^[1-4]$/.test(choice))request({action:'resolve',id:c.id,outcome:answers[Number(choice)-1]})
+    })
+   }
+   if(history)return
+   el(feed,'h3','Live rides · '+rides.length)
+   el(feed,'small','Driver GPS only while shared. Detection needs fresh positions. Route checks need road guidance.')
+   for(const r of rides){
+    const row=card()
+    el(row,'strong',r.id.slice(0,8)+' · '+['','','Approaching pickup','At pickup','In transit','Payment'][r.stage])
+    vehicle(row,r)
+   }
+  }catch{
+   if(host.isConnected){
+    feed.replaceChildren()
+    sync.textContent='Update unconfirmed. Refresh to check current alerts.'
+   }
+  }finally{loading=false}
+ }
+ refreshSafety=()=>request()
+ request()
+}
+
 const adminSections = [
   ["Operations", [["Overview", "Overview"], ["Accounts", "Accounts"], ["Drivers", "Drivers"], ["Rides", "Live rides"]]],
+  ["Safety", [["Safety", "Safety & SOS"], ["Compliance", "Compliance"]]],
   ["Money & pricing", [["Wallet", "Test credits"], ["Revenue", "Revenue"], ["Sponsored", "Driver advertising"], ["Fares & tariffs", "Fares & tariffs"]]],
   ["System", [["Routing & usage", "Service status"], ["Activity", "Activity log"], ["Simulation", "Ride simulator"]]],
 ];
@@ -266,7 +379,7 @@ function refreshVisible() {
   updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
-  if (tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
+  if (tab==="Safety" || tab==="Compliance" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts", "Rides", "Wallet", "Activity"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
@@ -276,12 +389,17 @@ function refreshVisible() {
 }
 setInterval(refreshVisible, 15000);
 document.addEventListener("visibilitychange", refreshVisible);
+function driverPresence(driver) {
+  if (!driver.online) return "Offline";
+  return driver.reachable === false ? "Online · Awaiting reconnect" : "Online";
+}
+
 function updatePresence(data) {
   const total = main.querySelector("[data-online-count]");
   if (total) total.textContent = data.drivers.filter(d => d.online).length;
   for (const label of main.querySelectorAll("[data-driver-presence]")) {
     const driver = data.drivers.find(d => d.id === label.dataset.driverPresence);
-    label.textContent = driver ? driver.name + " · " + (driver.online ? "Online" : "Offline") : "Driver unavailable";
+    label.textContent = driver ? driver.name + " · " + driverPresence(driver) : "Driver unavailable";
   }
 }
 async function run(op = tab === "Routing & usage" && latestData ? "routingUsage" : "list", fields = {}, presenceOnly = false) {
@@ -601,6 +719,7 @@ function draw(data, preserveInputs = true) {
   }
   const actions = el(toolbar, "div", "", "adminActions");
   const refresh = button(actions, "Refresh", () => {
+    if(tab==="Safety" || tab==="Compliance")return refreshSafety?.();
     if (tab === "Revenue") {
       if (main.querySelector(".revPanel[aria-busy=true]")) return;
       return revenueView?.refresh();
@@ -612,6 +731,18 @@ function draw(data, preserveInputs = true) {
   button(actions, "Lock", lock).id = "lock";
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
   button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
+  refreshSafety=null;
+  if(tab!=="Safety"){
+    const notice=button(main,"",()=>selectTab("Safety"));
+    notice.className="safetyNotice";
+    notice.style.cssText="background:#9f1835;color:white;margin-bottom:10px";
+    notice.setAttribute("aria-live","assertive");
+    safetyNotice(data.safetyPending);
+  }
+  if(tab==="Safety" || tab==="Compliance"){
+    mountSafety(el(main,"section","","overviewPanel"),tab==="Compliance");
+    return;
+  }
   if (tab === "Revenue") {
     const host=el(main,"div","","revPanel"), session=key;
     async function request(fields){
@@ -893,7 +1024,7 @@ function draw(data, preserveInputs = true) {
         c = d.check,
         id = d.id;
       row.dataset.adminRecord = id;
-      el(info, "b", d.name + " · " + (d.online ? "Online" : "Offline")).dataset.driverPresence = d.id;
+      el(info, "b", d.name + " · " + driverPresence(d)).dataset.driverPresence = d.id;
       el(
         info,
         "small",

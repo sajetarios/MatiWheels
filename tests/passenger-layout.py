@@ -194,6 +194,10 @@ def run(engine, name, origin):
 
     context.route(origin + "/api/pilot", api)
     page = context.new_page()
+    page.add_init_script("""window.fixes=[];
+        Object.defineProperty(navigator,'geolocation',{value:{
+          getCurrentPosition(ok,error,options){fixes.push({ok,error,options})}
+        }})""")
     page.set_default_timeout(5000)
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
@@ -205,6 +209,21 @@ def run(engine, name, origin):
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
         page.set_viewport_size({"width": 375, "height": 667})
+        assert page.locator('#form').count() == 1 and not page.locator('#routeJump').count()
+        assert page.evaluate("fixes.length===1 && fixes[0].options.maximumAge===0")
+        fix = "{coords:{latitude:6.95,longitude:126.21,accuracy:15}}"
+        page.evaluate("fixes[0].ok("+fix+")")
+        assert page.evaluate("draft[0]===6.95 && draft[1]===126.21")
+        assert "Current location" in page.locator('#placeFieldA').inner_text()
+        page.evaluate("paint(true);paint(false)")
+        assert page.evaluate("fixes.length===1")
+        page.click('#gps')
+        page.evaluate("view.choose([6.951,126.22]);fixes[1].ok("+fix+")")
+        assert page.evaluate("draft[0]===6.951 && draft[1]===126.22")
+        page.click('#clear')
+        page.click('#gps')
+        page.evaluate("fixes[2].error();paint(false)")
+        assert page.evaluate('draft===null') and "unavailable" in page.locator('#note').inner_text()
         # Pickup and destination rows open one searchable, deduplicated picker.
         page.locator("#placeFieldB").click()
         search = page.locator("#placeSearch input")
@@ -221,7 +240,7 @@ def run(engine, name, origin):
         page.locator(".placeResults button").first.click()
         assert int(page.locator("#a").input_value()) == 59
         assert page.evaluate("draft===null"), "Choosing a place must replace the custom pickup pin"
-        assert "Café Dahican" in page.locator("#locations").inner_text()
+        assert "Café Dahican" in page.locator("#placeFieldA").inner_text()
         page.locator("#placeFieldB").click()
         search.fill("provincial museum")
         assert page.locator(".placeResults button").count() == 1
@@ -262,19 +281,18 @@ def run(engine, name, origin):
                               (768, 1024), (1024, 768), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
-            assert page.locator("#map").bounding_box()["height"] >= 200, (name, width, height, "Map collapsed")
-            for selector in ["#routeJump", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
+            assert page.locator("#map").bounding_box()["height"] >= min(500, max(255, height * .44)), (name, width, height, "Map collapsed")
+            for selector in ["#placeFieldB", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
                 reachable(page, selector)
             for button in page.locator("#dock button").all():
                 box = button.bounding_box()
                 assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (name, box)
-            # The destination entry must scroll to the route editor or map,
-            # both of which remain separate from the home presentation.
-            page.locator("#routeJump").click()
-            page.wait_for_function("""() => ['map','form'].some(id => {
-                const e=document.getElementById(id),b=e.getBoundingClientRect();
-                return !e.hidden && b.top>=-1 && b.top<innerHeight-100;
-            })""")
+            page.locator("#placeFieldB").click()
+            assert page.locator('#form #placeSearch[open] input').is_visible()
+            page.locator('#placeSearch summary').click()
+            assert not search.is_visible()
+            if height > 500:
+                assert page.locator('#go').bounding_box()['y'] < page.locator('#dock').bounding_box()['y']
 
         page.set_viewport_size({"width": 390, "height": 844})
         # Home must reset the scroll container used by the booking screen.
@@ -289,7 +307,8 @@ def run(engine, name, origin):
             choice = page.locator("#methods").get_by_role("button", name=label, exact=True)
             choice.click()
             assert page.locator("#methods").get_by_role("button", name=label, exact=True).get_attribute("aria-pressed") == "true"
-        page.locator("#lastReceipt").click()
+        page.click('#dock [aria-label=History]')
+        page.get_by_role('button', name='View Receipt', exact=True).first.click()
         assert page.locator("#sheet").get_attribute("data-page") == "receipt"
         assert "₱100" in page.locator("#sheet .paper").inner_text()
         # A fixed-height screen viewport must never truncate the printed receipt.
@@ -461,8 +480,8 @@ def run(engine, name, origin):
         no_map.goto(origin + "/passenger/")
         no_map.locator("#explore").wait_for(state="visible")
         assert not no_map.locator("#mapStage").is_visible()
-        reachable(no_map, "#routeJump")
-        no_map.locator("#routeJump").click()
+        reachable(no_map, "#placeFieldB")
+        no_map.locator("#placeFieldB").click()
         assert no_map.locator("#form").is_visible()
         reachable(no_map, "#methods button:last-child")
         no_map.close()

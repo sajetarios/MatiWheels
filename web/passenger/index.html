@@ -88,15 +88,12 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 .enroll .msg{color:#ffb897;margin:8px 0;font-size:14px}.enroll .msg.ok{color:var(--lime)}.enroll button:disabled{opacity:.5}
 #pending .enroll button{width:auto;margin:0}
  .badge{display:inline-block;background:var(--l);color:#131411;border-radius:22px;font-size:13px;padding:6px 13px;font-weight:700}
-#rideJump,#routeJump{display:flex;align-items:center;border-radius:50px;gap:10px}
+#rideJump{display:flex;align-items:center;border-radius:50px;gap:10px}
 #login #art{background:linear-gradient(120deg,#f8f9f4,#c7ccc2);border-radius:26px;overflow:hidden;text-align:center}
 #art img{height:100%;width:100%;object-fit:contain}
 #login section,#form,#pay,#map{border-radius:25px}
 main:has(#app:not([hidden])) #bar{display:none}
 #hello{font-size:31px;overflow-wrap:anywhere;letter-spacing:-1.4px;margin:16px 0}
-#routeJump{background:white;color:#141515;text-align:left;padding:13px 17px;gap:14px;font-size:16px}
-#routeJump span{flex:1;min-width:0}
-#locations{color:#53565a;display:block;font-weight:450;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:2px}
 #explore #cars{margin:16px 0 12px}
 #explore #cars button{border-radius:26px;background:#26272a;font-size:14px}
 #explore #cars button.on{background:var(--l);color:#111}
@@ -201,16 +198,22 @@ body:has(#rideDetails[open]){overflow:hidden}
 <form id=auth method=post>
 <section>
 <label id=roleBox>Account type<select id=accountRole><option value=passenger>Passenger</option><option value=driver>Driver</option></select></label>
-<label id=displayBox>Display name<input id=display autocomplete=nickname maxlength=28 placeholder="Name for your rides"></label>
+<label id=displayBox>Display name<input id=display minlength=2 autocomplete=nickname maxlength=28 placeholder="Name for your rides"></label>
 <label id=carBox>Driver vehicle<select id=carChoice><option>Car</option><option>Motorcycle</option><option selected>Pedicab</option></select></label>
 <label for=mobile>Mobile number</label>
 <input type=tel id=mobile name=username inputmode=tel placeholder="09XX XXX XXXX" autocomplete=username required maxlength=30>
 <label for=pass>Password</label>
-<div class=passrow><input type=password id=pass autocomplete=current-password placeholder="Enter your password" required maxlength=128><button id=reveal type=button>Show</button></div>
+<div class=passrow><input type=password id=pass minlength=15 autocomplete=current-password placeholder="Enter your password" required maxlength=128><button id=reveal type=button>Show</button></div>
 <div id=newFields hidden><small>Use 15–128 characters. Try several unrelated words.</small>
-<label>Confirm password<input type=password id=repeat autocomplete=new-password maxlength=128></label>
-<label id=oldBox hidden>Previous pilot code<input type=password id=previous autocapitalize=none spellcheck=false autocomplete=off maxlength=40><small>Use once to keep your rides, approval and wallet. Existing profile details stay unchanged.</small></label>
-<p id=approval hidden>Next, complete your five-step application using fictional details only.</p></div>
+<label>Confirm password<input type=password id=repeat minlength=15 autocomplete=new-password maxlength=128></label>
+<label id=oldBox hidden>Previous access code<input type=password id=previous autocapitalize=none spellcheck=false autocomplete=off maxlength=40><small>Use once to keep your rides, approval and wallet. Existing profile details stay unchanged.</small></label>
+<p id=approval hidden>Register your vehicle type now. You’ll need verification and approval before you can accept rides.</p></div>
+<div id=registrationInfo hidden>
+<strong>Early registration · Mati City</strong>
+<p>Paid rides aren’t available yet. No ID or payment details needed.</p>
+<details><summary>Who can see my details?</summary>
+<p>We use your mobile number for sign-in. We don’t verify it by SMS yet. Your display name may be visible to other people on your trip. Administrators can see driver names and vehicle types.</p></details>
+</div>
 <div id=authError role=alert></div>
 <button class=primary id=enter>Sign in</button>
 <button type=button id=switchAuth>Create account</button>
@@ -218,16 +221,16 @@ body:has(#rideDetails[open]){overflow:hidden}
 <button type=button id=linkAccount>Link existing profile</button>
 </form>
 <details id="install"><summary>Add MatiWheels to your iPhone</summary><p>Open this page in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App and tap Add.</p></details>
-<small>Test rides only · Mobile numbers are not verified by SMS. Use your own number and a unique test password.</small></div>
+<small>Use your own mobile number and a unique password. SMS verification is not yet available.</small></div>
 <div class=row id=bar hidden><span id=chip></span><button id=out>Sign out</button></div>
 <div id=pending hidden></div>
 <div id=alert role=alert></div><div id=feedback role=status></div>
-<div id=app hidden><div class=row><small>◉ Mati City · Davao Oriental</small><span id=conn>Connected</span></div>
+<div id=app hidden><div class=row><h1 id=hello hidden></h1><span id=conn hidden role=status>Connected</span></div>
 <div id=verified hidden></div><div id=base hidden><label>Driver location<select id=zone></select></label></div>
+<section id=form aria-label="Your trip"><div class="row routeFields"><div style="flex:1;min-width:0"><label>Pickup<select id=a></select></label><hr><label>Destination<select id=b></select></label></div><button id=swap aria-label="Swap pickup and destination">⇅</button></div><select id=n aria-label="Passengers"></select></section>
 <div id="mapStage" class="mw-mapstage" role="region" aria-label="Trip map"><div id=map><div class=credit><a href="https://www.openstreetmap.org/copyright" target=_blank rel=noopener>OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</a></div></div></div>
 <div id=tools class=row role=group aria-label="Map controls"><button id=gps aria-label="Use my GPS location for pickup">Use GPS</button><button id=fit aria-label="Show both pickup and destination pins">Fit pins</button><button id=expand aria-label="Expand or reduce the map">Expand</button><button id=clear aria-label="Reset the custom pickup pin">Reset pin</button></div>
 <div id=note aria-live=polite></div><div id=card></div><h1 id=title></h1><div id=cars class=row></div>
-<section id=form aria-label="Your trip"><div class="row routeFields"><div style="flex:1;min-width:0"><label>Pickup<select id=a></select></label><hr><label>Destination<select id=b></select></label></div><button id=swap aria-label="Swap pickup and destination">⇅</button></div><hr><select id=n aria-label="Passengers"></select></section>
 
 <div id="tripControls" class="mw-trip-controls"><section id=tracking hidden style="margin:8px 0;padding:12px"><b id=liveStatus aria-live=polite></b><div class=row style="margin-top:6px"><button id=startGps class=primary>Share live GPS</button><button id=centerCar style="background:#38393b">Find vehicle</button></div><small>Only during your matched ride · Keep this screen open.</small></section>
 <section id=pay hidden></section><div id=ridebox><div id=detail></div><div class=row><span id=estimate></span><b id=quote></b></div>
