@@ -3,7 +3,7 @@
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-feature android:name="android.hardware.location" android:required="false"/>
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/><uses-permission android:name="android.permission.VIBRATE"/>
-<application android:name=".RideApplication" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="MatiWheels" android:icon="@drawable/icon">
+<application android:name=".RideApplication" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="${appLabel}" android:icon="@drawable/icon">
 <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="location" android:stopWithTask="true"/>
 <service android:name=".RidePush" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter></service>
 <activity android:name="ph.matiwheels.OtherMain" android:exported="false" android:windowSoftInputMode="adjustResize"/>

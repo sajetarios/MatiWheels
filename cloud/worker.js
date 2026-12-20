@@ -2113,7 +2113,12 @@ export default {
       "X-Frame-Options": "DENY",
     };
     try {
-      if (url.hostname.endsWith(".pages.dev"))
+      if (__MW_DEVICE_TEST__) {
+        check(url.origin === "https://matiwheels-alert-test.pages.dev" &&
+          env.TEST_DB && !env.DB && env.MW_PRODUCTION_MODE !== "true" &&
+          path !== "/api/v2/webhooks/payment", "Isolated test configuration required.", 403);
+        env = { ...env, DB: env.TEST_DB, MW_ROAD_FARES: "true" };
+      } else if (url.hostname.endsWith(".pages.dev"))
         check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
       if (path === "/api/v2/webhooks/payment")
         return await handlePaymentWebhook(request, env, headers);

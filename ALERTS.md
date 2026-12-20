@@ -14,6 +14,14 @@ Keep the pull request in draft until the real-device matrix passes against an is
 - The admin portal uses the existing shared console account. All authorized sessions share its read state. Its 15-minute lock limits push delivery. No new admin identity or background authentication bypass is provided. Notifications are tied to sessions and device proof. A browser subscription is associated with one account at a time. Re-enable after changing accounts or losing browser storage. Android token rotation may require reopening and re-enabling alerts.
 - Provider acceptance is distinct from a device fetching its ticket and a person reading an item. Compare alert_jobs.sent, fetched, status and attempts with alerts.seen. Do not log device secrets, credentials or raw positions. History is retained up to 30 days with scheduled cleanup. Reconnect to reload history even if permission is denied. Expired offers must not be actionable.
 
+## Isolated device build
+
+1. Verify ownership of the separate matiwheels-alert-test.pages.dev project before enabling the Android device build or starting its timer. Provision a fresh synthetic D1 database bound only as TEST_DB and apply the migrations there. Never bind the pilot database. Use separate test secrets for the accounts, Web Push and clock. Restrict access to the test team. Keep real payments off.
+2. Run npm run build and then node cloud/build.js --device-test. Only out/device-test belongs on the device site. The test API refuses the production origin, a DB binding, missing TEST_DB, production mode and payment webhooks. The normal bundle still blocks the test origin.
+3. Use wrangler.alert-test.jsonc for the isolated retry Worker with the same test MW_ALERT_CLOCK as the test site. The production timer cannot be retargeted by an environment variable.
+4. With the Android client file configured and the test signing certificate authorized for that client, run MW_DEVICE_TEST=true gradle -p android assembleDebug. Use a clean Android test profile on a dedicated handset. The application ID matches the unified APK, so never uninstall a real driver's app to install this test. Unconfigured debug builds target an invalid origin. Release builds target the pilot site regardless of MW_DEVICE_TEST.
+5. Check the test release.json revision before testing. Disable the test timer and remove synthetic subscriptions after acceptance. Record results below without secrets.
+
 ## Physical acceptance record
 
 All rows are pending. Record OS, browser/build, revision, permission state, timestamp, event identifier, delivery delay and observed result for each test. Use independent devices/accounts, including one ineligible driver. Never attach push tokens or passenger information.

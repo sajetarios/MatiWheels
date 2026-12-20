@@ -27,7 +27,10 @@ if "$gradle" -p android --no-daemon help >"$work/invalid-config.log" 2>&1; then
 fi
 grep -F 'Firebase client configuration does not match' "$work/invalid-config.log" || { tail -40 "$work/invalid-config.log"; exit 1; }
 sed -i 's/wrong-project/matiwheels-5740b/' "$MW_GOOGLE_SERVICES_JSON"
-"$gradle" -p android --no-daemon assembleDebug
+MW_DEVICE_TEST=true "$gradle" -p android --no-daemon assembleDebug
+for main in Main OtherMain; do
+    grep -F 'END=BuildConfig.PILOT_API' "android/build/generated/unified/$main.java"
+done
 unset MW_GOOGLE_SERVICES_JSON
 MW_CAPTURE_DISPLAY=1 python tests/alert-browser.py
 ln -s "$ANDROID_HOME/platforms/android-35" "$SDK/android-35"

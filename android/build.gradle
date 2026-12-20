@@ -41,6 +41,7 @@ if (configPath || firebase.google_api_key) {
 def generated = layout.buildDirectory.dir('generated/unified')
 tasks.register('unifiedSources', Sync) {
     into generated
+    filter { line -> line.replace('"https://matiwheels-pilot.pages.dev/api/pilot"', 'BuildConfig.PILOT_API') }
     from('..') { include 'Main.java','RideActions.java','PilotAccess.java','LiveService.java','driver/Modes.java' }
     from('../driver') {
         include 'Main.java'
@@ -79,7 +80,20 @@ android {
             }
         }
     }
-    buildTypes.release { signingConfig signingConfigs.production }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug {
+            def deviceTests = System.getenv('MW_DEVICE_TEST') == 'true'
+            buildConfigField 'String', 'PILOT_API', (deviceTests ?
+                '"https://matiwheels-alert-test.pages.dev/api/pilot"' : '"https://offline.invalid/api/pilot"')
+            manifestPlaceholders = [appLabel: 'MatiWheels TEST']
+        }
+        release {
+            signingConfig signingConfigs.production
+            buildConfigField 'String', 'PILOT_API', '"https://matiwheels-pilot.pages.dev/api/pilot"'
+            manifestPlaceholders = [appLabel: 'MatiWheels']
+        }
+    }
 }
 tasks.register('mapAssets', Sync) {
     into 'build/mapAssets'
