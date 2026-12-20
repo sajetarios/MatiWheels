@@ -421,7 +421,7 @@ window.mwVectorMap = (() => {
       return await fetchProxiedTile(raw,type,abort)
      }catch(error){
       if(!abort.signal.aborted&&!removed){
-       if(traffic){flowError(error)}
+       if(traffic){if(error instanceof Object)tileFailures.add(error);flowError(error)}
        else if(!raw.includes('/assets/'))queueMicrotask(()=>fail(error))
       }
       throw error
@@ -438,7 +438,7 @@ window.mwVectorMap = (() => {
        return await fetchProxiedTile(raw,type,abort)
       }catch(error){
        if(!abort.signal.aborted&&!removed){
-        flowError(error)
+        if(error instanceof Object)tileFailures.add(error);flowError(error)
        }
        throw error
       }
