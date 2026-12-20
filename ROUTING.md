@@ -2,7 +2,13 @@
 
 ## Production selection
 
-For both road pricing and navigation the order is attested Valhalla, ORS, Geoapify, TomTom, then attested OSRM. Missing credentials, cooldowns and quotas still apply. Keep the existing TomTom release readiness checks until a verified replacement is available. Only a fresh TomTom route supplies traffic. Configure the Valhalla URL and both operator confirmations below only after testing Mati coverage and confirming entitlement. Store ORS as a Pages secret. A deployment does not provision either provider. See CLOUD.md for map delivery.
+For live turn-by-turn navigation (`op: "route"`), MatiWheels prioritizes **TomTom** first when configured and within budget so drivers and passengers receive live traffic ETAs and road-aligned congestion data, failing over to attested Valhalla, ORS, Geoapify, then attested OSRM when TomTom is unavailable or throttled. For passenger fare distance quotes (`op: "fare"`), the cost-saving order remains attested Valhalla, ORS, Geoapify, TomTom, then attested OSRM.
+
+## Navigation accuracy, fastest route & live traffic (v0.51)
+
+- **Heading & road snapping**: Drivers forward verified moving travel heading (`vehicleHeading` for TomTom, `bearings` for ORS/OSRM, `locations[0].heading` for Valhalla) so routes begin in the driver's actual travel direction rather than triggering immediate wrong-way turns. Pedicabs (`v=2`) use drivable-road motor-vehicle profiles with highways/ferries/unpaved roads avoided and a 35 km/h top speed instead of bicycle/footpath profiles.
+- **Fastest-route selection & alternatives**: Providers request up to 2 alternative routes (`maxAlternatives=2` for TomTom, `alternative_routes` for ORS, `alternates` for Valhalla, `alternatives=true` for OSRM). `selectFastestRoute` ranks candidates by lowest reliable ETA while penalizing road closures, restricted/pedestrian/ferry sections, unnecessary U-turns, and excessive detours, and suppresses minor route flapping (<35s savings) on automatic refreshes. Drivers can switch among fetched alternatives (`op: "selectRoute"`) at zero additional provider quota.
+- **Hybrid road-aligned traffic overlays**: OpenFreeMap / Mati PMTiles basemaps remain the default map architecture, with server-proxied TomTom Orbis Traffic Flow raster tiles (`/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}?apiVersion=2&tileSize=512&style=light`) layered below active route geometry on both driver and passenger maps whenever TomTom map readiness is enabled (`trafficOverlay: true`). A compact Traffic ON/OFF control, 4-level traffic legend (Green free-flowing, Orange moderate, Red heavy, Dark red severe/closure), and last-updated timestamp clearly distinguish live traffic, historical estimates, and unavailable traffic data.
 
 ## Navigation recovery (v0.49)
 

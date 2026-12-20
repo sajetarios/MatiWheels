@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { routingConfig, permittedOSRM, normalizeTomTom, normalizeOSRM,
-  routingSnapshot, routingUsage, requestRoute, distanceFromRoute, requestFareDistance, routeProgressForFix } from "../cloud/routing.js";
+  routingSnapshot, routingUsage, requestRoute, selectAlternativeRoute, selectFastestRoute,
+  validateRouteEndpoints, providerOrder, distanceFromRoute, requestFareDistance, routeProgressForFix } from "../cloud/routing.js";
 
 const tomtom = () => ({ routes: [{ summary: { lengthInMeters: 1000,
   travelTimeInSeconds: 180, trafficDelayInSeconds: 20, noTrafficTravelTimeInSeconds: 160 },
@@ -594,4 +595,256 @@ test("explicit live and baseline times recover a missing route delay without inv
   assert.equal(normalizeTomTom(data).trafficDelaySeconds, 0);
   delete summary.noTrafficTravelTimeInSeconds;
   assert.equal(normalizeTomTom(data).trafficDelaySeconds, null);
+});
+
+test("live navigation prioritizes TomTom for traffic while fare quotes keep cost-saving provider order", () => {
+  const multi = routingConfig({
+    TOMTOM_API_KEY: secret,
+    ORS_API_KEY: "ors-synthetic-key-123456",
+    GEOAPIFY_API_KEY: "geo-synthetic-key-123456",
+    VALHALLA_BASE_URL: "https://valhalla.matiwheels.example",
+    VALHALLA_COMMERCIAL_USE_CONFIRMED: "true",
+    VALHALLA_FREE_PLAN_CONFIRMED: "true",
+    ...fallback,
+  });
+  assert.deepEqual(providerOrder(multi, true), ["tomtom", "valhalla", "ors", "geoapify", "osrm"]);
+  assert.deepEqual(providerOrder(multi, false), ["valhalla", "ors", "geoapify", "tomtom", "osrm"]);
+});
+
+test("TomTom live navigation forwards moving heading, alternatives, restriction sections, and pedicab road profile", async t => {
+  const { db, sqlite } = database(t), now = Date.now();
+  const ctx = ride(sqlite, 20, now, { v: 2, live: { pos: [6.95, 126.21], accuracy: 10, at: now, time: now, course: 95 } });
+  let capturedUrl = null;
+  const fetcher = async (url) => {
+    capturedUrl = new URL(url);
+    return Response.json(tomtom());
+  };
+  const res = (await requestRoute(db, env, { ...ctx, heading: 92 }, now, fetcher)).routing;
+  assert.equal(res.status, "ready");
+  assert.equal(res.trafficSource, "live");
+  assert.equal(res.trafficOptimized, true);
+  assert.equal(capturedUrl.searchParams.get("vehicleHeading"), "92");
+  assert.equal(capturedUrl.searchParams.get("maxAlternatives"), "2");
+  assert.equal(capturedUrl.searchParams.get("alternativeType"), "anyRoute");
+  assert.equal(capturedUrl.searchParams.get("travelMode"), "car");
+  assert.equal(capturedUrl.searchParams.get("vehicleMaxSpeed"), "35");
+  const avoids = capturedUrl.searchParams.getAll("avoid");
+  assert.equal(avoids[0], "motorways");
+  assert.ok(avoids.includes("ferries") && avoids.includes("unpavedRoads"));
+  const sections = capturedUrl.searchParams.getAll("sectionType");
+  assert.equal(sections[0], "traffic");
+  assert.ok(sections.includes("pedestrian") && sections.includes("ferry"));
+});
+
+test("pedicab routing uses drivable motor-vehicle profiles across ORS, Geoapify, and Valhalla instead of bicycle paths", async t => {
+  const now = Date.now();
+  const makeFixture = (provider, envOverride, responsePayload, inspect) => async () => {
+    const { db, sqlite } = database(t);
+    const ctx = ride(sqlite, provider, now, { v: 2 });
+    const fetcher = async (url, init) => {
+      inspect(new URL(url), init);
+      return Response.json(responsePayload);
+    };
+    const res = (await requestRoute(db, envOverride, { ...ctx, heading: 180 }, now, fetcher)).routing;
+    assert.equal(res.status, "ready");
+    assert.equal(res.provider, provider);
+    assert.equal(res.trafficOptimized, false);
+    assert.equal(res.trafficSource, "unavailable");
+  };
+  await makeFixture("ors", { ORS_API_KEY: "ors-synthetic-key-123456" }, {
+    features: [{
+      geometry: { coordinates: [[126.21, 6.95], [126.212, 6.953], [126.20755, 6.9568]] },
+      properties: { summary: { distance: 1200, duration: 90 }, segments: [{ steps: [
+        { name: "Rizal St", instruction: "Head north", distance: 600, duration: 45, type: 11, way_points: [0, 1] },
+        { name: "Market Rd", instruction: "Turn left", distance: 600, duration: 45, type: 0, way_points: [1, 2] },
+        { name: "", instruction: "Arrive", distance: 0, duration: 0, type: 10, way_points: [2, 2] },
+      ] }] },
+    }],
+  }, (url, init) => {
+    assert.match(url.pathname, /\/driving-car\//, "Pedicab must not use cycling-regular");
+    const body = JSON.parse(init.body);
+    assert.deepEqual(body.options.avoid_features, ["highways", "ferries", "tollways"]);
+    assert.deepEqual(body.bearings[0], [180, 45]);
+    assert.equal(body.continue_straight, true);
+  })();
+  await makeFixture("geoapify", { GEOAPIFY_API_KEY: "geo-synthetic-key-123456" }, {
+    features: [{
+      geometry: { type: "MultiLineString", coordinates: [[[126.21, 6.95], [126.20755, 6.9568]]] },
+      properties: { distance: 1100, time: 180, legs: [{ steps: [
+        { name: "Rizal St", from_index: 0, to_index: 1, distance: 1100, time: 180, instruction: { type: "StartAt", text: "Head north" } },
+        { name: "", from_index: 1, to_index: 1, distance: 0, time: 0, instruction: { type: "DestinationReached", text: "Arrive" } },
+      ] }] },
+    }],
+  }, (url) => {
+    assert.equal(url.searchParams.get("mode"), "drive", "Pedicab must not use bicycle mode");
+    assert.equal(url.searchParams.get("max_speed"), "35");
+    assert.match(url.searchParams.get("avoid"), /highways/);
+  })();
+  const encode6 = pts => {
+    let out = "", p = [0, 0];
+    for (const [lon, lat] of pts) {
+      for (const [i, val] of [Math.round(lat * 1e6), Math.round(lon * 1e6)].entries()) {
+        let d = val - p[i]; p[i] = val; d = d < 0 ? ~(d << 1) : d << 1;
+        while (d >= 32) { out += String.fromCharCode((32 | (d & 31)) + 63); d >>= 5; }
+        out += String.fromCharCode(d + 63);
+      }
+    }
+    return out;
+  };
+  await makeFixture("valhalla", {
+    VALHALLA_BASE_URL: "https://valhalla.matiwheels.example",
+    VALHALLA_COMMERCIAL_USE_CONFIRMED: "true",
+    VALHALLA_FREE_PLAN_CONFIRMED: "true",
+  }, {
+    trip: {
+      summary: { length: 1.1, time: 190 },
+      legs: [{
+        shape: encode6([[126.21, 6.95], [126.20755, 6.9568]]),
+        maneuvers: [
+          { type: 1, street_names: ["Rizal St"], instruction: "Drive north", length: 1.1, time: 190, begin_shape_index: 0, end_shape_index: 1 },
+          { type: 4, street_names: [], instruction: "Arrive", length: 0, time: 0, begin_shape_index: 1, end_shape_index: 1 },
+        ],
+      }],
+    },
+  }, (_url, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.costing, "auto", "Pedicab must not use Valhalla bicycle costing");
+    assert.equal(body.costing_options.auto.top_speed, 35);
+    assert.equal(body.costing_options.auto.use_highways, 0);
+    assert.equal(body.locations[0].heading, 180);
+    assert.equal(body.alternates, 2);
+  })();
+});
+
+test("selectFastestRoute picks lowest reliable ETA, avoids closures/restricted roads, penalizes extra U-turns, and suppresses minor refresh flapping", () => {
+  const makeCand = ({ distance, duration, street, coords, delay = 0, sections = [], restricted = false, uturn = false }) => ({
+    geometryOnly: false,
+    route: { code: "Ok", routes: [{
+      distance, duration,
+      geometry: { type: "LineString", coordinates: coords },
+      legs: [{ steps: [
+        { distance: distance / 2, duration: duration / 2, name: street, maneuver: { type: "depart", modifier: "straight", location: coords[0] } },
+        { distance: distance / 2, duration: duration / 2, name: street, maneuver: { type: "turn", modifier: uturn ? "uturn" : "left", location: coords[1] } },
+        { distance: 0, duration: 0, name: "", maneuver: { type: "arrive", modifier: "straight", location: coords[2] } },
+      ] }],
+    }] },
+    trafficDelaySeconds: delay,
+    trafficSections: sections,
+    trafficSource: "live",
+    trafficOptimized: true,
+    _restricted: restricted,
+  });
+  const mainCoords = [[126.21, 6.95], [126.212, 6.953], [126.20755, 6.9568]];
+  const bypassCoords = [[126.21, 6.95], [126.216, 6.954], [126.20755, 6.9568]];
+  const closedCoords = [[126.21, 6.95], [126.208, 6.952], [126.20755, 6.9568]];
+
+  // Faster bypass beats shorter congested road
+  const congested = makeCand({ distance: 1100, duration: 420, street: "Quezon St", coords: mainCoords, delay: 240 });
+  const fasterBypass = makeCand({ distance: 1350, duration: 220, street: "National Highway", coords: bypassCoords, delay: 0 });
+  const picked = selectFastestRoute([congested, fasterBypass]);
+  assert.equal(picked.route.routes[0].duration, 220);
+  assert.equal(picked.alternatives.length, 2);
+  assert.equal(picked.alternatives[0].label, "Via National Highway");
+  assert.equal(picked.alternatives[1].deltaSeconds, 200);
+
+  // Closure and restricted roads are avoided even with shorter nominal duration
+  const closed = makeCand({ distance: 900, duration: 150, street: "Closed Rd", coords: closedCoords, sections: [{ startPointIndex: 0, endPointIndex: 2, magnitudeOfDelay: 4 }] });
+  const pedestrian = makeCand({ distance: 950, duration: 160, street: "Footway", coords: mainCoords, restricted: true });
+  const openRoad = makeCand({ distance: 1200, duration: 240, street: "Rizal St", coords: bypassCoords });
+  assert.equal(selectFastestRoute([closed, pedestrian, openRoad]).route.routes[0].duration, 240);
+
+  // Unnecessary U-turn penalized when saving only 10 seconds
+  const withUturn = makeCand({ distance: 1200, duration: 200, street: "Mabini St", coords: mainCoords, uturn: true });
+  const smooth = makeCand({ distance: 1220, duration: 210, street: "Rizal St", coords: bypassCoords, uturn: false });
+  assert.equal(selectFastestRoute([withUturn, smooth]).route.routes[0].duration, 210);
+
+  // Automatic refresh suppresses minor route churn (<35s savings)
+  const continuing = makeCand({ distance: 1200, duration: 230, street: "Quezon St", coords: mainCoords });
+  const slightFaster = makeCand({ distance: 1250, duration: 210, street: "Bypass Rd", coords: bypassCoords });
+  const kept = selectFastestRoute([slightFaster, continuing], { previousRoute: continuing.route, reason: "refresh" });
+  assert.equal(kept.selectedIndex, 1, "Should keep continuing route when alternative saves only 20s");
+  const bigSaving = makeCand({ distance: 1250, duration: 170, street: "Bypass Rd", coords: bypassCoords });
+  const switched = selectFastestRoute([bigSaving, continuing], { previousRoute: continuing.route, reason: "refresh" });
+  assert.equal(switched.selectedIndex, 0, "Should switch on refresh when alternative saves 60s");
+});
+
+test("selectAlternativeRoute switches stored alternatives in D1 without spending provider quota", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), ctx = ride(sqlite, 21, now);
+  const twoRoutes = tomtom();
+  twoRoutes.routes.push({
+    summary: { lengthInMeters: 1350, travelTimeInSeconds: 260, trafficDelayInSeconds: 10, noTrafficTravelTimeInSeconds: 250 },
+    legs: [{ points: [{ latitude: 6.95, longitude: 126.21 }, { latitude: 6.954, longitude: 126.217 }, { latitude: 6.9568, longitude: 126.20755 }] }],
+    guidance: { instructions: [
+      { pointIndex: 0, routeOffsetInMeters: 0, travelTimeInSeconds: 0, maneuver: "DEPART", message: "Head north", street: "Bypass Ave" },
+      { pointIndex: 1, routeOffsetInMeters: 700, travelTimeInSeconds: 120, maneuver: "TURN_LEFT", message: "Turn left onto Coastal Rd", street: "Coastal Rd" },
+      { pointIndex: 2, routeOffsetInMeters: 1350, travelTimeInSeconds: 260, maneuver: "ARRIVE", message: "You have arrived" },
+    ] },
+  });
+  let calls = 0;
+  const fetcher = async () => { calls++; return Response.json(twoRoutes); };
+  const initial = (await requestRoute(db, env, ctx, now, fetcher)).routing;
+  assert.equal(calls, 1);
+  assert.equal(initial.alternatives.length, 2);
+  assert.equal(initial.selectedIndex, 0);
+  const switched = (await selectAlternativeRoute(db, env, { ...ctx, index: 1 }, now + 1000)).routing;
+  assert.equal(calls, 1, "Switching alternatives must not invoke the routing provider");
+  assert.equal(switched.selectedIndex, 1);
+  assert.notEqual(switched.revision, initial.revision);
+  assert.equal(switched.route.routes[0].distance, 1350);
+  assert.equal(switched.freshUntil, initial.freshUntil);
+  assert.equal((await routingUsage(db, env, now + 1000)).providers[0].dailyUsed, 1);
+  const passengerView = await routingSnapshot(db, env, ctx.trip, now + 1000);
+  assert.equal(passengerView.revision, switched.revision);
+  assert.equal(passengerView.selectedIndex, 1);
+});
+
+test("validateRouteEndpoints rejects swapped or far-snapped routes while allowing off-road Mati landmarks", () => {
+  const make = (coords) => ({ route: { code: "Ok", routes: [{ geometry: { coordinates: coords } }] } });
+  // Dahican Beach is ~271m off the nearest road — must be accepted
+  assert.doesNotThrow(() => validateRouteEndpoints(
+    make([[126.21707, 6.95012], [126.2809, 6.9255]]),
+    [6.95012, 126.21707],
+    [6.92443, 126.28302]
+  ));
+  // Swapped lat/lon coordinates outside Mati must be rejected
+  assert.throws(() => validateRouteEndpoints(
+    make([[6.95012, 126.21707], [6.9568, 126.20755]]),
+    [6.95012, 126.21707],
+    [6.9568, 126.20755]
+  ), /Invalid geometry/);
+  // Route endpoint snapped >1.5 km from target must be rejected
+  assert.throws(() => validateRouteEndpoints(
+    make([[126.21707, 6.95012], [126.24, 6.95]]),
+    [6.95012, 126.21707],
+    [6.92443, 126.28302]
+  ), /Invalid geometry/);
+});
+
+test("historical-only TomTom response is not labeled trafficOptimized or live trafficAware", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), ctx = ride(sqlite, 22, now);
+  const hist = tomtom();
+  delete hist.routes[0].summary.trafficDelayInSeconds;
+  delete hist.routes[0].summary.noTrafficTravelTimeInSeconds;
+  hist.routes[0].summary.historicTrafficTravelTimeInSeconds = 195;
+  const res = (await requestRoute(db, env, ctx, now, async () => Response.json(hist))).routing;
+  assert.equal(res.trafficSource, "historical");
+  assert.equal(res.trafficOptimized, false);
+  assert.equal(res.trafficAware, false);
+  assert.equal(res.historicDuration, 195);
+});
+
+test("wrong-way travel heading triggers reverse detection even while physically on the route", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), ctx = ride(sqlite, 23, now);
+  await requestRoute(db, env, ctx, now, async () => Response.json(tomtom()));
+  // Route heads east (bearing ~90°) from 126.21 to 126.215. Driver moves west (heading 270°).
+  const f1 = { pos: [6.95, 126.213], accuracy: 8, at: now + 5000, time: now + 5000, course: 90 };
+  f1.routeProgress = await routeProgressForFix(db, ctx.trip, f1, now + 5000);
+  ctx.trip.live = f1;
+  const f2 = { pos: [6.95, 126.2128], accuracy: 8, at: now + 8000, time: now + 8000, course: 270, speed: 6 };
+  f2.routeProgress = await routeProgressForFix(db, ctx.trip, f2, now + 8000);
+  assert.equal(f2.routeProgress.reverse, 1);
+  ctx.trip.live = f2;
+  const f3 = { pos: [6.95, 126.2126], accuracy: 8, at: now + 11000, time: now + 11000, course: 270, speed: 6 };
+  f3.routeProgress = await routeProgressForFix(db, ctx.trip, f3, now + 11000);
+  assert.equal(f3.routeProgress.reverse, 2);
 });
