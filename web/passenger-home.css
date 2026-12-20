@@ -362,7 +362,8 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
    height:70px;max-width:min(96vw,520px);z-index:1052;
   }
   &.rideNavigation #dock #messagesTab {position:relative;inset:auto;flex:0 0 44px}
-  & #form {display:contents}
+  & #form {display:block;order:1;scroll-margin-top:70px}
+  &:has(#mapStage[hidden]) #rideRoute {padding-top:68px}
   & .routeFields,& #pickupNoteBox {order:1}
   & #rideRoute {order:-3;padding-top:10px}
   & #rideRoute button {scroll-margin-top:70px}
@@ -405,7 +406,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   & #rideOptions {scroll-margin-top:68px}
   & #pay {scroll-margin-top:70px}
   & #dock button {min-width:0;flex:1;min-height:48px;height:48px}
-  & #placeSearch[open] {
+  &:not(:has(#mapStage[hidden])) #placeSearch[open] {
    display:block;position:fixed;inset:0;z-index:3000;margin:auto;max-width:720px;
    padding:calc(14px + env(safe-area-inset-top)) 18px calc(32px + env(safe-area-inset-bottom));
    background:#101113;color:white;overflow:auto;overscroll-behavior:contain;
@@ -436,5 +437,5 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   }
   & #placeSearch .placeChip:before {content:'◷';margin-right:12px;color:#bbc1c7}
  }
- main:has(#placeSearch[open]) {overflow:hidden!important}
+ main:has(#placeSearch[open]):not(:has(#mapStage[hidden])) {overflow:hidden!important}
 }
