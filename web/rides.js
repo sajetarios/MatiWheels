@@ -817,3 +817,113 @@ async function groupQuote(){
   button.className='primary'
  }catch(e){if(status.isConnected)status.textContent=e.message}
 }
+
+// Passenger booking controls reuse the existing selection, preview and confirmation.
+;(() => {
+ const app=$('app'), search=$('placeSearch'), main=app.closest('main')
+ const button=(id,label)=>{
+  const el=document.createElement('button')
+  el.type='button';el.id=id;el.textContent=label
+  return el
+ }
+ app.classList.add("mapBooking")
+ const menu=button('rideMenu','☰  MatiWheels')
+ menu.setAttribute('aria-label','MatiWheels menu')
+ const options=button('rideOptions','Ride options')
+ const payment=button('ridePayment','')
+ const title=button('rideDestination','')
+ const from=button('rideOrigin','')
+ const heading=document.createElement('div')
+ heading.id='rideRoute'
+ heading.append(title,from)
+ $('form').before(heading)
+ routeOptions.prepend(payment)
+ $('explore').append(options)
+ options.after($('saveRoute'))
+ app.append(menu)
+ const expanded=(open)=>{
+  app.classList.toggle('rideExpanded',open)
+  options.setAttribute('aria-expanded',String(open))
+  options.textContent=open?'Back to map  ⌃':'Ride options & drivers  ⌄'
+ }
+ const navigation=open=>{
+  app.classList.toggle('rideNavigation',open)
+  menu.setAttribute('aria-expanded',String(open))
+ }
+ menu.onclick=()=>navigation(!app.classList.contains('rideNavigation'))
+ $('dock').addEventListener('click',()=>navigation(false))
+ title.onclick=()=>$('placeFieldB').click()
+ from.onclick=()=>$('placeFieldA').click()
+ options.onclick=()=>{
+  const open=!app.classList.contains('rideExpanded')
+  expanded(open)
+  if(open)$('pay').scrollIntoView({block:'center'})
+  else main.scrollTop=0
+ }
+ payment.onclick=()=>{
+  expanded(true)
+  $('pay').scrollIntoView({block:'center'})
+  $('pay').querySelector('button:not(:disabled)')?.focus({preventScroll:true})
+ }
+ const summary=search.querySelector('summary')
+ summary.textContent='Where to?'
+ const tabs=search.querySelectorAll('.placeTabs button')
+ const filter=button('rideFilters','Barangay')
+ search.querySelector('.placeToolbar').append(filter)
+ filter.onclick=()=>{
+  filter.setAttribute('aria-expanded',String(search.classList.toggle('filtering')))
+ }
+ function searchLabels(){
+  for(const [i,id] of ['A','B'].entries()){
+   const name=$('placeField'+id).querySelector('strong').textContent
+   tabs[i].textContent=name||(i?'Destination':'Pickup')
+   tabs[i].setAttribute('aria-label',(i?'Destination: ':'Pickup: ')+name)
+  }
+ }
+ search.addEventListener('toggle',()=>{
+  if(search.open){
+   navigation(false);search.scrollTop=0;searchLabels()
+  }else{
+   search.classList.remove('filtering')
+   filter.setAttribute('aria-expanded','false')
+   main.scrollTop=0
+  }
+ })
+ function render(){
+  heading.hidden=app.dataset.stage!=='0'||app.hidden
+  if(heading.hidden){
+   expanded(false);navigation(false);search.open=false
+   return
+  }
+  const group=+$('n').value>6
+  app.classList.toggle('rideGroup',group)
+  const dest=$('placeFieldB').querySelector('strong').textContent
+  title.textContent=dest||'Where to?'
+  from.textContent='From '+($('placeFieldA').querySelector('strong').textContent||'pickup')
+  payment.textContent=group?'Cash · Group':methodLabel(method)+'  ›'
+  if(search.open)searchLabels()
+  const state=$('feature').dataset.state
+  for(const [i,row] of Array.from($('cars').children).entries()){
+   let meta=row.querySelector('.rideMeta')
+   if(!meta){
+    meta=document.createElement('span');meta.className='rideMeta';row.setAttribute('aria-label',vehicles[i]);row.append(meta)
+   }
+   meta.textContent=row.disabled?'Seat limit':i!==v?'›':state==='empty'?'Unavailable':
+    state==='loading'?'Checking…':state==='invalid'?'Edit route':state==='error'?'Retry':
+    t?.tariffVehicles?.includes(i)?'Check fare':$('fareTime').textContent
+  }
+  const go=$('go')
+  if(!go.disabled&&!group){
+   const label=state==='empty'?'Check availability':t?.tariffVehicles?.includes(v)?'Check fare':'Review'
+   go.textContent=label+' · '+vehicles[v]
+  }
+ }
+ expanded(false);navigation(false)
+ const observer=new MutationObserver(render)
+ for(const id of ['cars','pay','fareTime','placeFieldA','placeFieldB']){
+  observer.observe($(id),{childList:true,subtree:id!=='cars'})
+ }
+ observer.observe($('feature'),{attributes:true,attributeFilter:['data-state']})
+ observer.observe(app,{attributes:true,attributeFilter:['data-stage','hidden']})
+ render()
+})()
