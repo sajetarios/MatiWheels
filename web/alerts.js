@@ -28,6 +28,7 @@
   }
   window.mwAlerts = {
     reset,
+    refreshNative: () => active?.refresh(),
     mount(role, token, anchor, open, trip, parking) {
       if (!anchor || !token) return;
       if (active?.token === token) {
@@ -68,6 +69,8 @@
         until: trip?.offerUntil,
         parking,
       });
+      const android = role === 'admin' ? null : window.mwAndroid;
+      const native = op => android.send(op, role, token);
       let items = [],
         data = {},
         sequence = 0;
@@ -131,6 +134,11 @@
         await refresh();
       }
       async function enable() {
+        if (android) {
+          if (!confirm('Enable phone notifications? Ride details may appear on your lock screen.')) return;
+          await native('pushOn');
+          return refresh();
+        }
         if (
           !("serviceWorker" in navigator) ||
           !("PushManager" in window) ||
@@ -251,10 +259,11 @@
           toggle("Phone notifications", data.registered, async () => {
             if (!data.registered) return enable();
             await api("alertRemove");
-            await caches.delete("mw-device-v1");
+            if (android) await native('pushOff');
+            else await caches.delete("mw-device-v1");
             await refresh();
           });
-          if (!data.registered)
+          if (!data.registered && !android)
             make(
               controls,
               "p",
@@ -361,7 +370,7 @@
               }
               if (!c || Date.now() > c.due)
                 action(privateBox, "Test in 5 minutes", async () => {
-                  await api("alertDeviceCheck", { channel: "web" });
+                  await api("alertDeviceCheck", { channel: android ? "android" : "web" });
                   await refresh();
                 });
               action(privateBox, "Check result", refresh);
@@ -438,7 +447,17 @@
         try {
           const result = await api("alerts");
           if (id !== sequence) return;
-          if (window.caches && window.crypto?.subtle) {
+          if (android) {
+            const status = await native('pushStatus');
+            if (id !== sequence || active !== state) return;
+            if (status.open && !dialog.open) { settings = false; dialog.showModal(); }
+            if (status.renew && result.registered && !state.renewing) {
+              state.renewing = true;
+              try { await native('pushOn'); status.enabled = true; }
+              finally { state.renewing = false; }
+            }
+            result.registered = result.registered && status.enabled;
+          } else if (window.caches && window.crypto?.subtle) {
             const cache = await caches.open("mw-device-v1");
             const selector = await (await cache.match("/.mw-account"))?.text();
             const current = await fingerprint(token);

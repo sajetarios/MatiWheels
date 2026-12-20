@@ -22,7 +22,7 @@ public final class RidePush extends FirebaseMessagingService {
    c.setInstanceFollowRedirects(false);c.setConnectTimeout(4000);c.setReadTimeout(5000);
    c.setDoOutput(true);c.setRequestMethod("POST");
    c.setRequestProperty("Content-Type","application/json");
-   if(key!=null)c.setRequestProperty("Authorization","Bearer "+key);
+   if(key!=null)LiveService.authorize(c,key);
    try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes("UTF-8"));}
    if(c.getResponseCode()!=200)throw new IOException();
    try(Scanner in=new Scanner(c.getInputStream(),"UTF-8")){return new JSONObject(in.useDelimiter("\\A").next());}
@@ -34,7 +34,9 @@ public final class RidePush extends FirebaseMessagingService {
  }
  static void forget(Context c){
   prefs(c).edit().clear().apply();
-  c.getSystemService(NotificationManager.class).cancelAll();
+  NotificationManager nm=c.getSystemService(NotificationManager.class);
+  for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())
+   if("ride-events".equals(n.getNotification().getChannelId()))nm.cancel(n.getTag(),n.getId());
  }
  static void toast(Activity a,String text){a.runOnUiThread(()->Toast.makeText(a,text,Toast.LENGTH_LONG).show());}
  static void register(Activity a,String key,String role){
@@ -125,17 +127,13 @@ public final class RidePush extends FirebaseMessagingService {
    Notification.Builder n=new Notification.Builder(this,"ride-events").setSmallIcon(getApplicationInfo().icon)
      .setStyle(new Notification.BigTextStyle().bigText(body)).setContentTitle(a.getString("title")).setContentText(body)
      .setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setTimeoutAfter(ttl)
-     .setContentIntent(tap(a,"open"));
-   if("offer".equals(a.optString("kind"))){
-    n.setWhen(a.getLong("expires")).setUsesChronometer(true).setChronometerCountDown(true);
-    for(String action:new String[]{"Accept","Decline"})n.addAction(new Notification.Action.Builder(0,action,tap(a,action)).build());
-   }
+     .setContentIntent(tap(a));
    nm.notify("near".equals(a.optString("kind"))?"near-"+a.optString("target"):a.getString("event"),1,n.build());
   }catch(Exception e){android.util.Log.w("MatiWheels","Alert expired or unavailable");}
  }
- PendingIntent tap(JSONObject a,String action){
-  Intent i=new Intent(this,Main.class).setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)
-   .putExtra("alertTarget",a.optString("target")).putExtra("alertIntent",action);
-  return PendingIntent.getActivity(this,(a.optString("event")+action).hashCode(),i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+ PendingIntent tap(JSONObject a){
+  Intent i=new Intent(this,HybridActivity.class).setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)
+   .setAction("ph.matiwheels.OPEN_ALERT");
+  return PendingIntent.getActivity(this,a.optString("event").hashCode(),i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
  }
 }
