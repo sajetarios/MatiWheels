@@ -836,7 +836,7 @@ async function groupQuote(){
  const heading=document.createElement('div')
  heading.id='rideRoute'
  heading.append(title,from)
- $('form').prepend(heading)
+ $('form').before(heading)
  routeOptions.prepend(payment)
  $('explore').append(options)
  options.after($('saveRoute'))
@@ -890,7 +890,8 @@ async function groupQuote(){
   }
  })
  function render(){
-  if(app.dataset.stage!=='0'||app.hidden){
+  heading.hidden=app.dataset.stage!=='0'||app.hidden
+  if(heading.hidden){
    expanded(false);navigation(false);search.open=false
    return
   }
