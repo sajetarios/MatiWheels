@@ -24,13 +24,19 @@ window.mwVectorMap = (() => {
   return loader
  }
  const lngLat=p=>[p[1],p[0]]
- const colors=['#687283','#ffca24','#ff8026','#f32b43','#a71031']
+ // 0: unknown, 1: minor delay, 2: moderate (orange), 3: heavy (red), 4: severe/closure (dark red)
+ const colors=['#64748b','#f59e0b','#ff8529','#ff3048','#991b1b']
+ const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
+ const flowTileQuery='?apiVersion=2&tileSize=512&style=light'
  function shortestAngle(from,to){
   const a=((from%360)+360)%360,b=((to%360)+360)%360
   let d=b-a
   if(d>180)d-=360
   if(d<-180)d+=360
   return a+d
+ }
+ function approxDistM(a,b){
+  return Math.hypot((b[0]-a[0])*111195,(b[1]-a[1])*111195*Math.cos(a[0]*Math.PI/180))
  }
  function geometry(s){
   const features=[]
@@ -39,9 +45,16 @@ window.mwVectorMap = (() => {
    features.push({type:'Feature',properties:{color,kind},geometry:points.length===1?
     {type:'Point',coordinates:lngLat(points[0])}:{type:'LineString',coordinates:points.map(lngLat)}})
   }
+  for(const alt of (s.alternatives||[])){
+   if(alt?.points?.length>=2)segment(alt.points,'#94a3b8','alt')
+  }
   if(s.passedPoints?.length>=2)segment(s.passedPoints,'#5b6675','passed')
-  segment(s.points,s.weak?'#8492a2':s.state==='clear'?'#c0f635':'#219aff','route')
-  for(const section of (s.trafficSections||[]))segment(section.points,colors[section.magnitude],'incident')
+  const showTraffic=s.trafficEnabled!==false
+  // Green only for verified free-flowing live traffic; blue when traffic is unavailable or toggled off.
+  segment(s.points,s.weak?'#8492a2':showTraffic&&s.state==='clear'?'#22c55e':'#219aff','route')
+  if(showTraffic){
+   for(const section of (s.trafficSections||[]))segment(section.points,colors[section.magnitude]||colors[0],'incident')
+  }
   return {type:'FeatureCollection',features}
  }
  // A failed TomTom style/sprite must not prevent TomTom road display.
@@ -107,6 +120,7 @@ window.mwVectorMap = (() => {
  }
  return function mount(stage,leaflet,tiles,request,options={}){
   const isTomTom=typeof request==='function'&&(!options?.provider||options.provider==='tomtom')
+  const hybridTraffic=!isTomTom&&options?.trafficOverlay===true&&typeof request==='function'
   const styleUrl=allowedDirectStyle(options?.styleUrl||window.MW_MAP_STYLE_URL)
   const status=document.createElement('button')
   status.type='button';status.className='mw-map-health'
@@ -114,7 +128,7 @@ window.mwVectorMap = (() => {
   dimToggle.type='button';dimToggle.className='mw-dim-toggle'
   dimToggle.textContent='3D';dimToggle.setAttribute('aria-pressed','true')
   dimToggle.title='Toggle 3D driving tilt / 2D overview'
-  let prefer3D=true
+  let prefer3D=true,trafficVisible=options?.trafficEnabled!==false
   if(!options.preview)stage.append(status,dimToggle)
   let attempt,state,disposed=false
   dimToggle.onclick=()=>{
@@ -128,7 +142,7 @@ window.mwVectorMap = (() => {
    attempt?.remove()
    status.disabled=true;status.hidden=false
    status.textContent=isTomTom?(raster?'Loading TomTom streets…':'Loading TomTom…'):'Loading 3D map…'
-   attempt=render(stage,leaflet,tiles,request,isTomTom,archive?matiStyle(archive):styleUrl,raster,prefer3D,options.preview,()=>{status.hidden=true},reason=>{
+   attempt=render(stage,leaflet,tiles,request,isTomTom,hybridTraffic,archive?matiStyle(archive):styleUrl,raster,prefer3D,trafficVisible,options.preview,options.onTrafficState,()=>{status.hidden=true},reason=>{
     if(disposed)return
     if(archive&&reason!=='device')return start(false,null)
     if(isTomTom&&!raster&&reason!=='limit'&&reason!=='device')return start(true)
@@ -141,10 +155,11 @@ window.mwVectorMap = (() => {
   start(false)
   return {
    update(value){state=value;attempt.update(value)},
+   setTraffic(next){trafficVisible=!!next;attempt?.setTraffic?.(trafficVisible)},
    remove(){disposed=true;attempt.remove();status.remove();dimToggle.remove()}
   }
  }
- function render(stage,leaflet,tiles,request,isTomTom,styleUrl,raster,initial3D,preview,onReady,onFailure){
+ function render(stage,leaflet,tiles,request,isTomTom,hybridTraffic,styleUrl,raster,initial3D,initialTraffic,preview,onTrafficState,onReady,onFailure){
   const host=document.createElement('div'),credit=document.createElement('span')
   host.className='mw-vector';host.setAttribute('aria-hidden','true')
   credit.className='mw-vector-credit'
@@ -153,11 +168,15 @@ window.mwVectorMap = (() => {
    host.className='mw-booking-map'
    preview.prepend(host)
   }else stage.append(host,credit)
-  const protocol='mwtrip'+(++serial),controller=new AbortController(),flow=[]
+  const protocol=(isTomTom?'mwtrip':'mwflow')+(++serial),controller=new AbortController(),flow=[]
   const recent=new Map(),baseTiles=new Set()
-  let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false
+  let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,markerRaf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false,lastFlowAt=0
   const mapListeners=[]
-  let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D
+  let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0
+  function notifyTraffic(){
+   if(typeof onTrafficState!=='function')return
+   onTrafficState({available:seenFlow&&!failedFlow,active:trafficVisible&&seenFlow&&!failedFlow,updatedAt:lastFlowAt||null,error:failedFlow,enabled:trafficVisible})
+  }
   function fail(error){
    if(removed)return
    remove()
@@ -167,7 +186,7 @@ window.mwVectorMap = (() => {
   const resize=new ResizeObserver(()=>{if(!removed){map?.resize();schedule()}})
   function remove(){
    if(removed)return
-   removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf)
+   removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf);cancelAnimationFrame(markerRaf)
    recent.clear();baseTiles.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',schedule)
    document.removeEventListener?.('visibilitychange',visibility)
    for(const [event,handler] of mapListeners)map?.off?.(event,handler)
@@ -175,12 +194,39 @@ window.mwVectorMap = (() => {
    for(const marker of markers)marker.remove()
    markers=[]
    try{map?.remove()}catch{}
-   if(isTomTom)try{gl?.removeProtocol(protocol)}catch{}
+   if(isTomTom||hybridTraffic)try{gl?.removeProtocol(protocol)}catch{}
    host.remove();credit.remove();delete stage.dataset.vector;delete stage.dataset.provider
    if(!leaflet.hasLayer(tiles))tiles.addTo(leaflet)
   }
   function schedule(){
    if(!removed&&map&&s&&!raf)raf=requestAnimationFrame(draw)
+  }
+  function animateVehicleMarker(marker,targetPos,targetRot,reduced){
+   cancelAnimationFrame(markerRaf);markerRaf=0
+   const hasPerf=typeof performance!=='undefined'&&typeof performance.now==='function'
+   if(!markerPos||reduced||!hasPerf){
+    markerPos=targetPos.slice();markerAngle=targetRot
+    marker.setLngLat(lngLat(targetPos));marker.setRotation(targetRot)
+    return
+   }
+   const dist=approxDistM(markerPos,targetPos)
+   if(dist>150||dist<.5){
+    markerPos=targetPos.slice();markerAngle=targetRot
+    marker.setLngLat(lngLat(targetPos));marker.setRotation(targetRot)
+    return
+   }
+   const startPos=markerPos.slice(),startRot=markerAngle,endRot=shortestAngle(startRot,targetRot),startTime=performance.now()
+   function step(now){
+    if(removed){markerRaf=0;return}
+    const t=Math.max(0,Math.min(1,(now-startTime)/200))
+    const ease=1-(1-t)*(1-t)
+    markerPos=[startPos[0]+(targetPos[0]-startPos[0])*ease,startPos[1]+(targetPos[1]-startPos[1])*ease]
+    markerAngle=startRot+(endRot-startRot)*ease
+    marker.setLngLat(lngLat(markerPos));marker.setRotation(markerAngle)
+    if(t<1)markerRaf=requestAnimationFrame(step)
+    else markerRaf=0
+   }
+   markerRaf=requestAnimationFrame(step)
   }
   function draw(){
    raf=0
@@ -209,18 +255,20 @@ window.mwVectorMap = (() => {
    if(signature!==lastGeometry){map.getSource('mw-path').setData(data);lastGeometry=signature}
    ;[s.start,s.end,s.position].forEach((p,i)=>{
     const marker=markers[i]
-    if(!p){marker.remove();return}
-    marker.setLngLat(lngLat(p))
-    if(!marker.getElement().isConnected)marker.addTo(map)
+    if(!p){if(i===2)markerPos=null;marker.remove();return}
     if(i===2){
-     marker.setRotation(s.heading??(drive?smoothBearing:0))
+     const rot=s.heading??(drive?smoothBearing:0)
+     animateVehicleMarker(marker,p,rot,reduced)
      marker.getElement().classList.toggle('unknown',s.heading==null&&!drive)
+    }else{
+     marker.setLngLat(lngLat(p))
     }
+    if(!marker.getElement().isConnected)marker.addTo(map)
    })
   }
   const paints=new Map()
   function baseSource(id){
-   if(!id||id==='mw-path'||flow.some(([sourceId])=>sourceId===id))return false
+   if(!id||id==='mw-path'||id==='mw-traffic-flow'||flow.some(([sourceId])=>sourceId===id))return false
    const source=map?.getStyle()?.sources?.[id]
    return source?.type==='vector'||source?.type==='raster'
   }
@@ -253,17 +301,66 @@ window.mwVectorMap = (() => {
   function listen(event,handler){map.on(event,handler);mapListeners.push([event,handler])}
   function flowVisibility(visible){
    if(removed)return
+   const show=!!visible&&trafficVisible
    for(const layer of map.getStyle().layers)
     if(flow.some(([id])=>id===layer.source)){
      const props=layer.type==='symbol'?['text-opacity','icon-opacity']:[layer.type+'-opacity']
      for(const prop of props){
       const key=layer.id+':'+prop
-      if(!paints.has(key))paints.set(key,map.getPaintProperty(layer.id,prop)??1)
-      map.setPaintProperty(layer.id,prop,visible?paints.get(key):0)
+      if(!paints.has(key))paints.set(key,map.getPaintProperty(layer.id,prop)??(layer.id==='mw-traffic-flow-layer'?0.88:1))
+      map.setPaintProperty(layer.id,prop,show?paints.get(key):0)
       if(removed)return
      }
     }
-   credit.textContent=isTomTom?('© TomTom · '+(visible?'Traffic flow':'Flow unavailable')):'OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors'
+   credit.textContent=isTomTom?('© TomTom · '+(show?'Traffic flow':trafficVisible?'Flow unavailable':'Traffic off'))
+    :'OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors'+(hybridTraffic&&show?' · Traffic © TomTom':'')
+   notifyTraffic()
+  }
+  function installHybridFlow(){
+   if(!hybridTraffic||!trafficVisible||map.getSource('mw-traffic-flow'))return
+   const tileTemplate=protocol+'://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}'+flowTileQuery
+   map.addSource('mw-traffic-flow',{type:'raster',tileSize:512,minzoom:10,maxzoom:16,
+    bounds:[126.09,6.84,126.39,7.05],tiles:[tileTemplate]})
+   if(removed)return
+   const beforeLayer=map.getLayer('mw-alt')?'mw-alt':map.getLayer('mw-passed')?'mw-passed':undefined
+   paints.set('mw-traffic-flow-layer:raster-opacity',0.88)
+   map.addLayer({id:'mw-traffic-flow-layer',type:'raster',source:'mw-traffic-flow',paint:{'raster-opacity':seenFlow&&!failedFlow?0.88:0}},beforeLayer)
+   flow.push(['mw-traffic-flow',[tileTemplate]])
+  }
+  async function fetchProxiedTile(raw,type,abort){
+   const traffic=raw.includes('/traffic/')
+   const key=type+'|'+raw,hit=recent.get(key)
+   if(hit&&Date.now()<hit.until){
+    if(traffic){
+     seenFlow=true;failedFlow=false;lastFlowAt=Math.max(lastFlowAt,hit.at||Date.now())
+     if(ready&&!removed)flowVisibility(trafficVisible)
+     else notifyTraffic()
+    }
+    return {data:hit.data.slice(0)}
+   }
+   recent.delete(key)
+   const combined=new AbortController()
+   const cancel=()=>combined.abort()
+   const signals=[abort.signal,controller.signal]
+   for(const signal of signals)signal.addEventListener('abort',cancel,{once:true})
+   let res
+   try{
+    if(signals.some(signal=>signal.aborted))throw Error('Cancelled')
+    res=await request(raw,combined.signal)
+   }finally{for(const signal of signals)signal.removeEventListener('abort',cancel)}
+   const data=type==='json'?await res.json():await res.arrayBuffer()
+   const seconds=Number(res.headers?.get?.('Cache-Control')?.match(/max-age=(\d+)/i)?.[1])
+   const now=Date.now()
+   if(!removed&&seconds>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
+    if(recent.size>=32)recent.delete(recent.keys().next().value)
+    recent.set(key,{data:data.slice(0),at:now,until:now+1000*Math.min(seconds,traffic?45:300)})
+   }
+   if(traffic){
+    seenFlow=true;failedFlow=false;lastFlowAt=now
+    if(ready&&!removed)flowVisibility(trafficVisible)
+    else notifyTraffic()
+   }
+   return {data}
   }
   async function init(){
    const lib=await renderer()
@@ -283,29 +380,7 @@ window.mwVectorMap = (() => {
      const raw=decodeURIComponent(url.split('://')[1])
      const traffic=raw.includes('/traffic/')
      try{
-      const key=type+'|'+raw,hit=recent.get(key)
-      if(hit&&Date.now()<hit.until){
-       if(traffic)seenFlow=true
-       return {data:hit.data.slice(0)}
-      }
-      recent.delete(key)
-      const combined=new AbortController()
-      const cancel=()=>combined.abort()
-      const signals=[abort.signal,controller.signal]
-      for(const signal of signals)signal.addEventListener('abort',cancel,{once:true})
-      let res
-      try{
-       if(signals.some(signal=>signal.aborted))throw Error('Cancelled')
-       res=await request(raw,combined.signal)
-      }finally{for(const signal of signals)signal.removeEventListener('abort',cancel)}
-      const data=type==='json'?await res.json():await res.arrayBuffer()
-      const seconds=Number(res.headers.get('Cache-Control')?.match(/max-age=(\d+)/i)?.[1])
-      if(!removed&&seconds>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
-       if(recent.size>=32)recent.delete(recent.keys().next().value)
-       recent.set(key,{data:data.slice(0),until:Date.now()+1000*Math.min(seconds,traffic?45:300)})
-      }
-      if(traffic)seenFlow=true
-      return {data}
+      return await fetchProxiedTile(raw,type,abort)
      }catch(error){
       if(!abort.signal.aborted&&!removed){
        if(traffic){failedFlow=true;if(ready)flowVisibility(false)}
@@ -318,6 +393,19 @@ window.mwVectorMap = (() => {
      center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(10,leaflet.getZoom()-1),
      renderWorldCopies:false,transformRequest:url=>({url:protocol+'://'+encodeURIComponent(url)})}
    }else{
+    if(hybridTraffic){
+     gl.addProtocol(protocol,async({url,type},abort)=>{
+      const raw='https://'+url.slice(protocol.length+3)
+      try{
+       return await fetchProxiedTile(raw,type,abort)
+      }catch(error){
+       if(!abort.signal.aborted&&!removed){
+        failedFlow=true;if(ready)flowVisibility(false)
+       }
+       throw error
+      }
+     })
+    }
     mapOptions={container:host,style:styleUrl,interactive:false,attributionControl:false,fadeDuration:0,
      center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(10,leaflet.getZoom()-1),
      maxBounds:[[126.09,6.84],[126.39,7.05]],renderWorldCopies:false}
@@ -336,6 +424,17 @@ window.mwVectorMap = (() => {
      if(!baseContent()||removed)return
      const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
      if(preview){
+      if(hybridTraffic&&trafficVisible)installHybridFlow()
+      if(hybridTraffic){
+       const finishFlow=()=>{if(!removed&&seenFlow&&!failedFlow)flowVisibility(true)}
+       mapListeners.push(['idle',finishFlow])
+       timer=setInterval(()=>{
+        if(removed||!trafficVisible||document.hidden||!navigator.onLine||!flow.length||failedFlow)return
+        seenFlow=false
+        for(const [id,urls] of flow){map.getSource(id)?.setTiles?.(urls);if(removed)return}
+        map.off('idle',finishFlow);map.once('idle',finishFlow)
+       },90000)
+      }
       ready=true;host.style.visibility='visible'
       leaflet.removeLayer(tiles)
       clearTimeout(timeout);onReady();schedule()
@@ -345,8 +444,11 @@ window.mwVectorMap = (() => {
      if(removed)return
      map.addSource('mw-path',{type:'geojson',data:geometry(s||{})})
      if(removed)return
+     map.addLayer({id:'mw-alt',type:'line',source:'mw-path',filter:['==',['get','kind'],'alt'],
+      layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#94a3b8','line-width':6,'line-opacity':0.7,'line-dasharray':[2,1.5]}})
+     if(removed)return
      for(const [id,color,width] of [['passed','#5b6675',6],['outline','#101d30',13],['line',['get','color'],8]]){
-      const filter=id==='passed'?['==',['get','kind'],'passed']:['all',['==',['geometry-type'],'LineString'],['!=',['get','kind'],'passed']]
+      const filter=id==='passed'?['==',['get','kind'],'passed']:['all',['==',['geometry-type'],'LineString'],['!=',['get','kind'],'passed'],['!=',['get','kind'],'alt']]
       map.addLayer({id:'mw-'+id,type:'line',source:'mw-path',filter,
        layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':color,'line-width':width}})
       if(removed)return
@@ -354,6 +456,10 @@ window.mwVectorMap = (() => {
      map.addLayer({id:'mw-incident',type:'circle',source:'mw-path',filter:['==',['geometry-type'],'Point'],
       paint:{'circle-color':['get','color'],'circle-radius':7,'circle-stroke-width':2,'circle-stroke-color':'white'}})
      if(removed)return
+     if(hybridTraffic&&trafficVisible){
+      installHybridFlow()
+      if(removed)return
+     }
      for(const [i,label] of ['A','B',''].entries()){
       const element=document.createElement('div')
       element.className='mw-vector-pin pin-'+i;element.textContent=label
@@ -361,19 +467,21 @@ window.mwVectorMap = (() => {
       if(removed){marker.remove();return}
       markers.push(marker)
      }
-     if(isTomTom){
+     if(isTomTom||hybridTraffic){
       const finishFlow=()=>{if(!removed&&seenFlow&&!failedFlow)flowVisibility(true)}
       mapListeners.push(['idle',finishFlow])
       flowVisibility(seenFlow&&!failedFlow)
       if(removed)return
+      const refreshMs=isTomTom?60000:90000
       timer=setInterval(()=>{
        if(removed)return
+       if(!trafficVisible)return
        flowVisibility(false)
        if(removed||document.hidden||!navigator.onLine||!flow.length||failedFlow)return
        seenFlow=false
-       for(const [id,urls] of flow){map.getSource(id).setTiles(urls);if(removed)return}
+       for(const [id,urls] of flow){map.getSource(id)?.setTiles?.(urls);if(removed)return}
        map.off('idle',finishFlow);map.once('idle',finishFlow)
-      },60000)
+      },refreshMs)
      }else{
       credit.textContent='OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors'
      }
@@ -387,7 +495,7 @@ window.mwVectorMap = (() => {
    listen('webglcontextlost',()=>fail(Error('WebGL lost')))
    listen('error',e=>{
     if(removed)return
-    if(flow.some(([id])=>id===e?.sourceId)){
+    if(e?.sourceId==='mw-traffic-flow'||flow.some(([id])=>id===e?.sourceId)){
      failedFlow=true;if(ready)flowVisibility(false)
      return
     }
@@ -407,6 +515,21 @@ window.mwVectorMap = (() => {
   return {
    remove,
    set3D(next){use3D=!!next;schedule()},
+   setTraffic(next){
+    trafficVisible=!!next
+    if(ready&&(isTomTom||hybridTraffic)){
+     if(trafficVisible&&hybridTraffic&&!map.getSource('mw-traffic-flow')){
+      failedFlow=false
+      try{installHybridFlow()}catch{failedFlow=true}
+     }
+     if(trafficVisible&&failedFlow){
+      failedFlow=false
+      for(const [id,urls] of flow)map.getSource(id)?.setTiles?.(urls)
+     }
+     flowVisibility(trafficVisible&&seenFlow&&!failedFlow)
+    }
+    if(s){renderedState=null;schedule()}
+   },
    update(state){s=state;if(s.offline)remove();else schedule()}
   }
  }
@@ -416,14 +539,14 @@ window.mwVectorMap = (() => {
 // markers share one projection, including during pinch zoom on iOS.
 window.mwStreetPreview=function(stage,map,original,request,options={}){
  if(options?.provider!=='tomtom'){
-  const preview=window.mwVectorMap(stage,map,original,null,{...options,preview:map.getContainer()})
+  const preview=window.mwVectorMap(stage,map,original,options?.trafficOverlay?request:null,{...options,preview:map.getContainer()})
   preview.update({})
   return preview
  }
  const badge=document.createElement('button')
  badge.className='mw-preview-health';badge.type='button'
  stage.append(badge)
- let base,flow,timer,removed=false,running=false,controller
+ let base,flow,timer,removed=false,running=false,controller,trafficVisible=options?.trafficEnabled!==false
  const root='https://api.tomtom.com/maps/orbis/'
  function status(text,retry=false){
   badge.textContent=text;badge.disabled=!retry
@@ -473,7 +596,10 @@ window.mwStreetPreview=function(stage,map,original,request,options={}){
  function refresh(){
   if(!running||!base)return
   flow?.remove();flow=null
-  if(document.hidden)return
+  if(document.hidden||!trafficVisible){
+   if(!trafficVisible){status('© TomTom · Traffic off');stage.dataset.preview='ready'}
+   return
+  }
   status('© TomTom · Checking traffic')
   stage.dataset.preview='ready'
   flow=grid(true)
@@ -505,9 +631,12 @@ window.mwStreetPreview=function(stage,map,original,request,options={}){
  window.addEventListener('offline',offline);window.addEventListener('online',start)
  document.addEventListener('visibilitychange',visible)
  if(navigator.onLine)start();else offline()
- return {remove(){
-  removed=true;stop();badge.remove();delete stage.dataset.preview
-  window.removeEventListener('offline',offline);window.removeEventListener('online',start)
-  document.removeEventListener('visibilitychange',visible)
- }}
+ return {
+  setTraffic(next){trafficVisible=!!next;if(running&&base)refresh()},
+  remove(){
+   removed=true;stop();badge.remove();delete stage.dataset.preview
+   window.removeEventListener('offline',offline);window.removeEventListener('online',start)
+   document.removeEventListener('visibilitychange',visible)
+  }
+ }
 }

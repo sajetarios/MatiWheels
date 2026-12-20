@@ -16,7 +16,7 @@ const streetStyle={version:8,sources:{basemap:{type:'vector',tiles:['https://exa
 // Exercise the public MapLibre event lifecycle without a network provider or a
 // GPU. In 5.24.2 successful tile events have tile.state='loaded'; source metadata
 // and sourceDataType='content' alone do not prove that any tile was decoded.
-function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false}={}){
+function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false,trafficOverlay=false,onTrafficState}={}){
  const maps=[],observers=[],markers=[],timeouts=new Map(),intervals=new Map(),frames=new Map(),protocols=new Map(),visibilityListeners=new Set()
  let serial=0
  class Element{
@@ -54,7 +54,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
   getSource(id){return this.sources.get(id)}
   getLayer(id){return this.style.layers.find(layer=>layer.id===id)}
   addSource(id,spec){assert.ok(!this.sources.has(id),'a source is installed once');this.sources.set(id,this.source(spec));this.style.sources[id]=spec}
-  addLayer(layer){assert.ok(!this.getLayer(layer.id),'a layer is installed once');this.style.layers.push(layer)}
+  addLayer(layer,beforeId){assert.ok(!this.getLayer(layer.id),'a layer is installed once');const idx=beforeId?this.style.layers.findIndex(l=>l.id===beforeId):-1;if(idx>=0)this.style.layers.splice(idx,0,layer);else this.style.layers.push(layer)}
   getPaintProperty(id,key){return this.getLayer(id)?.paint?.[key]}
   setPaintProperty(id,key,value){const layer=this.getLayer(id);layer.paint||={};layer.paint[key]=value}
   jumpTo(camera){assert.equal(this.removeCalls,0);this.cameras.push(camera)}
@@ -85,7 +85,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
   setTimeout(callback,delay){const id=++serial;timeouts.set(id,{callback,delay});return id},clearTimeout:id=>timeouts.delete(id),
   setInterval(callback,delay){const id=++serial;intervals.set(id,{callback,delay});return id},clearInterval:id=>intervals.delete(id),
   requestAnimationFrame(callback){const id=++serial;frames.set(id,callback);return id},cancelAnimationFrame:id=>frames.delete(id)})
- const mount=window.mwVectorMap(stage,leaflet,tiles,request,{provider,archive})
+ const mount=window.mwVectorMap(stage,leaflet,tiles,request,{provider,archive,trafficOverlay,onTrafficState})
  if(update)mount.update(trip)
  return {mount,maps,observers,markers,timeouts,intervals,frames,protocols,head,stage,leaflet,tiles,window,library,leafletListeners,visibilityListeners,
   status:()=>stage.children.find(node=>node.className==='mw-map-health'),
@@ -369,4 +369,52 @@ test('camera-only redraw skips marker work and the next driver fix moves promptl
  h.mount.update({...trip,position:[6.951,126.211]});h.draw()
  assert.deepEqual(Array.from(marker.position),[126.211,6.951])
  assert.equal(h.maps[0].cameras.at(-1).duration,180)
+})
+
+test('hybrid OpenFreeMap basemap renders TomTom traffic flow tiles, respects ON/OFF toggle, and keeps streets on flow error',async t=>{
+ const statuses=[],requested=[]
+ const png=new Uint8Array([137,80,78,71,13,10,26,10]).buffer
+ const h=harness({
+  provider:'openfreemap',
+  trafficOverlay:true,
+  onTrafficState:s=>statuses.push(s),
+  request:async raw=>{
+   requested.push(raw)
+   return {headers:{get:()=> 'private, max-age=45'},arrayBuffer:async()=>png.slice(0)}
+  }
+ })
+ t.after(()=>h.mount.remove())
+ await flush();h.ready()
+ const map=h.maps[0]
+ assert.equal(h.stage.dataset.provider,'openfreemap')
+ assert.ok(map.getSource('mw-traffic-flow'),'Hybrid traffic flow source must be installed')
+ assert.ok(map.getLayer('mw-traffic-flow-layer'),'Hybrid traffic flow layer must be installed')
+ assert.ok(map.getLayer('mw-alt'),'Alternative route layer must be installed')
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0,'Flow layer stays hidden until a verified tile arrives')
+ const [protoName,handler]=[...h.protocols.entries()][0]
+ await handler({url:protoName+'://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/14/13936/7874?apiVersion=2&tileSize=512&style=light',type:'image'},new AbortController())
+ assert.equal(requested.length,1)
+ assert.match(requested[0],/^https:\/\/api\.tomtom\.com\/maps\/orbis\/traffic\/flow\/raster\/tile\//)
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0.88,'Verified traffic tile reveals road-aligned flow overlay')
+ assert.equal(statuses.at(-1).active,true)
+ assert.ok(statuses.at(-1).updatedAt>0)
+
+ // Turning traffic OFF hides flow tiles and traffic sections on route
+ h.mount.setTraffic(false);h.draw()
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0)
+ assert.equal(statuses.at(-1).active,false)
+ h.mount.setTraffic(true);h.draw()
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0.88)
+
+ // Traffic tile failure hides only flow overlay and keeps OpenFreeMap streets intact
+ map.emit('error',{sourceId:'mw-traffic-flow',error:Error('Flow tile failed')})
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0)
+
+ // Route with alternatives + verified clear state passes MapLibre style spec
+ h.mount.update({...trip,state:'clear',trafficEnabled:true,alternatives:[{points:[[6.95,126.21],[6.953,126.214],[6.954,126.21]]}]})
+ h.draw()
+ const data=map.getSource('mw-path').data
+ assert.ok(data.features.some(f=>f.properties.kind==='alt'))
+ assert.ok(data.features.some(f=>f.properties.kind==='route'&&f.properties.color==='#22c55e'))
 })

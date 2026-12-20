@@ -637,13 +637,13 @@ function paint(force){
    if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{stamp++;pickupNotice='';draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+ if(!view&&window.L)view=streets($('map'),p=>{stamp++;pickupNotice='';draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
   if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
   if(!response.ok)throw Error('Map unavailable '+response.status)
   return response
- }),onStartNavigation:startLiveNavigation,startIncludesRoutingConsent:true,requestRoute:driver?requestRouting:undefined})
+ }),onStartNavigation:startLiveNavigation,startIncludesRoutingConsent:true,requestRoute:driver?requestRouting:undefined,selectRoute:driver?selectRoutingAlternative:undefined})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
@@ -655,7 +655,7 @@ function paint(force){
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
  safetyControls(tr,displayMap)
- view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap))
+ view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap),{trafficOverlay:t?.trafficOverlay===true})
  if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force)
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){
@@ -721,6 +721,15 @@ async function requestRouting(payload,{signal}={}){
  if(token!==session||t?.trip?.id!==payload.id||t?.trip?.s!==payload.s)throw Error('Trip changed')
  // The shared snapshot is returned to the map. Account polls remain the
  // authority for ride state; a routing response must never replace it.
+ return result
+}
+async function selectRoutingAlternative(payload,{signal}={}){
+ const session=token,ride=t?.trip
+ if(!driver||!ride||ride.id!==payload.id||ride.s!==payload.s||document.hidden)throw Error('Trip changed')
+ const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session},body:JSON.stringify({op:'selectRoute',role:'driver',id:payload.id,s:payload.s,index:payload.index}),signal})
+ if(!response.ok||response.redirected||!response.headers.get('content-type')?.includes('application/json'))throw Error('Route switch unavailable')
+ const result=await response.json()
+ if(token!==session||t?.trip?.id!==payload.id||t?.trip?.s!==payload.s)throw Error('Trip changed')
  return result
 }
 let lastInteraction=Date.now(),lastSync=0,syncFailures=0

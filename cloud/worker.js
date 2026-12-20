@@ -10,7 +10,7 @@ import qr from "qrcode-generator";
 import { checkApplication } from "mw-validator";
 import { check, id, sign, verify, integer, equal, photo } from "./security.js";
 import { discoveryPolicy, recordCompletedRating, sponsoredSelection } from "./discovery.js";
-import { requestRoute, routingSnapshot, routingUsage, requestFareDistance, routeProgressForFix } from "./routing.js";
+import { requestRoute, selectAlternativeRoute, routingSnapshot, routingUsage, requestFareDistance, routeProgressForFix } from "./routing.js";
 import { carClassPolicy, pilotPolicy, validatePilotPolicy, activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
 
 const DAY = 86400000;
@@ -562,6 +562,7 @@ class Pilot {
       mapProvider: configuredMapProvider(this.env),
       mapStyleUrl: configuredMapStyle(this.env),
       mapArchive: this.env.MATI_MAPS ? "r2" : "local",
+      trafficOverlay: navigationReady(this.env),
       productionMode: this.env.MW_PRODUCTION_MODE === "true",
     };
     if (out.mapProvider === "openfreemap" || navigationReady(this.env)) out.previewMap = true;
@@ -660,7 +661,7 @@ class Pilot {
       // Keep the existing response fields; clients already honor remaining.
       const remaining = liveDeadline(live) - Date.now();
       if (remaining > 0 && t.s >= 2 && t.s <= 4) {
-        const {routeProgress, watch, ...position} = live;
+        const {routeProgress, watch, course, ...position} = live;
         view.live = { ...position, remaining };
         if (!driver) view.gpsState = "live";
       }
@@ -676,6 +677,7 @@ class Pilot {
       }
       if ([2, 4].includes(t.s)) view.routing = await routingSnapshot(this.db, this.env, t);
       if ([2, 3, 4].includes(t.s) && (configuredMapProvider(this.env) === "openfreemap" || navigationReady(this.env))) view.vectorMap = true;
+      if ([2, 3, 4].includes(t.s) && navigationReady(this.env)) view.trafficOverlay = true;
       if (t.waived) {view.rate=0;view.feeCents=0;}
       if(t.groupId){
         const cars=await this.members(t);
@@ -1042,8 +1044,15 @@ class Pilot {
     if (op === "route") {
       check(driver && t && q.id === t.id && q.s === t.s && [2, 4].includes(t.s),
         "Routing is available only to the assigned driver on the current ride leg.", 403);
+      const heading = Number.isFinite(q.heading) && q.heading >= 0 && q.heading < 360 ? Math.round(q.heading) % 360 : null;
       return requestRoute(this.db, this.env, { trip: t, driver: u, session: this.session,
-        consent: q.consent, reason: q.reason || "start" });
+        consent: q.consent, reason: q.reason || "start", ...(heading !== null ? { heading } : {}) });
+    }
+    if (op === "selectRoute") {
+      check(driver && t && q.id === t.id && q.s === t.s && [2, 4].includes(t.s),
+        "Route selection is available only to the assigned driver on the current ride leg.", 403);
+      return selectAlternativeRoute(this.db, this.env, { trip: t, driver: u, session: this.session,
+        index: q.index, revision: q.revision });
     }
     if(t?.groupId && !driver && op==="get"){
       const cars=await this.members(t);
@@ -1334,11 +1343,19 @@ class Pilot {
                 q.time > t.lastFix,
             );
             const roundedPos = q.pos.map((coord) => Math.round(coord * 100000) / 100000);
+            let derivedCourse = null;
             if (t.live && Number.isFinite(t.live.time) && q.time > t.live.time) {
               const dt = (q.time - t.live.time) / 1000;
               const distMeters = distance(t.live.pos, roundedPos) * 1000;
               const maxAllowed = Math.max(120, dt * 45 + q.accuracy + (t.live.accuracy || 0) + 40);
               check(distMeters <= maxAllowed, "GPS jump rejected. Waiting for steady signal.");
+              if (dt <= 15 && q.accuracy <= 30 && (t.live.accuracy || 100) <= 30 && distMeters >= 8) {
+                const lat1 = t.live.pos[0] * Math.PI / 180, lat2 = roundedPos[0] * Math.PI / 180;
+                const dLon = (roundedPos[1] - t.live.pos[1]) * Math.PI / 180;
+                const y = Math.sin(dLon) * Math.cos(lat2);
+                const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+                derivedCourse = Math.round(((Math.atan2(y, x) * 180 / Math.PI + 360) % 360) * 10) / 10;
+              }
             }
             const nextFix = {
               pos: roundedPos,
@@ -1348,6 +1365,8 @@ class Pilot {
             };
             if (Number.isFinite(q.heading) && q.heading >= 0 && q.heading <= 360)
               nextFix.heading = Math.round(q.heading * 10) / 10;
+            else if (derivedCourse !== null)
+              nextFix.course = derivedCourse;
             if (Number.isFinite(q.speed) && q.speed >= 0 && q.speed <= 45)
               nextFix.speed = Math.round(q.speed * 10) / 10;
             const routeProgress = await routeProgressForFix(this.db,t,nextFix,now);
@@ -1915,7 +1934,7 @@ class Pilot {
       }
       check(token.length === 64, "Sign in again.", 401);
     }
-    if (path === "/api/pilot" && ["previewMap","navigationMap","liveFix","liveCheck","liveStop","liveStart","route"].includes(q.op))
+    if (path === "/api/pilot" && ["previewMap","navigationMap","liveFix","liveCheck","liveStop","liveStart","route","selectRoute"].includes(q.op))
       return this.act(token,q,ip);
     const settings = await this.first(
       `SELECT s.rate,s.rev,r.enabled,r.pass,
