@@ -1862,3 +1862,30 @@ function dispatchPanel(tr,edit){
   }
  }
 }
+
+// Android normally loads the current hashed assets on launch. A warm resume
+// must leave an active trip, a quote, a sign-in or an unfinished form intact.
+if(window.mwAndroid){
+ let awayAt=0
+ const safeToRefresh=()=>!document.hidden&&navigator.onLine!==false&&
+  !!t?.approved&&!t.trip&&!t.online&&!sharing&&!busy&&!callInFlight&&
+  !editingApplication&&!draft&&!destDraft&&!pickupNoteValue&&
+  !document.querySelector('dialog[open],input:focus,textarea:focus,select:focus')&&
+  Date.now()-lastInteraction>=60000
+ document.addEventListener('visibilitychange',async()=>{
+  if(document.hidden){awayAt=Date.now();return}
+  if(!awayAt||Date.now()-awayAt<60000)return
+  awayAt=0
+  // Let the normal foreground account synchronization finish first.
+  const request=callInFlight
+  if(request)await request.done
+  if(!safeToRefresh())return
+  try{
+   const old=document.querySelector('meta[name="matiwheels-release"]')?.content
+   const response=await fetch('/release.json',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)})
+   if(!response.ok)return
+   const release=await response.json()
+   if(old&&/^\d+\.\d+$/.test(release.version)&&release.version!==old&&safeToRefresh())location.reload()
+  }catch{} // A failed version check never interrupts the current session.
+ })
+}

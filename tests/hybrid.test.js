@@ -58,3 +58,21 @@ test('Native location fixes are ignored after a trip change',async()=>{
  await pending;
  assert.equal(s.fix,undefined);
 });
+test('Warm resume only updates idle screens and rechecks for rides after the network response',async()=>{
+ let now=0,updated=0,requests=0,midRequest=()=>{},onChange;
+ const context={window:{mwAndroid:{}},Date:{now:()=>now},lastInteraction:0,
+  document:{hidden:false,addEventListener(_,cb){onChange=cb},querySelector:s=>s.startsWith('meta')?{content:'0.55'}:null},
+  location:{reload(){updated++}},navigator:{onLine:true},AbortSignal,
+  t:{approved:true},sharing:null,busy:false,callInFlight:null,editingApplication:false,draft:null,destDraft:null,pickupNoteValue:'',
+  async fetch(path,options){requests++;assert.equal(path,'/release.json');assert.equal(options.cache,'no-store');midRequest();return {ok:true,json:async()=>({version:'0.56'})}}
+ };
+ vm.runInNewContext(pilot.slice(pilot.indexOf('// Android normally loads')),context);
+ async function resume(){
+  now++;context.document.hidden=true;await onChange();
+  now+=61000;context.document.hidden=false;await onChange();
+ }
+ context.t.trip={};await resume();assert.equal(requests,0);
+ context.t.trip=null;context.draft=[6,126];await resume();assert.equal(requests,0);
+ context.draft=null;midRequest=()=>{context.t.trip={}};await resume();assert.equal(updated,0);
+ context.t.trip=null;midRequest=()=>{};await resume();assert.equal(updated,1);
+});
