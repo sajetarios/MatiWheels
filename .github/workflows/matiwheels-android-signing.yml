@@ -1,0 +1,122 @@
+name: Sign verified MatiWheels v0.55
+on:
+  push:
+    branches: [release/android-v055]
+    paths: [.github/workflows/matiwheels-android-signing.yml]
+permissions:
+  contents: read
+concurrency:
+  group: android-release-v055
+  cancel-in-progress: false
+jobs:
+  sign:
+    if: github.repository == 'sajetarios/MatiWheels' && github.ref == 'refs/heads/release/android-v055'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: matiwheels-android-signing
+    env:
+      VERIFIED: ca90b5118202639c9c34926bd1de3ba1d34f3d1f
+      EXPECTED: 7bf4e47be0ddb56856b6c011993fa957e2d8ebc599369255692c6538bcb32603
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.VERIFIED }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Confirm production version and prepare clean build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$VERIFIED"
+          curl -fsS --retry 3 "https://matiwheels-pilot.pages.dev/release.json?revision=$VERIFIED" |
+            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.55" and .androidVersionCode==55'
+          npm ci
+          npm run build
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 180 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o gradle.zip
+          echo 'f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  gradle.zip' | sha256sum -c -
+          unzip -q gradle.zip
+      - name: Assemble and check unified release with a temporary local build certificate
+        env:
+          MW_FIREBASE_B64: ${{ secrets.MW_FIREBASE_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export KEY="$RUNNER_TEMP/build.p12" MW_SIGN_ALIAS=buildonly MW_GOOGLE_SERVICES_JSON="$RUNNER_TEMP/client.json"
+          export MW_SIGN_PASSWORD="$(openssl rand -hex 32)"
+          trap 'rm -f "$KEY" "$MW_GOOGLE_SERVICES_JSON"' EXIT
+          printf %s "${MW_FIREBASE_B64:?Missing Firebase config}" | base64 -d > "$MW_GOOGLE_SERVICES_JSON"
+          unset MW_FIREBASE_B64
+          keytool -genkeypair -storetype PKCS12 -keystore "$KEY" -storepass:env MW_SIGN_PASSWORD -keyalg RSA -keysize 2048 -alias buildonly -dname 'CN=Intermediate only' -validity 1
+          "$RUNNER_TEMP/gradle-8.11.1/bin/gradle" -p android --no-daemon assembleRelease
+          apk=android/build/outputs/apk/release/MatiWheels-release.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/app.txt"
+          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='55' versionName='0.55'" "$RUNNER_TEMP/app.txt"
+          grep -F "launchable-activity: name='ph.matiwheels.HybridActivity'" "$RUNNER_TEMP/app.txt"
+          ! grep -q 'application-debuggable' "$RUNNER_TEMP/app.txt" || exit 1
+          cp "$apk" "$RUNNER_TEMP/input.apk"
+      - name: Sign with original release identity and verify compatibility
+        env:
+          MW_P12_B64: ${{ secrets.MW_P12_B64 }}
+          MW_SIGN_PASSWORD: ${{ secrets.MW_SIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          trap 'rm -f release.p12' EXIT
+          printf %s "${MW_P12_B64:?Missing release keystore}" | base64 -d > release.p12
+          unset MW_P12_B64
+          test -n "${MW_SIGN_PASSWORD:?Missing release password}"
+          alias_name=$(keytool -J-Duser.language=en -list -v -keystore release.p12 -storepass:env MW_SIGN_PASSWORD | sed -n 's/^Alias name: //p')
+          test -n "$alias_name"
+          cert=$(keytool -exportcert -keystore release.p12 -alias "$alias_name" -storepass:env MW_SIGN_PASSWORD | sha256sum | cut -d' ' -f1)
+          test "$cert" = "$EXPECTED"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" sign --ks release.p12 --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out MatiWheels-v0.55.apk input.apk
+          unset MW_SIGN_PASSWORD
+          "$tools/apksigner" verify --verbose --print-certs MatiWheels-v0.55.apk > verified.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED" verified.txt
+          "$tools/zipalign" -c 4 MatiWheels-v0.55.apk
+          sha256sum MatiWheels-v0.55.apk
+      - name: Encrypt the verified APK for private delivery
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > recipient.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEJTCCAo2gAwIBAgIUX936qWtDLvhFrs4MUX25rz09X9MwDQYJKoZIhvcNAQEL
+          BQAwIjEgMB4GA1UEAwwXTWF0aVdoZWVscyBBUEsgZGVsaXZlcnkwHhcNMjYxMjIw
+          MTM0ODUxWhcNMjcwMTAxMTM0ODUxWjAiMSAwHgYDVQQDDBdNYXRpV2hlZWxzIEFQ
+          SyBkZWxpdmVyeTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAInwGAKB
+          JbtOS4fmcYoZxNMx+jQadKnW/nPiy8DrWtPuDG6WMfajyxSbQKTi4y/yCEpDbVYG
+          odJr/OTVwF6pLmQ0pMqPUuLerzguv4P2Z8/orv6J04PJM+wsw7AN9882LDmDGHiM
+          ub1RH8i+/7EUm8gXq/7JXMDTZzmLQZpijffNi07gSUN/J5fchx9yJ2c0V3HgUQOV
+          my3noG+rEFwSQJVGf40HKVRFAkAov2LkWy5Tjzz8UyYJa47uk8LwI40S9h/9ONiq
+          0MAORl3N5wWiG+j9TXcPAREovvtRQ2iPoaoXoLSXdjWseWO18FxlWSpIEwysABWE
+          Z8Jwko2u2gGPcnyM8MYntXv/eLJDGWL55kmBhH77ZU6/0nOjWWJpyHGYcdw/Js3+
+          4UQ6jQR+RraLAosbJ2xvLZSZQGaGJLnOyJ3pwnhn5I2A7Xmi2KOo0Y6jn2nMihQi
+          NWT9KJ0dwfzgBVv3EVJ1LFMB4dYrTojW+i6y0L9t2r77ynq/DTHl2WlN6wIDAQAB
+          o1MwUTAdBgNVHQ4EFgQUWaQUdgguPxbKWNGbofJKH/twjYUwHwYDVR0jBBgwFoAU
+          WaQUdgguPxbKWNGbofJKH/twjYUwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+          AQsFAAOCAYEAb9S3We4bDpKS8L1nVevy2QVfdBvlwabnRtQSlsxuionTlelOerBX
+          1Ivmfi83dC38VcXpKynwRSBXECXgV6Q9sP0Vjx+eTIANXefjP19DDO/yOeVUQmwc
+          MEZhwDzr3xNwGLrCe2jHKaEOXRtYTkR7Vb0nIgLBBaWWm4qH8CD25PJ53XUvRmUJ
+          19vp1NxFVtgEoVXHTlUMU8JhutevuiRbLY7QwTiWLihzNE6qwPxeXicVJygvC6so
+          PbpE1HL+dWPmlnecmtb17DVz57hAd8s6kY6dUD49GqOWrNfAXq0x0YMJ1W395zjB
+          7oKF3SHiVQobModkb+1kGA1jqU1sT6LBZCZztz+khGbA1C0Ybfaa9D71OcoIP9cu
+          kIorKYbQ/6tmAcSLyo1plOMNCCmDz7i5E2pr4mF5sZ6+lA3RrWS5bghzQvN6D0jS
+          F/DQEnxlJgH01zTY5WYV2DbOh1/4QoZwjxsVsC8tQwdUvM5sYYVZ2otjCdfCRIig
+          hoNSipa+IMzo
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.55.apk -outform DER -out MatiWheels-v0.55.cms recipient.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MatiWheels-v055-private
+          path: ${{ runner.temp }}/MatiWheels-v0.55.cms
+          retention-days: 1
+          if-no-files-found: error
