@@ -1,4 +1,4 @@
-name: Sign verified MatiWheels v0.55
+name: Sign verified MatiWheels v0.56
 on:
   push:
     branches: [release/android-v055]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: android-release-v055
+  group: android-release-v056
   cancel-in-progress: false
 jobs:
   sign:
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 20
     environment: matiwheels-android-signing
     env:
-      VERIFIED: ca90b5118202639c9c34926bd1de3ba1d34f3d1f
+      VERIFIED: cfc67028c4d3180e57dc7b5c9452b65bec4012f4
       EXPECTED: 7bf4e47be0ddb56856b6c011993fa957e2d8ebc599369255692c6538bcb32603
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$VERIFIED"
           curl -fsS --retry 3 "https://matiwheels-pilot.pages.dev/release.json?revision=$VERIFIED" |
-            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.55" and .androidVersionCode==55'
+            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.56" and .androidVersionCode==56'
           npm ci
           npm run build
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
@@ -55,7 +55,7 @@ jobs:
           apk=android/build/outputs/apk/release/MatiWheels-release.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/app.txt"
-          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='55' versionName='0.55'" "$RUNNER_TEMP/app.txt"
+          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='56' versionName='0.56'" "$RUNNER_TEMP/app.txt"
           grep -F "launchable-activity: name='ph.matiwheels.HybridActivity'" "$RUNNER_TEMP/app.txt"
           ! grep -q 'application-debuggable' "$RUNNER_TEMP/app.txt" || exit 1
           cp "$apk" "$RUNNER_TEMP/input.apk"
@@ -76,12 +76,12 @@ jobs:
           cert=$(keytool -exportcert -keystore release.p12 -alias "$alias_name" -storepass:env MW_SIGN_PASSWORD | sha256sum | cut -d' ' -f1)
           test "$cert" = "$EXPECTED"
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/apksigner" sign --ks release.p12 --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out MatiWheels-v0.55.apk input.apk
+          "$tools/apksigner" sign --ks release.p12 --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out MatiWheels-v0.56.apk input.apk
           unset MW_SIGN_PASSWORD
-          "$tools/apksigner" verify --verbose --print-certs MatiWheels-v0.55.apk > verified.txt
+          "$tools/apksigner" verify --verbose --print-certs MatiWheels-v0.56.apk > verified.txt
           grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED" verified.txt
-          "$tools/zipalign" -c 4 MatiWheels-v0.55.apk
-          sha256sum MatiWheels-v0.55.apk
+          "$tools/zipalign" -c 4 MatiWheels-v0.56.apk
+          sha256sum MatiWheels-v0.56.apk
       - name: Encrypt the verified APK for private delivery
         run: |
           set -euo pipefail
@@ -113,10 +113,10 @@ jobs:
           hoNSipa+IMzo
           -----END CERTIFICATE-----
           CERT
-          openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.55.apk -outform DER -out MatiWheels-v0.55.cms recipient.pem
+          openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.56.apk -outform DER -out MatiWheels-v0.56.cms recipient.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: MatiWheels-v055-private
-          path: ${{ runner.temp }}/MatiWheels-v0.55.cms
+          name: MatiWheels-v056-private
+          path: ${{ runner.temp }}/MatiWheels-v0.56.cms
           retention-days: 1
           if-no-files-found: error
