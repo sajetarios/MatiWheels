@@ -14,7 +14,10 @@ for (const role of ['passenger','driver']) {
     const html = read('web/'+role+'/index.html')
     const form = html.slice(html.indexOf('<form id=auth'),html.indexOf('</form>'))
     assert.doesNotMatch(join + form,/pilot|fictional|sample|test only/i)
-    assert.match(form,/Who can see my details/)
+    assert.match(form,/Your privacy matters/)
+    assert.match(form,/View privacy details/)
+    assert.match(form,/Paid rides aren’t available yet/)
+    assert.match(form,/verify it by SMS/)
     const fields = {}
     const $ = id => fields[id] ??= {value:''}
     const scope = { $, mode:'signin',roleChoice:()=>role,show:(id,on)=>$(id).hidden=!on }

@@ -882,7 +882,7 @@ function setMode(next){
  $('display').required=create;$('previous').required=link;$('repeat').required=create
  $('pass').autocomplete=create?'new-password':'current-password'
  $('pass').placeholder=create?'At least 15 characters':'Enter your password'
- $('enter').textContent=link?'Link profile':create?isDriver?'Register as a driver':'Create passenger account':'Sign in'
+ $('enter').textContent=link?'Link profile':create?isDriver?'Create driver account':'Create passenger account':'Sign in'
  $('switchAuth').textContent=create?'Back to sign in':'Create account'
  $('authError').textContent=''
 }
