@@ -224,6 +224,13 @@ def run(engine, name, origin):
         page.click('#gps')
         page.evaluate("fixes[2].error();paint(false)")
         assert page.evaluate('draft===null') and "unavailable" in page.locator('#note').inner_text()
+        page.click('#gps')
+        page.evaluate("fixes[3].ok({coords:{latitude:6.8667,longitude:126.3251,accuracy:9}})")
+        assert page.evaluate("draft[0]===6.8667 && draft[1]===126.3251")
+        assert "Bobon" in page.locator('#placeFieldA').inner_text()
+        assert page.evaluate("view.choose([6.3417,126.1965])")
+        assert page.evaluate("draft[0]===6.3417 && draft[1]===126.1965")
+        page.click('#clear')
         # Pickup and destination rows open one searchable, deduplicated picker.
         page.locator("#placeFieldB").click()
         search = page.locator("#placeSearch input")

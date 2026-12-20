@@ -24,7 +24,7 @@ spec.loader.exec_module(fixtures)
 
 SECTIONS = [
     "Overview", "Accounts", "Drivers", "Rides", "Wallet", "Revenue",
-    "Sponsored", "Routing & usage", "Fares & tariffs", "Activity", "Simulation", "Safety", "Compliance",
+    "Sponsored", "Routing & usage", "Fares & tariffs", "Coverage", "Activity", "Simulation", "Safety", "Compliance",
 ]
 WIDTHS = [320, 390, 768, 1280]
 HOSTILE = '<img src=x onerror="window.injected=true">'
@@ -33,6 +33,8 @@ LONG = "Reference" + "x" * 90
 
 def sample_report(measured_at):
     result = fixtures.report(fixtures.usage(measured_at=measured_at))
+    result["serviceArea"] = {"rev": 0, "paused": [], "barangays": [
+        {"id": 1102509002, "name": "Bobon"}, {"id": 1102509012, "name": "Don Salvador Lopez, Sr."}]}
     result["active"] = 25
     result["tariffPolicies"]["usePilot"] = True
     result["tariffPolicies"]["active"] = [
@@ -214,6 +216,14 @@ def exercise_width(browser, name, origin, width):
             heading_box = heading.bounding_box()
             assert 0 <= heading_box["y"] and heading_box["y"] + heading_box["height"] < 430, (width, section, "Content starts below the first screen")
             assert page.evaluate("scrollY") < 5, (width, section, "Navigation retained the previous page's scroll")
+        if section == "Coverage":
+            box = page.get_by_role("checkbox", name="Bobon")
+            expect(box).to_be_checked()
+            box.uncheck()
+            expect(page.get_by_role("button", name="Save coverage")).to_be_enabled()
+            page.get_by_role("button", name="Enable all").click()
+            expect(box).to_be_checked()
+            expect(page.get_by_role("button", name="Save coverage")).to_be_disabled()
         if section in ["Accounts", "Drivers", "Rides", "Wallet", "Activity", "Sponsored"]:
             expect(page.locator(".adminList > .adminRecord")).to_have_count(10)
             pager = page.locator(".adminPagination").first

@@ -13,7 +13,7 @@ def exercise_cached_route_retry(browser, name, base, routing_payload):
         <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
         <style>body{margin:0}#mapStage{height:620px}#map{height:100%}</style>
         <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">Synthetic test</div></div></div>
-        <script src="/leaf.js"></script><script src="/streets.js"></script>
+        <script src="/leaf.js"></script><script src="/coverage.js"></script><script src="/streets.js"></script>
         </html>"""))
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -99,7 +99,7 @@ def exercise_gps_waiting_retry(browser, name, base, routing_payload):
       <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
       <style>body{margin:0}#stage{height:620px}#map{height:100%}</style>
       <div id="stage" class="mw-mapstage"><div id="map"><div class="credit"></div></div></div>
-      <script src="/leaf.js"></script><script src="/streets.js"></script>"""))
+      <script src="/leaf.js"></script><script src="/coverage.js"></script><script src="/streets.js"></script>"""))
     page = context.new_page()
     try:
         page.clock.install(time=1700000000)
