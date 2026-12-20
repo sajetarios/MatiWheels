@@ -42,7 +42,7 @@
  });
  $('existing').onclick=()=>openLogin('signin');
 const accountForm=$('auth').querySelector('section')
-accountForm.insertAdjacentHTML('afterbegin','<small class="loginRole">'+role+'</small><h1 id="accountTitle"></h1>')
+accountForm.insertAdjacentHTML('afterbegin','<small class="loginRole">'+role+'</small><h1 id="accountTitle"></h1><p id="signupIntro" hidden></p>')
 const profiles=document.createElement('fieldset')
 profiles.id='signinProfile'
 profiles.innerHTML='<legend>Sign in as</legend>'
@@ -95,10 +95,16 @@ function syncAccount(){
  if(create)$('rememberDevice').checked=false
  profiles.hidden=create;profiles.disabled=create
  accountForm.querySelector('.loginRole').textContent=create?(roleChoice()==='driver'?'Driver':'Passenger'):'Passenger & Driver'
- $('accountTitle').textContent=mode==='link'?'Link your profile':create?'Create an account':'Welcome back'
+ const signup=mode==='signup', isDriver=roleChoice()==='driver'
+ $('accountTitle').textContent=mode==='link'?'Link your profile':signup?(isDriver?'Become a MatiWheels driver':'Ride with MatiWheels'):'Welcome back'
+ $('signupIntro').hidden=!signup
+ $('signupIntro').textContent=isDriver?'Join Mati City’s driver community. Register your vehicle type ahead of launch.':'Set up your passenger account now so you’re ready when rides launch in Mati City.'
+ $('driverPrivacy').hidden=!isDriver
+ $('launchNote').hidden=!signup
+ if(!signup)$('registrationInfo').querySelector('details').open=false
  $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'
  $('switchAuth').textContent=create?'Sign in':'Create account'
- $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Register as a driver':'Create passenger account'):'Sign in'
+ $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Create driver account':'Create passenger account'):'Sign in'
  const masked=$('pass').type==='password'
  $('reveal').setAttribute('aria-label',masked?'Show password':'Hide password')
  $('reveal').innerHTML=icon('<path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>'+(masked?'':'<path d="M3 3l18 18"/>'))

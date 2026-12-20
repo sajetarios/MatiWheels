@@ -61,6 +61,22 @@ def run(engine, name, index):
         assert p.input_value("#accountRole") == role
         assert "fictional" not in p.locator("#auth").inner_text().lower()
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        for selected in [role, "passenger" if role == "driver" else "driver", role]:
+            p.select_option("#accountRole", selected)
+            assert p.inner_text("#enter") == f"Create {selected} account"
+            assert p.is_visible("#approval") == (selected == "driver")
+            assert p.is_visible("#launchNote")
+            panel = p.locator("#registrationInfo details")
+            panel.locator("summary").click()
+            assert panel.locator("p").first.is_visible()
+            assert p.is_visible("#driverPrivacy") == (selected == "driver")
+            assert panel.evaluate("""el => getComputedStyle(el).backgroundColor === 'rgb(242, 245, 238)' &&
+                getComputedStyle(el.querySelector('p')).color === 'rgb(66, 75, 68)' &&
+                getComputedStyle(el.querySelector('summary')).color === 'rgb(36, 77, 50)'""")
+            assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            panel.locator("summary").click()
+        p.click("#switchAuth")
+        assert not p.is_visible("#registrationInfo") and not p.is_visible("#launchNote")
         p.evaluate("sessionStorage.clear()")
         p.goto(url + entry)
         assert p.locator("html").get_attribute("data-role") == role
@@ -93,7 +109,7 @@ def run(engine, name, index):
         p.mouse.up()
         p.locator("#display").wait_for(state="visible")
         assert slider.is_hidden()
-        assert p.locator("#accountTitle").inner_text() == "Create an account"
+        assert p.locator("#accountTitle").inner_text() == ("Become a MatiWheels driver" if role == "driver" else "Ride with MatiWheels")
         if role == "driver":
             # Existing simulator accounts still exercise the full sample review flow.
             api("", op="signup", role="driver", name="Mika", phone=mobile, password=secret, v=0)

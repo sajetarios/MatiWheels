@@ -197,6 +197,20 @@ body:not(.intro) #login.signInView::before{
   margin:0 0 14px;padding:14px 16px;border-radius:16px;
   background:#f2f5ee;color:#263328;font-size:14px;line-height:1.45;text-align:left;
 }
-#auth #registrationInfo p,#auth #approval {font-size:14px;line-height:1.45;color:#424b44;margin:6px 0 10px}
-#auth #registrationInfo summary {cursor:pointer;font-weight:650;color:#244d32}
+#auth:has(#registrationInfo:not([hidden])) .loginRole {display:none}
+#login #auth:has(#registrationInfo:not([hidden])) #accountTitle {margin:0 0 7px;font-size:clamp(23px,6vw,27px);text-wrap:balance}
+#auth #signupIntro,#auth #launchNote {color:#475248;font-size:14px;line-height:1.45;text-align:center;text-wrap:pretty}
+#auth #signupIntro {margin:0 0 21px}
+#auth #launchNote {font-size:13px;margin:12px 0 0}
+#auth #registrationInfo strong {display:flex;align-items:center;gap:8px;font-size:15px}
+#auth #registrationInfo strong svg {color:#245b36}
+#auth #registrationInfo details {background:#f2f5ee;color:#263328;border:0;box-shadow:none;padding:0;margin:0;border-radius:0}
+#auth #registrationInfo p {font-size:14px;line-height:1.45;color:#424b44;margin:6px 0 10px}
+#auth #registrationInfo summary {display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:650;color:#244d32;background:#f2f5ee;min-height:44px;margin:-6px 0 -9px;list-style:none}
+#auth #registrationInfo summary::-webkit-details-marker {display:none}
+#auth #registrationInfo summary::after {content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin-right:4px}
+#auth #registrationInfo details[open] summary {margin-bottom:4px;border-bottom:1px solid #cbd8c6}
+#auth #registrationInfo details[open] summary::after {transform:rotate(225deg)}
+#auth #registrationInfo summary:focus-visible {outline:2px solid #245b36;outline-offset:2px}
+#auth #registrationInfo details p:last-of-type {margin-bottom:0}
 main:has(#pending:not([hidden])):has(#login[hidden]):has(#app[hidden]) :is(header small,footer){display:none}
