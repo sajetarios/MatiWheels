@@ -219,3 +219,31 @@ body.mw-passenger-trip #mapStage[data-navigation]{height:clamp(345px,calc(100dvh
 #pay label:has(#pedicabMode) { display:grid; gap:5px; margin:8px 0; font-size:13px; }
 #pay #pedicabMode { color:#f2f5ec; background:#303b28; min-height:44px; width:100%; border-radius:10px; font-size:16px; }
 .paper .line strong { overflow-wrap:anywhere; }
+
+/* Ride safety stays upright on top of both the booking and navigation maps. */
+#app #safetyShield{
+ position:absolute;top:10px;right:10px;z-index:1004;
+ box-sizing:border-box;display:grid;justify-items:center;align-content:center;gap:1px;
+ width:46px;height:46px;min-height:46px;min-width:46px;padding:0;margin:0;
+ border:2px solid #fff;border-radius:16px;color:white;background:linear-gradient(155deg,#db2445,#a20e32);
+ box-shadow:0 2px 9px #3409194d,0 1px 2px #0002;touch-action:manipulation;
+ font:800 10px/1 system-ui;letter-spacing:0;white-space:nowrap;cursor:pointer
+}
+#app #safetyShield:focus-visible{outline:3px solid #172e4d;outline-offset:2px}
+#app #safetyShield svg{width:22px;height:22px}
+#app>#safetyShield{position:fixed;top:calc(12px + env(safe-area-inset-top));right:14px}
+#mapStage:has(#safetyShield) .mw-dim-toggle{top:64px;min-height:44px}
+#mapStage:has(#safetyShield) .mw-speed{top:54px;right:-54px}
+#mapStage[data-vector=on]:has(#safetyShield) .mw-speed{top:106px}
+#mapStage[data-navigation]:has(#safetyShield) .mw-navhead{width:min(430px,calc(100% - 74px))}
+#rideSafety::backdrop{background:#090e18a8}
+#rideSafety [hidden]{display:none!important}
+#rideSafety a{display:block;margin:10px 0;padding:14px;border:1px solid #ff8196;border-radius:16px;color:white;text-align:center;font-weight:750;text-decoration:none}
+#rideSafety [data-send][hidden]~a{background:#ba233d;border-color:#ba233d}
+#rideSafety button{min-height:44px;width:100%;margin:4px 0}
+@media (orientation:landscape) and (max-height:540px){
+ #mapStage:has(#safetyShield) .mw-dim-toggle{right:64px;top:10px}
+ #mapStage[data-navigation]:has(#safetyShield) .mw-navhead{width:min(330px,calc(100% - 130px))}
+ #mapStage[data-navigation]:has(#safetyShield) .mw-speed{right:auto;left:0;top:calc(100% + 6px)}
+ #mapStage[data-navigation]:has(#safetyShield) .leaflet-top.leaflet-left{right:66px;bottom:27px}
+}

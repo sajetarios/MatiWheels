@@ -114,6 +114,20 @@ def run(engine, name, index):
             return true
         }""")
 
+    def check_emergency_call(client, on_map=True):
+        shield = client.locator("#mapStage > #safetyShield" if on_map else "#app > #safetyShield")
+        shield.wait_for(state="visible")
+        assert client.locator("#safetyShield").count() == 1
+        assert shield.bounding_box()["width"] >= 44 and shield.bounding_box()["height"] >= 44
+        shield.click()
+        dialog = client.get_by_role("dialog", name="Ride safety")
+        call = dialog.get_by_role("link", name="Call 911")
+        assert call.is_visible() and call.get_attribute("href") == "tel:911"
+        assert not dialog.locator("[data-send]").is_visible()
+        assert not dialog.locator("[data-share]").is_visible()
+        assert not dialog.locator("[data-safe]").is_visible()
+        dialog.locator("[data-close]").click()
+
     def step(p, s):
         go(p)
         p.wait_for_function("() => t.trip?.s===" + str(s))
@@ -154,6 +168,7 @@ def run(engine, name, index):
         a.get_by_text("approved", exact=True).last.wait_for()
         get(d)
         d.wait_for_selector("#app")
+        check_emergency_call(d)
         d.get_by_text("Add vehicle photo", exact=True).click()
         d.locator("input[type=file]").set_input_files(
             str(Path(__file__).resolve().parents[1] / "web/passenger/cityride.webp")
@@ -206,6 +221,7 @@ def run(engine, name, index):
         p = page("passenger")
         # Verify the GPS default before explicitly choosing the Baywalk route fixture.
         p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
+        check_emergency_call(p)
         p.click("#placeFieldA")
         p.fill("#placeSearch input", "Mati Baywalk")
         p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
@@ -242,6 +258,8 @@ def run(engine, name, index):
         get(d)
         assert not d.locator(".mw-guide").count()
         assert not d.locator("#map").is_visible()
+        check_emergency_call(d, on_map=False)
+        check_emergency_call(p)
         assert d.evaluate("!t.matchingPoint && !t.trip.pin && t.trip.a===undefined")
         for client in [p, d]:
             assert client.locator("#dock button").count() == 5
