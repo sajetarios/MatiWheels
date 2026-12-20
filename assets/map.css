@@ -338,10 +338,15 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 
 #map .mw-booking-map{position:absolute;inset:0;pointer-events:none;visibility:hidden;z-index:0}
 .mw-mapstage .mw-preview-traffic{
- position:absolute;top:10px;right:10px;z-index:1002;display:flex;align-items:center;gap:5px
+ position:absolute;top:10px;right:10px;z-index:1002;display:grid;grid-template-columns:repeat(2,max-content);align-items:center;gap:5px
 }
+/* Keep the emergency control in its own row, independent of traffic. */
+.mw-mapstage:has(#safetyShield) .mw-preview-traffic{top:64px}
+.mw-mapstage .mw-preview-flow-status{grid-column:1/-1;justify-self:end;background:#132238ed;color:#e2e8f0;border:1px solid #ffffff45;border-radius:12px;padding:5px 9px;font:650 11px/1.2 system-ui;white-space:nowrap;box-shadow:0 2px 8px #15234140}
+.mw-mapstage .mw-preview-flow-status[data-state=live]{color:#86efac;border-color:#22c55e88}
+.mw-mapstage .mw-preview-flow-status:is([data-state=offline],[data-state=unavailable]){color:#fcd49b}
 .mw-mapstage .mw-preview-traffic button{
- min-height:32px;padding:5px 10px;border-radius:16px;background:#132238eb;color:#fff;
+ min-height:44px;padding:5px 10px;border-radius:16px;background:#132238eb;color:#fff;
  border:1px solid #ffffff45;font:700 11px/1.2 system-ui;cursor:pointer;box-shadow:0 2px 8px #15234140;white-space:nowrap
 }
 .mw-mapstage .mw-preview-traffic .mw-traffic-toggle[aria-pressed=true]{color:#86efac;border-color:#22c55e88}

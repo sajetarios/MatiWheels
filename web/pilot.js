@@ -10,19 +10,21 @@ const appRole=document.documentElement.dataset.role||''
 // queued work before it reaches the Worker or consumes the shared allowance.
 const scheduleTile=(()=>{
  const pending=[]
- let active=0,timer=null
+ let active=0,timer=null,lastTraffic=false
  function pump(){
   if(timer||active>=3)return
   while(pending.length){
-   const job=pending.shift()
+   // Interleave traffic and ordinary assets without raising the existing limit.
+   const preferred=pending.findIndex(job=>job.traffic!==lastTraffic)
+   const job=pending.splice(preferred<0?0:preferred,1)[0]
    if(job.signal.aborted){job.reject(new DOMException('Cancelled','AbortError'));continue}
-   active++
+   active++;lastTraffic=job.traffic
    timer=setTimeout(()=>{timer=null;pump()},125)
    job.task().then(job.resolve,job.reject).finally(()=>{active--;pump()})
    break
   }
  }
- return (signal,task)=>new Promise((resolve,reject)=>{pending.push({signal,task,resolve,reject});pump()})
+ return (signal,task,traffic=false)=>new Promise((resolve,reject)=>{pending.push({signal,task,traffic,resolve,reject});pump()})
 })()
 const homePath=appRole?'/'+appRole+'/':'/pilot'
 const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
@@ -737,7 +739,7 @@ function paint(force){
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
   if(!response.ok)throw Error('Map unavailable '+response.status)
   return response
- }),onStartNavigation:startLiveNavigation,startIncludesRoutingConsent:true,requestRoute:driver?requestRouting:undefined,selectRoute:driver?selectRoutingAlternative:undefined})
+ },resource.includes('/traffic/')),onStartNavigation:startLiveNavigation,startIncludesRoutingConsent:true,requestRoute:driver?requestRouting:undefined,selectRoute:driver?selectRoutingAlternative:undefined})
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
