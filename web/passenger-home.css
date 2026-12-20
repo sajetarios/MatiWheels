@@ -330,7 +330,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   --home-dock-space:calc(76px + env(safe-area-inset-bottom));
   padding:0 0 16px; background:#101113;
  }
- main:has(#app.mapBooking[data-stage="0"]:not([hidden])) > header {display:none}
+ main:has(#app.mapBooking[data-stage="0"]:not([hidden])) > header:not(:has(.mw-bell)) {display:none}
  html[data-role=passenger] #app.mapBooking[data-stage="0"]:not([hidden]) {
   --lime:#ddff42;
   display:flex;flex-direction:column;align-items:stretch;
@@ -339,7 +339,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   & > .row:first-child {order:6}
   & #hello {display:none}
   & #mapStage:not(:has(#map.big)) {
-   height:clamp(210px,calc(100dvh - 474px - env(safe-area-inset-bottom)),55dvh);
+   height:clamp(270px,45dvh,530px);
    margin:0 -15px;border:0;border-radius:0;order:-5;
   }
   & #mapStage:has(#map.big) {order:-5}
@@ -351,25 +351,38 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
    margin:0;border-radius:30px;padding:0 14px;box-shadow:0 2px 12px #0003;
   }
   & #rideMenu {left:max(12px,calc(50% - 348px));width:auto;background:#101113;color:var(--lime);font:italic bold 16px system-ui}
-  & #dock:not([hidden]) {display:contents}
+  & #dock:not([hidden]) {
+   position:static;transform:none;display:flex;width:100%;order:5;align-self:center;
+  }
   & #dock #messagesTab {right:max(92px,calc(50% - 268px));width:44px;font-size:0;gap:0;background:white;color:#121315;padding:0}
   & #dock #messagesTab svg {width:23px;height:23px}
-  &:not(.rideNavigation) #dock button:not(#messagesTab) {display:none}
+
   &.rideNavigation #dock:not([hidden]) {
    display:flex;position:fixed;top:calc(61px + env(safe-area-inset-top));bottom:auto;
-   height:70px;left:50%;transform:translateX(-50%);z-index:1052;
+   height:70px;max-width:min(96vw,520px);left:50%;transform:translateX(-50%);z-index:1052;
   }
   &.rideNavigation #dock #messagesTab {position:relative;inset:auto;flex:0 0 44px}
-  & #form {
-   order:-3;margin:0 -15px;padding:10px 16px 0;border:none;border-radius:24px 24px 0 0;background:#101113;
-  }
+  & #form {display:contents}
+  & .routeFields,& #pickupNoteBox {order:1}
+  & #rideRoute {order:-3;padding-top:10px}
+  & #rideRoute button {scroll-margin-top:70px}
+  & #explore:not([hidden]) {display:contents}
+  & #explore #cars {order:-2}
+  & #explore .routeOptions {order:-1}
+  & #saveRoute {order:1}
+  & #rideOptions {order:0}
+  & #explore #choices {order:3}
+  & #homeMore {order:4}
+  & #feature {order:2}
+  & #rideMenu {max-width:calc(100vw - 155px);padding:0 10px}
+  & #tools,& #note {order:1}
   & #rideRoute {display:grid;grid-template-columns:minmax(0,1fr)}
   & #rideRoute:before {content:'';width:42px;height:4px;background:#909698;border-radius:5px;margin:0 auto 6px}
   & #rideRoute button {background:none;color:white;text-align:left;margin:0;padding:0 24px 0 0;min-height:32px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;position:relative}
   & #rideDestination {font-size:23px;font-weight:750;letter-spacing:-.6px}
   & #rideDestination:after {content:'✎';position:absolute;right:0;font-size:20px}
   & #rideRoute #rideOrigin {font-size:15px;font-weight:450;color:#bec0c6}
-  & #explore {order:-2;display:flex;flex-direction:column}
+
   & #explore[hidden] {display:none}
   & #explore #cars {display:grid;grid-template-columns:1fr;gap:6px;margin:6px 0}
   & #explore #cars button {
@@ -387,15 +400,11 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   }
   & #explore .routeOptions #n {border-left:1px solid #353638;border-radius:0}
   & #rideOptions {color:#bbbfbe;font-size:14px;border-top:1px solid #303136}
-  & #feature {order:2}
-  & #saveRoute {grid-column:1/-1}
   & #go {position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));background:var(--lime);box-shadow:0 0 0 14px #101113}
-  &:not(.rideExpanded):not(.rideGroup) :is(#pay,#feature,#ridebox,#homeMore,#saveRoute,#selectionActions,#pickupNoteBox,.routeFields) {display:none}
-  &:not(.rideExpanded):not(.rideGroup) #tools {order:3}
-  &:not(.rideExpanded):not(.rideGroup) #note {order:4}
   &.rideGroup #cars {display:none}
-  &.rideExpanded #rideRoute,&.rideGroup #rideRoute {display:none}
-  &.rideExpanded #form,&.rideGroup #form {padding-top:56px}
+  & #rideOptions {scroll-margin-top:68px}
+  & #pay {scroll-margin-top:70px}
+  & #dock button {min-width:0;flex:1}
   & #placeSearch[open] {
    display:block;position:fixed;inset:0;z-index:3000;margin:auto;max-width:720px;
    padding:calc(14px + env(safe-area-inset-top)) 18px calc(32px + env(safe-area-inset-bottom));
@@ -415,7 +424,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   & #placeSearch .placeTabs button+button:before {content:'●'}
   & #placeSearch .placeTabs button[aria-pressed=true] {color:var(--lime)}
   & #placeSearch input[type=search] {font-size:16px;min-height:48px;background:#1e2023;color:white}
-  & #placeSearch:not(.filtering) :is(.placeBarangay,.placeFilters) {display:none}
+  & #placeSearch:not(.filtering) .placeBarangay {display:none}
   & #placeSearch.filtering .placeBarangay {grid-column:1/-1}
   & #placeSearch .placeToolbar {grid-template-columns:1fr auto auto}
   & #placeSearch .placeToolbar button {white-space:normal;padding:6px 9px;background:#222428;color:white;min-height:44px;border:1px solid #383a3e;border-radius:12px}
