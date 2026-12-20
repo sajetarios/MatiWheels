@@ -63,6 +63,7 @@ async function envelope(secret, driver, revision, value, decrypt=false) {
   for(let i=0;i<data.length;i+=8192)raw+=String.fromCharCode(...data.subarray(i,i+8192));
   return btoa(raw);
 }
+import {notify} from "./alerts.js";
 export async function submitReview(db,u,q) {
   const c=u.check, now=Date.now();
   check(u.role==="driver" && q.revision===c.revision && (!u.online || c.expires<=now) && !(u.ad?.state==="pending" || u.ad?.state==="active" && u.ad.ends>now) &&
@@ -95,6 +96,7 @@ export async function submitReview(db,u,q) {
   db.add("DELETE FROM media WHERE driver=?",u.id);
   db.save(u);
   db.audit("driverSubmitted",u.id,{revision});
+  notify(db,"admin","application",u.id,"Driver application","Review the submitted documents.",null,deadline,revision);
   await db.commit();
   return {saved:true};
 }

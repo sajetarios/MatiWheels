@@ -228,7 +228,7 @@ test("Pages Worker and persistent D1", async (t) => {
       const inbox=await owner("alerts");
       assert.equal(inbox.pending,1);
       assert.equal(inbox.items[0].kind,"application");
-      assert.equal((await api(pk,passenger,"alerts")).items.length,0);
+      assert.deepEqual((await api(pk,passenger,"alerts")).items.map(a=>a.kind),["security"]);
       driverId = (await owner("list")).drivers[0].id;
       await owner("correction", {
         id: driverId,
@@ -713,6 +713,16 @@ test("Pages Worker and persistent D1", async (t) => {
       [passenger, driver],
     );
     assert.equal((await p("get")).trip.messages[0].text, "At the gate");
+    const msg=(await p("alerts")).items.find(a=>a.kind==="message");
+    assert.equal(msg.target,ride);
+    assert.doesNotMatch(msg.body,/On my way/);
+    await d("alertClear",{event:msg.event});
+    assert.ok((await p("alerts")).items.some(a=>a.event===msg.event));
+    await p("alertDeleteRead");
+    assert.ok((await p("alerts")).items.some(a=>a.event===msg.event));
+    await p("alertRead",{event:msg.event});
+    await p("alertDeleteRead");
+    assert.ok(!(await p("alerts")).items.some(a=>a.event===msg.event));
     assert.equal(result.contact, "");
     await d("shareNumber", { id, text: "09000000002" }, 409);
     await d("shareNumber", { id, text: "09000000001" });
@@ -753,6 +763,7 @@ test("Pages Worker and persistent D1", async (t) => {
       const incident=await owner("safety");
       assert.deepEqual(incident.rides.find(r=>r.id===ride).gps.pos,update.pos);
       assert.equal(incident.cases.length,2);
+      assert.equal((await owner("alerts")).items.filter(a=>a.kind==="safety").length,2);
       for(const c of incident.cases){
         await owner("respond",{id:c.id,action:"ack"});
         await owner("respond",{id:c.id,action:"resolve",outcome:"Verified safe"});

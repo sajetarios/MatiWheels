@@ -853,19 +853,21 @@ test('push transport signs VAPID, encrypts capabilities and retries transient de
  assert.equal(fix(10),undefined)
 })
 
-test("Controlled production push restricts matching, registration, delayed checks and cross-phone tests to two role IDs",async t=>{
+test("Opt-in production push keeps paired matching and phone tests private",async t=>{
  const {db,env}=await dispatchFixture(t,{d1:4,d2:4});
  env.FCM_SERVICE_ACCOUNT="synthetic-only";
  const origin="https://matiwheels-pilot.pages.dev";
  const as=(role,index)=>(op,extra={})=>api(env,{role,op,...extra},{origin,token:String(index).repeat(64)});
  const rider=as("passenger",1), other=as("passenger",2), driver=as("driver",4), outside=as("driver",5);
  const sub={channel:"android",subscription:"x".repeat(90)};
- assert.equal((await driver("alertRegister",sub)).status,403);
+ assert.equal((await driver("alertRegister",sub)).status,200);
+ assert.equal((await driver("alertRemove")).status,200);
  db.sqlite.exec("INSERT INTO alert_pilot VALUES('passenger','p1'),('driver','d1')");
- assert.equal((await other("alerts")).status,403);
- assert.equal((await outside("alertRegister",sub)).status,403);
- assert.equal((await outside("park")).status,403);
- assert.equal((await other("get")).data.alertsAvailable,false);
+ assert.equal((await other("alerts")).data.deviceCheckEnabled,undefined);
+ assert.equal((await outside("alertRegister",{...sub,subscription:"y".repeat(90)})).status,200);
+ assert.equal((await outside("alertDeviceCheck")).status,403);
+ assert.equal((await outside("park")).status,409);
+ assert.equal((await other("get")).data.alertsAvailable,true);
  assert.equal((await rider("get")).data.alertsAvailable,true);
  assert.equal((await rider("alertPartnerCheck")).status,409);
  const route={v:0,a:0,b:1,n:1,method:"Cash"};

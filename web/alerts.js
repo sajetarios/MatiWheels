@@ -32,7 +32,8 @@
       if (active?.token === token) {
         if (active.button.nextElementSibling !== anchor)
           anchor.before(active.button);
-        if (active.trip !== trip?.id + ":" + trip?.s) active.refresh();
+        if (active.trip !== trip?.id + ":" + trip?.s || active.lastMessage!==trip?.messages?.at(-1)?.at) active.refresh();
+        active.lastMessage=trip?.messages?.at(-1)?.at;
         active.trip = trip?.id + ":" + trip?.s;
         active.until = trip?.offerUntil;
         return;
@@ -44,7 +45,11 @@
       dialog.setAttribute("aria-label", "Notifications");
       button.className = "mw-bell";
       button.type = "button";
-      button.textContent = "Alerts";
+      button.setAttribute("aria-haspopup","dialog");
+      button.innerHTML = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7M10 20a2.5 2.5 0 0 0 4 0"/></svg>';
+      const badge=make(button,"span",""), clock=make(button,"small","");
+      badge.hidden=true;
+      button.setAttribute("aria-label","Notifications");
       anchor.before(button);
       const state = (active = {
         role,
@@ -78,16 +83,20 @@
       function tick() {
         const n = items.filter((a) => !a.seen).length;
         const seconds = Math.ceil((state.until - Date.now()) / 1000);
-        button.textContent =
-          "Alerts" +
-          (n ? " (" + n + ")" : "") +
-          (seconds > 0 ? " · " + seconds + "s" : "");
+        badge.hidden=!n;
+        badge.textContent=n>99?"99+":String(n);
+        clock.textContent=seconds>0?seconds+"s":"";
+        button.setAttribute("aria-label","Notifications, "+n+" unread"+(seconds>0?", "+seconds+" seconds left":""));
         for (const el of dialog.querySelectorAll("[data-until]")) {
           const left = Math.ceil((+el.dataset.until - Date.now()) / 1000);
           el.textContent = left > 0 ? left + " seconds left" : "Offer ended";
         }
       }
-      state.timer = setInterval(tick, 1000);
+      let elapsed=0;
+      state.timer = setInterval(()=>{
+        if(state.until || dialog.open)tick();
+        if(++elapsed%45===0 && !document.hidden && !dialog.open)refresh();
+      },1000);
       async function choose(a, intent) {
         if (a.kind === "offer" && a.expires <= Date.now()) intent = "";
         if (
@@ -101,7 +110,7 @@
           return;
         await api("alertRead", { event: a.event });
         dialog.close();
-        if(!["deviceCheck","partnerCheck"].includes(a.kind))open(a, intent);else dialog.showModal();
+        if(!["deviceCheck","partnerCheck"].includes(a.kind))await open(a, intent);else dialog.showModal();
         await refresh();
       }
       async function enable() {
@@ -117,6 +126,7 @@
           throw Error(
             "Push is unavailable on this server. You can still check alert history.",
           );
+        if(!confirm("Enable notifications for this account? This replaces any other account on this device. Titles may appear on your lock screen."))return;
         if ((await Notification.requestPermission()) !== "granted")
           throw Error("Enable notifications in your device settings.");
         await navigator.serviceWorker.register("/alert-worker.js", {
@@ -161,11 +171,8 @@
           };
         };
         action(head, "Close", () => dialog.close());
-        info.textContent =
-          (role === "admin"
-            ? (data.pending || 0) + " pending applications. "
-            : "") +
-          "Allow alerts on this phone. Only the last account enabled here receives them. Ride details may appear on the lock screen.";
+        info.textContent = data.registered ? "Phone notifications on" : "Get updates even when the app is closed.";
+        if(role==="admin")info.textContent+=(data.pending?" · "+data.pending+" applications pending":"");
         if (data.deviceCheckEnabled && !data.registered) make(dialog,"p","On iPhone, add MatiWheels to your Home Screen and open it there. Tap Enable push and allow notifications.");
         if (data.delivery)
           make(
@@ -194,6 +201,10 @@
             await refresh();
           },
         );
+        if(role==="passenger")action(controls,data.favorites?"Mute favorite drivers":"Notify when favorites go online",async()=>{
+          await api("alertFavorites",{enabled:!data.favorites});
+          await refresh();
+        });
         if(data.partnerCheckEnabled) {
           make(dialog,"p","Private test · Only the paired passenger and driver can match. Test alerts create no booking or charge.");
           action(controls,role==="driver"?"Test passenger alert":"Test driver alert", async()=>{
@@ -226,18 +237,27 @@
           })
           action(controls,"Check result",refresh)
         }
-        action(controls, "Read all", async () => {
+        const tools=make(dialog,"section","");
+        if(items.some(a=>!a.seen))action(tools, "Mark all read", async () => {
           await api("alertRead", { event: null });
           await refresh();
         });
-        action(controls, "Clear", async () => {
-          await api("alertClear", { event: null });
+        if(items.some(a=>a.seen))action(tools, "Delete read", async () => {
+          if(!confirm("Delete all read notifications?"))return;
+          await api("alertDeleteRead");
           await refresh();
         });
         if (!items.length) make(dialog, "p", "No notifications yet.");
         for (const a of items) {
           const row = make(dialog, "article", "");
-          action(row, (a.seen ? "" : "● ") + a.title, () => choose(a, ""));
+          row.className=a.seen?"seen":"unread";
+          if(["cancel","offer","safety","account","security"].includes(a.kind))row.classList.add("urgent");
+          action(row,a.title, () => choose(a, ""));
+          action(row,"Delete",async()=>{
+            await api("alertClear",{event:a.event});
+            await refresh();
+          });
+          row.lastChild.setAttribute("aria-label","Delete "+a.title);
           make(row, "p", a.body);
           make(row, "small", new Date(a.created).toLocaleString());
           if (a.kind === "offer")
@@ -292,7 +312,7 @@
           }
         } catch (e) {
           if (active === state) {
-            button.textContent = "Alerts · Retry";
+            button.setAttribute("aria-label","Notifications unavailable. Retry");
             if (dialog.open) dialog.querySelector("p").textContent = e.message;
           }
         }

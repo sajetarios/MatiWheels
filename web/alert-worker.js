@@ -41,7 +41,8 @@ self.addEventListener("push", (event) =>
       const options = {
         body: a.body + (a.location ? " · " + a.location : ""),
         icon: "/passenger/passenger-192.png",
-        tag: a.kind === "near" ? "near-" + a.target : a.event,
+        tag: ["near","message"].includes(a.kind) ? a.kind+"-"+a.target : a.event,
+        requireInteraction: ["offer","safety","cancel"].includes(a.kind),
         data: { url, expires: a.expires },
         vibrate: [200, 100, 200],
         actions: offer

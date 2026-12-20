@@ -432,6 +432,7 @@ class Pilot {
       this.actor,
       Date.now() + DAY,
     );
+    if(op==="signin")this.signInNotice(this.actor);
     this.audit(op, this.actor);
     await this.commit();
     return { token, role };
@@ -439,10 +440,14 @@ class Pilot {
   noTrip(a,b) {
     this.guard("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM rides WHERE stage<6 AND (p IN (?,?) OR d IN (?,?)))",a,b,a,b);
   }
+  signInNotice(owner){
+    notify(this,owner,"security",owner,"New sign-in","If this was not you, review your active sessions.",null,Date.now()+DAY,Math.floor(Date.now()/300000));
+  }
   async issueMode(target,other,expires,op) {
     const token = id()+id();
     const digest = await sign(this.env.MW_PEPPER,"session:"+token);
     this.add("INSERT INTO sessions VALUES(?,?,?)",digest,target.id,expires);
+    if(op==="signin")this.signInNotice(target.id);
     this.audit(op,target.id);
     const proof = other ? await sign(this.env.MW_PEPPER,"mode:"+digest+":"+other.id) : undefined;
     await this.commit();
@@ -567,7 +572,7 @@ class Pilot {
     for(const ride of rides)this.close(ride,null,false);
   }
   alertsFor(u) {
-    return !this.pair || this.pair[u.role] === u.id;
+    return ["driver","passenger"].includes(u.role);
   }
   async state(u, knownTrip = undefined) {
     const driver = u.role === "driver",
@@ -916,6 +921,11 @@ class Pilot {
         t.d,
         id(),
       );
+      notify(this,t.d,"earnings",t.id,t.monetized?"Ride earnings":"Test ride summary",
+        "Fare ₱"+t.fare+" · Commission ₱"+(commissionCents/100).toFixed(2),6);
+      const balance=t.monetized?d.serviceCents:d.balance;
+      if(commissionCents>0 && balance<commissionCents)
+        notify(this,t.d,"wallet",String(Math.floor(now/DAY)),t.monetized?"Low service credits":"Low test credits","Your balance is below the commission on this ride.");
       const rc = t.receiptCode || "";
       closed.receipt = {
         ...closed.receipt,
@@ -969,6 +979,7 @@ class Pilot {
           km: candidate.km,
           rotate: Date.now() + 45000,
         });
+        notify(this,t.p,"search",t.id,"Finding another driver","Your request is still active.",1,t.expires);
         this.audit("reassign", t.id);
         return;
       }
@@ -1236,7 +1247,7 @@ class Pilot {
           const now=Date.now();
           const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
           if(!device){
-            check(!required,"Enable push in Alerts on this device first.");
+            check(!required,"Open the notification bell and enable push on this device first.");
             return;
           }
           u.parkProof=device.proof;
@@ -1263,6 +1274,10 @@ class Pilot {
           clearMatching(u);
           Object.assign(u, { online: true, locationCount: integer(q.locationCount, 6, points.length) ? q.locationCount : 6, zone: q.zone, pin: q.pin || null,
             matchingSource: "manual", seen: now });
+          if(u.favoriteRequests!==false){
+            const followers=await this.all("SELECT l.p,l.link FROM links l JOIN alert_preferences f ON f.owner=l.p WHERE l.d=? AND l.preferred=1 AND (f.muted & 2)=2 ORDER BY l.link LIMIT 12",u.id);
+            for(const f of followers)notify(this,f.p,"favorite",f.link,"Favorite driver online","Check current availability before requesting a ride.",null,now+90000,Math.floor(now/DAY));
+          }
           if(!fix && q.fixedShift===true && this.alertsFor(u))await park(false);
           if (fix) storeMatching(u, fix, now);
         } else if (op === "offline") {
@@ -1366,6 +1381,7 @@ class Pilot {
         check(typeof q.text === "string");
         if (op === "message") {
           sendMessage(t, u, q);
+          notify(this,driver?t.p:t.d,"message",t.id,driver?"New driver message":"New passenger message","Open your ride conversation.",s,Date.now()+1800000,id());
         } else {
           t.contacts ||= {};
           if (q.text === "") delete t.contacts[u.role];
@@ -1651,7 +1667,7 @@ class Pilot {
     );
     const passengers = accounts.length - drivers.length;
     return {
-      drivers, alertsAvailable:!this.pair,
+      drivers, alertsAvailable:true,
       safetyPending:await pending(this),
       discoveryPolicy,
       favoritePolicy: FAVORITE_POLICY,
@@ -1774,6 +1790,7 @@ class Pilot {
       if (op !== "signOut") {
         check(!!u.disabled === (op === "enable"));
         u.disabled = op === "disable";
+        notify(this,k,"account",k,u.disabled?"Account suspended":"Account reactivated","Review your account status.",null,Date.now()+DAY,u.rev);
       }
       if (u.role === "driver") {
         u.online = false;
@@ -1814,10 +1831,12 @@ class Pilot {
           !(c.state==="pending" && c.privateReview && c.deadline>Date.now()),"Review the current submission or wait until the driver is offline.");
         this.noTrip(k,k);
         c.requested=Date.now();
+        notify(this,k,"decision",k,"Verification requested","Review your driver documents.",null,Date.now()+DAY,c.requested);
         c.revision++;
         detail={revision:c.revision};
       } else if (c.privateReview && ["verify","correction","rejectDriver"].includes(op)) {
         await decideReview(this,d,q);
+        notify(this,d.id,"decision",d.id,{approved:"Application approved",rejected:"Application rejected",correction:"Additional documents needed"}[c.state],"Open your driver profile to review the decision.",null,Date.now()+DAY,c.revision);
         detail={revision:c.revision};
       } else if (["verify", "correction", "rejectDriver"].includes(op)) {
         check(!this.publicReview,"Request private verification before approval.");
@@ -1857,6 +1876,7 @@ class Pilot {
           k,
         );
         c.state = "suspended";
+        notify(this,k,"account",k,"Driving access suspended","Open your profile to review the decision.",null,Date.now()+DAY,d.rev);
         c.note = q.note.slice(0, 160);
         d.online = false;
         clearMatching(d);
@@ -1985,7 +2005,7 @@ class Pilot {
         token.length===64 && equal(token,await sign(secret,"clock:"+q.time)),"Unauthorized",403);
       const due=await this.all("SELECT * FROM rides WHERE stage=1 AND (json_extract(data,'$.expires')<=? OR (json_extract(data,'$.direct')=0 AND json_extract(data,'$.rotate')<=?)) ORDER BY stamp LIMIT 3",now,now);
       for(const row of due){
-        if(this.pair && (row.p!==this.pair.passenger || row.d!==this.pair.driver))continue;
+        if(this.pair && ((row.p===this.pair.passenger)!==(row.d===this.pair.driver)))continue;
         const pilot=new Pilot(this.env);
         pilot.pair=this.pair;
         const area=await pilot.first("SELECT paused FROM service_area WHERE id=1");
@@ -1997,6 +2017,29 @@ class Pilot {
           await pilot.rotate(trip(row),await pilot.user(row.d));
           await pilot.commit();
         }catch(error){if(error.status!==409)throw error}
+      }
+      // Bound background work on the free plan. Reuse the existing alert clock.
+      if(new Date(now).getUTCMinutes()%15===0){
+        const day=new Date(now).toISOString().slice(0,10);
+        const limits=await capacity(this.db,day);
+        for(const row of limits)if(row.warning>=75)
+          notify(this,"admin","service",row.name,row.name+" at "+row.warning+"%","Review the daily usage estimate in Service status.",null,now+DAY,day+"-"+row.warning);
+        const failed=await this.first("SELECT count(*) n FROM alert_jobs WHERE state='failed' AND due>?",now-900000);
+        if(failed.n)notify(this,"admin","service","delivery","Push delivery failures","Check notification delivery and service status.",null,now+DAY,day);
+        const repeated=await this.first("SELECT p FROM rides WHERE stage=7 AND stamp>? GROUP BY p HAVING count(distinct coalesce(json_extract(data,'$.groupId'),id))>=4 LIMIT 1",now-900000);
+        if(repeated)notify(this,"admin","incident",repeated.p,"Repeated cancellations","Four or more cancelled requests in 15 minutes. Review account activity.",null,now+DAY,day);
+        if(this.enabled || (await this.first("SELECT enabled FROM revenue_config WHERE id=1"))?.enabled===1){
+          const mismatch=await this.first("SELECT a.id FROM accounts a LEFT JOIN revenue_entries e ON e.subject=a.id WHERE a.role='driver' GROUP BY a.id HAVING coalesce(sum(e.credit),0)<>coalesce(json_extract(a.profile,'$.serviceCents'),0) LIMIT 1");
+          if(mismatch)notify(this,"admin","finance","ledger","Service credit mismatch","Review reconciliation in Revenue.",null,now+DAY,day);
+        }
+      }
+      if(new Date(now).getUTCMinutes()%15===0){
+      const expiring=await this.all(`SELECT id,json_extract(profile,'$.check.expires') expiry FROM accounts a
+        WHERE role='driver' AND json_extract(profile,'$.check.state')='approved'
+        AND json_extract(profile,'$.check.expires') BETWEEN ? AND ?
+        AND NOT EXISTS(SELECT 1 FROM alerts WHERE owner=a.id AND kind='expiry' AND target=CAST(json_extract(a.profile,'$.check.expires') AS TEXT)) LIMIT 8`,now,now+7*DAY);
+      for(const d of expiring) notify(this,d.id,"expiry",String(d.expiry),"Driver documents due soon","Check your verification expiry date in your profile.",null,d.expiry);
+      await this.commit();
       }
       await drain(this.env);
       if(new Date(now).getUTCMinutes()===0)await cleanup(this.db);
@@ -2072,7 +2115,7 @@ class Pilot {
           Date.now(),
         );
       if(q.op.startsWith("alert")){
-        check(!this.pair,"Admin alerts are not enabled for this pilot.",403);
+
         return center(this,q,"admin","admin",digest,owner.expires);
       }
     } else {

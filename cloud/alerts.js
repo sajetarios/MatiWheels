@@ -49,12 +49,13 @@ export function notify(
   stage = null,
   expires = Date.now() + day,
   revision = "",
+  delay = 0,
 ) {
-  if (p.pair && !Object.values(p.pair).includes(owner)) return;
+  if (!owner) return;
   const event = [owner, kind, target, stage, revision].join("."),
     now = Date.now();
   p.add(
-    "INSERT OR IGNORE INTO alerts(event,owner,kind,target,title,body,created,expires,stage) VALUES(?,?,?,?,?,?,?,?,?)",
+    "INSERT OR IGNORE INTO alerts(event,owner,kind,target,title,body,created,expires,stage) SELECT ?,?,?,?,?,?,?,?,? WHERE (?!='message' OR NOT EXISTS (SELECT 1 FROM alerts WHERE owner=? AND target=? AND kind='message' AND cleared=0 AND seen=0 AND created>?)) AND (?!='safety' OR EXISTS(SELECT 1 FROM safety_cases WHERE id=?))",
     event,
     owner,
     kind,
@@ -63,16 +64,17 @@ export function notify(
     body,
     now,
     expires,
-    stage,
+    stage, kind, owner, target, now-60000,kind,target,
   );
   p.add(
     `INSERT OR IGNORE INTO alert_jobs(ticket,event,device,proof,due)
  SELECT lower(hex(randomblob(24))),?,device,proof,? FROM alert_devices
- WHERE owner=? AND until_ms>? AND (?!='update' OR NOT EXISTS(SELECT 1 FROM alert_preferences WHERE owner=? AND muted=1))`,
+ WHERE owner=? AND until_ms>? AND EXISTS(SELECT 1 FROM alerts WHERE event=? AND seen=0 AND cleared=0) AND (? NOT IN ('update','earnings','favorite') OR NOT EXISTS(SELECT 1 FROM alert_preferences WHERE owner=? AND (muted & 1)=1))`,
     event,
-    now,
+    now+delay,
     owner,
     now,
+    event,
     kind,
     owner,
   );
@@ -86,7 +88,7 @@ export function offer(p, t) {
     t.d,
     "offer",
     t.id,
-    "New ride request",
+    t.favorite ? "Favorite driver request" : t.direct ? "Direct ride request" : "New ride request",
     (t.pin ? "Pinned pickup near " + name(t.a) : name(t.a)) +
       " → " +
       name(t.b) +
@@ -113,11 +115,11 @@ export function status(p, t, driver) {
   ][t.s];
   if (!label) return;
   for (const owner of [t.p, t.d])
-    if (owner !== p.actor)
+    if ((owner !== p.actor || t.s===6) && !(t.s===6 && owner===t.d))
       notify(
         p,
         owner,
-        t.s === 3 ? "waiting" : "update",
+        t.s === 7 ? "cancel" : t.s === 3 ? "waiting" : t.s===2 ? "accepted" : "update",
         t.id,
         t.s === 3 && owner === t.d ? "At pickup" : label,
         (t.s === 3 && driver
@@ -188,6 +190,9 @@ export function proximity(p, t, d, fix) {
   const prev = t[key] || 0;
   if (level <= prev) return;
   t[key] = level;
+  if(t.s===2 || t.s===4)
+    notify(p,t.d,"approach",t.id,t.s===2?"Approaching pickup":"Approaching destination",
+      Math.round(m.meters)+" m remaining on your route.",t.s,now+60000,level);
   if (t.s === 2) {
     const car = d.check.vehicle;
     notify(
@@ -232,6 +237,8 @@ export async function center(p, q, owner, role, session, expiry) {
   const now = Date.now(),
     env = p.env;
   const paired = p.pair && p.pair[role] === owner;
+  if(q.op==="alertPartnerCheck" || q.op==="alertDeviceCheck")
+    check(paired || (q.op==="alertDeviceCheck" && env.MW_RESTRICTED_TEST===true),"Private test only.",403);
   if (q.op==="alertPartnerCheck" && paired) {
     const otherRole=role==="driver"?"passenger":"driver";
     const recipient=p.pair[otherRole];
@@ -262,8 +269,8 @@ export async function center(p, q, owner, role, session, expiry) {
   }
   if (q.op === "alerts") {
     const items = await p.all(
-      "SELECT * FROM alerts WHERE owner=? AND cleared=0 ORDER BY created DESC,rowid DESC LIMIT 80",
-      owner,
+      "SELECT * FROM alerts WHERE owner=? AND cleared=0 AND (kind!='safety' OR EXISTS(SELECT 1 FROM safety_cases WHERE id=alerts.target AND (source IN ('driver','passenger') OR opened<=? AND (closed IS NULL OR closed>=opened+60000)))) ORDER BY created DESC,rowid DESC LIMIT 80",
+      owner,now-60000,
     );
     const prefs = await p.first(
       "SELECT muted FROM alert_preferences WHERE owner=?",
@@ -285,7 +292,8 @@ export async function center(p, q, owner, role, session, expiry) {
       ...(paired || env.MW_RESTRICTED_TEST===true?{deviceCheckEnabled:true,deviceCheck:await p.first(
          "SELECT substr(a.event,-6) checkId,a.created+300000 due,a.expires,j.state,j.status,j.attempts,j.sent,j.fetched,a.seen FROM alerts a JOIN alert_jobs j ON j.event=a.event JOIN alert_devices d ON j.device=d.device AND d.proof=j.proof WHERE a.kind='deviceCheck' AND a.owner=? AND d.session=? AND a.cleared=0 ORDER BY a.created DESC LIMIT 1",owner,session)}:{}),
       items,
-      muted: !!prefs?.muted,
+      muted: !!(prefs?.muted & 1),
+      favorites: !!(prefs?.muted & 2),
       ...admin,
       publicKey: (env.VAPID_PRIVATE_KEY && env.VAPID_PUBLIC_KEY) || "",
       registered: !!(await p.first(
@@ -342,12 +350,18 @@ export async function center(p, q, owner, role, session, expiry) {
   }
   if (q.op === "alertRemove")
     p.add("DELETE FROM alert_devices WHERE session=?", session);
+  else if(q.op==="alertFavorites"){
+    check(role==="passenger" && typeof q.enabled==="boolean");
+    p.add("INSERT INTO alert_preferences VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET muted=(muted & 1) | excluded.muted",owner,q.enabled?2:0);
+  }
   else if (q.op === "alertMute")
     p.add(
-      "INSERT OR REPLACE INTO alert_preferences VALUES(?,?)",
+      "INSERT INTO alert_preferences VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET muted=(muted & 2) | excluded.muted",
       owner,
       q.muted === true ? 1 : 0,
     );
+  else if(q.op==="alertDeleteRead")
+    p.add("UPDATE alerts SET cleared=1 WHERE owner=? AND seen=1 AND cleared=0",owner);
   else if (q.op === "alertRead" || q.op === "alertClear") {
     check(q.event === null || typeof q.event === "string");
     p.add(
@@ -366,7 +380,7 @@ export async function center(p, q, owner, role, session, expiry) {
 const valid = ` FROM alert_jobs j JOIN alerts a ON a.event=j.event
  JOIN alert_devices d ON d.device=j.device AND d.proof=j.proof AND d.owner=a.owner
  LEFT JOIN rides r ON r.id=a.target
- WHERE a.expires>?1 AND d.until_ms>?1 AND a.cleared=0 AND a.seen=0 AND (a.kind!='update' OR NOT EXISTS(SELECT 1 FROM alert_preferences WHERE owner=a.owner AND muted=1))
+ WHERE a.expires>?1 AND d.until_ms>?1 AND a.cleared=0 AND a.seen=0 AND (a.kind NOT IN ('update','earnings','favorite') OR NOT EXISTS(SELECT 1 FROM alert_preferences WHERE owner=a.owner AND (muted & 1)=1))
  AND ((d.role='admin' AND EXISTS(SELECT 1 FROM owners WHERE digest=d.session AND expires>?1))
  OR EXISTS(SELECT 1 FROM sessions s JOIN accounts u ON u.id=s.owner WHERE s.digest=d.session AND s.owner=d.owner AND s.expires>?1 AND u.role=d.role AND COALESCE(json_extract(u.profile,'$.disabled'),0)=0))
  AND (a.stage IS NULL OR (r.stage=a.stage AND (r.d=d.owner OR r.p=d.owner)))
@@ -374,7 +388,9 @@ const valid = ` FROM alert_jobs j JOIN alerts a ON a.event=j.event
  SELECT 1 FROM accounts u WHERE u.id=r.d AND json_extract(u.profile,'$.online')=1
  AND json_extract(u.profile,'$.check.state')='approved' AND json_extract(u.profile,'$.check.expires')>?1
  AND (json_extract(u.profile,'$.seen')>?1-90000 OR json_extract(u.profile,'$.availableUntil')>?1))))
- AND (a.kind!='near' OR (json_extract(r.data,'$.live.time')>?1-30000 AND NOT EXISTS(SELECT 1 FROM alerts newer WHERE newer.target=a.target AND newer.kind='near' AND newer.created>a.created)))
+ AND (a.kind!='favorite' OR EXISTS(SELECT 1 FROM alert_preferences WHERE owner=a.owner AND (muted & 2)=2))
+ AND (a.kind NOT IN ('near','approach') OR (json_extract(r.data,'$.live.time')>?1-30000 AND NOT EXISTS(SELECT 1 FROM alerts newer WHERE newer.target=a.target AND newer.kind=a.kind AND newer.owner=a.owner AND newer.created>a.created)))
+ AND (a.kind!='safety' OR EXISTS(SELECT 1 FROM safety_cases sc WHERE sc.id=a.target AND sc.closed IS NULL))
  AND (a.kind!='application' OR EXISTS(SELECT 1 FROM accounts u WHERE u.id=a.target AND json_extract(u.profile,'$.check.state')='pending'
  AND a.event LIKE '%.'||json_extract(u.profile,'$.check.revision')))`;
 export async function resolveTicket(p, q) {
@@ -392,7 +408,7 @@ export async function resolveTicket(p, q) {
     q.ticket,
     await sign(p.env.MW_PEPPER, "proof:" + q.secret),
   );
-  check(row && (!p.pair || p.pair[row.role]===row.owner), "Expired alert", 410);
+  check(row && (!p.pair || !["deviceCheck","partnerCheck"].includes(row.kind) || p.pair[row.role]===row.owner), "Expired alert", 410);
   check(
     await p.first(
       "UPDATE alert_jobs SET fetched=? WHERE ticket=? AND fetched IS NULL RETURNING ticket",
@@ -489,13 +505,13 @@ export async function drain(env) {
   await Promise.all(
     jobs.results.map(async ({ ticket, attempts }) => {
       const row = await db
-        .prepare("SELECT d.*,a.expires" + valid + " AND j.ticket=?2")
+        .prepare("SELECT d.*,a.expires,a.kind" + valid + " AND j.ticket=?2")
         .bind(Date.now(), ticket)
         .first();
       let status = 0,
         state = "obsolete",
         dead = false;
-      if (row && (!env.alertPair || env.alertPair[row.role]===row.owner))
+      if (row && (!env.alertPair || !["deviceCheck","partnerCheck"].includes(row.kind) || env.alertPair[row.role]===row.owner))
         try {
           const sub = await vault(env, row.device, row.sealed, true),
             ttl = Math.max(1, Math.floor((row.expires - Date.now()) / 1000));

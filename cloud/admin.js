@@ -581,7 +581,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     const refreshRoutingView = isRead && tab === "Routing & usage" && data.routingUsage;
     if ((presenceOnly || requestMain !== main) && !focusNext && !refreshRoutingView) updatePresence(data);
     else { draw(data, isRead); restoreFocus(); }
-    if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin("Drivers",a.target));
+    if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin(({safety:"Safety",finance:"Revenue",incident:"Accounts",service:"Routing & usage"})[a.kind]||"Drivers",a.target));
     readSucceeded = op === "list";
   } catch (e) {
     if (key && key === requestSession && isRead) routingReadFailed = true;
