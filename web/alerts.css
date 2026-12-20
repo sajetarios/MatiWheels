@@ -68,3 +68,22 @@ body .mw-inbox small {
 body .mw-inbox small {
   font-size: 12px;
 }
+body button.mw-bell {
+  position:relative; flex:none; justify-content:center; min-width:40px; min-height:40px;
+  padding:8px; gap:3px; border-radius:22px; color:#123a32; background:#e3f6ed;
+}
+body .mw-bell span:not([hidden]) {
+  position:absolute; right:-4px; top:-4px; background:#bd2842; color:white;
+  min-width:18px; line-height:18px; border-radius:14px; font-size:11px; font-weight:750;
+}
+body .mw-inbox section {margin:10px 0}
+body .mw-inbox article {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  border:0;border-radius:15px;padding:10px 12px;background:white;
+}
+body .mw-inbox article.unread {background:#e6f5ed;box-shadow:inset 3px 0 #14805a}
+body .mw-inbox article.unread.urgent {background:#fff0eb;box-shadow:inset 3px 0 #c03d26}
+body .mw-inbox article p,body .mw-inbox article small {grid-column:1/-1;margin:2px 0}
+body .mw-inbox article button+button {color:#8a3440;font-size:12px;padding-left:10px}
+body .mw-inbox article.seen button:first-child {color:#425652;font-weight:500}
+body .mw-inbox article button:first-child::after {content:"›";padding-left:5px}

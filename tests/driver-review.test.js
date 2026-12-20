@@ -18,6 +18,7 @@ function store(){
   const sql=new DatabaseSync(':memory:')
   sql.exec('CREATE TABLE media (driver TEXT); CREATE TABLE accounts (id TEXT, role TEXT, profile TEXT);')
   sql.exec(readFileSync('cloud/migrations/0006-driver-reviews.sql','utf8'))
+  for(const file of ["0005-safety","0008-alerts"])sql.exec(readFileSync("cloud/migrations/"+file+".sql","utf8"))
   return {env:{MW_MEDIA:'fixture media',MW_PEPPER:'fixture pepper'},adminDigest:'fixture',
     first:(q,...args)=>sql.prepare(q).get(...args),add:(q,...args)=>sql.prepare(q).run(...args),
     guard(q,...args){assert.ok(this.first(q,...args))},audit(){},commit(){},save(){},noTrip(){}}

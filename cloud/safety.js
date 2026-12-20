@@ -1,3 +1,4 @@
+import {notify} from "./alerts.js";
 import {check,id} from "./security.js";
 
 const grace = 60000;
@@ -29,10 +30,11 @@ export function detect(t,fix,distance) {
 }
 
 export function record(p,ride,source,now=Date.now()){
-  const auto=automatic.includes(source);
+  const auto=automatic.includes(source),caseId=id();
   p.add(`INSERT INTO safety_cases(id,ride,source,opened)
     SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM safety_cases WHERE ride=? AND source=?
-    AND (closed IS NULL OR closed>?)) ON CONFLICT DO NOTHING`,id(),ride,source,now,ride,source,auto?now-600000:now);
+    AND (closed IS NULL OR closed>?)) ON CONFLICT DO NOTHING`,caseId,ride,source,now,ride,source,auto?now-600000:now);
+  notify(p,"admin","safety",caseId,auto?"Ride safety check":"SOS received","Open Safety & SOS to review this case.",null,now+3600000,"",auto?grace:0);
 }
 
 export async function raise(p,t,u,q){

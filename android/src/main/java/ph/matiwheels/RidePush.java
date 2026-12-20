@@ -74,9 +74,15 @@ public final class RidePush extends FirebaseMessagingService {
     a.runOnUiThread(()->{
      if(a.isFinishing()||a.isDestroyed())return;
      boolean subscribed=result.optBoolean("registered")&&prefs(a).contains("secret"),muted=result.optBoolean("muted");
+     java.util.ArrayList<String> labels=new java.util.ArrayList<>(), ops=new java.util.ArrayList<>();
+     labels.add("Mark all read");ops.add("alertRead");
+     labels.add("Delete read");ops.add("alertDeleteRead");
+     labels.add(muted?"Unmute updates":"Mute routine updates");ops.add("alertMute");
+     if(result.optBoolean("deviceCheckEnabled")){labels.add("Test in 5 minutes");ops.add("alertDeviceCheck");}
+     if(result.optBoolean("partnerCheckEnabled")){labels.add("Test partner alert");ops.add("alertPartnerCheck");}
      new AlertDialog.Builder(a).setTitle(title).setMessage("Ride details can appear on your lock screen.\n\n"+lines)
       .setPositiveButton(subscribed?"Disable push":"Enable push",(d,w)->{if(subscribed)inbox(a,key,role,"alertRemove",false);else register(a,key,role);})
-      .setNeutralButton("Options",(d,w)->new AlertDialog.Builder(a).setItems(new String[]{"Mark all read","Clear history",muted?"Unmute updates":"Mute routine updates","Test in 5 minutes","Test partner alert"},(x,i)->inbox(a,key,role,new String[]{"alertRead","alertClear","alertMute","alertDeviceCheck","alertPartnerCheck"}[i],!muted)).show())
+      .setNeutralButton("Options",(d,w)->new AlertDialog.Builder(a).setItems(labels.toArray(new String[0]),(x,i)->inbox(a,key,role,ops.get(i),!muted)).show())
       .setNegativeButton("Close",null).show();
     });
    }catch(Exception e){toast(a,"Could not load notifications.");}
@@ -91,7 +97,7 @@ public final class RidePush extends FirebaseMessagingService {
    store.edit().remove("renew").apply();
    if(Build.VERSION.SDK_INT<33||a.checkSelfPermission("android.permission.POST_NOTIFICATIONS")==0)register(a,key,role);
   }
-  Button b=new Button(a);b.setText("Notifications");b.setAllCaps(false);
+  Button b=new Button(a);b.setText("🔔");b.setContentDescription("Notifications");b.setAllCaps(false);
   b.setOnClickListener(v->inbox(a,key,role,"alerts",false));root.addView(b);
   long remaining=state.optLong("offerUntil")-System.currentTimeMillis();
   if(state.optInt("s")==1&&remaining>0){

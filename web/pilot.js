@@ -612,9 +612,27 @@ function paint(force){
  $('app').dataset.stage=String(s)
  if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
- if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,t.approved?$('conn'):$('out'),(a,intent)=>{
- if(intent&&t?.trip?.id===a.target&&t.trip.s===1)call(intent,{id:a.target,s:1})
- else {call('get',{focus:a.target});$('title')?.scrollIntoView({block:'center'})}
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,t.approved?$('conn'):$('out'),async(a,intent)=>{
+ const current=token
+ if(callInFlight)await callInFlight.done
+ if(current!==token||!await call('get',{focus:a.target})||current!==token)return
+ $('sheet').close()
+ if(['decision','account','security','expiry'].includes(a.kind)){
+   if(!t.approved)return $('pending').scrollIntoView()
+   return profilePage(sheet('Profile'))
+ }
+ if(a.kind==='wallet')return t.service?serviceWallet(sheet('Service credits')):walletPage(sheet('Wallet'))
+ if(a.kind==='favorite')return previousDrivers()
+ if(t.trip?.id===a.target){
+   if(intent&&t.trip.s===1&&a.expires>Date.now())return call(intent,{id:a.target,s:1})
+   if(a.kind==='message'&&t.trip.s>=2&&t.trip.s<=5)return openConversation(t.trip)
+   return $('title')?.scrollIntoView({block:'center'})
+ }
+ const past=t.history?.find(h=>h.id===a.target||h.invoice?.lines.some(line=>line.id===a.target))
+ if(past?.s===6&&!driver)return receiptPage(past)
+ if(!driver)return historyPage(sheet('Your rides'))
+ if(past?.s===6)return driverEarningsPage(sheet('Earnings'))
+ add(sheet('Ride request'),'This request is no longer active.')
  },tr)
  else window.mwAlerts?.reset()
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
