@@ -122,14 +122,14 @@ function matchingFields(){
 }
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement.')){
+ if(confirm('Go online at this fixed pickup location? It will not follow your movement. Reopening the app resumes matching here until you go offline.')){
   manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft})
  }
 }
 async function goOnlineGPS(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
  if(manualMatching)return selectedMatching()
- if(!confirm('Use your current GPS for nearby ride matching while this screen is open? Your exact idle location is not shown to passengers.'))return
+ if(!confirm('Go online using GPS? You stay online until you go offline or sign out. Matching pauses without fresh GPS and resumes when you reopen the app.'))return
  const g=++matchingGeneration,session=token
  matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
  const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
@@ -637,7 +637,7 @@ function paint(force){
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
  const pin=s?tr.pin:draft
- $('title').textContent=(!s?driver?t.online?(t.matchingReady===false?'Location paused':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
+ $('title').textContent=(!s?driver?t.online?(t.matchingReady===false?'Online · Waiting for GPS':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
  const waiting=driver&&!s&&t.online
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
@@ -658,7 +658,7 @@ function paint(force){
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
   if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'GPS location paused · Not eligible for new offers until a fresh fix arrives.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
  $('a').options[+$('a').value].text=draft?pickupLabel():places[+$('a').value]
  if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
  globalThis.refreshPlaceFields?.()
@@ -670,7 +670,7 @@ function paint(force){
  const official=edit&&t.tariffVehicles?.includes(v)
  $('quote').textContent=official?'Check fare':edit||s?'₱'+q.fare:''
  $('estimate').textContent=official?'Road distance · Approved tariff':edit||s?q.minutes+' min · '+(q.tariff?'Approved test fare':'Test estimate'):''
- $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.matchingReady===false?'Waiting for fresh GPS before matching rides.':'Online · Waiting for ride requests. Passenger browsing is private.'):(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':' · Request expires after 10 minutes.'):'')
+ $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.matchingReady===false?'Matching resumes with a fresh location.':'Online · Waiting for ride requests. Passenger browsing is private.'):(pending?tr.km+' km to pickup':(tr.custom?'Custom pickup':places[a]))+' → '+places[b]+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':' · Request expires after 10 minutes.'):'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
  $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
  $('go').disabled=driver?s===5||matchingStarting:s===0?!pin&&a===b:s!==5
@@ -1594,6 +1594,12 @@ document.addEventListener('visibilitychange',()=>{
  if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
 })
 window.addEventListener('online',refreshSession)
+window.addEventListener('pageshow',event=>{
+ if(event.persisted&&appRole==='driver'){
+  syncMatchingWatch()
+  refreshSession()
+ }
+})
 
 function dispatchPanel(tr,edit){
  $('dispatchInfo')?.remove()
