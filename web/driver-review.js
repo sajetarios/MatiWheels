@@ -78,6 +78,33 @@ function driverReviewForm(box,c,v){
   const fields={},errors={},attachments={}
   let step=0,dirty=false,sending=false,requirements
   const types=['Car','Motorcycle','Pedicab']
+  // Passenger rides.js embeds the motorcycle. Keep its exact offline drawing.
+  const reviewPictures=[
+    '/passenger/cityride.webp',
+    'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 96">
+ <defs>
+  <linearGradient id="paint" x2="0" y2="1"><stop stop-color="#c4db8e"/><stop offset=".4" stop-color="#b5d94c"/><stop offset="1" stop-color="#739900"/></linearGradient>
+  <g id="wheel"><circle r="21" fill="#101215" stroke="#697078" stroke-width="2"/><circle r="15" fill="#22262b" stroke="#b5d94c" stroke-width="2"/>
+  <path d="M-14 0h28M0-14v28M-10-10l20 20M-10 10l20-20" stroke="#939ca5" stroke-width="2.6"/><circle r="7" fill="#dee2e6" stroke="#51595f" stroke-width="2"/></g>
+ </defs>
+ <ellipse cx="93" cy="90" rx="83" ry="4" opacity=".36"/>
+ <use href="#wheel" x="37" y="66"/><use href="#wheel" x="148" y="66"/>
+ <g stroke-linecap="round" stroke-linejoin="round">
+ <path d="M37 66l30-30 43 5-23 26z" fill="none" stroke="#868f96" stroke-width="6"/>
+ <path d="M63 34l32 32 28-39" fill="none" stroke="#c4ed26" stroke-width="5"/>
+ <path d="M114 12h10l24 54" fill="none" stroke="#dadfe2" stroke-width="5"/>
+ <path d="M125 48q12-17 37-6l-26 3-9 7Z" fill="url(#paint)"/>
+ <path d="M69 38h36l10 11-14 25H77L65 55Z" fill="#373f46" stroke="#aab2ba" stroke-width="2"/>
+ <circle cx="86" cy="56" r="10" fill="#15191d" stroke="#757e86" stroke-width="3"/>
+ <path d="M21 22l25 2 19 8h26l-7 9-26-1z" fill="#2e3236" stroke="#9099a2" stroke-width="2"/>
+ <path d="M15 20l34 4 14 12-38-8zM78 32q19-21 41-6l-16 18-22-4zM102 43l34-18-15 25-21 24H77l27-13z" fill="url(#paint)"/>
+ <path d="M121 21l13-14 10 21-21 7z" fill="#546172" stroke="#9fafbc" stroke-width="2"/>
+ <path d="M129 28l15-3-3 8-11 3z" fill="white"/>
+ <path d="M17 25l11 3" stroke="#ff6043" stroke-width="4"/>
+ <path d="M41 56l37 12-6 8-36-10z" fill="#c2cbd0" stroke="#35393d" stroke-width="2"/>
+ </g></svg>`).replaceAll("'","%27"),
+    '/passenger/pedicab.webp'
+  ]
   const steps=['Driver','Vehicle','Photos','Review']
   const titles=['Your details','Vehicle details','Add your photos','Check your details']
   const head=node(form,'div','','reviewHead')
@@ -152,7 +179,7 @@ function driverReviewForm(box,c,v){
     radio.value=name
     radio.checked=index===v
     const img=node(label,'img','')
-    img.src=artwork[index]
+    img.src=reviewPictures[index]
     img.alt=''
     node(label,'span',name)
     return radio
