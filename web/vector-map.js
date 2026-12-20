@@ -175,6 +175,7 @@ window.mwVectorMap = (() => {
   const mapListeners=[]
   let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0
   let partial=false,limited=false
+  const tileFailures=new WeakSet()
   function flowError(error){
    if(removed)return
    if(/429/.test(error?.message))limited=true
@@ -543,6 +544,8 @@ window.mwVectorMap = (() => {
    listen('error',e=>{
     if(removed)return
     if(e?.sourceId==='mw-traffic-flow'||flow.some(([id])=>id===e?.sourceId)){
+     // A source-wide failure invalidates all tiles. A failed request only affects its own tile.
+     if(!e.tile&&!tileFailures.has(e.error))seenFlow=false
      flowError(e.error)
      return
     }
