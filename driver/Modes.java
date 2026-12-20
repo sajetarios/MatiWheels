@@ -13,6 +13,19 @@ import org.json.JSONObject;
 
 // No credentials in intents, preferences or saved instance state.
 final class Modes {
+ interface Alerts {
+  void mount(Activity a,LinearLayout root,String key,String role,JSONObject state);
+  void forget(Activity a);
+  void register(Activity a,String key,String role);
+ }
+ static Alerts alerts;
+ static String alertTarget="",intent="";
+ static void tap(Intent i){
+  if(i.hasExtra("alertTarget")){
+   alertTarget=i.getStringExtra("alertTarget");intent=i.getStringExtra("alertIntent");
+   i.removeExtra("alertTarget");
+  }
+ }
  private static String nonce;
  private static JSONObject pending;
  static void open(Activity from,JSONObject data) {

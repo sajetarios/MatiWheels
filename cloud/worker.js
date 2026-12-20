@@ -1,3 +1,4 @@
+import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
 import { submitReview, readReview, decideReview } from "./driver-review.js";
 import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js";
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
@@ -112,7 +113,13 @@ function matchingFix(value, now = Date.now()) {
   return { pos: value.pos.map(x => Math.round(x * 10000) / 10000),
     accuracy: Math.ceil(value.accuracy), time: value.time };
 }
+function endParking(u) {
+  delete u.availableUntil;
+  delete u.parkProof;
+  delete u.parkPoint;
+}
 function clearMatching(u) {
+  endParking(u);
   delete u.pin;
   delete u.matchingSource;
   delete u.matchingAt;
@@ -120,6 +127,7 @@ function clearMatching(u) {
   delete u.matchingWrittenAt;
 }
 function storeMatching(u, fix, now = Date.now()) {
+  if (u.parkPoint && distance(u.parkPoint,fix.pos) > 0.15) endParking(u);
   u.matchingSource = "gps";
   u.pin = fix.pos;
   u.matchingAt = fix.time;
@@ -201,6 +209,10 @@ class Pilot {
       throw e;
     }
     this.jobs = [];
+    if(this.wake && this.ctx?.waitUntil){
+      this.wake=false;
+      this.ctx.waitUntil(dispatch(this.env).catch(()=>console.error("Push drain failed")));
+    }
   }
   audit(action, target, detail = {}) {
     this.add(
@@ -554,12 +566,15 @@ class Pilot {
     check(rides.every(r=>r.s<4),"A car has departed. Contact support for help.");
     for(const ride of rides)this.close(ride,null,false);
   }
+  alertsFor(u) {
+    return !this.pair || this.pair[u.role] === u.id;
+  }
   async state(u, knownTrip = undefined) {
     const driver = u.role === "driver",
       key = driver ? "d" : "p",
       t = knownTrip === undefined ? await this.active(u) : knownTrip;
     const out = {
-      name: u.name, role: u.role, approved: 1, discoveryPolicy,
+      name: u.name, role: u.role, approved: 1, discoveryPolicy, alertsAvailable:this.alertsFor(u),
       mapProvider: configuredMapProvider(this.env),
       mapStyleUrl: configuredMapStyle(this.env),
       mapArchive: this.env.MATI_MAPS ? "r2" : "local",
@@ -581,6 +596,7 @@ class Pilot {
           matchingPoint: u.pin || points[u.zone],
           matchingSource: u.matchingSource === "gps" ? "gps" : "manual",
           matchingReady: matchingReady(u) && this.serves(u.pin || points[u.zone]),
+          ...(u.availableUntil>Date.now()?{availableUntil:u.availableUntil}:{}),
           coveragePaused: !this.serves(u.pin || points[u.zone]),
           ...(u.matchingSource === "gps" ? {
             matchingAt: u.matchingAt, matchingAccuracy: u.matchingAccuracy,
@@ -643,6 +659,7 @@ class Pilot {
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
       const car = driver ? u : await this.user(d);
       if (t.s === 1) {
+        view.offerUntil=t.direct?expires:Math.min(expires,rotate);
         view.canQuote = driver && t.direct && !t.favorite && !t.tariff && t.km > 5 && !t.extra;
         if (driver) {
           delete view.a;
@@ -717,12 +734,19 @@ class Pilot {
         EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) busy FROM accounts a
    LEFT JOIN links l ON l.d=a.id AND l.p=?
    WHERE a.role='driver' AND json_extract(a.profile,'$.online')=1
+   AND (json_extract(a.profile,'$.seen')>? OR EXISTS (
+     SELECT 1 FROM alert_devices ad JOIN sessions s ON s.digest=ad.session AND s.owner=a.id
+     WHERE ad.owner=a.id AND ad.role='driver' AND ad.proof=json_extract(a.profile,'$.parkProof')
+       AND ad.until_ms>? AND s.expires>? AND json_extract(a.profile,'$.availableUntil')>?))
    AND (NOT EXISTS (SELECT 1 FROM rides WHERE d=a.id AND stage<6)
      ${shared?"OR EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6 AND json_extract(data,'$.pool') IS NOT NULL)":""})`,
-        u.id,
+        u.id, Date.now()-90000, Date.now(), Date.now(), Date.now(),
       );
     const paid = price.id ? price.monetized : this.enabled;
-    const eligible=shared?await sharedAvailability(this,rows,q,fee):rows;
+    // The private pair cannot enter the general pool, even during rotation,
+    // direct selection, shared pedicab or group matching.
+    const scoped=this.pair ? rows.filter(r=>(u.id===this.pair.passenger)===(r.id===this.pair.driver)) : rows;
+    const eligible=shared?await sharedAvailability(this,scoped,q,fee):scoped;
     const choices=matchDrivers(eligible,q,fee,price,paid)
       .filter(({d})=>this.serves(d.pin || points[d.zone]));
     if(q.pedicab==="exclusive")return choices.filter(x=>x.card.seats===5);
@@ -780,6 +804,7 @@ class Pilot {
         pick.d.lastOfferedAt=now;
         this.save(pick.d);
         this.add("INSERT INTO rides(id,p,d,stage,stamp,data) VALUES(?,?,?,1,?,?)",tid,u.id,pick.d.id,now,json(data));
+        offer(this,{...data,id:tid,d:pick.d.id});
       }
       this.audit("groupRequest",groupId,invoice);
       return this.finishBooking(u,q);
@@ -851,6 +876,7 @@ class Pilot {
       Date.now(),
       json(data),
     );
+    offer(this,{...data,id:tid,d:pick.d.id});
     this.audit("request", tid, { fare: data.fare, rate: data.rate, favorite: data.favorite === true, tariffVersion:data.tariff?.version||null, method });
     return this.finishBooking(u,q);
   }
@@ -922,7 +948,7 @@ class Pilot {
         now, t.id,
       );
     }
-    this.store(closed);
+    this.store(closed); status(this,closed);
   }
   async rotate(t, d) {
     if(t.groupId){await this.cancelAssignment(t);return}
@@ -934,6 +960,7 @@ class Pilot {
       if (candidate) {
         candidate.d.lastOfferedAt = Date.now();
         this.save(candidate.d);
+        offer(this,{...t,d:candidate.d.id,rotate:Date.now()+45000});
         this.store({
           ...t,
           d: candidate.d.id,
@@ -1000,6 +1027,7 @@ class Pilot {
           .filter((k) => f[k])
           .map((k) => ({ label: k, code: "TEST-" + f[k] })),
       };
+      notify(this,"admin","application",u.id,"New driver application",u.name+" · "+["Car","Motorcycle","Pedicab"][v]+" · Pending verification",null,Date.now()+DAY,u.check.revision);
       u.vehicle = v;
       u.online = false;
       clearMatching(u);
@@ -1023,6 +1051,10 @@ class Pilot {
     check(
       q.role === u.role || (op.startsWith("live") && q.role == null && driver),
     );
+    if (op.startsWith("alert")) {
+      check(this.alertsFor(u), "Alerts are not enabled for this account.", 403);
+      return center(this,q,u.id,u.role,this.session,row.sessionExpiry);
+    }
     if(op==="submitVerification") return submitReview(this,u,q);
     if(op==="partnerSpot"){
       check(!driver);
@@ -1103,6 +1135,11 @@ class Pilot {
       if (driver && u.online) {
         const now = Date.now();
         let changed = false;
+        if(u.availableUntil && (u.availableUntil<=now || !await this.first(
+          "SELECT 1 FROM alert_devices WHERE owner=? AND proof=? AND until_ms>?",u.id,u.parkProof,now))){
+          endParking(u);
+          changed=true;
+        }
         if (!online(u)) {
           u.online = false;
           clearMatching(u);
@@ -1153,6 +1190,7 @@ class Pilot {
           this.store(t);
         }
       }
+      this.add(op==="logoutAll"?"DELETE FROM alert_devices WHERE owner=?":"DELETE FROM alert_devices WHERE session=?",op==="logoutAll"?u.id:this.session);
       if (op === "logoutAll") this.add("DELETE FROM sessions WHERE owner=?", u.id);
       else this.add("DELETE FROM sessions WHERE digest=?", this.session);
       this.session = null;
@@ -1172,6 +1210,7 @@ class Pilot {
       driver &&
       [
         "online",
+        "park",
         "offline",
         "vehiclePhoto",
         "ownPhoto",
@@ -1193,7 +1232,28 @@ class Pilot {
           "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
           u.id,
         );
-        if (op === "online") {
+        const park = async (required) => {
+          const now=Date.now();
+          const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
+          if(!device){
+            check(!required,"Enable push in Alerts on this device first.");
+            return;
+          }
+          u.parkProof=device.proof;
+          u.parkPoint=u.pin || points[u.zone];
+          u.availableUntil=Math.min(now+1800000,device.until_ms,row.sessionExpiry);
+        };
+        if(op==="park"){
+          check(this.alertsFor(u),"Alerts are not enabled for this account.",403);
+          check(this.serves(u.pin || points[u.zone]),"Matching is paused in this barangay.");
+          this.guardArea();
+          check(online(u),"Go online first.");
+          if(q.stop===true)endParking(u);
+          else {
+            check(u.matchingSource==="manual" || matchingFix({pos:u.pin,time:u.matchingAt,accuracy:u.matchingAccuracy}),"Wait for a fresh GPS location and try again.");
+            await park(true);
+          }
+        } else if (op === "online") {
           check(integer(q.zone, 0, points.length - 1) && (q.pin == null || pin(q.pin)));
           const now = Date.now();
           const fix = q.matchingFix == null ? null : matchingFix(q.matchingFix, now);
@@ -1203,6 +1263,7 @@ class Pilot {
           clearMatching(u);
           Object.assign(u, { online: true, locationCount: integer(q.locationCount, 6, points.length) ? q.locationCount : 6, zone: q.zone, pin: q.pin || null,
             matchingSource: "manual", seen: now });
+          if(!fix && q.fixedShift===true && this.alertsFor(u))await park(false);
           if (fix) storeMatching(u, fix, now);
         } else if (op === "offline") {
           u.online = false;
@@ -1329,6 +1390,7 @@ class Pilot {
       if (op === "tripPhoto" && !driver && s >= 2)
         return { jpeg: await this.readPhoto(d) };
       if (op.startsWith("live")) {
+        let cue;
         check(
           driver &&
             integer(s, 2, 4) &&
@@ -1388,6 +1450,7 @@ class Pilot {
               nextFix.speed = Math.round(q.speed * 10) / 10;
             const routeProgress = await routeProgressForFix(this.db,t,nextFix,now);
             if (routeProgress) nextFix.routeProgress = routeProgress;
+            cue=proximity(this,t,d,nextFix);
             const reason=detect(t,nextFix,distance);
             if(reason)record(this,t.id,reason,now);
             t.live = nextFix;
@@ -1406,7 +1469,7 @@ class Pilot {
         this.store(t);
         if (op !== "liveFix") this.audit(op, t.id);
         await this.commit();
-        return {};
+        return cue?{cue}:{};
       }
       if (op === "offerPayment" && q.paymentRef != null && String(q.paymentRef).trim() !== "") {
         const ref = String(q.paymentRef).trim();
@@ -1439,11 +1502,16 @@ class Pilot {
             this.add("INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at) VALUES(?,?,?,'manual',?,?,'pending','{}',?,?)",
              id(),peer.id,peer.method,Math.round(peer.fare*100),peer.receiptCode,Date.now(),Date.now());
           }
-          this.store(peer);
+          this.store(peer); status(this,peer,d);
         }
       }
       const prevStage = t.s;
       const result = transition(t, d, driver, q);
+      if(prevStage===1 && t.s===2 && d.availableUntil){
+        endParking(d);
+        this.save(d);
+      }
+      if(t.s!==prevStage)status(this,t,d);
       if (op === "approvePickup") {
         t.receiptCode = await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
       }
@@ -1583,7 +1651,7 @@ class Pilot {
     );
     const passengers = accounts.length - drivers.length;
     return {
-      drivers,
+      drivers, alertsAvailable:!this.pair,
       safetyPending:await pending(this),
       discoveryPolicy,
       favoritePolicy: FAVORITE_POLICY,
@@ -1767,6 +1835,7 @@ class Pilot {
           c.state = op === "correction" ? "correction" : "rejected";
           c.note = String(q.note || "").slice(0, 160);
         }
+        notify(this,d.id,"decision",d.id,{approved:"Application approved",rejected:"Application rejected",correction:"Additional documents needed"}[c.state],"Open your driver profile to review the decision.",null,Date.now()+DAY,c.revision);
         detail = { revision: c.revision, note: c.note };
       } else if (op === "credit") {
         check(
@@ -1905,6 +1974,35 @@ class Pilot {
       "Service not configured.",
       503,
     );
+    if (this.pair && !["previewMap","navigationMap","route","selectRoute","liveCheck","liveStart","liveStop","signin","signup"].includes(q.op)) {
+      const members=await this.all("SELECT p.role,p.owner FROM alert_pilot p JOIN accounts a ON a.id=p.owner AND a.role=p.role");
+      this.pair=Object.fromEntries(members.map(m=>[m.role,m.owner]));
+      this.env={...this.env, alertPair:this.pair};
+    }
+    if(path==="/api/pilot"&&q.op==="alertClock"){
+      const now=Date.now(), secret=this.env.MW_ALERT_CLOCK;
+      check(secret?.length>=32 && Number.isSafeInteger(q.time) && Math.abs(now-q.time)<60000 &&
+        token.length===64 && equal(token,await sign(secret,"clock:"+q.time)),"Unauthorized",403);
+      const due=await this.all("SELECT * FROM rides WHERE stage=1 AND (json_extract(data,'$.expires')<=? OR (json_extract(data,'$.direct')=0 AND json_extract(data,'$.rotate')<=?)) ORDER BY stamp LIMIT 3",now,now);
+      for(const row of due){
+        if(this.pair && (row.p!==this.pair.passenger || row.d!==this.pair.driver))continue;
+        const pilot=new Pilot(this.env);
+        pilot.pair=this.pair;
+        const area=await pilot.first("SELECT paused FROM service_area WHERE id=1");
+        pilot.paused=new Set(JSON.parse(area?.paused || "[]"));
+        pilot.actor="dispatch";
+        const config=await pilot.first("SELECT enabled FROM revenue_config WHERE id=1");
+        pilot.enabled=config?.enabled===1;
+        try{
+          await pilot.rotate(trip(row),await pilot.user(row.d));
+          await pilot.commit();
+        }catch(error){if(error.status!==409)throw error}
+      }
+      await drain(this.env);
+      if(new Date(now).getUTCMinutes()===0)await cleanup(this.db);
+      return this.first("SELECT count(*) queued, COALESCE(MAX(?-due),0) overdueMs,(SELECT count(*) FROM alert_jobs WHERE state='failed') failed FROM alert_jobs WHERE state='queued'",now);
+    }
+    if(path==="/api/pilot"&&q.op==="resolveTicket")return resolveTicket(this,q);
     if (path === "/admin/placements") {
       if (q.op === "unlock") {
         await this.throttle(ip);
@@ -1947,6 +2045,7 @@ class Pilot {
           "UPDATE owners SET expires=MAX(expires,?) WHERE digest=? AND expires>? RETURNING expires",
           now + 900000,digest,now);
         check(renewed,"Unlock the console again.",403);
+        await this.sql("UPDATE alert_devices SET until_ms=? WHERE session=?",renewed.expires,digest).run();
         return {remaining:renewed.expires-now};
       }
       const owner = token.length === 64 && await this.first(
@@ -1960,6 +2059,7 @@ class Pilot {
       );
       if (q.op === "lock") {
         if (selector) this.cookies.push(browserCookie(selector,"",0));
+        this.add("DELETE FROM alert_devices WHERE session=?",digest);
         this.add("DELETE FROM owners WHERE digest=?", digest);
         this.audit("lock", "console");
         await this.commit();
@@ -1971,6 +2071,10 @@ class Pilot {
           digest,
           Date.now(),
         );
+      if(q.op.startsWith("alert")){
+        check(!this.pair,"Admin alerts are not enabled for this pilot.",403);
+        return center(this,q,"admin","admin",digest,owner.expires);
+      }
     } else {
       if (q.op === "link")
         check(false, "Legacy accounts remain on the original pilot.");
@@ -2111,7 +2215,12 @@ export default {
       "X-Frame-Options": "DENY",
     };
     try {
-      if (url.hostname.endsWith(".pages.dev"))
+      if (__MW_DEVICE_TEST__) {
+        check(url.origin === "https://matiwheels-alert-test.pages.dev" &&
+          env.TEST_DB && !env.DB && env.MW_PRODUCTION_MODE !== "true" &&
+          path !== "/api/v2/webhooks/payment", "Isolated test configuration required.", 403);
+        env = { ...env, DB: env.TEST_DB, MW_ROAD_FARES: "true" };
+      } else if (url.hostname.endsWith(".pages.dev"))
         check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
       if (path === "/api/v2/webhooks/payment")
         return await handlePaymentWebhook(request, env, headers);
@@ -2120,6 +2229,10 @@ export default {
       const origin = request.headers.get("Origin");
       check(!origin || origin === url.origin, "Origin denied.", 403);
       const pilot = new Pilot(env);
+      pilot.ctx=ctx;
+      // Fail closed on remote deployments. Only local fixtures and the
+      // separate device-test build exercise unrestricted delivery.
+      if (!__MW_DEVICE_TEST__ && !["localhost","127.0.0.1","example.test"].includes(url.hostname)) pilot.pair={};
       pilot.publicReview = url.hostname.endsWith(".pages.dev") || url.hostname==="matiwheels.ph" || url.hostname.endsWith(".matiwheels.ph");
       pilot.roadFares = url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
       const started=Date.now();

@@ -8,7 +8,35 @@ export SDK="$work/sdk" ANDROID_AVD_HOME="$work/avd"
 mkdir -p "$SDK" "$ANDROID_AVD_HOME"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 image="system-images;android-30;default;x86_64"
-sdkmanager 'platforms;android-35' 'build-tools;35.0.1' emulator "$image" >/dev/null
+sdkmanager 'build-tools;35.0.0' 'platforms;android-35' 'build-tools;35.0.1' emulator "$image" >/dev/null
+# Also compile the unified Firebase build. The legacy emulator build alone
+# does not include the messaging service. No production keys on this runner.
+curl --retry 3 --max-time 150 -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$work/gradle.zip"
+echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $work/gradle.zip" | sha256sum -c -
+unzip -q "$work/gradle.zip" -d "$work"
+export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+gradle="$work/gradle-8.11.1/bin/gradle"
+export MW_GOOGLE_SERVICES_JSON="$work/google-services.json"
+cat > "$MW_GOOGLE_SERVICES_JSON" <<'JSON'
+{"project_info":{"project_id":"wrong-project","project_number":"1022967108508"},"client":[{"client_info":{"mobilesdk_app_id":"1:1022967108508:android:33f228f5f7feb95db3ee59","android_client_info":{"package_name":"ph.matiwheels.pilot.passenger"}},"api_key":[{"current_key":"FAKE_CLIENT_KEY"}]}]}
+JSON
+sed -i "s/FAKE_CLIENT_KEY/AIza$(printf %035d 0)/" "$MW_GOOGLE_SERVICES_JSON"
+if "$gradle" -p android --no-daemon help >"$work/invalid-config.log" 2>&1; then
+    echo 'Wrong Firebase project accepted' >&2
+    exit 1
+fi
+grep -F 'Firebase client configuration does not match' "$work/invalid-config.log" || { tail -40 "$work/invalid-config.log"; exit 1; }
+sed -i 's/wrong-project/matiwheels-5740b/' "$MW_GOOGLE_SERVICES_JSON"
+MW_DEVICE_TEST=true "$gradle" -p android --no-daemon assembleDebug
+for main in Main OtherMain; do
+    grep -F 'END=BuildConfig.PILOT_API' "android/build/generated/unified/$main.java"
+done
+for access in PilotAccess OtherPilotAccess; do
+    grep -F "__Host-mw_device_test=" "android/build/generated/unified/$access.java"
+    grep -F "BuildConfig.ACCESS_ORIGIN" "android/build/generated/unified/$access.java"
+done
+unset MW_GOOGLE_SERVICES_JSON
+MW_CAPTURE_DISPLAY=1 python tests/alert-browser.py
 ln -s "$ANDROID_HOME/platforms/android-35" "$SDK/android-35"
 ln -s "$ANDROID_HOME/build-tools/35.0.1" "$SDK/android-15"
 echo 'Fetching pinned Eclipse ECJ 3.39.0 from Maven Central for the Android emulator test'

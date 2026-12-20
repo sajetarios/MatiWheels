@@ -30,7 +30,7 @@ const forApp=payload=>appRole?{...payload,role:appRole}:payload
 if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
 const launchRole=portalSessions.launchRole(appRole)
-const redirectingSession=!!launchRole&&launchRole!==appRole
+const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
 if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
  portalSessions.remove(appRole,token)
@@ -122,8 +122,8 @@ function matchingFields(){
 }
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(confirm('Go online at this fixed pickup location? It will not follow your movement. Reopening the app resumes matching here until you go offline.')){
-  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft})
+ if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement. With push enabled, you stay available here for 30 minutes even if you close the app. Go offline before leaving.')){
+  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft,fixedShift:true})
  }
 }
 async function goOnlineGPS(){
@@ -180,7 +180,7 @@ function partySummary(ride,receipt=false){
 }
 places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 function show(id,visible){$(id).hidden=!visible}
-function logout(){stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
+function logout(){window.mwAlerts?.reset();stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
 let method='Cash'
 const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
 const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
@@ -612,6 +612,11 @@ function paint(force){
  $('app').dataset.stage=String(s)
  if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,t.approved?$('conn'):$('out'),(a,intent)=>{
+ if(intent&&t?.trip?.id===a.target&&t.trip.s===1)call(intent,{id:a.target,s:1})
+ else {call('get',{focus:a.target});$('title')?.scrollIntoView({block:'center'})}
+ },tr)
+ else window.mwAlerts?.reset()
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
@@ -653,6 +658,15 @@ function paint(force){
  $('title').textContent=(!s?driver?t.online?(t.coveragePaused?'Online · Matching paused':t.matchingReady===false?'Online · Waiting for GPS':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
  const waiting=driver&&!s&&t.online
+ $('parkOffers')?.remove()
+ if(waiting&&t.alertsAvailable){
+  const parked=t.availableUntil>Date.now()
+  const label=parked?'End parked alerts · until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'Receive rides while parked · 30 min'
+  const park=add($('app'),label,()=>{
+   if(parked||confirm('Stay at this location for up to 30 minutes. Enable push in Alerts first. End parked alerts before moving.'))call('park',{stop:parked})
+  })
+  park.id='parkOffers';$('title').after(park)
+ }
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
@@ -672,7 +686,7 @@ function paint(force){
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
   if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.availableUntil>Date.now()?'Parked · Keep your phone connected for booking alerts.':t.matchingSource==='gps'?(t.matchingReady?'A · Your GPS matching location · ±'+t.matchingAccuracy+' m · Keep this screen open.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
  $('a').options[+$('a').value].text=draft?pickupLabel():places[+$('a').value]
  if(previousPickup!==$('a').selectedIndex){$('a').options[previousPickup].text=places[previousPickup];previousPickup=$('a').selectedIndex}
  globalThis.refreshPlaceFields?.()
@@ -749,6 +763,7 @@ function completeStartup(){
  window.mwBootComplete?.()
 }
 function expirePortalSession(){
+ window.mwAlerts?.reset()
  clearSafety()
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
  clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
@@ -822,10 +837,10 @@ function openMode(data){
  portalSessions.tab.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
-   location.replace(role==='passenger'?'/':'/driver/')
+   location.replace((role==='passenger'?'/':'/driver/')+(location.hash.startsWith('#alert=')?location.hash:''))
    return true
  }
- if(explicitLogin)history.replaceState(null,"",location.pathname)
+ if(explicitLogin)history.replaceState(null,"",location.pathname+location.hash)
  token=data.token
  return false
 }

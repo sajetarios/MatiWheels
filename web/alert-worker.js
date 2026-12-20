@@ -1,0 +1,77 @@
+self.addEventListener("install", (e) => e.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("push", (event) =>
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open("mw-device-v1");
+      const secret = await (await cache.match("/.mw-device"))?.text();
+      if (!secret) return;
+      const { ticket } = event.data.json();
+      const response = await fetch("/api/pilot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ op: "resolveTicket", ticket, secret }),
+        cache: "no-store",
+      });
+      if (
+        !response.ok ||
+        (await (await cache.match("/.mw-device"))?.text()) !== secret
+      )
+        return;
+      const a = await response.json();
+      if (a.expires <= Date.now()) return;
+      const offer = a.kind === "offer";
+      const url =
+        (a.role === "admin"
+          ? "/admin/"
+          : a.role === "driver"
+            ? "/driver/"
+            : "/") +
+        "#alert=" +
+        encodeURIComponent(a.event);
+      const recordTest = async (accepted) => {
+        if (a.kind !== "deviceCheck") return;
+        try {
+          if ((await (await cache.match("/.mw-device"))?.text()) !== secret) return;
+          await cache.put("/.mw-test-result", Response.json({
+            event: a.event, time: Date.now(), accepted,
+          }));
+        } catch { /* Display takes priority over local diagnostics. */ }
+      };
+      const options = {
+        body: a.body + (a.location ? " · " + a.location : ""),
+        icon: "/passenger/passenger-192.png",
+        tag: a.kind === "near" ? "near-" + a.target : a.event,
+        data: { url, expires: a.expires },
+        vibrate: [200, 100, 200],
+        actions: offer
+          ? [
+              { action: "accept", title: "Accept" },
+              { action: "skip", title: "Decline" },
+            ]
+          : [],
+      };
+      try {
+        await self.registration.showNotification(a.title, options);
+      } catch (error) {
+        await recordTest(false);
+        throw error;
+      }
+      await recordTest(true);
+      for (const client of await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      }))
+        client.postMessage("mw-alert");
+    })(),
+  ),
+);
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const { url, expires } = event.notification.data;
+  const action =
+    expires > Date.now() && ["accept", "skip"].includes(event.action)
+      ? "&intent=" + event.action
+      : "";
+  event.waitUntil(self.clients.openWindow(url + action));
+});

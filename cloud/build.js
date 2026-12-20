@@ -7,7 +7,8 @@ if (!/^\d+\.\d+$/.test(release.version) || !Number.isSafeInteger(release.android
   throw Error("Invalid shared release version");
 let revision = "local";
 try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
-const output = "out/pages";
+const devices = process.argv.includes("--device-test");
+const output = devices ? "out/device-test" : "out/pages";
 await rm(output, { force: true, recursive: true });
 await cp("web", output, { recursive: true });
 const {buildMap}=await import('./build-map.js')
@@ -23,8 +24,10 @@ await writeFile(output + "/release.json", JSON.stringify({ ...release, revision 
 for (const path of ["passenger/index.html", "driver/index.html", "join/index.html", "admin/index.html"]) {
   const file = output + "/" + path;
   let html = (await readFile(file, "utf8"))
+    .replace("</title>", '</title><script src="/alerts.js?v=1"></script><style>' + await readFile('web/alerts.css','utf8') + '</style>')
     .replace(/\?v=\d+/g, "?v=" + release.androidVersionCode)
     .replace("</title>", '</title><meta name="matiwheels-release" content="' + release.version + '">')
+    .replace('<body>', devices ? '<body><strong role="status">Device test · Synthetic accounts only</strong>' : '<body>')
     .replace("<footer>", '<footer><p class="releaseVersion">MatiWheels v' + release.version + '</p>');
   // Only immutable, content-addressed public assets get a long lifetime.
   for (const [url, name] of html.matchAll(/"\/([a-z-]+\.(?:js|css))\?v=\d+"/g)) {
@@ -41,7 +44,7 @@ await writeFile(
   output + "/_routes.json",
   JSON.stringify({
     version: 1,
-    include: ["/api/*", "/admin/placements"],
+    include: devices ? ["/*"] : ["/api/*", "/admin/placements"],
     exclude: [],
   }),
 );
@@ -92,7 +95,8 @@ const start = source.indexOf("function appSpec("),
 if (start < 0 || end <= start)
   throw Error("Verify v0.14 validation boundaries");
 await build({
-  entryPoints: ["cloud/worker.js"],
+  entryPoints: [devices ? "cloud/device-gate.js" : "cloud/worker.js"],
+  define: { __MW_DEVICE_TEST__: JSON.stringify(devices) },
   outfile: output + "/_worker.js",
   bundle: true,
   format: "esm",
