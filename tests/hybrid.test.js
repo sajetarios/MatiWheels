@@ -76,3 +76,19 @@ test('Warm resume only updates idle screens and rechecks for rides after the net
  context.draft=null;midRequest=()=>{context.t.trip={}};await resume();assert.equal(updated,0);
  context.t.trip=null;midRequest=()=>{};await resume();assert.equal(updated,1);
 });
+test('Android installer needs a recent successful idle session, including after download',()=>{
+ for(const role of ['driver','passenger']){
+  const ctx={window:{mwAndroid:{}},Date:{now:()=>100000},lastInteraction:0,lastAccountRead:95000,
+   token:key,t:{role,approved:true},navigator:{onLine:true},document:{addEventListener(){},querySelector(){return null}},
+   syncFailures:0,busy:false,callInFlight:null,sharing:null,matchingStarting:false,editingApplication:false,
+   draft:null,gpsPin:null,destDraft:null,pickupNoteValue:''};
+  vm.runInNewContext(pilot.slice(pilot.indexOf('// Android normally loads')),ctx);
+  const safe=ctx.window.mwAndroid.canUpdate;
+  assert.equal(safe(),true);
+  for(const blocked of [{token:''},{lastAccountRead:1},{syncFailures:1},{busy:true},{sharing:{}},{matchingStarting:true},
+   {draft:{}},{destDraft:{}},{lastInteraction:99000},{t:{approved:false}},{t:{approved:true,online:true}},
+   {t:{approved:true,trip:{s:3}}},{document:{hidden:true}},{document:{querySelector:()=>true}}]){
+   const original={...ctx}; Object.assign(ctx,blocked);assert.equal(safe(),false,JSON.stringify(blocked));Object.assign(ctx,original);
+  }
+ }
+});
