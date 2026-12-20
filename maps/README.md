@@ -21,3 +21,14 @@ Search recognizes alternate names, common abbreviations, category synonyms and a
 Purok Fairview · Riverside, Barangay Central is appended separately as ID 423 from the public PUROK FAIRVIEW place listing, Place ID `ChIJ78dnAxrJ-zIRxRQsAvqUkyI`, at the center of its Plus Code `6QR8X57X+XMR` (6.9649875 N, 126.199140625 E). The listing and [locality reference](https://www.jecpp.org/regions/mindanao/southern-mindanao/efc-mati/) identify Fairview Riverside in Mati. This entry is not derived from OpenStreetMap; its provenance is recorded separately in `location-search-sources.json`. The existing archive places a minor road about 3 m from the supplied point. This establishes map proximity, not a verified entrance. The similarly named Riverside in the archive at 6.966748 N, 126.124699 E is a different, out-of-service-area point and is not substituted.
 
 The searchable catalog contains 424 stable records and 423 selectable destinations after the museum alias is combined. Queries accept `Prk` for Purok and `Brgy` for Barangay. Coverage remains the existing pilot service bounds (6.90–6.99 N, 126.17–126.31 E). This is a local snapshot catalog, not a live citywide geocoder. Missing properties should be added only from a verifiable source, with a usable pickup/drop-off pin and an appended ID.
+
+### 26-barangay catalog expansion — v0.53 (20 December 2026)
+
+To cover all 26 barangays of Mati City—including Bobon, coastal barangays and upland communities—261 verified OpenStreetMap features (`node/*` and `way/*` via Overpass API, © OpenStreetMap contributors, ODbL 1.0) were appended starting at ID `424`, expanding the catalog from `424` to `685` stable records (`684` selectable destinations after combining the verified Subangan Museum alias).
+
+- All existing records (`0..423`) retain their exact names, coordinates and IDs.
+- Every appended coordinate is validated against the 26 PSGC/OCHA Mati City barangay boundaries in `web/coverage.js`. Water bodies, offshore islands, mountain peaks, private-access ways and neighboring-municipality border POIs (Governor Generoso, Tarragona, Lupon) are excluded.
+- Multi-segment roads are consolidated to one representative street point per `(road, barangay)` pair. Duplicate entries against existing IDs `0..423` and within new OSM records are removed.
+- Full OSM element IDs, verified barangays, coordinates and alternate names (`alt_name`, `old_name`, `short_name`, `official_name`) are recorded under `osm26Barangays` in `maps/location-search-sources.json`.
+- Super Admin location additions, coordinate edits, verification updates and deactivations are stored in Cloudflare D1 (`location_overrides`) and synced to Passenger and Driver clients via `/api/locations` without application redeployment.
+

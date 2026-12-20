@@ -81,7 +81,7 @@ public class Main extends Activity {
  void loadLocations(){
   try(Scanner file=new Scanner(getAssets().open("locations.js"),"UTF-8")){
    String source=file.useDelimiter("\\A").next();
-   JSONArray rows=new JSONArray(source.substring(source.indexOf('['),source.lastIndexOf(']')+1));
+   JSONArray rows=RideActions.parseLocations(source);
    String[] labels=new String[rows.length()];
    double[][] coords=new double[rows.length()][2];
    for(int i=0;i<rows.length();i++){
@@ -92,6 +92,15 @@ public class Main extends Activity {
    }
    places=labels;stops=coords;
   }catch(IOException|JSONException e){toast("Only the original locations are available.");}
+ }
+ String placeName(int index){
+  return index>=0&&index<places.length?places[index]:"Mati location #"+index;
+ }
+ String destName(JSONObject ride){
+  if(ride==null)return placeName(b);
+  JSONArray dp=ride.optJSONArray("destPin");
+  if(dp!=null&&dp.length()==2)return "Destination pin ("+dp.optDouble(0)+", "+dp.optDouble(1)+")";
+  return placeName(ride.optInt("b"));
  }
  double estimatedKm(){
   if(draft!=null)return distance(draft,b);
@@ -664,7 +673,7 @@ public class Main extends Activity {
   for(int i=0;i<history.length();i++){
    JSONObject j=history.optJSONObject(i);
    if(j.optInt("s")==6&&j.optInt("stars")==0&&!j.isNull("id")){
-    labels.add(j.optString("ref")+" · "+places[j.optInt("b")]+" · "+money(j.optDouble("fare",0)));ids.add(j.optString("id"));
+    labels.add(j.optString("ref")+" · "+destName(j)+" · "+money(j.optDouble("fare",0)));ids.add(j.optString("id"));
    }
   }
   if(ids.isEmpty()){toast("No unrated trips yet");return;}
@@ -866,7 +875,9 @@ public class Main extends Activity {
    }else if(s!=0){
     LinearLayout summary=panel();
 
-    text(summary,(driver&&s==1?t.optString("km")+" km to pickup":pin()!=null?"Custom pickup":places[from])+" → "+places[to],18,white,true);
+    text(summary,(driver&&s==1?t.optString("km")+" km to pickup":pin()!=null?"Custom pickup":placeName(from))+" → "+destName(t),18,white,true);
+    String noteText=RideActions.value(t,"pickupNote");
+    if(!noteText.isEmpty())text(summary,"Pickup note: "+noteText,14,white,false);
     text(summary,cars[t.optInt("v")]+"  ·  "+t.optInt("n")+" pax  ·  "+t.optInt("minutes")+" min  ·  "+money(t.optDouble("fare",0)),17,lime,true);
    }
    if(s!=0){
@@ -933,7 +944,7 @@ public class Main extends Activity {
   return ride.optLong("updated")>0?fmt.format(new Date(ride.optLong("updated")))+" PHT":"Time unavailable";
  }
  String pickupName(JSONObject ride){
-  return ride.optBoolean("custom")||ride.optInt("custom")==1?"Custom pickup pin":places[ride.optInt("a")];
+  return ride.optBoolean("custom")||ride.optInt("custom")==1?"Custom pickup pin":placeName(ride.optInt("a"));
  }
  void history(){history(0);}
  void history(int filter){
@@ -958,7 +969,7 @@ public class Main extends Activity {
    LinearLayout item=inset(box,card);
    text(item,rideDate(ride),13,muted,false);
    text(item,"●   "+pickupName(ride),17,white,true);
-   text(item,"◉   "+places[ride.optInt("b")],17,white,true);
+   text(item,"◉   "+destName(ride),17,white,true);
    if(!done){text(item,"Cancelled or expired",14,muted,false);continue;}
    text(item,"Completed  ·  "+cars[ride.optInt("v")]+"  ·  "+ride.optString("method")+"  ·  "+money(ride.optDouble("fare",0)),14,lime,true);
    if(ride.optInt("stars")>0)text(item,"★ "+ride.optInt("stars")+" / 5",14,white,true);
@@ -982,7 +993,7 @@ public class Main extends Activity {
   double total=ride.optDouble("fare",0),extra=ride.optInt("extra");
   String[][] rows={{"Ride ID",ride.optString("id",ride.optString("ref"))},{"Date & time",rideDate(ride)},
    {"Passenger",snap.optString("passenger",t.optString("name"))},{"Driver",snap.optString("driver","Not recorded")},
-   {"Vehicle",vehicle},{"Pickup",pickupName(ride)},{"Drop-off",places[ride.optInt("b")]},
+   {"Vehicle",vehicle},{"Pickup",pickupName(ride)},{"Drop-off",destName(ride)},
    {"Base fare",money(total-extra)},{"Extra pickup fee",extra>0?money(extra):null},
    {"Payment method",ride.optString("method","Not recorded")},{"Payment status","Confirmed · Test"},{"Total paid",money(total)}};
   StringBuilder copy=new StringBuilder("MatiWheels · Pilot receipt · No real payment\n");
@@ -1183,7 +1194,8 @@ public class Main extends Activity {
   JSONObject trip=t.optJSONObject("trip");
   js("map.guide("+(liveTrip()&&trip!=null?trip.toString():"null")+")");
   boolean edit=editable();
-  js("map.show("+(edit?a:t.optInt("a"))+","+(edit&&driver?"null":String.valueOf(edit?b:t.optInt("b")))+","+pin()+","+editable()+","+(fit?"true":"undefined")+")");
+  JSONArray dp=edit?null:t.optJSONArray("destPin");
+  js("map.show("+(edit?a:t.optInt("a"))+","+(edit&&driver?"null":String.valueOf(edit?b:t.optInt("b")))+","+pin()+","+editable()+","+(fit?"true":"undefined")+","+(dp!=null?dp.toString():"null")+")");
  }
  void mount(){
   if(web==null){
@@ -1209,7 +1221,7 @@ public class Main extends Activity {
       String file=uri.getLastPathSegment();
       if(Arrays.asList("maplibre-gl.css","maplibre-gl-csp.js","maplibre-gl-csp-worker.js").contains(file))
        try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":"text/css","UTF-8",getAssets().open("maplibre-5.24.2/"+file));}catch(IOException e){}
-      if(Arrays.asList("map.html","leaf.js","leaf.css","map.css","locations.js","streets.js","vector-map.js").contains(file))
+      if(Arrays.asList("map.html","leaf.js","leaf.css","map.css","locations.js","coverage.js","streets.js","vector-map.js").contains(file))
        try{return new WebResourceResponse(file.endsWith("js")?"application/javascript":file.endsWith("css")?"text/css":"text/html","UTF-8",getAssets().open(file));}catch(IOException e){}
      }
      return new WebResourceResponse("text/plain","UTF-8",null);
@@ -1247,7 +1259,12 @@ public class Main extends Activity {
   stopGps();int tok=ticket;
   LocationManager lm=(LocationManager)getSystemService(LOCATION_SERVICE);
   listener=new LocationListener(){
-   public void onLocationChanged(Location p){if(tok!=ticket||!p.hasAccuracy()||p.getAccuracy()>100||System.currentTimeMillis()-p.getTime()>30000)return;stopGps();apply(p.getLatitude(),p.getLongitude(),true);if(note!=null)note.append("  Current GPS ±"+Math.round(p.getAccuracy())+" m · Check selected pickup");}
+   public void onLocationChanged(Location p){
+    long now=System.currentTimeMillis();
+    if(tok!=ticket||p==null||!Double.isFinite(p.getLatitude())||!Double.isFinite(p.getLongitude())||!p.hasAccuracy()||!Float.isFinite(p.getAccuracy())||p.getAccuracy()<0||p.getAccuracy()>100||p.getTime()<now-30000||p.getTime()>now+5000)return;
+    stopGps();apply(p.getLatitude(),p.getLongitude(),true);
+    if(note!=null)note.append("  GPS "+RideActions.gpsQuality(p.getAccuracy())+" ±"+Math.round(p.getAccuracy())+" m · Check selected pickup");
+   }
    public void onStatusChanged(String p,int s,Bundle b){}
    public void onProviderEnabled(String p){}
    public void onProviderDisabled(String p){}

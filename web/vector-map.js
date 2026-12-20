@@ -24,8 +24,8 @@ window.mwVectorMap = (() => {
   return loader
  }
  const lngLat=p=>[p[1],p[0]]
- // 0: unknown, 1: minor delay, 2: moderate (orange), 3: heavy (red), 4: severe/closure (dark red)
- const colors=['#64748b','#f59e0b','#ff8529','#ff3048','#991b1b']
+ // 0: unavailable (gray), 1: moderate (yellow), 2: slow (orange), 3: heavy (red), 4: severe/closure (dark red)
+ const colors=['#64748b','#eab308','#f97316','#ff3048','#991b1b']
  const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
  const flowTileQuery='?apiVersion=2&tileSize=512&style=light'
  function shortestAngle(from,to){
@@ -128,7 +128,7 @@ window.mwVectorMap = (() => {
   dimToggle.type='button';dimToggle.className='mw-dim-toggle'
   dimToggle.textContent='3D';dimToggle.setAttribute('aria-pressed','true')
   dimToggle.title='Toggle 3D driving tilt / 2D overview'
-  let prefer3D=true,trafficVisible=options?.trafficEnabled!==false
+  let prefer3D=true,trafficVisible=options?.trafficEnabled!==false,themeMode=stage.dataset.navTheme||'day'
   if(!options.preview)stage.append(status,dimToggle)
   let attempt,state,disposed=false
   dimToggle.onclick=()=>{
@@ -156,6 +156,7 @@ window.mwVectorMap = (() => {
   return {
    update(value){state=value;attempt.update(value)},
    setTraffic(next){trafficVisible=!!next;attempt?.setTraffic?.(trafficVisible)},
+   setTheme(mode){themeMode=mode==='night'?'night':'day';stage.dataset.navTheme=themeMode},
    remove(){disposed=true;attempt.remove();status.remove();dimToggle.remove()}
   }
  }
@@ -183,11 +184,15 @@ window.mwVectorMap = (() => {
    onFailure(/429/.test(error?.message)?'limit':/webgl/i.test(error?.message)?'device':'unavailable')
   }
   const timeout=setTimeout(fail,raster?16000:11000)
-  const resize=new ResizeObserver(()=>{if(!removed){map?.resize();schedule()}})
+  let resizeRaf=0
+  const resize=new ResizeObserver(()=>{
+   if(removed||resizeRaf)return
+   resizeRaf=requestAnimationFrame(()=>{resizeRaf=0;if(!removed){map?.resize();schedule()}})
+  })
   function remove(){
    if(removed)return
-   removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf);cancelAnimationFrame(markerRaf)
-   recent.clear();baseTiles.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',schedule)
+   removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf);cancelAnimationFrame(markerRaf);cancelAnimationFrame(resizeRaf)
+   recent.clear();baseTiles.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',onViewChange)
    document.removeEventListener?.('visibilitychange',visibility)
    for(const [event,handler] of mapListeners)map?.off?.(event,handler)
    mapListeners.length=0
@@ -197,6 +202,23 @@ window.mwVectorMap = (() => {
    if(isTomTom||hybridTraffic)try{gl?.removeProtocol(protocol)}catch{}
    host.remove();credit.remove();delete stage.dataset.vector;delete stage.dataset.provider
    if(!leaflet.hasLayer(tiles))tiles.addTo(leaflet)
+  }
+  // A Leaflet gesture moves the pins immediately. MapLibre paints later,
+  // sometimes several frames later on mobile. Keep the last painted canvas
+  // registered to Leaflet until the next WebGL frame actually replaces it.
+  let painted=null
+  function alignPreview(){
+   if(!painted||removed)return
+   const {canvas,center,zoom,width,height}=painted
+   const point=leaflet.latLngToContainerPoint(center)
+   const scale=leaflet.getZoomScale(leaflet.getZoom(),zoom)
+   const x=point.x-width*scale/2,y=point.y-height*scale/2
+   canvas.style.transformOrigin='0 0'
+   canvas.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+scale+')'
+  }
+  function onViewChange(){
+   if(preview)alignPreview()
+   schedule()
   }
   function schedule(){
    if(!removed&&map&&s&&!raf)raf=requestAnimationFrame(draw)
@@ -418,6 +440,9 @@ window.mwVectorMap = (() => {
    }
    // Bound the cost of the high-DPI driving canvas while keeping labels sharp.
    if(!preview&&window.devicePixelRatio>2)mapOptions.pixelRatio=2
+   // Leaflet already bounds gestures. A second bounds constraint changes
+   // the GL center and minimum zoom independently on tall phone screens.
+   if(preview)delete mapOptions.maxBounds
    map=new gl.Map(mapOptions)
    function activate(){
     // A style or GeoJSON route can load without a usable street tile. Keep
@@ -512,9 +537,17 @@ window.mwVectorMap = (() => {
     baseTiles.add(e.sourceId);activate()
    })
    listen('load',()=>{loaded=true;activate()})
-   listen('render',()=>{activate();checkContent()})
+   listen('render',()=>{
+    if(preview&&!removed){
+     const c=map.getCenter(),canvas=map.getCanvas()
+     // MapLibre uses 512px tiles, Leaflet uses 256px.
+     painted={canvas,center:[c.lat,c.lng],zoom:map.getZoom()+1,width:canvas.clientWidth,height:canvas.clientHeight}
+     alignPreview()
+    }
+    activate();checkContent()
+   })
    listen('idle',()=>checkContent(true))
-   resize.observe(host);leaflet.on('move zoom resize',schedule);schedule()
+   resize.observe(host);leaflet.on('move zoom resize',onViewChange);schedule()
   }
   document.addEventListener?.('visibilitychange',visibility)
   init().catch(fail)

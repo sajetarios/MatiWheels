@@ -675,8 +675,34 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
       .tariffVehicle h3 { margin-bottom:4px; }
       .tariffSource { margin:2px 0 0; }
     }
+    .locTabs { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 14px; }
+    .locTabs button { flex:1 1 120px; min-height:40px; padding:8px 10px; border-radius:9px; font-size:13px; background:#232923; border:1px solid #3c4639; color:#eef2ea; }
+    .locTabs button[aria-pressed="true"] { background:#ebff68; color:#101112; border-color:#ebff68; font-weight:750; }
+    .locStats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); gap:8px; margin:10px 0 14px; }
+    .locStats article { padding:10px 12px; border-radius:11px; background:#161a16; border:1px solid #353e32; min-width:0; }
+    .locStats small { display:block; font-size:11px; color:#aebaa8; }
+    .locStats b { display:block; font-size:20px; margin:4px 0 0; color:#ebff68; }
+    .locMapWrap { background:#131814; border:1px solid #364034; border-radius:14px; padding:10px; margin:12px 0; min-width:0; }
+    .locMapSvg { display:block; width:100%; height:auto; max-height:360px; background:#0f161a; border-radius:10px; cursor:crosshair; touch-action:manipulation; }
+    .locForm { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:10px; margin:12px 0; padding:12px; border-radius:12px; background:#161b16; border:1px solid #384336; }
+    .locForm label { display:block; font-size:12px; color:#c4cdc0; min-width:0; }
+    .locForm input:not([type=checkbox]),.locForm select,.locForm textarea { display:block; width:100%; min-width:0; margin-top:4px; padding:9px 10px; border-radius:8px; border:1px solid #444f41; background:#101410; color:#fafaf8; font:inherit; font-size:14px; }
+    .locForm textarea { min-height:92px; resize:vertical; font-family:ui-monospace,monospace; font-size:12px; }
+    .locFormFull { grid-column:1 / -1; }
+    .locCheckRow { display:flex; flex-wrap:wrap; gap:14px; align-items:center; grid-column:1 / -1; }
+    .locCheckRow label { display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; color:#eef2ea; }
+    .locCheckRow input[type=checkbox] { width:18px; height:18px; accent-color:#ebff68; margin:0; }
+    .locBadge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:700; margin-right:6px; background:#293326; color:#d8e7cf; }
+    .locBadge.ok { background:#273b21; color:#c8f48c; }
+    .locBadge.warn { background:#3e2f1e; color:#ffd08a; }
+    .locBadge.off { background:#352527; color:#f4a8b0; }
+    .locBarangayCard { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px; border:1px solid #85988766; border-radius:12px; min-width:0; }
+    .locBarangayCard label { display:flex; align-items:center; gap:10px; cursor:pointer; min-width:0; flex:1; }
+    .locBarangayCard small { font-size:12px; color:#aebaa8; white-space:nowrap; }
     @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; } }
   </style>
+  <script src="/coverage.js?v=53"></script>
+  <script src="/locations.js?v=53"></script>
   <script src="/tariff-preview.js?v=27"></script>
   <script src="/sessions.js?v=1"></script><script src="/admin/admin.js?v=27&amp;fuel=1"></script>
 </html>

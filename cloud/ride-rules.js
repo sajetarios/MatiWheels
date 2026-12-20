@@ -67,8 +67,11 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
   for (const r of rows) {
     const d = unpack(r);
     const waived = paid && d.passUntil > Date.now();
+    const maxStatic = Math.max(q.a < 10000 ? q.a : -1, q.b < 10000 ? q.b : -1);
+    const needsDynamic = q.a >= 10000 || q.b >= 10000;
     if (
-      Math.max(q.a,q.b) >= (d.locationCount || 6) ||
+      (maxStatic >= (d.locationCount || 6)) ||
+      (needsDynamic && (d.locationCount || 6) < points.length) ||
       !matchingReady(d) ||
       d.vehicle !== q.v ||
       !integer(d.check.vehicle.seats, q.n, [6,1,5][q.v]) ||
@@ -76,7 +79,7 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
       (paid ? !waived && (d.serviceCents||0)<fee : d.balance < fee)
     )
       continue;
-    const km = distance(q.pin || points[q.a], d.pin || points[d.zone]);
+    const km = distance(q.pickupPos || q.pin || points[q.a], d.pin || points[d.zone]);
     // Favorite requests never silently become an ordinary or distant pickup.
     if (
       q.favorite === true &&

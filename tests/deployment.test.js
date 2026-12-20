@@ -191,6 +191,22 @@ test("Coverage upgrade preserves saved areas and rejects unrelated statements", 
   } finally { f.db.close(); }
 });
 
+test("Locations and navigation upgrade is additive, idempotent, and rejects unrelated statements", async () => {
+  const locationsNav = await readFile("cloud/migrations/0009-locations-nav.sql", "utf8");
+  const f = fixture();
+  try {
+    const before = f.db.prepare("SELECT * FROM accounts").all();
+    await assert.rejects(prepareProduction({ env, migration, locationsNav: locationsNav + "DROP TABLE accounts;", ...f }));
+    const first = await prepareProduction({ env, migration, locationsNav, ...f });
+    assert.ok(first.createdObjects > 7);
+    assert.deepEqual(f.db.prepare("SELECT * FROM accounts").all(), before);
+    f.db.exec("INSERT INTO location_overrides(id,name,lat,lon,category,barangay_id,address,aliases_json,source,verified,active,updated_at,rev) VALUES(10000,'Bobon Test Point',6.8707,126.3118,'Landmark',1102509002,'','[]','admin',1,1,1,1)");
+    const second = await prepareProduction({ env, migration, locationsNav, ...f });
+    assert.equal(second.createdObjects, 0);
+    assert.equal(f.db.prepare("SELECT name FROM location_overrides WHERE id=10000").get().name, "Bobon Test Point");
+  } finally { f.db.close(); }
+});
+
 test("Alert migration is additive, empty by default, credential gated and rerunnable", async () => {
   const alerts = await readFile("cloud/migrations/0008-alerts.sql","utf8");
   const secrets = Object.fromEntries(["VAPID_PUBLIC_KEY","VAPID_PRIVATE_KEY","MW_ALERT_CLOCK","FCM_SERVICE_ACCOUNT"].map(name=>[name,{type:"secret_text"}]));

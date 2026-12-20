@@ -225,11 +225,32 @@ html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer 
 #placeSearch input { font-size: 16px; color: white; margin-top: 8px; background: #111512; }
 #placeSearch small { display: block; color: #bcc7bb; padding: 6px 0; font-size: 12px; font-weight: 400; }
 #placeSearch .placeResults { max-height: min(34dvh, 300px); overflow: auto; overscroll-behavior: contain; }
-#placeSearch .placeResults button { text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid #404841; overflow-wrap: anywhere; }
-#placeSearch .placeResults button small { padding: 3px 0 0; }
+#placeSearch .placeResults button { text-align: left; background: transparent; border-radius: 0; border-bottom: 1px solid #404841; overflow-wrap: anywhere; display: grid; gap: 2px; padding: 10px 6px; }
+#placeSearch .placeResults button strong { font-size: 15px; font-weight: 650; color: #f6f8f1; line-height: 1.3; }
+#placeSearch .placeResults button small { padding: 0; color: #b6c2b1; font-size: 12px; line-height: 1.35; }
 #placeSearch .placeResults button:is(:hover,:focus) { background: #374139; }
+#placeSearch .placeToolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; margin: 8px 0 4px; align-items: center; }
+#placeSearch .placeBarangay { width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 6px 8px; border: 1px solid #3c483a; border-radius: 12px; background: #161b17; color: #f2f5ec; font-size: 13px; }
+#placeSearch .placePinBtn, #placeSearch .placeFavBtn { width: auto; min-height: 44px; padding: 8px 10px; border: 1px solid #465441; border-radius: 12px; background: #263026; color: #e8f3cd; font-size: 12px; white-space: nowrap; }
+#placeSearch .placeQuick { display: grid; gap: 6px; margin: 4px 0 6px; padding: 6px 0; border-bottom: 1px solid #333b33; }
+#placeSearch .placeQuickTitle { display: block; font-size: 11px; font-weight: 650; color: #b9c8a6; margin-bottom: 4px; letter-spacing: .03em; }
+#placeSearch .placeQuickChips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+#placeSearch .placeChip { flex: none; width: auto; min-height: 36px; padding: 6px 11px; border: 1px solid #44513f; border-radius: 18px; background: #242b24; color: #eef3e8; font-size: 12px; white-space: nowrap; }
+#placeSearch .placeSourceRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+#placeSearch .placeSourceRow .placeSource { flex: 1 1 180px; }
+#placeSearch .placeSuggestBtn { width: auto; min-height: 36px; padding: 6px 10px; border: 1px solid #485643; border-radius: 10px; background: #232a23; color: #dceab9; font-size: 12px; }
 #placeSearch .placeFilters { display: flex; gap: 6px; overflow-x: auto; margin: 2px 0 8px; padding-block: 3px; scrollbar-width: thin; overscroll-behavior-x: contain; }
 #placeSearch .placeFilters button { flex: none; width: auto; min-height: 44px; padding: 8px 12px; border: 1px solid #3c483a; border-radius: 22px; font-size: 12px; white-space: nowrap; }
+#pickupNoteBox { margin-top: 6px; padding-top: 6px; border-top: 1px solid #333b33; }
+#pickupNote { width: 100%; box-sizing: border-box; min-height: 42px; padding: 8px 10px; border: 1px solid #394338; border-radius: 10px; background: #141915; color: #f2f5ec; font-size: 14px; }
+#suggestPlaceDialog { margin: auto; width: min(92vw, 400px); padding: 18px; border: 1px solid #465341; border-radius: 20px; background: #1a1f1c; color: #f2f5ec; }
+#suggestPlaceDialog h3 { margin: 0 0 6px; font-size: 18px; }
+#suggestPlaceDialog p { margin: 0 0 10px; font-size: 13px; color: #bcc7b7; }
+#suggestPlaceDialog label { display: grid; gap: 4px; margin: 8px 0; font-size: 12px; color: #d6e1cf; }
+#suggestPlaceDialog :is(input, select) { width: 100%; box-sizing: border-box; min-height: 42px; padding: 8px 10px; border: 1px solid #3c473b; border-radius: 10px; background: #101412; color: #fff; font-size: 15px; }
+#suggestPlaceDialog .suggestActions { display: flex; gap: 8px; margin-top: 12px; }
+#suggestPlaceDialog .suggestActions button { flex: 1; min-height: 44px; border-radius: 12px; border: 1px solid #445040; background: #29312a; color: #f2f5ec; font-weight: 600; }
+#suggestPlaceDialog .suggestActions button.primary { background: #ebff68; color: #151a10; border-color: #ebff68; }
 html[data-role=passenger] #form select.placeNative { position: absolute; width: 1px !important; max-width: 1px; height: 1px; min-height: 0 !important; padding: 0 !important; margin: 0; opacity: 0; pointer-events: none; }
 html[data-role=passenger] #form .placeField { position: relative; display: grid; align-content: center; gap: 2px; width: 100%; min-width: 0; min-height: 44px; padding: 6px 20px 6px 0; margin: 0; background: transparent; border-radius: 6px; text-align: left; color: #f2f5ec; }
 #form .placeField strong { display: block; color: #f2f5ec; font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
