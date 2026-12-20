@@ -44,6 +44,37 @@ public class LiveService extends Service implements LocationListener {
  private Location last,delivered;
  private boolean sending=false,started=false,ended=false;
  private long sentTime=0,success=0;
+ private static LiveService active;
+ private boolean flushRequested;
+ // Called only on the main looper, after checking the session and ride.
+ static long deliveredAt(boolean flush){
+  LiveService service=active;
+  if(service==null)return 0;
+  if(flush&&service.last!=null&&service.last.getTime()>service.sentTime){
+   service.flushRequested=true;
+   if(!service.sending){service.ui.removeCallbacks(service.pulse);service.ui.post(service.pulse);}
+  }
+  return service.sentTime;
+ }
+ // Browser selectors need the matching host-only cookie. Never send other cookies.
+ static void authorize(HttpURLConnection c,String key) throws IOException {
+  c.setRequestProperty("Authorization","Bearer "+key);
+  if(!key.matches("mw[pt]\\.[0-9a-f]{32}"))return;
+  if(!Main.END.equals(c.getURL().toString()))throw new IOException("Wrong origin");
+  String cookie=android.webkit.CookieManager.getInstance().getCookie(Main.END);
+  String prefix="__Host-mw-"+key.substring(4)+"=";
+  if(cookie!=null)for(String part:cookie.split(";")){
+   String field=part.trim();
+   if(field.startsWith(prefix)&&field.substring(prefix.length()).matches("[0-9a-f]{32}")){
+    String gate=c.getRequestProperty("Cookie");
+    c.setRequestProperty("Cookie",gate==null?field:gate+"; "+field);
+    return;
+   }
+  }
+  throw new IOException("Session expired");
+ }
+ private static volatile String owner="";
+ static boolean owns(String key,String trip){return !trip.isEmpty()&&trip.equals(ride)&&key.equals(owner);}
  public IBinder onBind(Intent intent){return null;}
  public int onStartCommand(Intent intent,int flags,int startId){
   if(intent==null||"STOP".equals(intent.getAction())){stopSelf();return START_NOT_STICKY;}
@@ -62,7 +93,7 @@ public class LiveService extends Service implements LocationListener {
    speech=new android.speech.tts.TextToSpeech(this,code->ui.post(()->{
     if(!ended&&code==0&&speech!=null)ready=speech.setLanguage(Locale.US)>=0;
    }));
-   navigationFix=null;ride=id;message="Waiting for GPS…";
+   navigationFix=null;active=this;owner=token;ride=id;message="Waiting for GPS…";
    lm=getSystemService(LocationManager.class);
    boolean found=false;
    for(String provider:new String[]{"gps","network"})try{
@@ -108,7 +139,7 @@ public class LiveService extends Service implements LocationListener {
    boolean moving=p!=null&&p.hasSpeed()&&p.getSpeed()>=1.5f;
    nextDelay=moving?3000:8000;
    boolean current=p!=null&&p.getTime()>sentTime&&System.currentTimeMillis()-p.getTime()<22000&&p.hasAccuracy()&&p.getAccuracy()<=100&&RideActions.inMati(p.getLatitude(),p.getLongitude());
-   if(started&&current&&delivered!=null&&System.currentTimeMillis()-sentTime<15000
+   if(!flushRequested&&started&&current&&delivered!=null&&System.currentTimeMillis()-sentTime<15000
       &&(!p.hasSpeed()||p.getSpeed()<=1)&&p.getAccuracy()>=delivered.getAccuracy()*.6
       &&p.distanceTo(delivered)<5){
     ui.postDelayed(this,8000);
@@ -116,17 +147,17 @@ public class LiveService extends Service implements LocationListener {
    }
    String op=!started?"liveStart":current?"liveFix":"liveCheck";
    if(!current&&(last==null||System.currentTimeMillis()-last.getTime()>22000||last.getTime()!=sentTime))message="Waiting for accurate GPS in Mati…";
-   sending=true;
+   flushRequested=false;sending=true;
    calls.execute(()->{
     int code=post(op,p);
     ui.post(()->{
      if(ended)return;
      sending=false;
-     if(code==401||code==403||code==409){stopSelf();return;}
+     if(code==401||code==403||code==409||(code==400&&!op.equals("liveFix"))){stopSelf();return;}
      if(code!=200){message=code==400?"Waiting for GPS…":"GPS update delayed";return;}
      started=true;success=SystemClock.elapsedRealtime();
      if(op.equals("liveFix")){delivered=p;sentTime=p.getTime();message="Sharing GPS ("+RideActions.gpsQuality(p.getAccuracy())+") · ±"+Math.round(p.getAccuracy())+" m";}
-     if(op.equals("liveStart")){ui.removeCallbacks(pulse);ui.post(pulse);}
+     if(flushRequested||op.equals("liveStart")){ui.removeCallbacks(pulse);ui.post(pulse);}
     });
    });
   }
@@ -140,7 +171,7 @@ public class LiveService extends Service implements LocationListener {
     q.put("pos",new JSONArray().put(p.getLatitude()).put(p.getLongitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy());
    }
    c=PilotAccess.open(Main.END,null);c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setRequestMethod("POST");
-   c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+token);
+   c.setRequestProperty("Content-Type","application/json");authorize(c,token);
    try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
    int result=PilotAccess.status(c,null);
    if(result==200&&op.equals("liveFix")){
@@ -154,7 +185,7 @@ public class LiveService extends Service implements LocationListener {
  }
  public void onDestroy(){
   if(speech!=null){speech.stop();speech.shutdown();}spoken.clear();voiceRide="";
-  ended=true;ride="";message="";navigationFix=null;ui.removeCallbacksAndMessages(null);
+  ended=true;active=null;owner="";ride="";message="";navigationFix=null;ui.removeCallbacksAndMessages(null);
   if(lm!=null)try{lm.removeUpdates(this);}catch(Exception ignored){}
   if(!sid.isEmpty())calls.execute(()->post("liveStop",null));
   calls.shutdown();stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();

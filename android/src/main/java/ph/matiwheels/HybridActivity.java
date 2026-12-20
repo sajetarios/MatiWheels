@@ -1,0 +1,203 @@
+package ph.matiwheels;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.location.Location;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import androidx.webkit.*;
+import com.google.firebase.messaging.FirebaseMessaging;
+import java.util.Collections;
+import org.json.JSONObject;
+
+public final class HybridActivity extends Activity {
+ private static final String ORIGIN=BuildConfig.PILOT_API.replace("/api/pilot","");
+ private static final String FINE="android.permission.ACCESS_FINE_LOCATION",COARSE="android.permission.ACCESS_COARSE_LOCATION",NOTIFY="android.permission.POST_NOTIFICATIONS";
+ private WebView page;
+ private ValueCallback<Uri[]> picker;
+ private Runnable permissionResult,afterResume;
+ private volatile String account="";
+ private String pendingRide="";
+ private volatile int generation;
+ private boolean visible,openInbox;
+ private boolean granted(String p){return checkSelfPermission(p)==PackageManager.PERMISSION_GRANTED;}
+ private boolean alertsAllowed(){return (Build.VERSION.SDK_INT<33||granted(NOTIFY))&&getSystemService(NotificationManager.class).areNotificationsEnabled();}
+ private boolean portal(Uri u){
+  if(u==null||!"https".equals(u.getScheme())||!Uri.parse(ORIGIN).getEncodedAuthority().equals(u.getEncodedAuthority()))return false;
+  String path=u.getEncodedPath();
+  return "/".equals(path)||"/passenger/".equals(path)||"/driver/".equals(path)||"/join/".equals(path)||"/test-access".equals(path)&&BuildConfig.DEBUG;
+ }
+ private boolean trusted(){return page!=null&&page.getUrl()!=null&&portal(Uri.parse(page.getUrl()));}
+ private void permissions(String[] names,Runnable callback){
+  if(permissionResult!=null||!visible){callback.run();return;}
+  permissionResult=callback;
+  requestPermissions(names,73);
+ }
+ public void onRequestPermissionsResult(int code,String[] names,int[] results){
+  super.onRequestPermissionsResult(code,names,results);
+  if(code==73&&permissionResult!=null){
+   Runnable next=permissionResult;permissionResult=null;
+   if(visible)next.run();else afterResume=next;
+  }
+ }
+ public void onCreate(Bundle state){
+  super.onCreate(state);
+  openInbox="ph.matiwheels.OPEN_ALERT".equals(getIntent().getAction());
+  page=new WebView(this);
+  FrameLayout root=new FrameLayout(this);
+  root.setOnApplyWindowInsetsListener((v,i)->{
+   v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
+  });
+  root.addView(page);setContentView(root);
+  WebSettings settings=page.getSettings();
+  settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
+  settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
+  settings.setGeolocationEnabled(true);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+  CookieManager.getInstance().setAcceptThirdPartyCookies(page,false);
+  if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
+   new AlertDialog.Builder(this).setMessage("Update Android System WebView or Chrome to open MatiWheels.").setCancelable(false).setPositiveButton("Close",(d,w)->finish()).show();return;
+  }
+  WebViewCompat.addWebMessageListener(page,"MatiAndroid",Collections.singleton(ORIGIN),
+   (view,msg,source,main,reply)->{
+    if(!main||!trusted()||msg.getType()!=WebMessageCompat.TYPE_STRING)return;
+    try{
+     String raw=msg.getData();
+     if(raw==null||raw.length()>512)return;
+     handle(new JSONObject(raw),reply);
+    }catch(Exception ignored){}
+   });
+  page.setWebViewClient(new WebViewClient(){
+   public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
+    Uri u=r.getUrl();
+    if(!r.isForMainFrame())return true;
+    if(portal(u))return false;
+    if(r.hasGesture()&&("tel".equals(u.getScheme())||"sms".equals(u.getScheme())||"https".equals(u.getScheme()))){
+     try{startActivity(new Intent("tel".equals(u.getScheme())?Intent.ACTION_DIAL:Intent.ACTION_VIEW,u));}catch(ActivityNotFoundException ignored){}
+    }
+    return true;
+   }
+   public void onPageStarted(WebView v,String url,Bitmap icon){
+    generation++;
+    if(!portal(Uri.parse(url)))v.stopLoading();
+   }
+   public void onPageFinished(WebView v,String url){CookieManager.getInstance().flush();}
+   public void onReceivedError(WebView v,WebResourceRequest req,WebResourceError err){
+    if(req.isForMainFrame()&&!isFinishing()&&!isDestroyed())
+     new AlertDialog.Builder(HybridActivity.this).setMessage("MatiWheels could not connect. Check your internet connection.")
+      .setPositiveButton("Retry",(d,w)->v.loadUrl(ORIGIN+"/")).setNegativeButton("Close",(d,w)->finish()).show();
+   }
+  });
+  page.setWebChromeClient(new WebChromeClient(){
+   public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback callback){
+    Runnable answer=()->callback.invoke(origin,trusted()&&(ORIGIN.equals(origin)||(ORIGIN+"/").equals(origin))&&(granted(FINE)||granted(COARSE)),false);
+    if(!trusted()||!(ORIGIN.equals(origin)||(ORIGIN+"/").equals(origin))||granted(COARSE))answer.run();
+    else permissions(new String[]{COARSE,FINE},answer);
+   }
+   public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> next,FileChooserParams params){
+    if(!trusted()||picker!=null)return false;
+    picker=next;
+    try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),75);}
+    catch(Exception e){picker=null;next.onReceiveValue(null);}
+    return true;
+   }
+  });
+  page.loadUrl(ORIGIN+"/");
+ }
+ protected void onActivityResult(int code,int result,Intent data){
+  super.onActivityResult(code,result,data);
+  if(code==75&&picker!=null){
+   Uri uri=result==RESULT_OK&&data!=null?data.getData():null;
+   picker.onReceiveValue(trusted()&&uri!=null&&"content".equals(uri.getScheme())?new Uri[]{uri}:null);picker=null;
+  }
+ }
+ private void answer(JavaScriptReplyProxy port,int seq,String error,JSONObject result){
+  try{port.postMessage(new JSONObject().put("seq",seq).put("error",error).put("result",result).toString());}catch(Exception ignored){}
+ }
+ private void stopRide(){pendingRide="";stopService(new Intent(this,LiveService.class));}
+ private void handle(JSONObject q,JavaScriptReplyProxy port)throws Exception{
+  int seq=q.getInt("seq"),epoch=generation;
+  String op=q.getString("op"),key=q.getString("key"),role=q.getString("role"),id=q.optString("ride");
+  if(!key.matches("mw[pt]\\.[a-f0-9]{32}")||!("passenger".equals(role)||"driver".equals(role)))return;
+  String fingerprint=RidePush.fingerprint(key);
+  SharedPreferences prefs=RidePush.prefs(this);
+  JSONObject result=new JSONObject();
+  if(op.equals("bind")){
+   if(!fingerprint.equals(prefs.getString("session",fingerprint)))RidePush.forget(this);
+   if((!account.isEmpty()&&!account.equals(key))||(!LiveService.ride.isEmpty()&&!LiveService.owns(key,LiveService.ride)))stopRide();
+   account=key;
+   CookieManager.getInstance().flush();
+  }else if(!key.equals(account)){answer(port,seq,"Sign in again.",result);return;}
+  else if(op.equals("logout")){
+   generation++;account="";stopRide();RidePush.forget(this);
+  }else if(op.equals("pushOff")){RidePush.forget(this);}
+  else if(op.equals("pushStatus")){
+   result.put("enabled",alertsAllowed()&&prefs.contains("secret")&&fingerprint.equals(prefs.getString("session","")));
+   result.put("renew",alertsAllowed()&&prefs.getBoolean("renew",false));
+   result.put("open",openInbox);openInbox=false;
+  }else if(op.equals("pushOn")){
+   Runnable enroll=()->{
+    if(epoch!=generation||!account.equals(key)||!alertsAllowed()){answer(port,seq,"Allow notifications in Android settings.",null);return;}
+    try{
+     FirebaseMessaging.getInstance().getToken().addOnSuccessListener(this,token->new Thread(()->{
+      try{
+       if(epoch!=generation||!account.equals(key))return;
+       JSONObject data=RidePush.post(new JSONObject().put("op","alertRegister").put("role",role).put("channel","android").put("subscription",token),key);
+       String secret=data.getString("secret");
+       runOnUiThread(()->{
+        if(epoch!=generation||!account.equals(key))return;
+        prefs.edit().putString("secret",secret).putString("session",fingerprint).remove("renew").apply();
+        answer(port,seq,"",result);
+       });
+      }catch(Exception e){runOnUiThread(()->answer(port,seq,"Android notifications are unavailable.",null));}
+     }).start()).addOnFailureListener(this,e->answer(port,seq,"Check Google Play services.",null));
+    }catch(Exception e){answer(port,seq,"Notifications are unavailable on this build.",null);}
+   };
+   if(Build.VERSION.SDK_INT>=33&&!granted(NOTIFY))permissions(new String[]{NOTIFY},enroll);else enroll.run();
+   return;
+  }else if("driver".equals(role)&&id.matches("[a-f0-9]{32}")){
+   if(op.equals("start")){
+    if(!visible||!pendingRide.isEmpty()||!LiveService.ride.isEmpty()){answer(port,seq,"Check your current GPS session.",null);return;}
+    pendingRide=id;
+    Runnable start=()->{
+     if(epoch!=generation||!key.equals(account)||!pendingRide.equals(id)||!visible||!granted(FINE)||!alertsAllowed()){
+      pendingRide="";answer(port,seq,"Allow precise location and notifications while the app is open.",null);return;
+     }
+     try{
+      startForegroundService(new Intent(this,LiveService.class).putExtra("key",key).putExtra("ride",id));
+      answer(port,seq,"",result);
+     }catch(Exception e){answer(port,seq,"Could not start GPS.",null);}
+     pendingRide="";
+    };
+    if(!granted(FINE)||!alertsAllowed())permissions(Build.VERSION.SDK_INT>=33?new String[]{COARSE,FINE,NOTIFY}:new String[]{COARSE,FINE},start);
+    else start.run();
+    return;
+   }else if(op.equals("stop")){if(id.equals(pendingRide)||LiveService.owns(key,id)||LiveService.ride.isEmpty())stopRide();}
+   else if(op.equals("fix")||op.equals("flush")){
+    boolean active=LiveService.owns(key,id);
+    result.put("active",active);
+    if(active){
+     result.put("message",LiveService.message).put("sent",LiveService.deliveredAt(op.equals("flush")));
+     Location loc=LiveService.navigationLocation(id);
+     if(loc!=null){
+      result.put("lat",loc.getLatitude()).put("lon",loc.getLongitude()).put("time",loc.getTime()).put("accuracy",loc.getAccuracy());
+      if(loc.hasBearing())result.put("heading",loc.getBearing());
+      if(loc.hasSpeed())result.put("speed",loc.getSpeed());
+     }
+    }
+   }else return;
+  }else return;
+  answer(port,seq,"",result);
+ }
+ protected void onNewIntent(Intent i){super.onNewIntent(i);if("ph.matiwheels.OPEN_ALERT".equals(i.getAction())){
+  openInbox=true;if(trusted())page.evaluateJavascript("window.mwAlerts?.refreshNative?.()",null);
+ }}
+ protected void onResume(){super.onResume();visible=true;LiveService.visible=true;if(page!=null)page.onResume();if(afterResume!=null){Runnable next=afterResume;afterResume=null;next.run();}}
+ protected void onPause(){visible=false;LiveService.visible=false;if(page!=null)page.onPause();CookieManager.getInstance().flush();super.onPause();}
+ public void onBackPressed(){if(page.canGoBack())page.goBack();else moveTaskToBack(true);}
+ protected void onDestroy(){generation++;if(isFinishing())stopRide();if(picker!=null)picker.onReceiveValue(null);if(page!=null){page.destroy();page=null;}super.onDestroy();}
+}

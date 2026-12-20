@@ -67,9 +67,60 @@ def reachable(page, selector):
     assert result["unobstructed"], (selector, result)
 
 
+def hybrid_notifications(browser, origin):
+    """Use the production HTML bundle with local API and Android port doubles."""
+    for role in ("driver", "passenger"):
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.set_default_timeout(8000)
+        page.add_init_script("""
+          const testRole = '""" + role + """';
+          sessionStorage.setItem('mwPilot:' + testRole, 'mwp.' + 'a'.repeat(32));
+          window.bridgeCalls = [];
+          window.MatiAndroid = {postMessage(raw) {
+            const {seq,op,role} = JSON.parse(raw);
+            bridgeCalls.push([op,role]);
+            queueMicrotask(()=>this.onmessage({data:JSON.stringify({seq,result:{enabled:false}})}));
+          }};
+        """)
+        def handle(route):
+            url = route.request.url
+            if not url.startswith(origin + "/"):
+                return route.abort()
+            path = url[len(origin):].split("?")[0]
+            if path == "/api/pilot":
+                op = route.request.post_data_json["op"]
+                if op == "alerts":
+                    return route.fulfill(json={"items": [], "registered": False})
+                return route.fulfill(json={"role": role, "approved": True, "alertsAvailable": True,
+                    "name": "Test", "register": False, "history": [], "vehicle": 0,
+                    "online": False, "balance": 5000, "currentRate": 12})
+            if path.endswith("/"):
+                path += "index.html"
+            root = (ROOT / "out/pages").resolve()
+            file = (root / path.lstrip("/")).resolve()
+            if file.is_relative_to(root) and file.is_file():
+                return route.fulfill(path=file)
+            route.fulfill(status=404,body="")
+        page.route("**/*",handle)
+        page.on("dialog",lambda d:d.accept())
+        try:
+            page.goto(origin + ("/driver/" if role == "driver" else "/"))
+            page.wait_for_function("bridgeCalls.some(([op])=>op==='pushStatus')")
+            assert page.evaluate("bridgeCalls[0]") == ["bind",role]
+            page.locator(".mw-bell").evaluate("button => button.click()")
+            page.locator('[aria-label="Notification settings"]').click()
+            page.get_by_role("switch", name="Phone notifications").click()
+            page.wait_for_function("bridgeCalls.some(([op])=>op==='pushOn')")
+            assert all(r == role for op,r in page.evaluate("bridgeCalls"))
+        finally:
+            page.close()
+
+
 def run(engine, name, origin):
     binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
     browser = engine.launch(**({"executable_path": binary} if binary else {}))
+    if name == "chromium":
+        hybrid_notifications(browser, origin)
     # Cold starts must never expose the raw account form, even without JS or CSS.
     for role in ("passenger", "driver"):
         page = browser.new_page(viewport={"width": 375, "height": 812})
