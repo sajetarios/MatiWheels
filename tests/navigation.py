@@ -424,6 +424,54 @@ def run(engine, name, base):
         browser.close()
 
 
+def exercise_preview_sync(page, passenger):
+    """Hold the rendered WebGL frame still while changing Leaflet's viewport."""
+    page.evaluate("""passenger => {
+        const original=L.map;
+        L.map=(...args)=>window.gestureMap=original(...args);
+        try {
+            window.view=streets(document.querySelector('#map'),()=>{},()=>{},
+                {passenger,mapProvider:'openfreemap',mapResource:async()=>{throw Error('unexpected request')}});
+        } finally { L.map=original }
+        window.showPins=(point,force)=>view.show(0,passenger?1:null,point,passenger,force);
+        showPins([6.95012,126.21707],true);
+        view.guide(null,true);
+    }""", passenger)
+    page.wait_for_function("() => document.querySelector('.mw-booking-map')?.style.visibility==='visible'", timeout=25000)
+    errors = page.evaluate("""passenger => {
+        const m=gestureMap,canvas=testVector.getCanvas(),pins=[];
+        m.eachLayer(layer=>{if(layer instanceof L.Marker&&layer.options.opacity!==0)pins.push(layer)});
+        if(pins.length!==(passenger?2:1))
+            throw Error('Missing preview markers');
+        const samples=pins.map(pin=>{
+            const p=pin.getLatLng(),q=testVector.project([p.lng,p.lat]);
+            return {pin,x:q.x/canvas.clientWidth,y:q.y/canvas.clientHeight};
+        });
+        function distance(){
+            const r=canvas.getBoundingClientRect();
+            return Math.max(...samples.map(({pin,x,y})=>{
+                const b=pin.getElement().getBoundingClientRect();
+                return Math.hypot(b.left+b.width/2-r.left-r.width*x,b.top+b.height/2-r.top-r.height*y);
+            }));
+        }
+        const errors=[distance()];
+        m.fire('dragstart');
+        m.panBy([56,-78],{animate:false});
+        errors.push(distance());
+        m.setZoom(m.getZoom()-1,{animate:false});
+        errors.push(distance());
+        const center=m.getCenter(),zoom=m.getZoom();
+        showPins([6.95015,126.21709]);
+        if(!m.getCenter().equals(center)||m.getZoom()!==zoom)throw Error('GPS refresh reset manual view');
+        showPins([6.95015,126.21709],true);
+        if(m.getCenter().equals(center))throw Error('Fit pins did not recenter');
+        return errors;
+    }""", passenger)
+    assert max(errors) < 2.5, (passenger, errors)
+    page.evaluate("view.destroy()")
+    assert page.locator(".mw-booking-map").count() == 0
+
+
 def exercise_basemap_recovery(browser, name, base):
     """Real Leaflet/MapLibre assets; synthetic tiles never contact a provider."""
     vector_tile = subprocess.check_output(["node", "--input-type=module", "-e", """
@@ -546,7 +594,12 @@ def exercise_basemap_recovery(browser, name, base):
         assert "3D unavailable" in page.locator(".mw-map-health").text_content(), "A supported renderer must load synthetic tiles"
         assert page.locator(".leaflet-tile-loaded").first.is_visible()
         print(name, "WebGL unavailable: visible street-map fallback and retry PASS")
+    supported = page.locator("#mapStage").get_attribute("data-vector") == "on"
     page.evaluate("view.destroy()")
+    if supported:
+        mode["archive"] = "fail"
+        for passenger in (False, True):
+            exercise_preview_sync(page, passenger)
     assert page.locator(".mw-vector,.mw-map-health,.mw-dim-toggle").count() == 0
     assert not errors, errors
     ctx.close()

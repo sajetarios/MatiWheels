@@ -350,7 +350,9 @@ function streets(node,onPin,onNote,options={}){
  const stage=node.parentElement,creditNode=node.querySelector('.credit')
  // SVG keeps these few route paths crisp and avoids a queued canvas redraw
  // touching a destroyed context when a mobile WebView changes trip screens.
- const m=L.map(node,{boxZoom:false,preferCanvas:false,maxBounds:[[6.18,125.97],[7.20,126.51]],minZoom:8,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
+ // Keep pinch gestures live, but avoid independent CSS zoom transitions
+ // on the marker pane after Leaflet has already changed its projection.
+ const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:[[6.18,125.97],[7.20,126.51]],minZoom:8,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
  const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:11,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
  // Show local outlines beyond the original bundled street tiles.
  const outline=L.layerGroup()
@@ -369,6 +371,7 @@ function streets(node,onPin,onNote,options={}){
  let pickup,dest,link,last='',edit=false,car=null,frame=0,expiry=0,fixAt=0,fixExpiresAt=0,accuracyRing,carHeading=null
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
  let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,retryReason=null,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
+ let previewMoved=false
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
@@ -490,6 +493,7 @@ function streets(node,onPin,onNote,options={}){
   const start=pin||stops[a],end=b===null?start:(destPin||stops[b]),k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin])
   if(!inside(start)||!inside(end))return
   m.invalidateSize()
+  if(force||!last||tripInfo)previewMoved=false
   if(k===last&&!force)return
   last=k
   pickup?.remove();dest?.remove();link?.remove();pinRing?.remove();pinRing=null
@@ -509,14 +513,20 @@ function streets(node,onPin,onNote,options={}){
   if(destDraggable)dest.on('dragend',()=>{const q=dest.getLatLng();if(!chooseDest([q.lat,q.lng]))dest.setLatLng(end)})
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
-  else if(force!==false)m.fitBounds([start,end],{padding:[40,40],maxZoom:17,animate:false})
+  else if(force!==false&&!previewMoved)m.fitBounds([start,end],{padding:[40,40],maxZoom:17,animate:false})
  }
  m.on('click',e=>{
   if(!edit)return
   if(activePinMode==='b'&&typeof options.onDestPin==='function')chooseDest([e.latlng.lat,e.latlng.lng])
   else choose([e.latlng.lat,e.latlng.lng])
  })
- m.on('dragstart',()=>setFollowing(false))
+ // Background matching-point refreshes must not undo a manual pan or zoom.
+ // Programmatic fitBounds also emits zoomstart, so record user input only.
+ m.on('dragstart',()=>{if(!tripInfo)previewMoved=true;setFollowing(false)})
+ function previewGesture(e){
+  if(!tripInfo&&(e.touches?.length>=2||e.target.closest?.('.leaflet-control-zoom')||e.type==='dblclick'))previewMoved=true
+ }
+ for(const event of ['touchstart','click','dblclick'])node.addEventListener(event,previewGesture,true)
  m.on('dragend',()=>{
   if(!gps)return
   panTimer=setTimeout(()=>{if(gps&&fixExpiresAt>Date.now())focusCar()},10000)
@@ -1536,6 +1546,7 @@ function streets(node,onPin,onNote,options={}){
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
  return {guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
+  for(const event of ['touchstart','click','dblclick'])node.removeEventListener(event,previewGesture,true)
   cancelAnimationFrame(resizeRaf);preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}
 }
