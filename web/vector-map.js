@@ -173,7 +173,7 @@ window.mwVectorMap = (() => {
   const recent=new Map(),baseTiles=new Set()
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,markerRaf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false,lastFlowAt=0
   const mapListeners=[]
-  let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0
+  let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0,lastMarkerAt=0
   let partial=false,limited=false
   const tileFailures=new WeakSet()
   function flowError(error){
@@ -236,6 +236,9 @@ window.mwVectorMap = (() => {
   function animateVehicleMarker(marker,targetPos,targetRot,reduced){
    cancelAnimationFrame(markerRaf);markerRaf=0
    const hasPerf=typeof performance!=='undefined'&&typeof performance.now==='function'
+   const nowTs=hasPerf?performance.now():Date.now()
+   const cadence=lastMarkerAt>0?Math.max(220,Math.min(900,nowTs-lastMarkerAt)):260
+   lastMarkerAt=nowTs
    if(!markerPos||reduced||!hasPerf){
     markerPos=targetPos.slice();markerAngle=targetRot
     marker.setLngLat(lngLat(targetPos));marker.setRotation(targetRot)
@@ -247,10 +250,10 @@ window.mwVectorMap = (() => {
     marker.setLngLat(lngLat(targetPos));marker.setRotation(targetRot)
     return
    }
-   const startPos=markerPos.slice(),startRot=markerAngle,endRot=shortestAngle(startRot,targetRot),startTime=performance.now()
+   const startPos=markerPos.slice(),startRot=markerAngle,endRot=shortestAngle(startRot,targetRot),startTime=nowTs,dur=Math.round(cadence*.85)
    function step(now){
     if(removed){markerRaf=0;return}
-    const t=Math.max(0,Math.min(1,(now-startTime)/200))
+    const t=Math.max(0,Math.min(1,(now-startTime)/dur))
     const ease=1-(1-t)*(1-t)
     markerPos=[startPos[0]+(targetPos[0]-startPos[0])*ease,startPos[1]+(targetPos[1]-startPos[1])*ease]
     markerAngle=startRot+(endRot-startRot)*ease
@@ -271,12 +274,15 @@ window.mwVectorMap = (() => {
     fail(Error('Outside local archive'));return
    }
    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
-   const near=s.distance!=null&&s.distance<100
+   const turnDist=Number.isFinite(s.distance)?s.distance:Infinity
+   const turnFactor=turnDist<180?Math.max(0,Math.min(1,(180-turnDist)/140)):0
    const speedKmh=Number.isFinite(s.speed)?s.speed:0
+   const speedFactor=Math.max(0,Math.min(1,(speedKmh-12)/53))
    const targetBearing=drive?((speedKmh<5.4&&smoothBearing!==0&&s.heading==null)?smoothBearing:s.angle):0
    smoothBearing=drive?shortestAngle(smoothBearing,targetBearing):0
-   const driveZoom=near||speedKmh<15?17.6:speedKmh>50?16.1:16.95
-   const pitch=drive&&use3D&&!reduced?(near?44:60):0
+   const speedZoom=17.6-speedFactor*1.55
+   const driveZoom=Math.round(Math.max(speedZoom,16.95+turnFactor*.75)*100)/100
+   const pitch=drive&&use3D&&!reduced?Math.round(60-turnFactor*16):0
    const camera={center:drive?lngLat(s.position):[c.lng,c.lat],
     zoom:drive?driveZoom:Math.max(7,leaflet.getZoom()-1),
     pitch,bearing:drive?smoothBearing:0,

@@ -191,6 +191,25 @@ function indexedGeometry(coords, starts, index) {
     throw Error("Invalid guidance geometry");
   return { type:"LineString", coordinates:coords.slice(start,end+1) };
 }
+// Measure approach/departure bearing across at least ~12 m of polyline geometry
+// so tiny 1-2 m junction chamfer vertices cannot skew uncoded turn angles.
+function polylineEndBearing(coords, fromEnd) {
+  if (!Array.isArray(coords) || coords.length < 2) return null;
+  if (fromEnd) {
+    const end = [coords.at(-1)[1], coords.at(-1)[0]];
+    for (let k = coords.length - 2; k >= 0; k--) {
+      const pt = [coords[k][1], coords[k][0]];
+      if (haversineM(pt, end) >= 12 || k === 0) return bearingDeg(pt, end);
+    }
+  } else {
+    const start = [coords[0][1], coords[0][0]];
+    for (let k = 1; k < coords.length; k++) {
+      const pt = [coords[k][1], coords[k][0]];
+      if (haversineM(start, pt) >= 12 || k === coords.length - 1) return bearingDeg(start, pt);
+    }
+  }
+  return null;
+}
 // Refine uncoded ambiguous "turn/straight" steps using actual junction geometry
 // bearings without ever overriding explicit provider maneuver codes.
 function refineUncodedManeuvers(steps) {
@@ -202,24 +221,28 @@ function refineUncodedManeuvers(steps) {
     const pCoords = prev?.geometry?.coordinates, cCoords = step?.geometry?.coordinates;
     if (!Array.isArray(pCoords) || pCoords.length < 2 || !Array.isArray(cCoords) || cCoords.length < 2) continue;
     if (/\b(?:straight|continue|keep going)\b/i.test(step.instruction || "")) continue;
-    const inBearing = bearingDeg([pCoords.at(-2)[1], pCoords.at(-2)[0]], [pCoords.at(-1)[1], pCoords.at(-1)[0]]);
-    const outBearing = bearingDeg([cCoords[0][1], cCoords[0][0]], [cCoords[1][1], cCoords[1][0]]);
+    const inBearing = polylineEndBearing(pCoords, true);
+    const outBearing = polylineEndBearing(cCoords, false);
     if (inBearing === null || outBearing === null) continue;
     const turn = ((outBearing - inBearing) % 360 + 540) % 360 - 180;
     const abs = Math.abs(turn);
     if (abs >= 150) step.maneuver.modifier = "uturn";
     else if (abs >= 120) step.maneuver.modifier = turn > 0 ? "sharp right" : "sharp left";
     else if (abs >= 45) step.maneuver.modifier = turn > 0 ? "right" : "left";
+    else if (abs >= 25) step.maneuver.modifier = turn > 0 ? "slight right" : "slight left";
   }
   for (const step of steps) if (step.maneuver && "_coded" in step.maneuver) delete step.maneuver._coded;
   return steps;
+}
+function pedicabMinDuration(distance) {
+  return distance > 0 ? Math.round(distance / (28 / 3.6)) : 0;
 }
 function calibrateVehicleTiming(result, vehicle) {
   // Pedicabs (v=2) route on car-legal roads for providers without a native
   // tricycle profile, so cap effective urban average speed at 28 km/h (~7.78 m/s).
   if (vehicle !== 2 || !result?.route?.routes?.[0]) return result;
   const r = result.route.routes[0];
-  const minDuration = r.distance > 0 ? Math.round(r.distance / (28 / 3.6)) : 0;
+  const minDuration = pedicabMinDuration(r.distance);
   if (minDuration <= r.duration || !(r.duration > 0)) return result;
   const factor = minDuration / r.duration;
   const steps = r.legs[0].steps.map((s) => ({ ...s, duration: Math.round(s.duration * factor * 10) / 10 }));
@@ -231,6 +254,13 @@ function calibrateVehicleTiming(result, vehicle) {
 function countUturns(route) {
   const steps = route?.routes?.[0]?.legs?.[0]?.steps || [];
   return steps.filter((s) => s?.maneuver?.modifier === "uturn").length;
+}
+function countTurns(route) {
+  const steps = route?.routes?.[0]?.legs?.[0]?.steps || [];
+  return steps.filter((s) => {
+    const t = s?.maneuver?.type, m = s?.maneuver?.modifier || "";
+    return t === "turn" && m !== "straight" && m !== "uturn";
+  }).length;
 }
 function primaryRoadLabel(route) {
   const steps = route?.routes?.[0]?.legs?.[0]?.steps || [];
@@ -257,18 +287,18 @@ function routeSimilarity(a, b) {
   }
   return close / samples.length;
 }
-function buildAlternativeSummary(candidate, index, fastestDuration, fastestDistance, recommended, allLabels) {
+function buildAlternativeSummary(candidate, index, baseDuration, baseDistance, recommended, allLabels) {
   const r = candidate.route.routes[0];
   const mainRoad = allLabels[index];
-  const label = mainRoad ? "Via " + mainRoad : (recommended ? "Fastest route" : "Alternative " + (index + 1));
+  const label = mainRoad ? "Via " + mainRoad : (recommended ? "Best route" : "Alternative " + (index + 1));
   return {
     index,
     label,
     recommended,
     distance: r.distance,
     duration: r.duration,
-    deltaSeconds: Math.round(r.duration - fastestDuration),
-    deltaDistance: Math.round(r.distance - fastestDistance),
+    deltaSeconds: Math.round(r.duration - baseDuration),
+    deltaDistance: Math.round(r.distance - baseDistance),
     trafficDelaySeconds: candidate.trafficDelaySeconds ?? null,
     trafficSections: candidate.trafficSections ?? null,
     noTrafficDuration: candidate.noTrafficDuration ?? null,
@@ -281,32 +311,77 @@ function buildAlternativeSummary(candidate, index, fastestDuration, fastestDista
   };
 }
 
-// Compare valid candidate routes and pick the lowest reliable ETA while
-// avoiding closures, non-drivable segments, unnecessary U-turns, detours,
-// and route flapping on automatic refreshes that save only a few seconds.
-export function selectFastestRoute(candidates, { previousRoute = null, reason = "start" } = {}) {
+// Select the fairest practical road route for booking fare quotes.
+// Rejects closed/restricted segments and prevents long highway/diversion bypasses
+// (e.g. Mati Diversion Road) from inflating passenger fares for marginal time savings.
+export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
+  if (!Array.isArray(candidates) || !candidates.length) throw Error("Invalid route");
+  const clean = candidates.map((c) => {
+    const distance = c.distance;
+    const rawDuration = c.duration;
+    const duration = vehicle === 2 ? Math.max(rawDuration, pedicabMinDuration(distance)) : rawDuration;
+    const rawBase = nonnegative(c.noTrafficDuration) && c.noTrafficDuration > 0 ? c.noTrafficDuration : rawDuration;
+    const baseDuration = vehicle === 2 ? Math.max(rawBase, pedicabMinDuration(distance)) : rawBase;
+    return {
+      distance,
+      duration,
+      baseDuration,
+      hasClosure: !!c.hasClosure,
+      restricted: !!c.restricted,
+    };
+  });
+  const viable = clean.filter((c) => !c.hasClosure && !c.restricted);
+  const pool = viable.length ? viable : clean;
+  const minDistance = Math.min(...pool.map((c) => c.distance));
+  const scored = clean.map((c) => {
+    // Blend no-traffic baseline with 50% of live delay for corridor choice so
+    // brief congestion does not push fare quotes onto multi-km bypass detours,
+    // while requiring >=140s saved per extra km to justify charging more distance.
+    const travelCost = c.duration > c.baseDuration
+      ? c.baseDuration + (c.duration - c.baseDuration) * 0.5
+      : c.duration;
+    const extraMeters = Math.max(0, c.distance - minDistance);
+    let score = travelCost + extraMeters * 0.14;
+    if (c.hasClosure) score += 3600;
+    if (c.restricted) score += 1800;
+    return { ...c, score };
+  });
+  scored.sort((a, b) => a.score - b.score || a.distance - b.distance || a.duration - b.duration);
+  return { distance: scored[0].distance, duration: scored[0].duration };
+}
+
+// Compare valid candidate routes using a Google-Maps-style balanced practical
+// cost combining travel time, distance efficiency (90 s/km detour threshold),
+// closures, non-drivable segments, U-turn & turn simplicity, and anti-flapping
+// hysteresis on automatic refreshes.
+export function selectFastestRoute(candidates, { previousRoute = null, reason = "start", vehicle = null } = {}) {
   if (!Array.isArray(candidates) || !candidates.length) throw Error("Invalid route");
   const clean = candidates.map((c) => {
     const { _restricted, ...pub } = c;
     const r = pub.route.routes[0];
     const hasClosure = Array.isArray(pub.trafficSections) && pub.trafficSections.some((s) => s.magnitudeOfDelay === 4);
     const uturns = countUturns(pub.route);
-    return { pub, distance: r.distance, duration: r.duration, hasClosure, restricted: !!_restricted, uturns };
+    const turns = countTurns(pub.route);
+    const effectiveDuration = vehicle === 2 ? Math.max(r.duration, pedicabMinDuration(r.distance)) : r.duration;
+    return { pub, distance: r.distance, duration: r.duration, effectiveDuration, hasClosure, restricted: !!_restricted, uturns, turns };
   });
   const viable = clean.filter((c) => !c.hasClosure && !c.restricted);
   const pool = viable.length ? viable : clean;
-  const minDuration = Math.min(...pool.map((c) => c.duration));
   const minDistance = Math.min(...pool.map((c) => c.distance));
   const minUturns = Math.min(...pool.map((c) => c.uturns));
+  const minTurns = Math.min(...pool.map((c) => c.turns));
   const scored = clean.map((c, idx) => {
-    let score = c.duration;
+    const extraMeters = Math.max(0, c.distance - minDistance);
+    // Require ~90s saved per extra km to beat a shorter clear road, preventing
+    // unnecessary highway/diversion detours while still routing around real jams.
+    let score = c.effectiveDuration + extraMeters * 0.09;
     if (c.hasClosure) score += 3600;
     if (c.restricted) score += 1800;
-    score += 25 * Math.max(0, c.uturns - minUturns);
-    if (minDistance > 0 && c.distance > minDistance * 1.35 && c.duration > minDuration - 30) score += 45;
+    score += 35 * Math.max(0, c.uturns - minUturns);
+    score += Math.min(36, 4 * Math.max(0, c.turns - minTurns));
     return { ...c, score, originalIndex: idx };
   });
-  scored.sort((a, b) => a.score - b.score || a.duration - b.duration || a.distance - b.distance);
+  scored.sort((a, b) => a.score - b.score || a.effectiveDuration - b.effectiveDuration || a.distance - b.distance);
   // Deduplicate near-identical alternatives (same geometry and <= 20m & <= 5s difference)
   const unique = [];
   for (const item of scored) {
@@ -317,7 +392,7 @@ export function selectFastestRoute(candidates, { previousRoute = null, reason = 
   }
   let chosenIndex = 0;
   // Minimize route churn on automatic refresh if the continuing road is clear
-  // and the alternative saves less than 35 seconds.
+  // and the alternative improves total score by less than 35 seconds.
   if (reason === "refresh" && previousRoute && unique.length > 1) {
     let bestMatch = -1, bestSim = 0;
     for (let i = 0; i < unique.length; i++) {
@@ -325,17 +400,17 @@ export function selectFastestRoute(candidates, { previousRoute = null, reason = 
       if (sim > bestSim) { bestSim = sim; bestMatch = i; }
     }
     if (bestMatch > 0 && bestSim >= 0.66 && !unique[bestMatch].hasClosure && !unique[bestMatch].restricted &&
-        unique[bestMatch].duration - unique[0].duration < 35) {
+        unique[bestMatch].score - unique[0].score < 35) {
       chosenIndex = bestMatch;
     }
   }
   const chosen = unique[chosenIndex].pub;
   if (unique.length === 1) return chosen;
-  const fastestDuration = unique[0].duration;
-  const fastestDistance = unique[0].distance;
+  const baseDuration = unique[0].duration;
+  const baseDistance = unique[0].distance;
   const labels = unique.map((u) => primaryRoadLabel(u.pub.route));
   const alternatives = unique.map((u, i) =>
-    buildAlternativeSummary(u.pub, i, fastestDuration, fastestDistance, i === 0, labels));
+    buildAlternativeSummary(u.pub, i, baseDuration, baseDistance, i === 0, labels));
   return { ...chosen, selectedIndex: chosenIndex, alternatives };
 }
 
@@ -878,7 +953,10 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
   const target = context.target || (trip.s === 2
     ? (trip.pin || trip.pickupPos || stops[trip.a])
     : (trip.destPin || trip.destPos || stops[trip.b]));
-  const heading = !context.quote && !compact
+  // Never pass a stationary/parked vehicle heading that could force a long
+  // opposite-direction U-turn loop when starting a trip.
+  const stationary = Number.isFinite(trip.live?.speed) && trip.live.speed < 2;
+  const heading = !context.quote && !compact && !stationary
     ? (validHeading(context.heading) ?? validHeading(trip.live?.heading) ?? validHeading(trip.live?.course))
     : null;
   const straightM = haversineM(start, target);
@@ -886,24 +964,25 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
   if (provider === "ors") {
     // Pedicabs (v=2) are motorized 3-wheel road vehicles; never route them on
     // bicycle footpaths, promenades, stairs, or contraflow cycle lanes.
+    // Do not ban "highways": Mati City has no expressways, and its main
+    // National Highway spine is legally shared by cars, motorcycles and pedicabs.
     url = new URL("https://api.openrouteservice.org/v2/directions/driving-car/geojson");
     method = "POST";
     headers["Content-Type"] = "application/json";
     headers["Authorization"] = env.ORS_API_KEY.trim();
-    const avoid = trip.v === 0 ? ["ferries"] : ["highways", "ferries", "tollways"];
     const payload = {
       coordinates: [[start[1], start[0]], [target[1], target[0]]],
-      preference: "fastest",
+      preference: "recommended",
       instructions: !context.quote,
       units: "m",
-      options: { avoid_features: avoid },
+      options: { avoid_features: ["ferries", "tollways"] },
     };
+    if (straightM >= 300 && straightM <= 90000) {
+      payload.alternative_routes = { target_count: 2, weight_factor: 1.4, share_factor: 0.6 };
+    }
     if (!context.quote) {
       payload.continue_straight = true;
       if (heading !== null) payload.bearings = [[heading, 45], null];
-      if (straightM >= 300 && straightM <= 90000) {
-        payload.alternative_routes = { target_count: 2, weight_factor: 1.4, share_factor: 0.6 };
-      }
     }
     body = JSON.stringify(payload);
   } else if (provider === "geoapify") {
@@ -913,7 +992,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       waypoints: `${start[0]},${start[1]}|${target[0]},${target[1]}`,
       mode,
       type: "balanced",
-      avoid: trip.v === 0 ? "ferries" : "highways|ferries|tolls",
+      avoid: "ferries|tolls",
       ...(trip.v === 2 ? { max_speed: "35" } : {}),
       ...(context.quote ? {} : { details: "instruction_details", lang: "en" }),
       apiKey: env.GEOAPIFY_API_KEY.trim(),
@@ -924,31 +1003,36 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
     method = "POST";
     headers["Content-Type"] = "application/json";
     const startLoc = { lat: start[0], lon: start[1], ...(heading !== null ? { heading, heading_tolerance: 45 } : {}) };
+    // Avoid ferries, tolls and farm tracks, while keeping normal barangay roads
+    // and Mati's National Highway accessible to all passenger vehicles.
     const costingOptions = trip.v === 2
-      ? { auto: { use_highways: 0, use_tolls: 0, use_ferry: 0, use_tracks: 0, exclude_unpaved: true, top_speed: 35 } }
+      ? { auto: { use_tolls: 0, use_ferry: 0, use_tracks: 0, top_speed: 35 } }
       : trip.v === 1
-        ? { motorcycle: { use_highways: 0, use_ferry: 0, use_tracks: 0 } }
-        : { auto: { use_ferry: 0, use_tracks: 0, exclude_unpaved: true } };
+        ? { motorcycle: { use_tolls: 0, use_ferry: 0, use_tracks: 0 } }
+        : { auto: { use_tolls: 0, use_ferry: 0, use_tracks: 0 } };
     body = JSON.stringify({
       locations: [startLoc, { lat: target[0], lon: target[1] }],
       costing,
       costing_options: costingOptions,
       units: "kilometers",
-      ...(!context.quote ? { alternates: 2 } : {}),
+      alternates: 2,
     });
   } else if (provider === "tomtom") {
     url = new URL("https://api.tomtom.com/routing/1/calculateRoute/" + start.join(",") + ":" + target.join(",") + "/json");
+    // Omit vehicleCommercial (defaults to false): passenger cars, motorcycles
+    // and motorized pedicabs must never receive commercial-truck bypass detours
+    // (such as Mati Diversion Road). Avoid only ferries and tollRoads so normal
+    // Mati barangay roads and the National Highway remain directly routable.
     url.search = new URLSearchParams({ key: env.TOMTOM_API_KEY.trim(), traffic: "true", departAt: "now",
       computeTravelTimeFor: "all", sectionType: "traffic", routeRepresentation: "polyline", instructionsType: "text", language: "en-GB",
-      routeType: "fastest", travelMode: trip.v === 1 ? "motorcycle" : "car", vehicleCommercial: "true" }).toString();
-    if (trip.v !== 0) url.searchParams.set("avoid", "motorways");
+      routeType: "fastest", travelMode: trip.v === 1 ? "motorcycle" : "car" }).toString();
+    url.searchParams.append("avoid", "ferries");
+    url.searchParams.append("avoid", "tollRoads");
+    if (trip.v === 2) url.searchParams.set("vehicleMaxSpeed", "35");
     if (!compact && !context.quote) {
       url.searchParams.append("sectionType", "travelMode");
       url.searchParams.append("sectionType", "ferry");
       url.searchParams.append("sectionType", "pedestrian");
-      url.searchParams.append("avoid", "ferries");
-      if (trip.v !== 1) url.searchParams.append("avoid", "unpavedRoads");
-      if (trip.v === 2) url.searchParams.set("vehicleMaxSpeed", "35");
       if (heading !== null) url.searchParams.set("vehicleHeading", String(heading));
       url.searchParams.set("maxAlternatives", "2");
       url.searchParams.set("alternativeType", "anyRoute");
@@ -959,18 +1043,19 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       url.searchParams.set("instructionsType", "coded");
     }
     if (context.quote) {
-      for (const name of ["instructionsType","sectionType","computeTravelTimeFor","language"]) url.searchParams.delete(name);
+      for (const name of ["instructionsType","sectionType","language"]) url.searchParams.delete(name);
       url.searchParams.set("routeRepresentation","summaryOnly");
-      url.searchParams.append("avoid", "ferries");
-      if (trip.v === 2) url.searchParams.set("vehicleMaxSpeed", "35");
+      if (straightM >= 250) {
+        url.searchParams.set("maxAlternatives", "2");
+        url.searchParams.set("alternativeType", "anyRoute");
+      }
     }
   } else {
     url = new URL(permittedOSRM(env) + "/route/v1/driving/" +
       [start, target].map(p => [p[1], p[0]].join(",")).join(";"));
-    const params = { overview: "full", geometries: "geojson", steps: "true" };
+    const params = { overview: "full", geometries: "geojson", steps: "true", alternatives: "true" };
     if (!context.quote) {
       params.continue_straight = "true";
-      params.alternatives = "true";
       if (heading !== null) params.bearings = `${heading},45;`;
     }
     url.search = new URLSearchParams(params).toString();
@@ -997,34 +1082,55 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
   }
   const data = JSON.parse(text + decoder.decode());
   if (context.quote) {
+    const quoteCandidates = [];
     if (provider === "ors") {
-      const s = data?.features?.[0]?.properties?.summary;
-      if (!nonnegative(s?.distance) || !nonnegative(s?.duration)) throw Error("Invalid route");
-      const dur = trip.v === 2 ? Math.max(s.duration, Math.round(s.distance / (28 / 3.6))) : s.duration;
-      return { route: { routes: [{ distance: s.distance, duration: dur }] } };
+      for (const feat of (data?.features || []).slice(0, 3)) {
+        const s = feat?.properties?.summary;
+        if (nonnegative(s?.distance) && nonnegative(s?.duration)) {
+          quoteCandidates.push({ distance: s.distance, duration: s.duration });
+        }
+      }
+    } else if (provider === "geoapify") {
+      for (const feat of (data?.features || []).slice(0, 3)) {
+        const p = feat?.properties;
+        if (nonnegative(p?.distance) && nonnegative(p?.time)) {
+          quoteCandidates.push({ distance: p.distance, duration: p.time });
+        }
+      }
+    } else if (provider === "valhalla") {
+      const trips = [data?.trip, ...(Array.isArray(data?.alternates) ? data.alternates.slice(0, 2).map((a) => a?.trip || a) : [])];
+      for (const t of trips) {
+        const s = t?.summary;
+        if (nonnegative(s?.length) && nonnegative(s?.time)) {
+          quoteCandidates.push({ distance: s.length * 1000, duration: s.time });
+        }
+      }
+    } else if (provider === "osrm") {
+      for (const r of (data?.routes || []).slice(0, 3)) {
+        if (nonnegative(r?.distance) && nonnegative(r?.duration)) {
+          quoteCandidates.push({ distance: r.distance, duration: r.duration });
+        }
+      }
+    } else {
+      for (const r of (data?.routes || []).slice(0, 3)) {
+        const s = r?.summary;
+        if (nonnegative(s?.lengthInMeters) && nonnegative(s?.travelTimeInSeconds)) {
+          const hasClosure = Array.isArray(r.sections) && r.sections.some((sec) => sec?.simpleCategory === "ROAD_CLOSURE" || sec?.magnitudeOfDelay === 4);
+          quoteCandidates.push({
+            distance: s.lengthInMeters,
+            duration: s.travelTimeInSeconds,
+            noTrafficDuration: nonnegative(s.noTrafficTravelTimeInSeconds) ? s.noTrafficTravelTimeInSeconds : null,
+            hasClosure,
+            restricted: hasRestrictedTomTomSection(r.sections),
+          });
+        }
+      }
     }
-    if (provider === "geoapify") {
-      const p = data?.features?.[0]?.properties;
-      if (!nonnegative(p?.distance) || !nonnegative(p?.time)) throw Error("Invalid route");
-      const dur = trip.v === 2 ? Math.max(p.time, Math.round(p.distance / (28 / 3.6))) : p.time;
-      return { route: { routes: [{ distance: p.distance, duration: dur }] } };
-    }
-    if (provider === "valhalla") {
-      const s = data?.trip?.summary;
-      if (!nonnegative(s?.length) || !nonnegative(s?.time)) throw Error("Invalid route");
-      return { route: { routes: [{ distance: s.length * 1000, duration: s.time }] } };
-    }
-    if (provider === "osrm") {
-      const r = data?.routes?.[0];
-      if (!nonnegative(r?.distance) || !nonnegative(r?.duration)) throw Error("Invalid route");
-      const dur = trip.v === 2 ? Math.max(r.duration, Math.round(r.distance / (28 / 3.6))) : r.duration;
-      return { route: { routes: [{ distance: r.distance, duration: dur }] } };
-    }
-    const summary=data?.routes?.[0]?.summary;
-    if (!nonnegative(summary?.lengthInMeters) || !nonnegative(summary?.travelTimeInSeconds)) throw Error("Invalid route");
-    return {route:{routes:[{distance:summary.lengthInMeters,duration:summary.travelTimeInSeconds}]}};
+    if (!quoteCandidates.length) throw Error("Invalid route");
+    const best = selectFareRoute(quoteCandidates, { vehicle: trip.v });
+    return { route: { routes: [{ distance: best.distance, duration: best.duration }] } };
   }
-  const selectionOptions = { previousRoute: context.previousRoute || null, reason: context.reason || "start" };
+  const selectionOptions = { previousRoute: context.previousRoute || null, reason: context.reason || "start", vehicle: trip.v };
   let normalized;
   try {
     if (provider === "ors") normalized = normalizeORS(data, selectionOptions);
@@ -1054,13 +1160,13 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       } catch {}
     }
     if (validAlts.length > 1) {
-      const bestDur = Math.min(...validAlts.map((a) => a.duration));
-      const bestDist = Math.min(...validAlts.map((a) => a.distance));
+      const baseDur = validAlts[0].duration;
+      const baseDist = validAlts[0].distance;
       const reindexed = validAlts.map((a, i) => ({
         ...a,
         index: i,
-        deltaSeconds: Math.round(a.duration - bestDur),
-        deltaDistance: Math.round(a.distance - bestDist),
+        deltaSeconds: Math.round(a.duration - baseDur),
+        deltaDistance: Math.round(a.distance - baseDist),
       }));
       normalized = { ...normalized, alternatives: reindexed };
       if (!reindexed[normalized.selectedIndex]) normalized.selectedIndex = 0;

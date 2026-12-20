@@ -185,7 +185,8 @@ public final class HybridActivity extends Activity {
      Location loc=LiveService.navigationLocation(id);
      if(loc!=null){
       result.put("lat",loc.getLatitude()).put("lon",loc.getLongitude()).put("time",loc.getTime()).put("accuracy",loc.getAccuracy());
-      if(loc.hasBearing())result.put("heading",loc.getBearing());
+      boolean reliableBearing=loc.hasBearing()&&(!loc.hasSpeed()||loc.getSpeed()>=1.2f)&&(Build.VERSION.SDK_INT<26||!loc.hasBearingAccuracy()||loc.getBearingAccuracyDegrees()<=60f);
+      if(reliableBearing)result.put("heading",loc.getBearing());
       if(loc.hasSpeed())result.put("speed",loc.getSpeed());
      }
     }
