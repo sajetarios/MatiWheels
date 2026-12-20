@@ -2,7 +2,7 @@ import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
 import { matiTile } from "./mati-tiles.js";
-import {validateParty,approved,online,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
+import {validateParty,approved,online,reachable,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
 import {sampleCapacity,capacity} from "./capacity.js";
 import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
 import { refreshFuel } from "./mati-fuel.js";
@@ -1045,7 +1045,7 @@ class Pilot {
     }
     if(t?.groupId && !driver && op==="get"){
       const cars=await this.members(t);
-      for(const r of cars)if(r.s===1 && (r.expires<=Date.now() || !online(await this.user(r.d)))){
+      for(const r of cars)if(r.s===1 && (r.expires<=Date.now() || !reachable(await this.user(r.d)))){
         await this.cancelAssignment(r);
         await this.commit();
         t=null;
@@ -1055,7 +1055,7 @@ class Pilot {
     if (t?.s === 1) {
       const d = driver ? u : await this.user(t.d);
       if (
-        !online(d) ||
+        !reachable(d) ||
         t.expires <= Date.now() ||
         (!t.direct && t.rotate <= Date.now())
       ) {
@@ -1089,7 +1089,7 @@ class Pilot {
             u.locationCount = q.locationCount;
             changed = true;
           }
-          if (now - u.seen >= 30000) {
+          if (!Number.isFinite(u.seen) || now - u.seen >= 30000) {
             u.seen = now;
             changed = true;
           }
@@ -1480,6 +1480,7 @@ class Pilot {
         vehicle: u.vehicle,
         sponsorship: this.sponsorshipSummary(u.vehicle, u.id, sponsorshipRows),
         online: online(u),
+        reachable: reachable(u),
       };
     });
     const rides = (await this.all("SELECT * FROM rides WHERE stage<6")).map(

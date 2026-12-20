@@ -387,12 +387,17 @@ function refreshVisible() {
 }
 setInterval(refreshVisible, 15000);
 document.addEventListener("visibilitychange", refreshVisible);
+function driverPresence(driver) {
+  if (!driver.online) return "Offline";
+  return driver.reachable === false ? "Online · Awaiting reconnect" : "Online";
+}
+
 function updatePresence(data) {
   const total = main.querySelector("[data-online-count]");
   if (total) total.textContent = data.drivers.filter(d => d.online).length;
   for (const label of main.querySelectorAll("[data-driver-presence]")) {
     const driver = data.drivers.find(d => d.id === label.dataset.driverPresence);
-    label.textContent = driver ? driver.name + " · " + (driver.online ? "Online" : "Offline") : "Driver unavailable";
+    label.textContent = driver ? driver.name + " · " + driverPresence(driver) : "Driver unavailable";
   }
 }
 async function run(op = tab === "Routing & usage" && latestData ? "routingUsage" : "list", fields = {}, presenceOnly = false) {
@@ -1015,7 +1020,7 @@ function draw(data, preserveInputs = true) {
         c = d.check,
         id = d.id;
       row.dataset.adminRecord = id;
-      el(info, "b", d.name + " · " + (d.online ? "Online" : "Offline")).dataset.driverPresence = d.id;
+      el(info, "b", d.name + " · " + driverPresence(d)).dataset.driverPresence = d.id;
       el(
         info,
         "small",
