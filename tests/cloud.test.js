@@ -373,6 +373,38 @@ test("Pages Worker and persistent D1", async (t) => {
     }finally{await d("offline");await d("online",{zone:0});}
     assert.equal((await d("get")).matchingSource,"manual");
   });
+  await t.test("Closing the driver browser preserves online intent without matching stale devices", async () => {
+    const parked = async () => {
+      const ago = Date.now() - 3600000;
+      await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?) WHERE id=?")
+        .bind(ago,ago,ago,driverId).run();
+      const admin = (await owner("list")).drivers.find(row => row.id === driverId);
+      assert.equal(admin.online,true);
+      assert.equal(admin.reachable,false);
+      assert.equal((await api(pk,passenger,"preview",route)).available,null);
+    };
+    try {
+      await d("online",{zone:0,matchingFix:{pos:[6.951,126.216],accuracy:12,time:Date.now()}});
+      await parked();
+      const reopened = await d("get");
+      assert.equal(reopened.online,true);
+      assert.equal(reopened.matchingSource,"gps");
+      assert.equal(reopened.matchingReady,false);
+      assert.equal((await api(pk,passenger,"preview",route)).available,null);
+      const restored = await d("get",{matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
+      assert.equal(restored.matchingReady,true);
+      assert.ok((await api(pk,passenger,"preview",route)).available);
+      await d("offline");
+      assert.equal((await d("get")).online,false);
+      await d("online",{zone:0});
+      await parked();
+      const fixed = await d("get");
+      assert.equal(fixed.online,true);
+      assert.equal(fixed.matchingSource,"manual");
+      assert.equal(fixed.matchingReady,true);
+      assert.ok((await api(pk,passenger,"preview",route)).available);
+    } finally { await d("offline"); await d("online",{zone:0}); }
+  });
   await t.test("Discovery groups enforce month evidence, ad expiry and booking eligibility", async () => {
     const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
     const profile = JSON.parse(original);

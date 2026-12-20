@@ -163,6 +163,10 @@ def run(engine, name, index):
         d.get_by_text("Go online using selected location", exact=True).click()
         d.wait_for_function("() => t.online")
         assert d.locator("#map").is_visible()
+        # A new document must recover the server shift without pressing Go online.
+        d.reload()
+        d.wait_for_function("() => window.mwAppResourcesReady && t?.online && t.matchingReady")
+        assert d.locator("#go").inner_text() == "Go offline"
         assert d.evaluate("t.matchingPoint.length === 2")
         assert d.evaluate("t.matchingSource === 'manual' || (t.matchingSource === 'gps' && t.matchingReady && t.matchingAccuracy <= 100)")
         assert d.get_by_text("Passenger browsing is private.", exact=False).count() >= 1
