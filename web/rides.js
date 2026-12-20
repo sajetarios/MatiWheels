@@ -839,11 +839,12 @@ async function groupQuote(){
  $('form').prepend(heading)
  routeOptions.prepend(payment)
  $('explore').append(options)
+ options.after($('saveRoute'))
  app.append(menu)
  const expanded=(open)=>{
   app.classList.toggle('rideExpanded',open)
   options.setAttribute('aria-expanded',String(open))
-  options.textContent=open?'Hide options  ⌃':'Ride options & drivers  ⌄'
+  options.textContent=open?'Back to map  ⌃':'Ride options & drivers  ⌄'
  }
  const navigation=open=>{
   app.classList.toggle('rideNavigation',open)
@@ -856,7 +857,7 @@ async function groupQuote(){
  options.onclick=()=>{
   const open=!app.classList.contains('rideExpanded')
   expanded(open)
-  if(open)options.scrollIntoView({block:'start'})
+  if(open)$('pay').scrollIntoView({block:'center'})
   else main.scrollTop=0
  }
  payment.onclick=()=>{
@@ -867,7 +868,7 @@ async function groupQuote(){
  const summary=search.querySelector('summary')
  summary.textContent='Where to?'
  const tabs=search.querySelectorAll('.placeTabs button')
- const filter=button('rideFilters','Filters')
+ const filter=button('rideFilters','Barangay')
  search.querySelector('.placeToolbar').append(filter)
  filter.onclick=()=>{
   filter.setAttribute('aria-expanded',String(search.classList.toggle('filtering')))
@@ -904,7 +905,7 @@ async function groupQuote(){
   for(const [i,row] of Array.from($('cars').children).entries()){
    let meta=row.querySelector('.rideMeta')
    if(!meta){
-    meta=document.createElement('span');meta.className='rideMeta';row.append(meta)
+    meta=document.createElement('span');meta.className='rideMeta';row.setAttribute('aria-label',vehicles[i]);row.append(meta)
    }
    meta.textContent=row.disabled?'Seat limit':i!==v?'›':state==='empty'?'Unavailable':
     state==='loading'?'Checking…':state==='invalid'?'Edit route':state==='error'?'Retry':
