@@ -87,7 +87,13 @@ test("The device Worker protects assets and API, unlocks Android and web with sh
       },
       body: new URLSearchParams({ code }).toString(),
     });
-  assert.match(await (await request("/")).text(), /Tester code/);
+  const form = await request("/");
+  assert.equal(form.headers.get("referrer-policy"), "same-origin");
+  assert.match(await form.text(), /Tester code/);
+  const blocked = await login(code, false, "null");
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.headers.get("set-cookie"), null);
+  assert.match(await blocked.text(), /request was blocked/);
   assert.equal((await request("/release.json")).status, 403);
   assert.equal((await login(code, false, production)).status, 403);
   assert.equal((await login("wrong")).status, 403);
