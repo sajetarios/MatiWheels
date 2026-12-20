@@ -843,6 +843,8 @@ test("wrong-way travel heading triggers reverse detection even while physically 
   const f2 = { pos: [6.95, 126.2128], accuracy: 8, at: now + 8000, time: now + 8000, course: 270, speed: 6 };
   f2.routeProgress = await routeProgressForFix(db, ctx.trip, f2, now + 8000);
   assert.equal(f2.routeProgress.reverse, 1);
+  assert.equal(f2.routeProgress.meters, undefined);
+  assert.equal(f2.routeProgress.seconds, undefined);
   ctx.trip.live = f2;
   const f3 = { pos: [6.95, 126.2126], accuracy: 8, at: now + 11000, time: now + 11000, course: 270, speed: 6 };
   f3.routeProgress = await routeProgressForFix(db, ctx.trip, f3, now + 11000);

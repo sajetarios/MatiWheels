@@ -192,7 +192,7 @@ test("Coverage upgrade preserves saved areas and rejects unrelated statements", 
 });
 
 test("Locations and navigation upgrade is additive, idempotent, and rejects unrelated statements", async () => {
-  const locationsNav = await readFile("cloud/migrations/0008-locations-nav.sql", "utf8");
+  const locationsNav = await readFile("cloud/migrations/0009-locations-nav.sql", "utf8");
   const f = fixture();
   try {
     const before = f.db.prepare("SELECT * FROM accounts").all();
@@ -205,4 +205,22 @@ test("Locations and navigation upgrade is additive, idempotent, and rejects unre
     assert.equal(second.createdObjects, 0);
     assert.equal(f.db.prepare("SELECT name FROM location_overrides WHERE id=10000").get().name, "Bobon Test Point");
   } finally { f.db.close(); }
+});
+
+test("Alert migration is additive, empty by default, credential gated and rerunnable", async () => {
+  const alerts = await readFile("cloud/migrations/0008-alerts.sql","utf8");
+  const secrets = Object.fromEntries(["VAPID_PUBLIC_KEY","VAPID_PRIVATE_KEY","MW_ALERT_CLOCK","FCM_SERVICE_ACCOUNT"].map(name=>[name,{type:"secret_text"}]));
+  const f=fixture({navigationVars:secrets});
+  const missing=fixture();
+  const paid=fixture({navigationVars:{...secrets,MW_PRODUCTION_MODE:{type:"plain_text",value:"true"}}});
+  try {
+    await assert.rejects(prepareProduction({env,migration,alerts,...missing}),/Missing push secret/);
+    await assert.rejects(prepareProduction({env,migration,alerts,...paid}),/test payments/);
+    await assert.rejects(prepareProduction({env,migration,alerts:alerts+"DROP TABLE accounts;",...f}));
+    await prepareProduction({env,migration,alerts,...f});
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM alert_pilot").get().n,0);
+    f.db.exec("INSERT INTO alert_pilot VALUES('passenger','preserve-me')");
+    assert.equal((await prepareProduction({env,migration,alerts,...f})).createdObjects,0);
+    assert.equal(f.db.prepare("SELECT owner FROM alert_pilot").get().owner,"preserve-me");
+  } finally { f.db.close(); missing.db.close(); paid.db.close(); }
 });

@@ -432,6 +432,21 @@ test('Geoapify keeps later leg instructions at their own geometry indices',()=>{
  assert.throws(()=>normalizeGeoapify(raw),/guidance geometry/)
 })
 
+test('pickup and destination voice milestones suppress jitter and prioritize nearby turns',()=>{
+ for(const stage of [2,4]){
+ const cue=(remaining,last=0,kind='straight',accuracy=8,gap=remaining)=>nav.arrivalCue(stage,{remaining,kind,nextDistance:50},gap,accuracy,last)
+ assert.equal(cue(505),null)
+ assert.match(cue(481).text,/approaching/)
+ assert.match(cue(195,1).text,/200 meters/)
+ assert.equal(cue(208,2),null)
+ assert.equal(cue(17,2,'left'),null)
+ assert.equal(cue(17,2,'straight',35),null)
+ assert.equal(cue(17,2,'straight',8,85),null)
+ assert.match(cue(17,2).text,stage===2?/arrived at the pickup/:/arrived at your destination/)
+ assert.equal(cue(22,3),null)
+ }
+})
+
 test('immediate turn after a synthetic zero-distance depart is not skipped and rapid next turn peeks ahead',()=>{
  const data={code:'Ok',routes:[{
   distance:600,duration:120,

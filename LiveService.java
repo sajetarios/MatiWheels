@@ -12,6 +12,23 @@ import org.json.*;
 
 public class LiveService extends Service implements LocationListener {
  public static volatile String ride="",message="";
+ static volatile boolean visible;
+ static volatile String voiceRide="";
+ static volatile float volume=1;
+ static final ConcurrentHashMap<String,Integer> spoken=new ConcurrentHashMap<>();
+ private android.speech.tts.TextToSpeech speech;
+ private boolean ready;
+ private void announce(JSONObject cue){
+  if(ended||visible||!ready||!id.equals(voiceRide)||cue==null)return;
+  int stage=cue.optInt("stage"),level=cue.optInt("level");
+  String leg=id+":"+stage;
+  if(level<=spoken.getOrDefault(leg,0)||level>3)return;
+  String[] lines=stage==2?new String[]{"You are approaching the passenger pickup location.","Your passenger pickup point is approximately 200 meters ahead.","You have arrived at the pickup location."}:new String[]{"You are approaching your destination.","Your destination is approximately 200 meters ahead.","You have arrived at your destination."};
+  Bundle options=new Bundle();options.putFloat(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_VOLUME,volume);
+  String line=lines[level-1];
+  if(level==2&&cue.optDouble("meters")<155)line=line.replace("200",String.valueOf(Math.max(10,Math.round(cue.optDouble("meters")/10)*10)));
+  if(speech.speak(line,android.speech.tts.TextToSpeech.QUEUE_ADD,options,leg)==0)spoken.put(leg,level);
+ }
  private static volatile Location navigationFix;
  public static Location navigationLocation(String rideId){
   Location fix=navigationFix;
@@ -42,6 +59,9 @@ public class LiveService extends Service implements LocationListener {
    .addAction(new Notification.Action.Builder(android.R.drawable.ic_delete,"Stop sharing",stop).build()).build();
   try{
    startForeground(17,alert);
+   speech=new android.speech.tts.TextToSpeech(this,code->ui.post(()->{
+    if(!ended&&code==0&&speech!=null)ready=speech.setLanguage(Locale.US)>=0;
+   }));
    navigationFix=null;ride=id;message="Waiting for GPS…";
    lm=getSystemService(LocationManager.class);
    boolean found=false;
@@ -122,10 +142,18 @@ public class LiveService extends Service implements LocationListener {
    c=PilotAccess.open(Main.END,null);c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setRequestMethod("POST");
    c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer "+token);
    try(OutputStream out=c.getOutputStream()){out.write(q.toString().getBytes("UTF-8"));}
-   return PilotAccess.status(c,null);
+   int result=PilotAccess.status(c,null);
+   if(result==200&&op.equals("liveFix")){
+    try(Scanner in=new Scanner(c.getInputStream(),"UTF-8")){
+     JSONObject cue=new JSONObject(in.useDelimiter("\\A").next()).optJSONObject("cue");
+     if(cue!=null&&System.currentTimeMillis()-p.getTime()<15000)ui.post(()->announce(cue));
+    }
+   }
+   return result;
   }catch(Exception e){return 0;}finally{if(c!=null)c.disconnect();}
  }
  public void onDestroy(){
+  if(speech!=null){speech.stop();speech.shutdown();}spoken.clear();voiceRide="";
   ended=true;ride="";message="";navigationFix=null;ui.removeCallbacksAndMessages(null);
   if(lm!=null)try{lm.removeUpdates(this);}catch(Exception ignored){}
   if(!sid.isEmpty())calls.execute(()->post("liveStop",null));
