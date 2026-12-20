@@ -346,25 +346,57 @@ const mwNavigation=(()=>{
  return {deviationGap,deviationThreshold,filterPosition,course,canSnap,mapMatch,routeProgress,gpsSignal,distance,angleDiff,smoothHeading,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,arrivalCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
 })()
 
+// Build one exterior mask for the mainland and islands. Adjacent barangays
+// share reversed edges, which must not become seams or invalid touching holes.
+let cityMask
+function matiMapMask(){
+ if(cityMask)return cityMask
+ const edges=new Map()
+ for(const ring of globalThis.matiArea.outlines()){
+  let a=ring[ring.length-1]
+  for(const b of ring){
+   const reverse=b+'|'+a
+   if(!edges.delete(reverse))edges.set(a+'|'+b,[a,b])
+   a=b
+  }
+ }
+ const next=new Map(Array.from(edges.values(),([a,b])=>[String(a),b]))
+ const rings=[[[4,123],[9,123],[9,130],[4,130],[4,123]]]
+ while(next.size){
+  let key=next.keys().next().value
+  const first=key,ring=[]
+  while(next.has(key)){
+   const point=next.get(key)
+   ring.push(point);next.delete(key);key=String(point)
+  }
+  if(first===key&&ring.length>=3)rings.push([...ring,ring[0]])
+ }
+ cityMask=rings
+ return rings
+}
+
 function streets(node,onPin,onNote,options={}){
  const stage=node.parentElement,creditNode=node.querySelector('.credit')
  // SVG keeps these few route paths crisp and avoids a queued canvas redraw
  // touching a destroyed context when a mobile WebView changes trip screens.
  // Keep pinch gestures live, but avoid independent CSS zoom transitions
  // on the marker pane after Leaflet has already changed its projection.
- const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:[[6.18,125.97],[7.20,126.51]],minZoom:8,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
+ const mask=matiMapMask()
+ const city=L.latLngBounds(mask.slice(1).flat()).pad(.025)
+ const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:city,maxBoundsViscosity:1,bounceAtZoomLimits:false,minZoom:12,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
  const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:11,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
- // Show local outlines beyond the original bundled street tiles.
- const outline=L.layerGroup()
- m.on('moveend',()=>{
-  const c=m.getCenter()
-  const outside=m.getZoom()<11||c.lat<6.85||c.lat>7.04||c.lng<126.10||c.lng>126.38
-  if(!outside){if(m.hasLayer(outline))m.removeLayer(outline);return}
-  if(!outline.getLayers().length)globalThis.matiArea.outlines().forEach(ring=>{
-   L.polygon(ring,{pane:'tilePane',interactive:false,color:'#497f69',weight:1,fillOpacity:.12}).addTo(outline)
-  })
-  if(!m.hasLayer(outline))outline.addTo(m)
- })
+ // Clip every preview provider, including traffic and offline tiles, under
+ // the interactive markers. A city outline stays visible without street data.
+ const pane=m.createPane('matiBoundary')
+ pane.style.zIndex='350';pane.style.pointerEvents='none'
+ L.polygon(mask,{pane:'matiBoundary',interactive:false,className:'mw-city-boundary',
+  color:'#497f69',weight:1,fillColor:'#cfdfeb',fillOpacity:1,fillRule:'evenodd',smoothFactor:.4}).addTo(m)
+ // Only a long trip may expand the overview beyond the local zoom floor.
+ function fitTrip(points,options){
+  m.setMinZoom(8)
+  m.fitBounds(points,options)
+  m.setMinZoom(Math.min(12,m.getZoom()))
+ }
  const passenger=options.passenger===true
  const canRoute=passenger||typeof options.requestRoute==='function'
  const names=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
@@ -516,7 +548,7 @@ function streets(node,onPin,onNote,options={}){
   if(destDraggable)dest.on('dragend',()=>{const q=dest.getLatLng();if(!chooseDest([q.lat,q.lng]))dest.setLatLng(end)})
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
-  else if(force!==false&&!previewMoved)m.fitBounds([start,end],{padding:[40,40],maxZoom:17,animate:false})
+  else if(force!==false&&!previewMoved)fitTrip([start,end],{padding:[40,40],maxZoom:17,animate:false})
  }
  m.on('click',e=>{
   if(!edit)return
@@ -682,7 +714,7 @@ function streets(node,onPin,onNote,options={}){
    const size=tripInfo?48:40
    const carIcon=L.divIcon({className:'vehicle-dot',iconSize:[size,size],iconAnchor:[size/2,size/2],html:'<div class="mw-vehicle'+(tripInfo?' mw-position-arrow':'')+'">'+svg+'</div>'})
    car=L.marker(goal,{title:name+' · GPS',icon:carIcon,zIndexOffset:900,interactive:false}).addTo(m)
-   if(!following&&!manualView&&!tripInfo&&pickup&&dest)m.fitBounds([goal,pickup.getLatLng(),dest.getLatLng()],{padding:[38,38],maxZoom:17,animate:false})
+   if(!following&&!manualView&&!tripInfo&&pickup&&dest)fitTrip([goal,pickup.getLatLng(),dest.getLatLng()],{padding:[38,38],maxZoom:17,animate:false})
   }else{
    car.setOpacity(1);car.getElement()?.setAttribute('title','Driver · Live GPS')
    const origin=car.getLatLng(),dist=origin.distanceTo(goal)
@@ -1308,7 +1340,7 @@ function streets(node,onPin,onNote,options={}){
    weak:!!road?.offRoute,position:displayPos,heading:displayHeading,offline:offlineNow,
    drive:!!cameraViewport&&goodGps&&cameraViewport.dataset.driveView!=='waiting',
    angle:cameraAngle,speed:localSpeed,distance:display?.nextDistance,theme:resolvedTheme()})
-  if(!inside(from)&&!road){renderVector([]);if(fit&&!following)m.fitBounds([start,end],{padding:[48,50],maxZoom:17,animate:false});return}
+  if(!inside(from)&&!road){renderVector([]);if(fit&&!following)fitTrip([start,end],{padding:[48,50],maxZoom:17,animate:false});return}
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
   renderVector(road?points:[])
   if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
@@ -1337,7 +1369,7 @@ function streets(node,onPin,onNote,options={}){
   }
   if(fit&&!following){
    const clearance=Math.min(Math.round(node.clientHeight*.31),panel.querySelector('.mw-navhead').offsetHeight+58)
-   m.fitBounds([...points,start,end],{paddingTopLeft:[48,clearance],paddingBottomRight:[68,70],maxZoom:17,animate:false})
+   fitTrip([...points,start,end],{paddingTopLeft:[48,clearance],paddingBottomRight:[68,70],maxZoom:17,animate:false})
   }
  }
  function routingMessage(state){

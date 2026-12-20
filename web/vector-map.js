@@ -350,7 +350,7 @@ window.mwVectorMap = (() => {
    map.addSource('mw-traffic-flow',{type:'raster',tileSize:512,minzoom:10,maxzoom:16,
     bounds:[125.97,6.18,126.51,7.20],tiles:[tileTemplate]})
    if(removed)return
-   const beforeLayer=map.getLayer('mw-alt')?'mw-alt':map.getLayer('mw-passed')?'mw-passed':undefined
+   const beforeLayer=map.getLayer('mw-city-mask')?'mw-city-mask':map.getLayer('mw-alt')?'mw-alt':map.getLayer('mw-passed')?'mw-passed':undefined
    paints.set('mw-traffic-flow-layer:raster-opacity',0.88)
    map.addLayer({id:'mw-traffic-flow-layer',type:'raster',source:'mw-traffic-flow',paint:{'raster-opacity':seenFlow&&!failedFlow?0.88:0}},beforeLayer)
    flow.push(['mw-traffic-flow',[tileTemplate]])
@@ -473,6 +473,13 @@ window.mwVectorMap = (() => {
      }
      if(!isTomTom)add3DBuildings(map,reduced)
      if(removed)return
+     // Active 3D guidance uses its own pitched camera. Let MapLibre
+     // project the same boundary below the route and vehicle overlays.
+     if(typeof matiMapMask==='function'){
+      const coordinates=matiMapMask().map(ring=>ring.map(lngLat))
+      map.addSource('mw-city-mask',{type:'geojson',data:{type:'Polygon',coordinates}})
+      map.addLayer({id:'mw-city-mask',type:'fill',source:'mw-city-mask',paint:{'fill-color':'#cfdfeb'}})
+     }
      map.addSource('mw-path',{type:'geojson',data:geometry(s||{})})
      if(removed)return
      map.addLayer({id:'mw-alt',type:'line',source:'mw-path',filter:['==',['get','kind'],'alt'],
