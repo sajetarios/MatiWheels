@@ -16,9 +16,9 @@ const clock = (n) =>
 const cash = (n) => "₱" + n.toFixed(2);
 export function mount(host, rate, policies) {
   host.innerHTML = `<style>
- .sim{padding:clamp(14px,4vw,28px);background:#191c1a;border:1px solid #394137;border-radius:22px;display:grid;gap:16px;min-width:0}
+ .sim{padding:clamp(14px,4vw,28px);background:#24272b;border:1px solid #394137;border-radius:22px;display:grid;gap:16px;min-width:0}
  .sim :is(h2,p){margin:0}.sim h2{letter-spacing:-.04em;font-size:26px}
- .sim small{color:#b7c3ba}.sim strong{color:#e5fc54}
+ .sim small{color:#b7c3ba}.sim strong{color:#b5d94c}
  .sim .row{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:space-between}
  .sim label{display:grid;gap:6px;font-size:14px;color:#cdd4ca}
  .sim select,.sim input{width:100%;padding:12px;background:#272d29;color:white;border:1px solid #475148;border-radius:12px;font:inherit;min-width:0}
@@ -76,7 +76,7 @@ export function mount(host, rate, policies) {
         i === sim.leg
           ? sim.scenario === "traffic"
             ? "#ff856e"
-            : "#e5fc54"
+            : "#b5d94c"
           : "#78958b";
       ctx.stroke();
     }

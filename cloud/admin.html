@@ -8,11 +8,11 @@
   <style>
 .revPanel{overflow-wrap:anywhere;min-width:0}
 .revPanel p{color:#c5cdc3;font-size:14px;line-height:1.5;margin:7px 0}
-.revPanel [role=status]:empty{display:none}.revPanel [role=status]{color:#ebff68}
+.revPanel [role=status]:empty{display:none}.revPanel [role=status]{color:#b5d94c}
 .revGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:12px}
-.revBox{padding:16px;border:1px solid #393f37;border-radius:16px;background:#191d19;margin-top:12px;min-width:0}
-.revBox h3,.revPanel h2{margin:0}.revValue{display:block;font-size:24px;color:#ebff68;margin-top:10px}
-.revFlag{color:#ebff68;background:#303825;border-radius:30px;padding:6px 12px;font-size:13px}
+.revBox{padding:16px;border:1px solid #393f37;border-radius:16px;background:#24272b;margin-top:12px;min-width:0}
+.revBox h3,.revPanel h2{margin:0}.revValue{display:block;font-size:24px;color:#b5d94c;margin-top:10px}
+.revFlag{color:#b5d94c;background:#303b26;border-radius:30px;padding:6px 12px;font-size:13px}
 .revBar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
 .revBox .revBar{align-items:end}.revPanel label{min-width:0;max-width:100%;font-size:13px;flex:1 1 165px}
 .revPanel label[hidden]{display:none}
@@ -24,8 +24,8 @@
     body {
       margin: 0 auto;
       max-width: 900px;
-      background: #101112;
-      color: #fafaf8;
+      background: #17191c;
+      color: #f5f6f7;
       font: 16px system-ui;
       padding: 24px;
     }
@@ -60,7 +60,7 @@
     section {
       padding: 20px;
       border-radius: 22px;
-      background: #232426;
+      background: #24272b;
     }
     input,
     button {
@@ -77,8 +77,8 @@
       font-weight: 650;
     }
     button.primary {
-      background: #ebff68;
-      color: #101112;
+      background: #b5d94c;
+      color: #17191c;
     }
     b {
       display: block;
@@ -89,7 +89,7 @@
       min-width: 160px;
     }
     aside {
-      color: #ebff68;
+      color: #b5d94c;
     }
     #notice {
       color: #ffb49b;
@@ -103,10 +103,10 @@
   font-style:italic;
   letter-spacing:-.03846em;
   line-height:1.25;
-  color:#fafafa;
+  color:#f5f6f7;
 }
-.mwMark > span { color:#ebff68 }
-html.locked header .mwMark { background:#101012; padding:.12em .42em; border-radius:.55em }
+.mwMark > span { color:#b5d94c }
+html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-radius:.55em }
 @media(max-width:370px){html.locked header strong .mwMark{font-size:23px}}
 </style>
   <header>
@@ -114,7 +114,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
       width="49"
       viewBox="0 0 56 32"
       fill="none"
-      stroke="#ebff68"
+      stroke="#b5d94c"
       stroke-width="2.5"
     >
       <circle cx="39" cy="16" r="13" />
@@ -124,12 +124,12 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     ><strong><span class="mwMark">Mati<span>Wheels</span></span></strong><small>Super Admin · Mati City</small>
   </header>
   <style>
-    html:not(.locked) { background: #101112; }
+    html:not(.locked) { background: #17191c; }
     body { max-width: 1320px; padding: clamp(14px, 3vw, 36px); }
     header small { margin-left: auto; font-size: 14px; letter-spacing: 0; text-align: right; }
     #opsTitle { margin: 24px 0 10px; }
-    button:hover { outline: 1px solid #ebff68; }
-    :focus-visible { outline: 2px solid #ebff68; outline-offset: 3px; }
+    button:hover { outline: 1px solid #b5d94c; }
+    :focus-visible { outline: 2px solid #b5d94c; outline-offset: 3px; }
     .adminToolbar,.adminActions,.overviewHeading {
       display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     }
@@ -146,7 +146,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     }
     .stats div {
       padding: 16px;
-      background: #1b1e1c;
+      background: #24272b;
       border: 1px solid #353a34;
       border-radius: 16px;
       min-width: 0;
@@ -166,7 +166,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
       margin: 18px 0;
       padding: 6px;
       border: 1px solid #353a34;
-      background: #191c1a;
+      background: #24272b;
       border-radius: 14px;
     }
     nav button { padding: 9px 12px; border-radius: 8px; background: transparent; font-size: 14px; }
@@ -182,7 +182,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .overviewRecent { grid-area: recent; }
     .overviewPanel {
       display: block; min-width: 0; margin: 0; padding: clamp(14px, 2vw, 22px);
-      background: #1b1e1c; border: 1px solid #353a34; border-radius: 16px;
+      background: #24272b; border: 1px solid #353a34; border-radius: 16px;
     }
     .overviewPanel div { min-width: 0; flex: initial; }
     .overviewPanel h2 { margin: 0; font-size: 20px; letter-spacing: -.35px; }
@@ -200,7 +200,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .rideLegend { display:flex; flex-wrap:wrap; gap: 8px 16px; margin: 14px 0; font-size:14px; }
     .rideLegend span { display:flex; align-items:center; gap:7px; }
     .rideLegend span::before { content:""; width:10px; height:10px; border-radius:3px; background:var(--ride-color); }
-    .settled { --ride-color: #ebff68; }
+    .settled { --ride-color: #b5d94c; }
     .cancelled { --ride-color: #f5ad88; }
     .rideChart { display:grid; grid-template-columns: max-content minmax(0,1fr); gap:10px; margin-top:20px; }
     .rideAxis {
@@ -230,7 +230,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .overviewQueue td:nth-child(2), .overviewQueue th:nth-child(2) { text-align:center; }
     .overviewQueue td:last-child, .overviewQueue th:last-child { padding-right:0; text-align:right; }
     .queueCount { display:inline-block; min-width:28px; padding:4px 7px; background:#2c322b; border-radius:8px; }
-    .queueCount.needsReview { background:#ebff68; color:#17200f; font-weight:800; }
+    .queueCount.needsReview { background:#b5d94c; color:#17200f; font-weight:800; }
     .fareValues { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:14px 0 0; }
     .fareValues dt { color:#c2c5c7; font-size:14px; }
     .fareValues dd { margin:3px 0 0; font-size:24px; font-weight:740; overflow-wrap:anywhere; }
@@ -257,7 +257,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     }
     summary {
       cursor: pointer;
-      color: #ebff68;
+      color: #b5d94c;
     }
     button {
       font-size: 14px;
@@ -269,19 +269,19 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .sponsorshipPolicy { display: block; }
     .sponsorshipPolicy h2 { margin-top: 0; font-size: 20px; }
     .sponsorshipCapacity { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-    .sponsorshipCapacity article { padding: 14px; border: 1px solid #454a3c; border-radius: 16px; background: #1b1f1a; }
-    .sponsorshipCapacity strong { display: block; color: #ebff68; margin: 8px 0; }
+    .sponsorshipCapacity article { padding: 14px; border: 1px solid #454a3c; border-radius: 16px; background: #24272b; }
+    .sponsorshipCapacity strong { display: block; color: #b5d94c; margin: 8px 0; }
     button:disabled { cursor: not-allowed; opacity: .45; }
     .sponsorshipReview { align-items: flex-start; }
     .sponsorshipReview > div { flex-basis: 100%; min-width: 0; }
-    .eligibilityReview { margin-top: 12px; padding: 13px; background: #1b1f1a; border: 1px solid #454a3c; border-radius: 15px; }
+    .eligibilityReview { margin-top: 12px; padding: 13px; background: #24272b; border: 1px solid #454a3c; border-radius: 15px; }
     .eligibilityReview p { font-size: 13px; margin: 7px 0; overflow-wrap: anywhere; }
-    .eligibilityReview .checkPassed { color: #d9f985; }
+    .eligibilityReview .checkPassed { color: #c4db8e; }
     .eligibilityReview .checkBlocked, .approvalMessage { color: #ffb49b; }
     .eligibilityReview .checkWaiting { color: #c2c5c7; }
     .eligibilityReview button { margin: 7px 5px 0 0; white-space: normal; }
     .approvalMessage:empty { display: none; }
-    .focusedRecord { outline: 2px solid #ebff68; outline-offset: 3px; }
+    .focusedRecord { outline: 2px solid #b5d94c; outline-offset: 3px; }
     .stats.routingFleetStats { grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin:16px 0; }
     .routingFleetStats div { display:flex; flex-direction:column; justify-content:space-between; gap:4px; min-width:0; padding:10px 12px; border-radius:14px; }
     .routingFleetStats small { font-size:14px; line-height:1.4; overflow-wrap:anywhere; }
@@ -302,7 +302,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .routingSummary h3 { font-size:21px; line-height:1.3; overflow-wrap:anywhere; }
     .routingSummary p:last-child { margin-bottom:0; }
     .routingBadge { display:inline-block; max-width:100%; border-radius:30px; padding:7px 11px; font-size:14px; font-weight:700; line-height:1.4; overflow-wrap:anywhere; }
-    .routingBadge.ready { background:#ebff68; color:#19200d; }
+    .routingBadge.ready { background:#b5d94c; color:#19200d; }
     .routingBadge.paused { background:#4c3528; color:#ffcfb4; }
     .routingBadge.neutral,.routingDashboard.outdated .routingBadge.ready { background:#353c36; color:#e0e4dc; }
     .routingSummary.neutral,.routingDashboard.outdated .routingSummary { border-color:#535c53; background:#252b26; }
@@ -315,10 +315,10 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .routingMeter small { display:block; overflow-wrap:anywhere; }
     .routingMeter>small:first-child { color:#e2e8de; font-size:16px; }
     .routingMeter b { margin:6px 0; font-size:clamp(24px,3vw,28px); line-height:1.2; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
-    .routingMeter progress { display:block; width:100%; height:10px; margin:9px 0; border:none; border-radius:12px; background:#45483f; accent-color:#ebff68; overflow:hidden; }
+    .routingMeter progress { display:block; width:100%; height:10px; margin:9px 0; border:none; border-radius:12px; background:#45483f; accent-color:#b5d94c; overflow:hidden; }
     .routingMeter progress::-webkit-progress-bar { background:#45483f; }
-    .routingMeter progress::-webkit-progress-value { background:#ebff68; border-radius:12px; }
-    .routingMeter progress::-moz-progress-bar { background:#ebff68; }
+    .routingMeter progress::-webkit-progress-value { background:#b5d94c; border-radius:12px; }
+    .routingMeter progress::-moz-progress-bar { background:#b5d94c; }
     .routingDashboard.outdated .routingMeter progress { accent-color:#a6b09f; }
     .routingDashboard.outdated .routingMeter progress::-webkit-progress-value { background:#a6b09f; }
     .routingDashboard.outdated .routingMeter progress::-moz-progress-bar { background:#a6b09f; }
@@ -332,7 +332,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .routingAlert.notice { border-color:#586139; color:#e8f9b8; background:#272d1e; }
     .routingHistoryHeading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; min-width:0; }
     .routingHistoryHeading label { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; font-size:16px; color:#d4d7cf; }
-    .routingHistoryHeading select { min-height:44px; max-width:100%; font:inherit; color:#fafafa; background:#343539; padding:8px 12px; border:1px solid #65685f; border-radius:12px; }
+    .routingHistoryHeading select { min-height:44px; max-width:100%; font:inherit; color:#f5f6f7; background:#343539; padding:8px 12px; border:1px solid #65685f; border-radius:12px; }
     .routingChart { margin:16px 0; position:relative; min-width:0; }
     .routingChart svg { display:block; width:100%; max-width:100%; height:160px; }
     .routingChartScale,.routingChartDates { min-width:0; color:#cbd1c6; font:14px/1.45 system-ui; font-variant-numeric:tabular-nums; }
@@ -343,14 +343,14 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .routingChartScale>:last-child,.routingChartDates>:last-child { text-align:right; }
     .routingChartLimit { stroke:#8b956e; stroke-width:1.5; stroke-dasharray:5 4; }
     .routingChartAxis { stroke:#5a5d55; }
-    .routingChartBar { fill:#ebff68; }
+    .routingChartBar { fill:#b5d94c; }
     .routingChartFailure { fill:#ffb49b; }
     .routingEmpty { text-align:center; }
     .routingBreakdown { margin:12px 0; }
     .routingBreakdown table { width:100%; border-collapse:collapse; margin-top:12px; font-size:14px; font-variant-numeric:tabular-nums; }
     .routingBreakdown th,.routingBreakdown td { padding:8px 5px; border-bottom:1px solid #44483f; text-align:right; }
     .routingBreakdown th:first-child,.routingBreakdown td:first-child { text-align:left; }
-    .routingNotes a { display:inline-block; min-height:44px; color:#ebff68; padding:10px 16px 10px 0; overflow-wrap:anywhere; }
+    .routingNotes a { display:inline-block; min-height:44px; color:#b5d94c; padding:10px 16px 10px 0; overflow-wrap:anywhere; }
     @media(max-width:650px) {
       .stats.routingFleetStats { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .routingProviders { grid-template-columns:1fr; }
@@ -360,8 +360,8 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     html.locked{background:#f2f3f1}
     html.locked body{background:#f2f3f1;color:#141615;max-width:480px;min-height:100svh;padding:0}
     html.locked header{justify-content:center;min-height:clamp(134px,26svh,250px);padding:20px 0}
-    html.locked header svg{background:#101112;border-radius:23px;width:56px;height:36px;padding:5px 7px 5px 4px}
-    html.locked header strong{font-size:28px;letter-spacing:-1.5px;color:#101112}
+    html.locked header svg{background:#17191c;border-radius:23px;width:56px;height:36px;padding:5px 7px 5px 4px}
+    html.locked header strong{font-size:28px;letter-spacing:-1.5px;color:#17191c}
     html.locked header small,html.locked #opsTitle{display:none}
     #adminLogin{display:flex;flex-direction:column;align-items:stretch;gap:14px;margin:0;padding:32px 24px 24px;background:#fff;color:#141615;border-radius:36px 36px 0 0}
     #adminLogin small{color:#575e59;text-align:center;letter-spacing:.05em;font-weight:700;text-transform:uppercase}
@@ -370,7 +370,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     #adminLogin label span{position:absolute;top:-9px;left:14px;background:#fff;padding:0 6px;color:#282c29;font-size:13px;font-weight:600}
     #adminLogin input{width:100%;height:58px;background:#fff;color:#121412;border:1px solid #d3d6d3;border-radius:16px;padding:15px 13px;font-size:16px}
     #adminLogin input:focus{outline:2px solid #839919;outline-offset:1px}
-    #adminLogin button{min-height:55px;background:#e5fc54;color:#111;border-radius:16px;font-size:17px}
+    #adminLogin button{min-height:55px;background:#b5d94c;color:#111;border-radius:16px;font-size:17px}
     #adminLogin p{font-size:14px;color:#575e59;text-align:center;margin:0}
     html.locked #notice{padding:0 24px 20px;background:#fff;color:#a32b17}
     html.locked #notice:empty{display:none}
@@ -391,7 +391,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
   <main></main>
   <style>
     .tariffWorkspace {
-      --tariff-panel:#1b1e1c;
+      --tariff-panel:#24272b;
       --tariff-border:#383f36;
       display:grid; gap:14px; margin:18px 0 30px;
     }
@@ -418,7 +418,7 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .tariffReferences { grid-area:references; }
     .tariffPreview {
       grid-area:preview; min-width:0; padding:clamp(12px,2vw,18px);
-      border:1px solid #566843; border-radius:13px; background:#20281d; color:#fafaf8;
+      border:1px solid #566843; border-radius:13px; background:#20281d; color:#f5f6f7;
     }
     .tariffFieldGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:10px; }
     .tariffReferences .tariffField:last-child { grid-column:1/-1; max-width:420px; }
@@ -426,13 +426,13 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     .tariffField input,.tariffField select {
       min-width:0; width:100%; max-width:100%; min-height:42px;
       border:1px solid #505c4c; border-radius:9px; padding:8px 10px;
-      background:#272d27; color:#fafaf8; color-scheme:dark; font:16px system-ui;
+      background:#272d27; color:#f5f6f7; color-scheme:dark; font:16px system-ui;
     }
     .tariffField input[type="datetime-local"] { display:block; }
     .tariffField small { font-size:13px; }
     .tariffDraftResult { margin:8px 0 14px; }
     .tariffDraftTotal,.tariffTotal {
-      display:block; font-size:clamp(30px,5vw,46px); color:#ebff68;
+      display:block; font-size:clamp(30px,5vw,46px); color:#b5d94c;
       font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
     }
     .tariffBreakdown { margin:10px 0 0; font-size:14px; }
@@ -677,21 +677,21 @@ html.locked header .mwMark { background:#101012; padding:.12em .42em; border-rad
     }
     .locTabs { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 14px; }
     .locTabs button { flex:1 1 120px; min-height:40px; padding:8px 10px; border-radius:9px; font-size:13px; background:#232923; border:1px solid #3c4639; color:#eef2ea; }
-    .locTabs button[aria-pressed="true"] { background:#ebff68; color:#101112; border-color:#ebff68; font-weight:750; }
+    .locTabs button[aria-pressed="true"] { background:#b5d94c; color:#17191c; border-color:#b5d94c; font-weight:750; }
     .locStats { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); gap:8px; margin:10px 0 14px; }
     .locStats article { padding:10px 12px; border-radius:11px; background:#161a16; border:1px solid #353e32; min-width:0; }
     .locStats small { display:block; font-size:11px; color:#aebaa8; }
-    .locStats b { display:block; font-size:20px; margin:4px 0 0; color:#ebff68; }
+    .locStats b { display:block; font-size:20px; margin:4px 0 0; color:#b5d94c; }
     .locMapWrap { background:#131814; border:1px solid #364034; border-radius:14px; padding:10px; margin:12px 0; min-width:0; }
     .locMapSvg { display:block; width:100%; height:auto; max-height:360px; background:#0f161a; border-radius:10px; cursor:crosshair; touch-action:manipulation; }
     .locForm { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:10px; margin:12px 0; padding:12px; border-radius:12px; background:#161b16; border:1px solid #384336; }
     .locForm label { display:block; font-size:12px; color:#c4cdc0; min-width:0; }
-    .locForm input:not([type=checkbox]),.locForm select,.locForm textarea { display:block; width:100%; min-width:0; margin-top:4px; padding:9px 10px; border-radius:8px; border:1px solid #444f41; background:#101410; color:#fafaf8; font:inherit; font-size:14px; }
+    .locForm input:not([type=checkbox]),.locForm select,.locForm textarea { display:block; width:100%; min-width:0; margin-top:4px; padding:9px 10px; border-radius:8px; border:1px solid #444f41; background:#101410; color:#f5f6f7; font:inherit; font-size:14px; }
     .locForm textarea { min-height:92px; resize:vertical; font-family:ui-monospace,monospace; font-size:12px; }
     .locFormFull { grid-column:1 / -1; }
     .locCheckRow { display:flex; flex-wrap:wrap; gap:14px; align-items:center; grid-column:1 / -1; }
     .locCheckRow label { display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; color:#eef2ea; }
-    .locCheckRow input[type=checkbox] { width:18px; height:18px; accent-color:#ebff68; margin:0; }
+    .locCheckRow input[type=checkbox] { width:18px; height:18px; accent-color:#b5d94c; margin:0; }
     .locBadge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:700; margin-right:6px; background:#293326; color:#d8e7cf; }
     .locBadge.ok { background:#273b21; color:#c8f48c; }
     .locBadge.warn { background:#3e2f1e; color:#ffd08a; }
