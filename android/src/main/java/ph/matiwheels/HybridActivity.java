@@ -19,6 +19,18 @@ public final class HybridActivity extends Activity {
  private static final String ORIGIN=BuildConfig.PILOT_API.replace("/api/pilot","");
  private static final String FINE="android.permission.ACCESS_FINE_LOCATION",COARSE="android.permission.ACCESS_COARSE_LOCATION",NOTIFY="android.permission.POST_NOTIFICATIONS";
  private WebView page;
+ private NativeUpdate updater;
+ boolean updateForeground(){
+  return visible&&!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&trusted()&&!account.isEmpty()
+   &&picker==null&&permissionResult==null&&pendingRide.isEmpty()&&LiveService.ride.isEmpty();
+ }
+ void whenIdle(Runnable action){
+  if(!updateForeground())return;
+  int epoch=generation;
+  page.evaluateJavascript("window.mwAndroid?.canUpdate?.() === true",value->{
+   if(epoch==generation&&"true".equals(value)&&updateForeground())action.run();
+  });
+ }
  private ValueCallback<Uri[]> picker;
  private Runnable permissionResult,afterResume;
  private volatile String account="";
@@ -47,6 +59,7 @@ public final class HybridActivity extends Activity {
  }
  public void onCreate(Bundle state){
   super.onCreate(state);
+  updater=new NativeUpdate(this);
   openInbox="ph.matiwheels.OPEN_ALERT".equals(getIntent().getAction());
   page=new WebView(this);
   FrameLayout root=new FrameLayout(this);
@@ -197,8 +210,8 @@ public final class HybridActivity extends Activity {
  protected void onNewIntent(Intent i){super.onNewIntent(i);if("ph.matiwheels.OPEN_ALERT".equals(i.getAction())){
   openInbox=true;if(trusted())page.evaluateJavascript("window.mwAlerts?.refreshNative?.()",null);
  }}
- protected void onResume(){super.onResume();visible=true;LiveService.visible=true;if(page!=null)page.onResume();if(afterResume!=null){Runnable next=afterResume;afterResume=null;next.run();}}
- protected void onPause(){visible=false;LiveService.visible=false;if(page!=null)page.onPause();CookieManager.getInstance().flush();super.onPause();}
+ protected void onResume(){super.onResume();visible=true;updater.resume();LiveService.visible=true;if(page!=null)page.onResume();if(afterResume!=null){Runnable next=afterResume;afterResume=null;next.run();}}
+ protected void onPause(){visible=false;updater.pause();LiveService.visible=false;if(page!=null)page.onPause();CookieManager.getInstance().flush();super.onPause();}
  public void onBackPressed(){if(page.canGoBack())page.goBack();else moveTaskToBack(true);}
  protected void onDestroy(){generation++;if(isFinishing())stopRide();if(picker!=null)picker.onReceiveValue(null);if(page!=null){page.destroy();page=null;}super.onDestroy();}
 }

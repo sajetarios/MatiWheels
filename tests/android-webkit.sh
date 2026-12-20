@@ -15,6 +15,8 @@ curl --retry 3 --max-time 150 -fsSL https://services.gradle.org/distributions/gr
 echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $work/gradle.zip" | sha256sum -c -
 unzip -q "$work/gradle.zip" -d "$work"
 export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+"$JAVA_HOME/bin/javac" -d "$work" android/src/main/java/ph/matiwheels/UpdatePolicy.java tests/UpdatePolicyTest.java
+"$JAVA_HOME/bin/java" -cp "$work" ph.matiwheels.UpdatePolicyTest
 gradle="$work/gradle-8.11.1/bin/gradle"
 export MW_GOOGLE_SERVICES_JSON="$work/google-services.json"
 cat > "$MW_GOOGLE_SERVICES_JSON" <<'JSON'

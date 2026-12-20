@@ -840,6 +840,7 @@ async function selectRoutingAlternative(payload,{signal}={}){
  if(token!==session||t?.trip?.id!==payload.id||t?.trip?.s!==payload.s)throw Error('Trip changed')
  return result
 }
+let lastAccountRead=0
 let lastInteraction=Date.now(),lastSync=0,syncFailures=0
 for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true})
 function syncDelay(state,idle,failures){
@@ -883,7 +884,7 @@ async function call(op,extra={}){
  if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t))expirePortalSession();throw Error(data.error||'Try again')}
  // A restored portal may only render a state for its own authenticated role.
  if(op==='get'&&appRole&&data?.role!==appRole){expirePortalSession();throw Error('Session could not be verified. Please sign in again.')}
- if(op==='get')completeStartup()
+ if(op==='get'){lastAccountRead=Date.now();completeStartup()}
  syncFailures=0
  if(op==='logout')return
  if(op!=='get'||!t)$('alert').textContent=''
@@ -1868,6 +1869,13 @@ function dispatchPanel(tr,edit){
 // Android normally loads the current hashed assets on launch. A warm resume
 // must leave an active trip, a quote, a sign-in or an unfinished form intact.
 if(window.mwAndroid){
+ // The host asks again just before handing a verified file to Android.
+ window.mwAndroid.canUpdate=()=>!!(token&&t?.approved&&!t.trip&&!t.online&&
+  !document.hidden&&navigator.onLine!==false&&!syncFailures&&lastAccountRead&&
+  Date.now()-lastAccountRead<45000&&!busy&&!callInFlight&&!sharing&&!matchingStarting&&
+  !editingApplication&&(!draft||draft===gpsPin)&&!destDraft&&!pickupNoteValue&&
+  !document.querySelector('dialog[open],input:focus,textarea:focus,select:focus')&&
+  Date.now()-lastInteraction>=5000)
  let awayAt=0
  const safeToRefresh=()=>!document.hidden&&navigator.onLine!==false&&
   !!t?.approved&&!t.trip&&!t.online&&!sharing&&!busy&&!callInFlight&&
