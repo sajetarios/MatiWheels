@@ -47,6 +47,6 @@ test('launch driver signup saves vehicle without credits, verification or dispat
   assert.equal(profile.online,false)
   assert.equal(profile.check.state,'registered')
   for(const op of ['submitCheck','saveApplication'])
-    await assert.rejects(api.application(profile,{op}),/verification is not open/)
+    await assert.rejects(api.application(profile,{op}),/private verification form/)
   await assert.rejects(api.auth({...q,phone:'123'},'local'),/mobile number/)
 })

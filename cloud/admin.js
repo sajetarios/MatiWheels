@@ -387,6 +387,82 @@ function refreshVisible() {
 }
 setInterval(refreshVisible, 15000);
 document.addEventListener("visibilitychange", refreshVisible);
+function verificationTools(row,info,d) {
+  const c=d.check, id=d.id, revision=c.revision, v=c.vehicle;
+  const waiting=c.privateReview && c.state==="pending" && c.deadline>Date.now();
+  const expiring=c.privateReview && c.state==="approved" && c.expires<=Date.now()+30*86400000;
+  el(info,"small",vehicleNames[d.vehicle]+(v ? " · "+v.number+" · "+v.color+" "+v.make+" "+v.model+" · "+v.seats+" seats" : " · Vehicle number not submitted"));
+  if(c.legacy)el(info,"small","Previous registration · Request a new document review.");
+  if(c.privateReview && c.state==="approved")el(info,"small",(expiring?"Renew soon · ":"Valid through ")+new Date(c.expires-1).toLocaleDateString("en-PH",{timeZone:"Asia/Manila"}));
+  if(c.note)el(info,"small","Feedback · "+c.note);
+  if(!waiting){
+    if(c.privateReview && c.state==="pending")el(info,"small","Review expired · New submission needed");
+    if(c.requested)el(info,"small","Verification requested in the driver app");
+    if(!d.online && c.state!=="suspended" && !c.requested && (c.privateReview||c.state==="registered"||c.legacy)){
+      button(row,"Request verification",()=>{
+        if(confirm("Show a verification request in "+d.name+"’s driver account?"))run("requestVerification",{id,revision});
+      });
+    }
+    return;
+  }
+  const review=disclosure(row,"Review application · "+v.model,"driver-application-"+id,"adminRecordDetail");
+  el(review,"p","Submitted "+new Date(c.submitted).toLocaleDateString("en-PH")+" · "+v.year+" "+v.make+" "+v.model);
+  el(review,"small","Review on a private screen. Check the person, vehicle, identifiers, ownership, applicable permits and valid dates against the originals. Return unclear or incomplete submissions.");
+  const privateBox=el(review,"div","");
+  const open=button(review,"Open private documents",async()=>{
+    const session=key;
+    open.disabled=true;
+    privateBox.replaceChildren();
+    try{
+      const res=await fetch("/admin/placements",{method:"POST",headers:{Authorization:"Bearer "+session,"Content-Type":"application/json","X-MW-Browser":location.protocol==="https:"?"1":"0"},
+        body:JSON.stringify({op:"readReview",id,revision}),signal:AbortSignal.timeout(30000)});
+      const data=await res.json();
+      if(!review.isConnected || !review.open || key!==session || document.hidden)return;
+      if(!res.ok)throw Error(data.error||"Refresh the list and try again.");
+      for(const [label,value] of Object.entries(data.fields))el(privateBox,"p",label+" · "+value);
+      for(const [label,jpeg] of Object.entries(data.images)){
+        const doc=el(privateBox,"details","");
+        el(doc,"summary",label);
+        const image=el(doc,"img","");
+        image.alt=label;
+        image.style.cssText="width:100%;height:auto;display:block;border-radius:8px";
+        image.src="data:image/jpeg;base64,"+jpeg;
+      }
+      const label=el(privateBox,"label","I checked the driver, vehicle numbers, evidence and expiration dates.");
+      const box=document.createElement("input");
+      box.type="checkbox";box.style.cssText="width:20px;height:20px;margin-right:8px;vertical-align:middle";
+      label.prepend(box);
+      const approve=button(privateBox,"Approve driver",()=>{
+        if(box.checked && confirm("Approve "+d.name+" for "+v.type+" "+v.number+"? This will remove the private submission.")){
+          run("verify",{id,revision,attest:true,proof:data.proof});
+        }
+      },true);
+      approve.disabled=true;
+      box.onchange=()=>{approve.disabled=!box.checked};
+      open.hidden=true;
+      button(privateBox,"Hide documents",clear);
+    }catch(e){if(key===session)privateBox.textContent=e.message}
+    finally{open.disabled=false}
+  });
+  function clear(){privateBox.replaceChildren();open.hidden=false}
+  privateBox.dataset.privateReview="";
+  review.addEventListener("toggle",()=>{if(!review.open)clear()});
+  privateBox.addEventListener("clearReview",clear);
+  for(const [label,op] of [["Return for corrections","correction"],["Reject","rejectDriver"]]){
+    button(review,label,()=>{
+      const note=prompt("Feedback for the driver (3–160 characters). Do not include document numbers.");
+      if(note===null)return;
+      if(note.trim().length<3||note.trim().length>160){$("#notice").textContent="Give a reason in 3–160 characters.";return}
+      if(confirm(label+" · "+d.name+"? This will remove the private submission."))run(op,{id,revision,note:note.trim()});
+    });
+  }
+}
+function hidePrivateReviews(){
+  document.querySelectorAll("[data-private-review]").forEach(el=>el.dispatchEvent(new Event("clearReview")));
+}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)hidePrivateReviews()});
+window.addEventListener("pagehide",hidePrivateReviews);
+
 function driverPresence(driver) {
   if (!driver.online) return "Offline";
   return driver.reachable === false ? "Online · Awaiting reconnect" : "Online";
@@ -1011,9 +1087,9 @@ function draw(data, preserveInputs = true) {
       (a.sponsorship?.queuePosition || Infinity) - (b.sponsorship?.queuePosition || Infinity) ||
       a.name.localeCompare(b.name)) : data.drivers.slice().sort((a, b) => Number(b.check.state === "pending") - Number(a.check.state === "pending"));
     pagedList(main, drivers, {
-      searchLabel: "Search drivers", search: d => [d.id, d.name, vehicleNames[d.vehicle], d.check.state].join(" "),
-      filters: tab === "Sponsored" ? [["pending", "Pending requests"], ["active", "Active advertising"], ["none", "No placement"]] : [["pending", "Pending review"], ["approved", "Approved"], ["online", "Online"]],
-      matches: (d, value) => tab === "Sponsored" ? value === "none" ? !d.ad : d.ad?.state === value : value === "online" ? d.online : d.check.state === value,
+      searchLabel: "Search drivers", search: d => [d.id, d.name, vehicleNames[d.vehicle], d.check.vehicle?.number, d.check.state].join(" "),
+      filters: tab === "Sponsored" ? [["pending", "Pending requests"], ["active", "Active advertising"], ["none", "No placement"]] : [["registered","Registered"],["pending", "Pending review"], ["approved", "Approved"], ["online", "Online"],["correction","Needs corrections"],["rejected","Rejected"],["expiring","Due in 30 days"],["expired","Expired"]],
+      matches: (d, value) => tab === "Sponsored" ? value === "none" ? !d.ad : d.ad?.state === value : value === "online" ? d.online : value==="expiring" ? d.check.state==="approved" && d.check.expires<=Date.now()+30*86400000 : d.check.state === value,
       render(list, d) {
       const row = el(list, "section", "", "adminRecord"),
         info = el(row, "div", ""),
@@ -1145,6 +1221,8 @@ function draw(data, preserveInputs = true) {
           button(row, "Review ride", () => focusAdmin("Rides", activeRide.id));
         }
       }
+      verificationTools(row,info,d);
+      if(!c.privateReview && c.state!=="registered" && !c.legacy){
       const creditTools = disclosure(row, "Test credit", "driver-credit-" + id, "adminRecordDetail");
       el(creditTools, "small", "Pilot credit only. Paid service credits are managed in Revenue.");
       button(creditTools, "Add test credit", () => {
@@ -1156,7 +1234,8 @@ function draw(data, preserveInputs = true) {
         )
           run("credit", { id, rev: d.rev, balance: d.balance, amount: +x });
       });
-      if (c.fields) {
+      }
+      if (c.fields && !c.privateReview) {
         const review = disclosure(row, (c.state === "pending" ? "Review application" : "View application") + " · " + (c.vehicle?.model || "Driver details"), "driver-application-" + id, "adminRecordDetail");
         for (const [name, value] of Object.entries(c.fields))
           el(review, "p", readableKey(name) + " · " + value);

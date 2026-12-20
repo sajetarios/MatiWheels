@@ -1,3 +1,4 @@
+import { submitReview, readReview, decideReview } from "./driver-review.js";
 import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js";
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
@@ -372,7 +373,7 @@ class Pilot {
         "Check account details or sign in.",
       );
       const u = { name: q.name.trim() };
-      const launchDriver = role === "driver" && q.registration === "launch";
+      const launchDriver = role === "driver" && (q.registration === "launch" || this.publicReview);
       if (role === "driver") {
         check(integer(v, 0, 2));
         Object.assign(u, {
@@ -590,6 +591,7 @@ class Pilot {
         ...(this.enabled ? {service:{cents:u.serviceCents||0,pass:this.pass,until:u.passUntil||0}} : {}),
         favoriteRequests: u.favoriteRequests !== false,
         approved: +valid,
+        publicReview: !!this.publicReview,
         check:
           !valid && u.check.state === "approved"
             ? { ...u.check, state: "expired" }
@@ -938,7 +940,7 @@ class Pilot {
   async application(u, q) {
     const c = u.check,
       draft = q.op === "saveApplication";
-    check(c.state !== "registered", "Driver verification is not open yet.");
+    check(!this.publicReview && !c.privateReview && c.state !== "registered", "Use the private verification form.");
     check(
       !online(u) &&
         c.state !== "pending" &&
@@ -1009,6 +1011,7 @@ class Pilot {
     check(
       q.role === u.role || (op.startsWith("live") && q.role == null && driver),
     );
+    if(op==="submitVerification") return submitReview(this,u,q);
     if(op==="partnerSpot"){
       check(!driver);
       if(!this.enabled)return {};
@@ -1487,6 +1490,11 @@ class Pilot {
       const u = unpack(r),
         { id, name, balance, check, votes, sum, rev } = u;
       delete check.draft;
+      if (this.publicReview && !check.privateReview) {
+        delete check.fields;
+        delete check.documents;
+        check.legacy = check.state !== "registered";
+      }
       if (check.state === "approved" && check.expires <= Date.now())
         check.state = "expired";
       return {
@@ -1587,6 +1595,10 @@ class Pilot {
   }
   async admin(q) {
     const { op, id: k } = q;
+    if(op==="list") {
+      this.add("DELETE FROM driver_reviews WHERE deadline<=?",Date.now());
+      await this.commit();
+    }
     if(op==="safetyCount")return {count:await pending(this)};
     if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);
     if (op === "finance") return finance(this,q);
@@ -1697,7 +1709,19 @@ class Pilot {
       check(row);
       const d = unpack(row),
         c = d.check;
-      if (["verify", "correction", "rejectDriver"].includes(op)) {
+      if (op === "readReview") return readReview(this,d,q);
+      if (op === "requestVerification") {
+        check(!d.disabled && q.revision===c.revision && !d.online && c.state!=="suspended" &&
+          !(c.state==="pending" && c.privateReview && c.deadline>Date.now()),"Review the current submission or wait until the driver is offline.");
+        this.noTrip(k,k);
+        c.requested=Date.now();
+        c.revision++;
+        detail={revision:c.revision};
+      } else if (c.privateReview && ["verify","correction","rejectDriver"].includes(op)) {
+        await decideReview(this,d,q);
+        detail={revision:c.revision};
+      } else if (["verify", "correction", "rejectDriver"].includes(op)) {
+        check(!this.publicReview,"Request private verification before approval.");
         check(c.state === "pending" && c.revision === q.revision);
         if (op === "verify") {
           c.expires = Math.min(
@@ -1813,7 +1837,7 @@ class Pilot {
       405,
     );
     // HTTP/2 uploads can omit Content-Length. Apply the same cap while streaming.
-    const limit = path.endsWith("/photo") ? 100000 : 8192;
+    const limit = path === "/api/pilot/verification" ? 850000 : path.endsWith("/photo") ? 100000 : 8192;
     check(
       request.body && Number(request.headers.get("Content-Length")) <= limit,
       "Check request size.",
@@ -1836,6 +1860,7 @@ class Pilot {
     check(q?.s == null || Number.isSafeInteger(q.s));
     check(q?.stars == null || Number.isSafeInteger(q.stars));
     check(q && typeof q.op === "string" && q.op.length < 32);
+    check((path === "/api/pilot/verification") === (q.op === "submitVerification"), "Use the driver verification form.");
     let token =
       request.headers
         .get("Authorization")
@@ -1895,6 +1920,7 @@ class Pilot {
       }
       const owner = token.length === 64 && await this.first(
         "SELECT expires FROM owners WHERE digest=? AND expires>?",digest,Date.now());
+      this.adminDigest = digest;
       this.adminExpiry = owner?.expires;
       check(
         owner,
@@ -2043,7 +2069,7 @@ export default {
     const url = new URL(request.url),
       path = url.pathname;
     if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
-    if (!["/api/pilot", "/api/pilot/photo", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
+    if (!["/api/pilot", "/api/pilot/photo", "/api/pilot/verification", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {
       "Content-Type": "application/json",
@@ -2061,6 +2087,7 @@ export default {
       const origin = request.headers.get("Origin");
       check(!origin || origin === url.origin, "Origin denied.", 403);
       const pilot = new Pilot(env);
+      pilot.publicReview = url.hostname !== "localhost" && url.hostname !== "127.0.0.1" && url.hostname.endsWith(".pages.dev");
       pilot.roadFares = url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
       const started=Date.now();
       pilot.sample = ctx?.waitUntil && sampleCapacity();

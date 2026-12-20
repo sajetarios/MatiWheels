@@ -463,15 +463,9 @@ function verificationPanel(){
  const box=$('pending'),c=t.check
  box.replaceChildren()
  if(!c){box.textContent='Refresh to load driver verification.';return}
- if(c.state==='registered'){
+ if(c.state==='registered'||c.privateReview||t.publicReview||c.requested){
   editingApplication=false
-  const title=document.createElement('h1')
-  title.textContent='Driver registration saved'
-  box.append(title)
-  add(box,'We saved your driver profile and vehicle type. Verification is not open yet.')
-  add(box,'You can sign back in here to check your status. You’ll need approval before accepting rides.')
-  add(box,'Check status',()=>call('get'))
-  modeControl(box)
+  driverReviewPanel(box,c,t.vehicle)
   return
  }
  if(c.state==='pending'){
@@ -496,7 +490,7 @@ function verificationPanel(){
 }
 async function fleetAPI(op,fields={}){
  const requestToken=token
- const res=await fetch('/api/pilot'+(op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(12000)})
+ const res=await fetch('/api/pilot'+(op==='submitVerification'?'/verification':op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(op==='submitVerification'?60000:12000)})
  const data=await res.json()
  if(requestToken!==token)throw Error('Session changed. Please try again.')
  if(res.status===401)expirePortalSession()
@@ -626,15 +620,22 @@ function paint(force){
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
  banner.replaceChildren();banner.hidden=!vehicle
  if(vehicle){
-  banner.append((driver?'Pilot vehicle · ':'Match this test vehicle · ')+vehicle.number)
+  banner.append((driver?'Your vehicle · ':'Match this vehicle · ')+vehicle.number)
   add(banner,cardName(vehicle))
   if(driver){
-   add(banner,t.check.state==='approved'?'Sample approval expires '+localDay(t.check.expires):'Verification required after your trip.')
+   add(banner,t.check.state==='approved'?(t.check.privateReview?'Driver approved · Valid through '+localDay(t.check.expires-1):'Sample approval expires '+localDay(t.check.expires)):'Verification required after your trip.')
+   if(t.check.requested || t.check.privateReview && t.check.expires-Date.now()<=30*86400000)
+     add(banner,t.check.requested?'Verification requested. Go offline to update your details.':'Verification expires soon. Go offline to renew.')
    if(station){
     vehiclePicture(banner,t.photoTag)
     add(banner,t.photoTag?'Manage vehicle photo':'Add vehicle photo',editExterior)
    }
-   if(station)add(banner,t.check.draft?'Resume application':'Change vehicle',()=>{show('app',false);show('pending',true);verificationPanel();scrollTo(0,0)})
+   if(station)add(banner,t.check.privateReview||t.publicReview?'Renew or change vehicle':t.check.draft?'Resume application':'Change vehicle',()=>{
+     show('app',false);show('pending',true)
+     if(t.check.privateReview||t.publicReview)driverReviewForm($('pending'),t.check,t.vehicle)
+     else verificationPanel()
+     scrollTo(0,0)
+   })
   }
  }
  if(!view&&window.L)view=streets($('map'),p=>{stamp++;pickupNotice='';draft=p;if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
