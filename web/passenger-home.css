@@ -327,7 +327,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
 #rideMenu,#rideRoute,#ridePayment,#rideOptions {display:none}
 @media screen {
  html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) main {
-  --home-dock-space:calc(76px + env(safe-area-inset-bottom));
+  --home-dock-space:calc(132px + env(safe-area-inset-bottom));
   padding:0 0 16px; background:#101113;
  }
  main:has(#app.mapBooking[data-stage="0"]:not([hidden])) > header:not(:has(.mw-bell)) {display:none}
@@ -352,14 +352,14 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   }
   & #rideMenu {left:max(12px,calc(50% - 348px));width:auto;background:#101113;color:var(--lime);font:italic bold 16px system-ui}
   & #dock:not([hidden]) {
-   position:static;transform:none;display:flex;width:100%;order:5;align-self:center;
+   position:fixed;transform:none;display:flex;width:min(96vw,520px);inset-inline:0;margin:auto;bottom:env(safe-area-inset-bottom,0px);padding:2px;background:#101113;border:none;
   }
   & #dock #messagesTab {right:max(92px,calc(50% - 268px));width:44px;font-size:0;gap:0;background:white;color:#121315;padding:0}
   & #dock #messagesTab svg {width:23px;height:23px}
 
   &.rideNavigation #dock:not([hidden]) {
    display:flex;position:fixed;top:calc(61px + env(safe-area-inset-top));bottom:auto;
-   height:70px;max-width:min(96vw,520px);left:50%;transform:translateX(-50%);z-index:1052;
+   height:70px;max-width:min(96vw,520px);z-index:1052;
   }
   &.rideNavigation #dock #messagesTab {position:relative;inset:auto;flex:0 0 44px}
   & #form {display:contents}
@@ -400,11 +400,11 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   }
   & #explore .routeOptions #n {border-left:1px solid #353638;border-radius:0}
   & #rideOptions {color:#bbbfbe;font-size:14px;border-top:1px solid #303136}
-  & #go {position:fixed;bottom:calc(10px + env(safe-area-inset-bottom));background:var(--lime);box-shadow:0 0 0 14px #101113}
+  & #go {position:fixed;bottom:calc(60px + env(safe-area-inset-bottom));background:var(--lime);box-shadow:0 0 0 14px #101113}
   &.rideGroup #cars {display:none}
   & #rideOptions {scroll-margin-top:68px}
   & #pay {scroll-margin-top:70px}
-  & #dock button {min-width:0;flex:1}
+  & #dock button {min-width:0;flex:1;min-height:48px;height:48px}
   & #placeSearch[open] {
    display:block;position:fixed;inset:0;z-index:3000;margin:auto;max-width:720px;
    padding:calc(14px + env(safe-area-inset-top)) 18px calc(32px + env(safe-area-inset-bottom));
