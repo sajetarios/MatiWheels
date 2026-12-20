@@ -492,7 +492,10 @@ function streets(node,onPin,onNote,options={}){
   edit=editable
   const start=pin||stops[a],end=b===null?start:(destPin||stops[b]),k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin])
   if(!inside(start)||!inside(end))return
-  m.invalidateSize()
+  // Even a no-op invalidateSize discards Leaflet's exact zoom center
+  // and reconstructs it from rounded pixels on the next GPS refresh.
+  const size=m.getSize()
+  if(size.x!==node.clientWidth||size.y!==node.clientHeight)m.invalidateSize()
   if(force||!last||tripInfo)previewMoved=false
   if(k===last&&!force)return
   last=k
