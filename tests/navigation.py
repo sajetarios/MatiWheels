@@ -752,7 +752,8 @@ def exercise_layout(browser, name, base):
                 page.wait_for_function("() => !busy")
                 page.evaluate("call('get')")
 
-            shared_fix([6.95,126.21])
+            # Keep the same test movement on land, north of the Central shoreline.
+            shared_fix([6.954,126.21])
             page.wait_for_function("""() => {
                 const car=document.querySelector('.vehicle-dot')?.getBoundingClientRect()
                 const box=document.querySelector('#map').getBoundingClientRect()
@@ -763,7 +764,7 @@ def exercise_layout(browser, name, base):
             assert page.locator(".mw-road").is_hidden()
             assert page.locator(".mw-primary-actions").is_hidden()
             now = page.evaluate("testNow")
-            account["trip"]["routing"] = routing_payload([6.95,126.21], [6.9568,126.20755], account["trip"]["id"], 4, now)
+            account["trip"]["routing"] = routing_payload([6.954,126.21], [6.9568,126.20755], account["trip"]["id"], 4, now)
             account["trip"]["routing"]["trafficSections"][0]["magnitudeOfDelay"] = 3
             page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
@@ -775,17 +776,17 @@ def exercise_layout(browser, name, base):
             assert page.locator(".mw-signal").evaluate("e=>getComputedStyle(e,'::before').backgroundColor") == "rgb(255, 48, 72)"
             assert page.locator(".mw-traffic-segment").get_attribute("stroke") == "#ff3048"
             assert not page.locator(".mw-voice").count()
-            shared_fix([6.95,126.209])
+            shared_fix([6.954,126.209])
             page.locator(".mw-distance").filter(has_not_text="1.0 km").wait_for()
-            shared_fix([6.953,126.209], advance=20000, accuracy=80)
+            shared_fix([6.957,126.209], advance=20000, accuracy=80)
             page.locator(".mw-navstatus").filter(has_text="Weak GPS").wait_for()
             assert not road_requests
-            shared_fix([6.953,126.209])
-            shared_fix([6.9531,126.209])
+            shared_fix([6.957,126.209])
+            shared_fix([6.9571,126.209])
             page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Off route'")
             assert not road_requests, "Passenger off-route detection must not spend the routing budget"
             now = page.evaluate("testNow")
-            account["trip"]["routing"] = routing_payload([6.9531,126.209], [6.9568,126.20755], account["trip"]["id"], 4, now, 2, "osrm")
+            account["trip"]["routing"] = routing_payload([6.9571,126.209], [6.9568,126.20755], account["trip"]["id"], 4, now, 2, "osrm")
             page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
             page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Tracking driver'")
