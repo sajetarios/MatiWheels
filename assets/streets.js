@@ -428,6 +428,14 @@ function streets(node,onPin,onNote,options={}){
   stamp.hidden=!text
   if(stamp.textContent!==text)stamp.textContent=text
  }
+ function updatePreviewTrafficStatus(){
+  const status=previewTrafficBox?.querySelector('.mw-preview-flow-status')
+  if(!status)return
+  const state=!trafficEnabled?'off':offline||navigator.onLine===false?'offline':trafficOverlayState.active?'live':trafficOverlayState.error?'unavailable':'pending'
+  const label={off:'Traffic off',offline:'Traffic unavailable offline',live:'Live traffic layer',unavailable:'Traffic unavailable',pending:'Loading traffic…'}[state]
+  status.dataset.state=state
+  if(status.textContent!==label)status.textContent=label
+ }
  function clearNavFlow(){
   clearTimeout(navFlowTimer);navFlowTimer=0
   navFlowCtrl?.abort();navFlowCtrl=null
@@ -449,8 +457,9 @@ function streets(node,onPin,onNote,options={}){
     if(signal.aborted||tile.retired)return
     if(blob.type!=='image/png')throw Error('Invalid traffic tile')
     tile.onload=()=>{
+     if(signal.aborted||tile.retired||navFlowLayer!==layer)return
      trafficOverlayState={available:true,active:trafficEnabled,updatedAt:Date.now(),error:false,enabled:trafficEnabled}
-     updateTrafficStamp()
+     updateTrafficStamp();updatePreviewTrafficStatus()
      done(null,tile)
     }
     tile.onerror=()=>done(Error('Traffic tile unreadable'),tile)
@@ -463,7 +472,7 @@ function streets(node,onPin,onNote,options={}){
    if(navFlowLayer!==layer)return
    trafficOverlayState={...trafficOverlayState,active:false,error:true}
    clearNavFlow()
-   updateTrafficStamp()
+   updateTrafficStamp();updatePreviewTrafficStatus()
   })
   layer.once('load',()=>{
    if(navFlowLayer!==layer||ctrl.signal.aborted)return
@@ -944,6 +953,7 @@ function streets(node,onPin,onNote,options={}){
  }
  let preview=null,previewShowing=false,previewOverlayEnabled=false
  function clearPreviewTraffic(){
+  if(previewTrafficBox)trafficOverlayState={available:false,active:false,updatedAt:null,error:false,enabled:trafficEnabled}
   previewTrafficBox?.remove();previewTrafficBox=null
   if(!tripInfo)clearNavFlow()
  }
@@ -954,7 +964,7 @@ function streets(node,onPin,onNote,options={}){
   if(!previewTrafficBox){
    previewTrafficBox=document.createElement('div')
    previewTrafficBox.className='mw-preview-traffic'
-   previewTrafficBox.innerHTML=`<button class="mw-traffic-toggle" type="button" aria-pressed="${trafficEnabled}">${trafficEnabled?'Traffic on':'Traffic off'}</button><button class="mw-traffic-legend-btn" type="button" aria-expanded="false" aria-label="Traffic legend">Legend</button><div class="mw-traffic-legend mw-preview-legend" hidden>${trafficLegendMarkup}</div>`
+   previewTrafficBox.innerHTML=`<button class="mw-traffic-toggle" type="button" aria-pressed="${trafficEnabled}">${trafficEnabled?'Traffic on':'Traffic off'}</button><button class="mw-traffic-legend-btn" type="button" aria-expanded="false" aria-label="Traffic legend">Legend</button><span class="mw-preview-flow-status" role="status" aria-live="polite">Loading traffic…</span><div class="mw-traffic-legend mw-preview-legend" hidden>${trafficLegendMarkup}</div>`
    const toggleBtn=previewTrafficBox.querySelector('.mw-traffic-toggle')
    const legBtn=previewTrafficBox.querySelector('.mw-traffic-legend-btn')
    const legBox=previewTrafficBox.querySelector('.mw-preview-legend')
@@ -963,7 +973,8 @@ function streets(node,onPin,onNote,options={}){
     toggleBtn.textContent=trafficEnabled?'Traffic on':'Traffic off'
     toggleBtn.setAttribute('aria-pressed',String(trafficEnabled))
     preview?.setTraffic?.(trafficEnabled)
-    syncNavFlow(null,true)
+    if(!trafficEnabled)trafficOverlayState={...trafficOverlayState,active:false,enabled:false}
+    syncNavFlow(null,true);updatePreviewTrafficStatus()
    }
    legBtn.onclick=()=>{
     const open=legBox.hidden
@@ -976,7 +987,7 @@ function streets(node,onPin,onNote,options={}){
    toggleBtn.textContent=trafficEnabled?'Traffic on':'Traffic off'
    toggleBtn.setAttribute('aria-pressed',String(trafficEnabled))
   }
-  syncNavFlow(null,true)
+  syncNavFlow(null,true);updatePreviewTrafficStatus()
  }
  function guide(r,showPreview=false,previewOptions={}){
   if(previewOptions&&typeof previewOptions.trafficOverlay==='boolean')previewOverlayEnabled=previewOptions.trafficOverlay
@@ -989,7 +1000,7 @@ function streets(node,onPin,onNote,options={}){
     preview=window.mwStreetPreview(stage,m,tiles,(raw,signal)=>options.mapResource(null,raw,signal),{
      provider:options.mapProvider,archive:options.mapArchive||"local",styleUrl:options.mapStyleUrl,
      trafficOverlay:previewOverlayEnabled,trafficEnabled,
-     onTrafficState:st=>{trafficOverlayState=st;if(st.active)clearNavFlow()}
+     onTrafficState:st=>{if(!st.active&&navFlowLayer&&trafficOverlayState.active)return;trafficOverlayState=st;if(st.active)clearNavFlow();updatePreviewTrafficStatus()}
     })
    }
    syncPreviewTraffic(showPreview)
@@ -1562,7 +1573,7 @@ function streets(node,onPin,onNote,options={}){
  }
  function connectivity(){
   offline=navigator.onLine===false
-  if(offline){stopSpeech();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0;clearNavFlow()}
+  if(offline){stopSpeech();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0;clearNavFlow();trafficOverlayState={...trafficOverlayState,active:false};updatePreviewTrafficStatus()}
   else{resumeRouting();if(!tripInfo&&previewShowing)syncPreviewTraffic(true)}
   updateGuide()
  }

@@ -116,9 +116,32 @@ def hybrid_notifications(browser, origin):
             page.close()
 
 
+def preview_safety_layout(browser):
+    for role in ('passenger', 'driver'):
+        page = browser.new_page()
+        try:
+            page.set_content('<html data-role="' + role + '"><body><div id="app"><div id="mapStage" class="mw-mapstage"><div id="map"></div><button id="safetyShield"><svg></svg><span>SOS</span></button><div class="mw-preview-traffic"><button class="mw-traffic-toggle">Traffic on</button><button class="mw-traffic-legend-btn">Legend</button><span class="mw-preview-flow-status" data-state="pending" role="status">Loading traffic</span></div></div></div></body></html>')
+            for stylesheet in ('map.css', 'journey.css'):
+                page.add_style_tag(path=str(ROOT / 'web' / stylesheet))
+            for width, height in ((320, 568), (390, 844), (844, 390)):
+                page.set_viewport_size({'width': width, 'height': height})
+                shield = page.locator('#safetyShield')
+                shield.click(trial=True)
+                assert shield.evaluate('''button => {
+                    const a=button.getBoundingClientRect();
+                    const b=button.parentElement.querySelector('.mw-preview-traffic').getBoundingClientRect();
+                    return a.width>=44 && a.height>=44 && a.bottom<=b.top && b.right<=button.parentElement.getBoundingClientRect().right;
+                }'''), (role, width, 'SOS overlaps preview traffic')
+                page.locator('.mw-traffic-toggle').click(trial=True)
+                page.locator('.mw-traffic-legend-btn').click(trial=True)
+        finally:
+            page.close()
+
+
 def run(engine, name, origin):
     binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
     browser = engine.launch(**({"executable_path": binary} if binary else {}))
+    preview_safety_layout(browser)
     if name == "chromium":
         hybrid_notifications(browser, origin)
     # Cold starts must never expose the raw account form, even without JS or CSS.

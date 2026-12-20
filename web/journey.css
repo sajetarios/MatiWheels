@@ -231,6 +231,7 @@ body.mw-passenger-trip #mapStage[data-navigation]{height:clamp(345px,calc(100dvh
 }
 #app #safetyShield:focus-visible{outline:3px solid #172e4d;outline-offset:2px}
 #app #safetyShield svg{width:22px;height:22px}
+#mapStage:not([data-navigation]) #safetyShield{display:flex;align-items:center;justify-content:center;gap:5px;width:72px;font-size:12px;border-radius:18px}
 #app>#safetyShield{position:fixed;top:calc(12px + env(safe-area-inset-top));right:14px}
 #mapStage:has(#safetyShield) .mw-dim-toggle{top:64px;min-height:44px}
 #mapStage:has(#safetyShield) .mw-speed{top:54px;right:-54px}
