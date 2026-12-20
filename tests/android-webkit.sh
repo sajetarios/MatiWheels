@@ -14,7 +14,7 @@ sdkmanager 'build-tools;35.0.0' 'platforms;android-35' 'build-tools;35.0.1' emul
 curl --retry 3 --max-time 150 -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$work/gradle.zip"
 echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $work/gradle.zip" | sha256sum -c -
 unzip -q "$work/gradle.zip" -d "$work"
-"$work/gradle-8.11.1/bin/gradle" -p android --no-daemon assembleDebug
+JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}" "$work/gradle-8.11.1/bin/gradle" -p android --no-daemon assembleDebug
 MW_CAPTURE_DISPLAY=1 python tests/alert-browser.py
 ln -s "$ANDROID_HOME/platforms/android-35" "$SDK/android-35"
 ln -s "$ANDROID_HOME/build-tools/35.0.1" "$SDK/android-15"
