@@ -105,6 +105,7 @@ public class LiveService extends Service implements LocationListener {
   return START_NOT_STICKY;
  }
  private long lastGpsTime=0;
+ private float lastGpsAccuracy=Float.MAX_VALUE;
  public void onLocationChanged(Location p){
   if(p==null)return;
   double lat=p.getLatitude(),lon=p.getLongitude();
@@ -112,7 +113,7 @@ public class LiveService extends Service implements LocationListener {
   if(!Double.isFinite(lat)||!Double.isFinite(lon)||!p.hasAccuracy()||!Float.isFinite(p.getAccuracy())||p.getAccuracy()<0||p.getAccuracy()>150)return;
   if(at<now-30000||at>now+5000)return;
   boolean isGps=LocationManager.GPS_PROVIDER.equals(p.getProvider());
-  if(!isGps&&lastGpsTime>0&&at-lastGpsTime<12000&&p.getAccuracy()>45)return;
+  if(!isGps&&lastGpsTime>0&&at-lastGpsTime<12000&&p.getAccuracy()>=lastGpsAccuracy)return;
   if(last!=null){
    if(at<=last.getTime())return;
    double dt=Math.max(0.5,(at-last.getTime())/1000.0);
@@ -120,7 +121,7 @@ public class LiveService extends Service implements LocationListener {
    double maxJump=Math.max(120.0,dt*45.0+p.getAccuracy()+last.getAccuracy()+40.0);
    if(dist>maxJump&&dt<12.0)return;
   }
-  if(isGps)lastGpsTime=at;
+  if(isGps){lastGpsTime=at;lastGpsAccuracy=p.getAccuracy();}
   last=new Location(p);navigationFix=new Location(p);
  }
  public void onStatusChanged(String p,int status,Bundle extras){}

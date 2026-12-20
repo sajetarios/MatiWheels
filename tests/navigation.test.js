@@ -487,6 +487,19 @@ test('heading-aware projection prefers the matching travel direction and smoothH
  assert.ok(damped>90&&damped<100,'Small compass jitter is smoothed')
  assert.equal(nav.smoothHeading(90,270,1000),270,'U-turn snaps immediately without lag')
  assert.equal(nav.filterPosition([6.95,126.21],8,{pos:[6.95004,126.21],speed:5},20,1000)[0],6.95004,'Moving vehicle stays responsive up to 25m accuracy')
+ // Short (<3m) junction chamfer vertices still preserve road bearing for heading matching.
+ const chamfer={code:'Ok',routes:[{
+  distance:400,duration:80,
+  geometry:{coordinates:[[126.21,6.95],[126.212,6.95],[126.21201,6.95],[126.21201,6.952]]},
+  legs:[{steps:[
+   {name:'Quezon St',distance:200,duration:40,maneuver:{type:'depart',location:[126.21,6.95]}},
+   {name:'Rizal St',distance:200,duration:40,maneuver:{type:'turn',modifier:'left',location:[126.21201,6.95]}},
+   {name:'',distance:0,duration:0,maneuver:{type:'arrive',location:[126.21201,6.952]}}
+  ]}]
+ }]}
+ const chamferRoute=nav.parse(chamfer)
+ const atCorner=nav.project(chamferRoute,[6.95,126.212005],0,chamferRoute.length,90)
+ assert.ok(atCorner&&atCorner.bearing!=null,'Short <3m corner segment must still compute a valid road bearing')
 })
 
 test('snapshot parses alternatives and trafficIndicator distinguishes live, historical, severe, and unavailable states',()=>{

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { routingConfig, permittedOSRM, normalizeTomTom, normalizeOSRM,
-  routingSnapshot, routingUsage, requestRoute, selectAlternativeRoute, selectFastestRoute,
+  routingSnapshot, routingUsage, requestRoute, selectAlternativeRoute, selectFastestRoute, selectFareRoute,
   validateRouteEndpoints, providerOrder, distanceFromRoute, requestFareDistance, routeProgressForFix } from "../cloud/routing.js";
 
 const tomtom = () => ({ routes: [{ summary: { lengthInMeters: 1000,
@@ -379,7 +379,7 @@ test("HTTP 400 retries with coded guidance only after a new GPS fix and quota re
   if(calls===1)return new Response("",{status:400})
   assert.equal(params.get("instructionsType"),"coded")
   assert.equal(params.get("traffic"),"true")
-  assert.equal(params.get("vehicleCommercial"),"true")
+  assert.notEqual(params.get("vehicleCommercial"),"true")
   const raw=tomtom()
   for(const item of raw.routes[0].guidance.instructions)delete item.message
   return Response.json(raw)
@@ -442,7 +442,7 @@ test("cached route refresh keeps the failed job's retry state and recovers with 
   const recovered = (await requestRoute(db, env, context, Date.now(), fetcher)).routing;
   assert.equal(requests[2].get("instructionsType"), "coded");
   assert.equal(requests[2].get("traffic"), "true");
-  assert.equal(requests[2].get("vehicleCommercial"), "true");
+  assert.notEqual(requests[2].get("vehicleCommercial"), "true");
   assert.equal(recovered.status, "ready");
   assert.equal(recovered.reason, "traffic-aware");
   assert.notEqual(recovered.revision, initial.revision);
@@ -611,7 +611,7 @@ test("live navigation prioritizes TomTom for traffic while fare quotes keep cost
   assert.deepEqual(providerOrder(multi, false), ["valhalla", "ors", "geoapify", "tomtom", "osrm"]);
 });
 
-test("TomTom live navigation forwards moving heading, alternatives, restriction sections, and pedicab road profile", async t => {
+test("TomTom live navigation forwards moving heading, alternatives, restriction sections, and non-commercial Mati road profile", async t => {
   const { db, sqlite } = database(t), now = Date.now();
   const ctx = ride(sqlite, 20, now, { v: 2, live: { pos: [6.95, 126.21], accuracy: 10, at: now, time: now, course: 95 } });
   let capturedUrl = null;
@@ -628,15 +628,16 @@ test("TomTom live navigation forwards moving heading, alternatives, restriction 
   assert.equal(capturedUrl.searchParams.get("alternativeType"), "anyRoute");
   assert.equal(capturedUrl.searchParams.get("travelMode"), "car");
   assert.equal(capturedUrl.searchParams.get("vehicleMaxSpeed"), "35");
+  assert.notEqual(capturedUrl.searchParams.get("vehicleCommercial"), "true", "Passenger/pedicab rides must never use commercial truck routing");
   const avoids = capturedUrl.searchParams.getAll("avoid");
-  assert.equal(avoids[0], "motorways");
-  assert.ok(avoids.includes("ferries") && avoids.includes("unpavedRoads"));
+  assert.ok(avoids.includes("ferries") && avoids.includes("tollRoads"));
+  assert.ok(!avoids.includes("motorways") && !avoids.includes("unpavedRoads"), "Mati National Highway and barangay roads must remain directly routable");
   const sections = capturedUrl.searchParams.getAll("sectionType");
   assert.equal(sections[0], "traffic");
   assert.ok(sections.includes("pedestrian") && sections.includes("ferry"));
 });
 
-test("pedicab routing uses drivable motor-vehicle profiles across ORS, Geoapify, and Valhalla instead of bicycle paths", async t => {
+test("pedicab routing uses drivable motor-vehicle profiles across ORS, Geoapify, and Valhalla without banning Mati highways", async t => {
   const now = Date.now();
   const makeFixture = (provider, envOverride, responsePayload, inspect) => async () => {
     const { db, sqlite } = database(t);
@@ -663,7 +664,8 @@ test("pedicab routing uses drivable motor-vehicle profiles across ORS, Geoapify,
   }, (url, init) => {
     assert.match(url.pathname, /\/driving-car\//, "Pedicab must not use cycling-regular");
     const body = JSON.parse(init.body);
-    assert.deepEqual(body.options.avoid_features, ["highways", "ferries", "tollways"]);
+    assert.equal(body.preference, "recommended");
+    assert.deepEqual(body.options.avoid_features, ["ferries", "tollways"]);
     assert.deepEqual(body.bearings[0], [180, 45]);
     assert.equal(body.continue_straight, true);
   })();
@@ -678,7 +680,7 @@ test("pedicab routing uses drivable motor-vehicle profiles across ORS, Geoapify,
   }, (url) => {
     assert.equal(url.searchParams.get("mode"), "drive", "Pedicab must not use bicycle mode");
     assert.equal(url.searchParams.get("max_speed"), "35");
-    assert.match(url.searchParams.get("avoid"), /highways/);
+    assert.equal(url.searchParams.get("avoid"), "ferries|tolls");
   })();
   const encode6 = pts => {
     let out = "", p = [0, 0];
@@ -710,7 +712,9 @@ test("pedicab routing uses drivable motor-vehicle profiles across ORS, Geoapify,
     const body = JSON.parse(init.body);
     assert.equal(body.costing, "auto", "Pedicab must not use Valhalla bicycle costing");
     assert.equal(body.costing_options.auto.top_speed, 35);
-    assert.equal(body.costing_options.auto.use_highways, 0);
+    assert.equal(body.costing_options.auto.use_highways, undefined);
+    assert.equal(body.costing_options.auto.exclude_unpaved, undefined);
+    assert.equal(body.costing_options.auto.use_tracks, 0);
     assert.equal(body.locations[0].heading, 180);
     assert.equal(body.alternates, 2);
   })();
@@ -850,3 +854,97 @@ test("wrong-way travel heading triggers reverse detection even while physically 
   f3.routeProgress = await routeProgressForFix(db, ctx.trip, f3, now + 11000);
   assert.equal(f3.routeProgress.reverse, 2);
 });
+
+test("fare quotes and live navigation reject long Mati Diversion Road detours that save negligible time while still avoiding real jams and closures", async t => {
+  // Real Mati City benchmark: Public Market -> DOrSU
+  // Direct via Rizal St (6.71 km, 12.8 min) vs Mati Diversion Road (8.51 km, 12.3 min — only 30s faster for +1.8 km)
+  const { db, sqlite } = database(t), now = Date.now();
+  sqlite.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,?,?,?,?,?)").run("fare-rider", "passenger", "phone", "s", "v", "{}");
+  sqlite.prepare("INSERT INTO sessions VALUES(?,?,?)").run("fare-session", "fare-rider", now + 60000);
+  const config = { ...env, MW_PEPPER: "synthetic-fair-fare" };
+  let calls = 0, quoteUrl = null;
+  const provider = async (url) => {
+    calls++;
+    quoteUrl = new URL(url);
+    return Response.json({
+      routes: [
+        { summary: { lengthInMeters: 8510, travelTimeInSeconds: 738, noTrafficTravelTimeInSeconds: 738 } },
+        { summary: { lengthInMeters: 6710, travelTimeInSeconds: 768, noTrafficTravelTimeInSeconds: 768 } },
+      ],
+    });
+  };
+  const fareDist = await requestFareDistance(db, config, {
+    owner: "fare-rider",
+    session: "fare-session",
+    from: [6.9568, 126.20755],
+    to: [6.93227, 126.25522],
+    vehicle: 0,
+  }, now, provider);
+  assert.equal(calls, 1, "Evaluating alternatives on fare quote must remain a single provider transaction");
+  assert.equal(quoteUrl.searchParams.get("maxAlternatives"), "2");
+  assert.equal(quoteUrl.searchParams.get("alternativeType"), "anyRoute");
+  assert.notEqual(quoteUrl.searchParams.get("vehicleCommercial"), "true");
+  assert.equal(fareDist.meters, 6710, "Fare quote must pick direct 6.71 km route instead of 8.51 km bypass detour");
+  assert.equal(fareDist.minutes, 13);
+
+  // Baywalk -> Don Martin Marundan: direct 9.77 km beats 15.51 km coastal bypass (+5.74 km for 48s saved)
+  const marundan = selectFareRoute([
+    { distance: 15510, duration: 810, noTrafficDuration: 810 },
+    { distance: 9770, duration: 858, noTrafficDuration: 858 },
+  ], { vehicle: 0 });
+  assert.equal(marundan.distance, 9770);
+
+  // Road closure on direct route still selects the open bypass honestly
+  const closedDirect = selectFareRoute([
+    { distance: 6710, duration: 768, hasClosure: true },
+    { distance: 8510, duration: 738, hasClosure: false },
+  ], { vehicle: 0 });
+  assert.equal(closedDirect.distance, 8510);
+
+  // Live navigation balanced scoring also beats 1.8 km bypass for 30s, but takes bypass during a real 5-min jam
+  const makeNav = (distance, duration, street, coords) => ({
+    geometryOnly: false,
+    route: { code: "Ok", routes: [{
+      distance, duration,
+      geometry: { type: "LineString", coordinates: coords },
+      legs: [{ steps: [
+        { distance: distance / 2, duration: duration / 2, name: street, maneuver: { type: "depart", modifier: "straight", location: coords[0] } },
+        { distance: distance / 2, duration: duration / 2, name: street, maneuver: { type: "turn", modifier: "left", location: coords[1] } },
+        { distance: 0, duration: 0, name: "", maneuver: { type: "arrive", modifier: "straight", location: coords[2] } },
+      ] }],
+    }] },
+    trafficDelaySeconds: 0, trafficSections: [], trafficSource: "live", trafficOptimized: true,
+  });
+  const directCoords = [[126.20755, 6.9568], [126.22, 6.948], [126.25522, 6.93227]];
+  const bypassCoords = [[126.20755, 6.9568], [126.235, 6.958], [126.25522, 6.93227]];
+  const normal = selectFastestRoute([
+    makeNav(8510, 738, "Mati Diversion Road", bypassCoords),
+    makeNav(6710, 768, "Rizal Street", directCoords),
+  ], { vehicle: 0 });
+  assert.equal(normal.route.routes[0].distance, 6710, "Live navigation must pick direct Rizal St over 1.8 km Diversion detour saving only 30s");
+
+  const jammed = selectFastestRoute([
+    makeNav(8510, 760, "Mati Diversion Road", bypassCoords),
+    makeNav(6710, 1080, "Rizal Street", directCoords),
+  ], { vehicle: 0 });
+  assert.equal(jammed.route.routes[0].distance, 8510, "Live navigation must route around a real 5-minute traffic jam");
+
+  // Pedicab (v=2) speed calibration applies during route comparison (28 km/h effective speed)
+  const pedChoice = selectFastestRoute([
+    makeNav(4200, 300, "Highway Bypass", bypassCoords),
+    makeNav(3200, 350, "Quezon Street", directCoords),
+  ], { vehicle: 2 });
+  assert.equal(pedChoice.route.routes[0].distance, 3200, "Pedicab must pick shorter direct road under 28 km/h speed calibration");
+});
+
+test("stationary driver heading is not forwarded to routing providers so parked starts avoid phantom U-turn loops", async t => {
+  const { db, sqlite } = database(t), now = Date.now();
+  const ctx = ride(sqlite, 24, now, { v: 0, live: { pos: [6.95, 126.21], accuracy: 8, at: now, time: now, speed: 0.4, heading: 270 } });
+  let capturedUrl = null;
+  await requestRoute(db, env, { ...ctx, heading: 270 }, now, async (url) => {
+    capturedUrl = new URL(url);
+    return Response.json(tomtom());
+  });
+  assert.equal(capturedUrl.searchParams.get("vehicleHeading"), null, "Stationary speed < 2 m/s must omit vehicleHeading");
+});
+
