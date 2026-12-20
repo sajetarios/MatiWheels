@@ -63,7 +63,19 @@ if [[ ! -w /dev/kvm ]]; then sudo chown "$USER" /dev/kvm; fi
 adb start-server
 emulator -avd MatiCross -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -no-metrics >"$work/emulator.log" 2>&1 &
 emu=$!
-trap 'kill "$emu" 2>/dev/null || true; if [[ -n ${srv:-} ]]; then kill -- -"$srv" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
+cleanup() {
+  kill "$emu" 2>/dev/null || true
+  if [[ -n ${srv:-} ]]; then kill -- -"$srv" 2>/dev/null || true; fi
+  # Let the emulator finish writing its AVD before removing this job's workspace.
+  for attempt in {1..30}; do
+    kill -0 "$emu" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$emu" 2>/dev/null; then kill -KILL "$emu" 2>/dev/null || true; fi
+  wait "$emu" 2>/dev/null || true
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 cp -r tests web cloud wrangler.jsonc build.sh *.java driver assets res out "$work/"
 ln -s "$PWD/node_modules" "$work/node_modules"
 cd "$work"
