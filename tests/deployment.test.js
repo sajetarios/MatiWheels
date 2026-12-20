@@ -178,3 +178,15 @@ test("Safety upgrade preserves existing data and refuses unrelated tables", asyn
     assert.equal(f.db.prepare("SELECT count(*) n FROM safety_cases").get().n,1);
   } finally { f.db.close(); }
 });
+
+test("Coverage upgrade preserves saved areas and rejects unrelated statements", async () => {
+  const coverage = await readFile("cloud/migrations/0007-service-area.sql","utf8");
+  const f = fixture();
+  try {
+    await assert.rejects(prepareProduction({env,migration,coverage:coverage+"DROP TABLE accounts;",...f}));
+    await prepareProduction({env,migration,coverage,...f});
+    f.db.exec("INSERT INTO service_area VALUES(1,'[1102509002]',1)");
+    assert.equal((await prepareProduction({env,migration,coverage,...f})).createdObjects,0);
+    assert.equal(f.db.prepare("SELECT paused FROM service_area").get().paused,"[1102509002]");
+  } finally { f.db.close(); }
+});

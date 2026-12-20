@@ -344,6 +344,26 @@ test("Pages Worker and persistent D1", async (t) => {
       assert.equal((await db.prepare("SELECT count(*) AS n FROM wallet WHERE event=?").bind(placement.id).first()).n,0);
     } finally {await put(JSON.parse(original));}
   });
+  await t.test("Bobon GPS and coverage are independent of driver distance",async()=>{
+    const pos=[6.8667,126.3251], fix=()=>({pos,accuracy:9,time:Date.now()});
+    const {serviceArea:area}=await owner("list");
+    assert.equal(area.barangays.length,26);
+    assert.deepEqual(area.paused,[]);
+    const paused=[area.barangays.find(b=>b.name==="Bobon").id];
+    await d("online",{zone:0,matchingFix:fix()});
+    assert.ok((await api(pk,passenger,"preview",{...route,pin:pos})).available);
+    assert.ok(!(await api(pk,passenger,"preview",route)).available);
+    await owner("coverage",{rev:area.rev,paused:[0]},409);
+    await api(pk,"admin","coverage",{rev:area.rev,paused},403);
+    const saved=await owner("coverage",{rev:area.rev,paused});
+    assert.deepEqual(saved.serviceArea.paused,paused);
+    await owner("coverage",{rev:area.rev,paused:[]},409);
+    await api(pk,passenger,"preview",{...route,pin:pos},409);
+    await d("online",{zone:0,matchingFix:fix()},409);
+    assert.equal((await d("get")).coveragePaused,true);
+    await owner("coverage",{rev:saved.serviceArea.rev,paused:[]});
+    await d("online",{zone:0});
+  });
   await t.test("GPS matching uses fresh coordinates without exposing them to passengers", async () => {
     const point = [6.951, 126.216], now = Date.now();
     const fix = { pos: point, accuracy: 12, time: now };

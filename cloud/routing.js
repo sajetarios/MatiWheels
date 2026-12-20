@@ -12,8 +12,7 @@ const MAX_POINTS = 12000;
 const MAX_BODY = 1500000;
 import { points as stops } from "./ride-rules.js";
 const nonnegative = n => Number.isFinite(n) && n >= 0;
-const within = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
-  p[0] >= 6.9 && p[0] <= 6.99 && p[1] >= 126.17 && p[1] <= 126.31;
+import {pin as within} from "./ride-rules.js";
 const coordinate = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
   Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
 const safeText = (value, max = 200) => typeof value === "string"
@@ -114,7 +113,7 @@ function angleDiff(a, b) {
   return d;
 }
 function inRegion(coord) {
-  return coord[0] >= 125.6 && coord[0] <= 126.9 && coord[1] >= 6.4 && coord[1] <= 7.5;
+  return coord[0] >= 125.6 && coord[0] <= 126.9 && coord[1] >= 6.15 && coord[1] <= 7.5;
 }
 function validHeading(value) {
   return Number.isFinite(value) && value >= 0 && value < 360 ? Math.round(value) % 360 : null;

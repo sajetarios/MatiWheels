@@ -32,7 +32,7 @@ function installPlaceSearch(){
   for(const id of ['a','b']){
    const entry=index.get($(id).value),custom=id==='a'&&draft,button=fields[id]
    button.querySelector('strong').textContent=custom?pickupLabel():entry?.name||places[+$(id).value]
-   button.querySelector('small').textContent=custom?draft===gpsPin?'GPS ±'+gpsMeters+' m':'Your selected map pin':[entry?.area,entry?.detail].filter(Boolean).join(' · ')
+   button.querySelector('small').textContent=custom?[globalThis.matiArea.name(draft),draft===gpsPin?'GPS ±'+gpsMeters+' m':'Selected pin'].filter(Boolean).join(' · '):[entry?.area,entry?.detail].filter(Boolean).join(' · ')
    button.disabled=!!t?.trip||driver
    button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(custom?pickupLabel():entry?.label||places[+$(id).value])+'. Search to change')
   }

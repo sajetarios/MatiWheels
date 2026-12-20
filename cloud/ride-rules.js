@@ -20,14 +20,8 @@ import "../web/locations.js";
 const points = globalThis.matiLocations.map(([,lat,lon])=>[lat,lon]);
 export const distance = ([a, b], [x, y]) =>
   Math.hypot((a - x) * 111, (b - y) * 110.4);
-const pin = (p) =>
-  Array.isArray(p) &&
-  p.length === 2 &&
-  p.every(Number.isFinite) &&
-  p[0] >= 6.9 &&
-  p[0] <= 6.99 &&
-  p[1] >= 126.17 &&
-  p[1] <= 126.31;
+import "../web/coverage.js";
+const pin = globalThis.matiArea.contains;
 const unpack = (row) => ({
   ...JSON.parse(row.profile),
   id: row.id,

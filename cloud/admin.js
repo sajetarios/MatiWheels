@@ -132,7 +132,7 @@ const adminSections = [
   ["Operations", [["Overview", "Overview"], ["Accounts", "Accounts"], ["Drivers", "Drivers"], ["Rides", "Live rides"]]],
   ["Safety", [["Safety", "Safety & SOS"], ["Compliance", "Compliance"]]],
   ["Money & pricing", [["Wallet", "Test credits"], ["Revenue", "Revenue"], ["Sponsored", "Driver advertising"], ["Fares & tariffs", "Fares & tariffs"]]],
-  ["System", [["Routing & usage", "Service status"], ["Activity", "Activity log"], ["Simulation", "Ride simulator"]]],
+  ["System", [["Coverage", "Service area"], ["Routing & usage", "Service status"], ["Activity", "Activity log"], ["Simulation", "Ride simulator"]]],
 ];
 const sectionNames = Object.fromEntries(adminSections.flatMap(([, entries]) => entries));
 const listStates = Object.create(null), disclosureStates = new Map();
@@ -206,7 +206,7 @@ const actionNames = {
   signin: "Signed in", signup: "Created account", unlock: "Opened admin console", lock: "Locked admin console",
   online: "Changed driver availability", offline: "Went offline", request: "Requested a ride", accept: "Accepted a ride",
   arrive: "Arrived at pickup", start: "Started a trip", finish: "Finished a trip", pay: "Submitted payment",
-  receipt: "Confirmed payment", cancel: "Cancelled a ride", decline: "Declined a ride", rate: "Changed commission rate",
+  coverage: "Updated service area", receipt: "Confirmed payment", cancel: "Cancelled a ride", decline: "Declined a ride", rate: "Changed commission rate",
   credit: "Added test credit", verify: "Approved driver", correction: "Requested application corrections",
   rejectDriver: "Rejected driver application", suspend: "Suspended driver", approve: "Approved advertising",
   reject: "Rejected advertising", revoke: "Ended advertising", disable: "Disabled account", enable: "Enabled account",
@@ -377,7 +377,7 @@ function refreshVisible() {
   updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
-  if (tab==="Safety" || tab==="Compliance" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
+  if (tab==="Coverage" || tab==="Safety" || tab==="Compliance" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts", "Rides", "Wallet", "Activity"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
@@ -748,6 +748,42 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
   scroll.scrollLeft = tableScroll;
 }
 
+function drawCoverage(data) {
+  const area = data.serviceArea;
+  const panel = el(main,"section","","overviewPanel");
+  el(panel,"h2","Mati City service area");
+  if (!area) { el(panel,"p","Refresh to load the coverage settings."); return; }
+  el(panel,"p","Checked barangays accept new rides. Pausing one stops new pickups, destinations and driver matching there. Active trips keep their GPS.");
+  const stamp = el(panel,"p","");
+  stamp.setAttribute("aria-live","polite");
+  const grid = el(panel,"div","");
+  grid.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px;margin:16px 0";
+  const boxes = area.barangays.map(({id,name})=>{
+    const label=el(grid,"label","");
+    label.style.cssText="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #85988766;border-radius:12px;cursor:pointer";
+    const box=el(label,"input","");
+    box.type="checkbox";box.checked=!area.paused.includes(id);
+    box.style.cssText="width:20px;height:20px;flex:none;accent-color:#32754a";
+    box.onchange=refresh;
+    el(label,"span",name);
+    return {box,id,name};
+  });
+  const changes=()=>boxes.filter(({box,id})=>box.checked===area.paused.includes(id));
+  function refresh(){
+    const count=boxes.filter(({box})=>box.checked).length;
+    stamp.textContent=count+" of "+boxes.length+" barangays active"+(!count?" · Keep at least one active.":"");
+    save.disabled=!count||!changes().length;
+  }
+  button(panel,"Enable all",()=>{for(const {box} of boxes)box.checked=true;refresh()});
+  const save=button(panel,"Save coverage",async()=>{
+    const paused=boxes.filter(({box})=>!box.checked).map(({id})=>id);
+    if(!confirm("Apply to both passengers and drivers?\n"+changes().map(({box,name})=>(box.checked?"Enable ":"Pause ")+name).join("\n")))return;
+    await run("coverage",{paused,rev:area.rev});
+    if(latestData?.serviceArea?.rev===area.rev+1 && tab==="Coverage") $("#notice").textContent="Coverage saved.";
+  },true);
+  refresh();
+}
+
 function selectTab(title) {
   if (!sectionNames[title]) return;
   const sessionMenu = main.querySelector(".adminSession");
@@ -886,6 +922,8 @@ function draw(data, preserveInputs = true) {
     if (restoreOverviewFocus) document.getElementById(focusId)?.focus({ preventScroll: true });
   } else if (tab === "Fares & tariffs") {
     drawTariff(data);
+  } else if (tab === "Coverage") {
+    drawCoverage(data);
   } else if (tab === "Routing & usage") {
     drawRouting(data.routingUsage, routingCountsOpen, routingBudgetOpen);
     if (routingFocus) Array.from(main.querySelectorAll("[data-routing-focus]"))

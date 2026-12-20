@@ -232,6 +232,12 @@ window.mwVectorMap = (() => {
    raf=0
    if(removed||!map||!s)return
    const c=leaflet.getCenter(),drive=!!(s.drive&&s.position)
+   // Fall back to the existing OpenFreeMap style beyond the local archive.
+   const focus=drive?s.position:[c.lat,c.lng]
+   if(!isTomTom && typeof styleUrl==='object' && (leaflet.getZoom()<11 ||
+      focus[0]<6.85 || focus[0]>7.04 || focus[1]<126.10 || focus[1]>126.38)) {
+    fail(Error('Outside local archive'));return
+   }
    const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
    const near=s.distance!=null&&s.distance<100
    const speedKmh=Number.isFinite(s.speed)?s.speed:0
@@ -240,7 +246,7 @@ window.mwVectorMap = (() => {
    const driveZoom=near||speedKmh<15?17.6:speedKmh>50?16.1:16.95
    const pitch=drive&&use3D&&!reduced?(near?44:60):0
    const camera={center:drive?lngLat(s.position):[c.lng,c.lat],
-    zoom:drive?driveZoom:Math.max(10,leaflet.getZoom()-1),
+    zoom:drive?driveZoom:Math.max(7,leaflet.getZoom()-1),
     pitch,bearing:drive?smoothBearing:0,
     padding:{top:drive?Math.round(host.clientHeight*.36):0,bottom:0,left:0,right:0}}
    const key=JSON.stringify(camera)
@@ -320,7 +326,7 @@ window.mwVectorMap = (() => {
    if(!hybridTraffic||!trafficVisible||map.getSource('mw-traffic-flow'))return
    const tileTemplate=protocol+'://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}'+flowTileQuery
    map.addSource('mw-traffic-flow',{type:'raster',tileSize:512,minzoom:10,maxzoom:16,
-    bounds:[126.09,6.84,126.39,7.05],tiles:[tileTemplate]})
+    bounds:[125.97,6.18,126.51,7.20],tiles:[tileTemplate]})
    if(removed)return
    const beforeLayer=map.getLayer('mw-alt')?'mw-alt':map.getLayer('mw-passed')?'mw-passed':undefined
    paints.set('mw-traffic-flow-layer:raster-opacity',0.88)
@@ -373,7 +379,7 @@ window.mwVectorMap = (() => {
     if(removed)return
     for(const [id,source] of Object.entries(style.sources)){
      if(!source.tiles?.length)continue
-     source.bounds=[126.09,6.84,126.39,7.05]
+     source.bounds=[125.97,6.18,126.51,7.20]
      if(source.tiles.some(url=>url.includes('/traffic/')))flow.push([id,source.tiles.slice()])
     }
     gl.addProtocol(protocol,async({url,type},abort)=>{
@@ -390,7 +396,7 @@ window.mwVectorMap = (() => {
      }
     })
     mapOptions={container:host,style,interactive:false,attributionControl:false,fadeDuration:0,
-     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(10,leaflet.getZoom()-1),
+     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(7,leaflet.getZoom()-1),
      renderWorldCopies:false,transformRequest:url=>({url:protocol+'://'+encodeURIComponent(url)})}
    }else{
     if(hybridTraffic){
@@ -407,8 +413,8 @@ window.mwVectorMap = (() => {
      })
     }
     mapOptions={container:host,style:styleUrl,interactive:false,attributionControl:false,fadeDuration:0,
-     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(10,leaflet.getZoom()-1),
-     maxBounds:[[126.09,6.84],[126.39,7.05]],renderWorldCopies:false}
+     center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(7,leaflet.getZoom()-1),
+     maxBounds:[[125.97,6.18],[126.51,7.20]],renderWorldCopies:false}
    }
    // Bound the cost of the high-DPI driving canvas while keeping labels sharp.
    if(!preview&&window.devicePixelRatio>2)mapOptions.pixelRatio=2
@@ -564,8 +570,8 @@ window.mwStreetPreview=function(stage,map,original,request,options={}){
   status(limited?'TomTom limit reached':'Street map · Retry TomTom',!limited)
  }
  function grid(traffic){
-  const layer=L.gridLayer({tileSize:512,minZoom:11,maxZoom:19,maxNativeZoom:traffic?17:19,
-   bounds:[[6.84,126.09],[7.05,126.39]],noWrap:true,updateWhenIdle:true,keepBuffer:1,zIndex:traffic?4:3})
+  const layer=L.gridLayer({tileSize:512,minZoom:traffic?11:9,maxZoom:19,maxNativeZoom:traffic?17:19,
+   bounds:[[6.18,125.97],[7.20,126.51]],noWrap:true,updateWhenIdle:true,keepBuffer:1,zIndex:traffic?4:3})
   const path=traffic?'traffic/flow':'display',style=traffic?'light':'street-light'
   layer.createTile=function({z,x,y},done){
    const tile=document.createElement('img'),signal=controller.signal

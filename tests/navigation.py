@@ -95,7 +95,7 @@ def run(engine, name, base):
         <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
         <style>body{margin:0;background:#101112;padding:12px}#mapStage{height:620px}#map{height:100%}</style>
         <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">© OpenStreetMap contributors</div></div></div>
-        <script src="/leaf.js"></script><script src="/streets.js"></script></html>"""))
+        <script src="/leaf.js"></script><script src="/coverage.js"></script><script src="/streets.js"></script></html>"""))
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(getattr(error, "stack", str(error))))
     page.set_default_timeout(5000)
@@ -482,7 +482,7 @@ def exercise_basemap_recovery(browser, name, base):
         <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
         <style>body{margin:0;padding:10px;background:#101112}#mapStage{height:760px}</style>
         <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">© OpenStreetMap contributors</div></div></div>
-        <script src="/leaf.js"></script><script src="/vector-map.js"></script><script src="/streets.js"></script>
+        <script src="/leaf.js"></script><script src="/vector-map.js"></script><script src="/coverage.js"></script><script src="/streets.js"></script>
         </html>"""))
     page = ctx.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -966,7 +966,7 @@ def exercise_traffic_and_alternatives(browser, name, base):
             <link rel="stylesheet" href="{base}/leaf.css"><link rel="stylesheet" href="{base}/map.css">
             <style>body{{margin:0}}#stage{{height:760px}}</style>
             <div id="stage" class="mw-mapstage"><div id="map"><div class="credit">Mati test</div></div></div>
-            <script src="{base}/leaf.js"></script><script src="{base}/locations.js"></script><script src="{base}/streets.js"></script>"""
+            <script src="{base}/leaf.js"></script><script src="{base}/locations.js"></script><script src="{base}/coverage.js"></script><script src="{base}/streets.js"></script>"""
         ctx.route(base + "/test-traffic-alt.html", lambda route: route.fulfill(content_type="text/html", body=html))
         page.goto(base + "/test-traffic-alt.html")
         page.evaluate("""() => {

@@ -4,6 +4,35 @@ import org.json.JSONObject;
 public final class NativeChecks {
  static void check(boolean ok){if(!ok)throw new AssertionError();}
  public static void main(String[] args) throws Exception{
+  check(RideActions.inMati(6.9171,126.179)); // Badas
+  check(RideActions.inMati(6.8707,126.3118)); // Bobon
+  check(RideActions.inMati(7.01,126.2313)); // Buso
+  check(RideActions.inMati(6.5456,126.2036)); // Cabuaya
+  check(RideActions.inMati(6.9662,126.2042)); // Central
+  check(RideActions.inMati(6.9677,126.172)); // Culian
+  check(RideActions.inMati(6.9239,126.2726)); // Dahican
+  check(RideActions.inMati(6.9241,126.126)); // Danao
+  check(RideActions.inMati(6.9097,126.1491)); // Dawan
+  check(RideActions.inMati(6.9928,126.307)); // Don Enrique Lopez
+  check(RideActions.inMati(6.9833,126.264)); // Don Martin Marundan
+  check(RideActions.inMati(7.0381,126.2611)); // Don Salvador Lopez, Sr.
+  check(RideActions.inMati(6.3417,126.1965)); // Langka
+  check(RideActions.inMati(6.8186,126.3213)); // Lawigan
+  check(RideActions.inMati(6.9473,126.1437)); // Libudon
+  check(RideActions.inMati(6.4452,126.2019)); // Luban
+  check(RideActions.inMati(6.7424,126.2204)); // Macambol
+  check(RideActions.inMati(6.8759,126.1557)); // Mamali
+  check(RideActions.inMati(6.9613,126.2404)); // Matiao
+  check(RideActions.inMati(7.0082,126.3204)); // Mayo
+  check(RideActions.inMati(6.9942,126.2175)); // Sainz
+  check(RideActions.inMati(6.9895,126.1395)); // Sanghay
+  check(RideActions.inMati(7.0103,126.3556)); // Tagabakid
+  check(RideActions.inMati(7.0688,126.2333)); // Tagbinonga
+  check(RideActions.inMati(7.0561,126.205)); // Taguibo
+  check(RideActions.inMati(6.8451,126.3027)); // Tamisan
+  check(RideActions.inMati(6.8667,126.3251));
+  check(!RideActions.inMati(6.86,126.22));
+  check(!RideActions.inMati(Double.NaN,126.21));
   String host=PilotAccess.ORIGIN,team="sample.cloudflareaccess.com";
   check(PilotAccess.allowed(host+"/",team));
   check(PilotAccess.allowed("https://"+team+"/login",team));
