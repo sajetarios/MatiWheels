@@ -225,6 +225,10 @@ test("Pages Worker and persistent D1", async (t) => {
       const submit = { step: 4, revision: 1, application, attest: true };
       await d("saveApplication", submit);
       await d("submitCheck", submit);
+      const inbox=await owner("alerts");
+      assert.equal(inbox.pending,1);
+      assert.equal(inbox.items[0].kind,"application");
+      assert.equal((await api(pk,passenger,"alerts")).items.length,0);
       driverId = (await owner("list")).drivers[0].id;
       await owner("correction", {
         id: driverId,
@@ -234,6 +238,7 @@ test("Pages Worker and persistent D1", async (t) => {
       await d("submitCheck", { ...submit, revision: 2 });
       await owner("verify", { id: driverId, revision: 2 }, 409);
       await owner("verify", { id: driverId, revision: 3 });
+      assert.equal((await d("alerts")).items.filter(a=>a.kind==="decision").length,2);
       await d("vehiclePhoto", { revision: 3, share: true, jpeg: "bad" }, 409);
     },
   );
@@ -663,7 +668,12 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.equal((await d("get")).trip.a, undefined);
     await owner("rate", { rate: 12, rev: 0 });
     await d("message", { id: ride, text: "Too early" }, 409);
+    const offers=(await d("alerts")).items.filter(a=>a.target===ride);
+    assert.equal(offers.length,1);
+    assert.match(offers[0].body,/₱/);
+    assert.equal((await p("alerts")).items.some(a=>a.kind==="offer"),false);
     await d("accept", { id: ride });
+    assert.equal((await p("alerts")).items[0].title,"Driver accepted");
   });
   await t.test("private ride chat and opt-in contact", async () => {
     const id = ride;
@@ -1105,3 +1115,92 @@ test("Immutable cache paths match public asset bytes and exclude private content
     }
   }
 });
+
+test("real D1 outbox, encrypted admin Web Push and Android decision ticket with stubbed provider endpoints",async t=>{
+ const ec=async()=>crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"])
+ const pub=async pair=>Buffer.from(await crypto.subtle.exportKey("raw",pair.publicKey)).toString("base64url")
+ const vapid=await ec(),browser=await ec()
+ const rsa=await crypto.subtle.generateKey({name:"RSASSA-PKCS1-v1_5",hash:"SHA-256",modulusLength:2048,publicExponent:new Uint8Array([1,0,1])},true,["sign","verify"])
+ const config={...bindings,VAPID_PRIVATE_KEY:(await crypto.subtle.exportKey("jwk",vapid.privateKey)).d,VAPID_PUBLIC_KEY:await pub(vapid),
+ FCM_SERVICE_ACCOUNT:JSON.stringify({client_email:"test@example.invalid",project_id:"synthetic",private_key:Buffer.from(await crypto.subtle.exportKey("pkcs8",rsa.privateKey)).toString("base64")})}
+ const requests=[]
+ const mf=new Miniflare(convertV4MiniflareOptions({cf:false,modules:true,scriptPath:"out/pages/_worker.js",compatibilityDate:"2026-06-01",d1Databases:["DB"],bindings:config,
+ outboundService:async req=>{
+ const body=Buffer.from(await req.arrayBuffer())
+ requests.push({url:req.url,headers:req.headers,body})
+ return new Response(JSON.stringify({access_token:"mock"}),{status:200})
+ }}))
+ t.after(()=>mf.dispose())
+ const db=await mf.getD1Database("DB")
+ for(const file of (await readdir("cloud/migrations")).filter(f=>f.endsWith(".sql")).sort()){
+ const sql=await readFile("cloud/migrations/"+file,"utf8")
+ for(const query of sql.replace(/^--.*$/gm,"").split(";"))if(query.trim())await db.prepare(query).run()
+ }
+ const call=async (role,token,op,fields={},status=200)=>{
+ const response=await mf.dispatchFetch("https://example.test"+(role==="admin"?"/admin/placements":"/api/pilot"),{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({role,op,...fields})})
+ const data=await response.json()
+ await response.waitUntil?.()
+ assert.equal(response.status,status,op+" "+(data.error||""))
+ return data
+ }
+ const admin=(await call("admin",bindings.MW_ADMIN_KEY,"unlock")).token
+ const driver=(await call("driver","","signup",{name:"Test Applicant",phone:"09171111112",password,v:0})).token
+ const a=await call("admin",admin,"alertRegister",{subscription:{endpoint:"https://fcm.googleapis.com/fcm/send/local",keys:{p256dh:await pub(browser),auth:randomBytes(16).toString("base64url")}}})
+ const d=await call("driver",driver,"alertRegister",{channel:"android",subscription:random()})
+ await call("driver",driver,"submitCheck",{step:4,revision:1,application,attest:true})
+ const job=async kind=>{for(let i=0;i<50;i++){
+ const row=await db.prepare("SELECT j.* FROM alert_jobs j JOIN alerts a ON a.event=j.event WHERE a.kind=?").bind(kind).first()
+ if(row?.state==="accepted")return row
+ if(row?.attempts&&row.due<Date.now()+10000)assert.fail(JSON.stringify({state:row.state,status:row.status,kind}))
+ await new Promise(r=>setTimeout(r,50))
+ }assert.fail("delivery timed out "+kind)}
+ const {ticket}=await job("application")
+ assert.equal(requests.length,1)
+ assert.match(requests[0].headers.get("authorization"),/^vapid t=/)
+ assert.equal(requests[0].body.length,4096)
+ const resolve=(ticket,secret,status)=>call("driver","","resolveTicket",{ticket,secret},status)
+ await resolve(ticket,d.secret,410)
+ const alert=await resolve(ticket,a.secret)
+ assert.equal(alert.role,"admin")
+ await resolve(ticket,a.secret,410)
+ await call("admin",admin,"verify",{id:alert.target,revision:2})
+ const decision=await job("decision")
+ assert.equal(requests.length,3)
+ const {message}=JSON.parse(requests[2].body)
+ assert.deepEqual(message.data,{ticket:decision.ticket})
+ assert.equal(message.android.priority,"high")
+ await t.test("parked driver receives an actionable offer via both providers after GPS and check-ins stop",async()=>{
+  const row=(await call("admin",admin,"list")).drivers.find(r=>r.id===alert.target)
+  await call("admin",admin,"credit",{id:row.id,rev:row.rev,amount:100,balance:row.balance})
+  const passenger=(await call("passenger","","signup",{name:"Passenger Test",phone:"09171111113",password})).token
+  const web=await call("driver",driver,"alertRegister",{subscription:{endpoint:"https://fcm.googleapis.com/fcm/send/second",keys:{p256dh:await pub(browser),auth:randomBytes(16).toString("base64url")}}})
+  const go=()=>call("driver",driver,"online",{zone:0,matchingFix:{pos:[6.951,126.216],accuracy:12,time:Date.now()}})
+  const idle=async()=>{const ago=Date.now()-300000
+   await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?) WHERE id=?").bind(ago,ago,ago,row.id).run()}
+  await go()
+  await idle()
+  await call("driver",driver,"park",{},409)
+  await go()
+  const parked=await call("driver",driver,"park")
+  assert.ok(parked.availableUntil>Date.now() && parked.availableUntil<=Date.now()+1800000)
+  await idle()
+  const ride=(await call("passenger",passenger,"request",route)).trip
+  await job("offer")
+  const jobs=(await db.prepare("SELECT j.ticket,j.state,d.channel FROM alert_jobs j JOIN alerts a ON j.event=a.event JOIN alert_devices d ON j.device=d.device WHERE a.target=? AND a.kind='offer'").bind(ride.id).all()).results
+  assert.deepEqual(jobs.map(j=>j.channel).sort(),["android","web"])
+  for(const j of jobs){
+   assert.equal(j.state,"accepted")
+   const secret=j.channel==="web"?web.secret:d.secret
+   await resolve(j.ticket,a.secret,410)
+   const offer=await resolve(j.ticket,secret)
+   assert.equal(offer.target,ride.id)
+   assert.match(offer.body,/Mati Baywalk.*Mati Public Market.*₱100/)
+   await resolve(j.ticket,secret,410)
+  }
+  await call("driver",driver,"accept",{id:ride.id})
+  const profile=JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(row.id).first()).profile)
+  assert.equal(profile.availableUntil,undefined)
+ })
+ await call("driver",driver,"logout")
+ await resolve(decision.ticket,d.secret,410)
+})

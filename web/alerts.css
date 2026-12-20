@@ -1,0 +1,70 @@
+body .mw-inbox {
+  box-sizing: border-box;
+  width: min(420px, 94vw);
+  max-height: 82dvh;
+  overflow: auto;
+  color: #182422;
+  background: #f7faf8;
+  border: 0;
+  border-radius: 22px;
+  padding: 18px;
+  text-align: left;
+  font: 15px/1.45 system-ui;
+  margin: auto;
+}
+.mw-inbox::backdrop {
+  background: #0b171a99;
+}
+body .mw-inbox header,
+body .mw-inbox section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  color: inherit;
+  padding: 0;
+  position: static;
+}
+body .mw-inbox header {
+  justify-content: space-between;
+  font-size: 19px;
+}
+body .mw-inbox button,
+body button.mw-bell {
+  display: inline-flex;
+  width: auto;
+  min-height: 36px;
+  align-items: center;
+  border: 0;
+  border-radius: 16px;
+  background: #dff0e6;
+  color: #144931;
+  padding: 7px 11px;
+  font: 600 13px/1.3 system-ui;
+  cursor: pointer;
+  white-space: normal;
+}
+body .mw-inbox article {
+  display: block;
+  border-top: 1px solid #d3ddd9;
+  padding: 12px 0;
+  margin: 12px 0 0;
+}
+body .mw-inbox article button {
+  background: none;
+  padding: 0;
+  color: #0a604e;
+  font-size: 15px;
+  text-align: left;
+}
+body .mw-inbox p,
+body .mw-inbox small {
+  display: block;
+  color: #43544c;
+  margin: 6px 0 10px;
+  overflow-wrap: anywhere;
+}
+body .mw-inbox small {
+  font-size: 12px;
+}

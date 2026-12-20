@@ -108,13 +108,14 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, alerts = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = [
     ...validateRoutingMigration(migration),
     ...(safety ? validateTables(safety,new Set(["safety_cases"])) : []),
     ...(hardening ? validateHardeningMigration(hardening) : []),
     ...(revenue ? validateRevenueMigration(revenue) : []),
+    ...(alerts ? validateTables(alerts,new Set(["alerts","alert_devices","alert_preferences","alert_jobs"])) : []),
   ];
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.account}`;
   async function api(path, body) {
@@ -138,6 +139,8 @@ export async function prepareProduction({ env = process.env, migration, hardenin
   }
   const project = await api(`/pages/projects/${target.project}`);
   assertProjectTarget(project, target, requireNavigation);
+  if(alerts)for(const key of ["VAPID_PRIVATE_KEY","VAPID_PUBLIC_KEY","FCM_SERVICE_ACCOUNT","MW_ALERT_CLOCK"])
+    if(project.deployment_configs.production.env_vars?.[key]?.type!=="secret_text")throw Error("Missing push secret: "+key);
   const db = await api(`/d1/database/${target.database}`);
   if (db?.uuid !== target.database) throw new Error("D1 database identity does not match; refusing migration.");
   const queryPath = `/d1/database/${target.database}/query`;
@@ -163,7 +166,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update([migration,hardening,revenue,safety].filter(Boolean).join("\n")).digest("hex");
+  const digest = createHash("sha256").update([migration,hardening,revenue,safety,alerts].filter(Boolean).join("\n")).digest("hex");
   log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
 }
@@ -227,8 +230,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     // Any release from v0.41 onward contains the navigation migration.
     const [major, minor] = release.version.split(".").map(Number);
     const revenue = await readFile(new URL("migrations/0004-revenue.sql", import.meta.url), "utf8");
+    const alerts=await readFile(new URL("migrations/0006-alerts.sql",import.meta.url),"utf8");
     const safety = await readFile(new URL("migrations/0005-safety.sql", import.meta.url), "utf8");
-    await prepareProduction({ migration, hardening, revenue, safety, requireNavigation: major > 0 || minor >= 41 });
+    await prepareProduction({ migration, hardening, revenue, safety, alerts, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

@@ -39,14 +39,16 @@ const approved = (d) =>
 // A closed browser stops checking in. Keep the driver's shift preference
 // separate from the short window in which we can deliver a ride offer.
 const online = (d) => approved(d) && (d.online === true || d.online === 1);
+const parked = (d, now) => Number.isFinite(d.availableUntil) && d.availableUntil > now && !!d.parkProof;
 const reachable = (d, now = Date.now()) =>
-  online(d) && Number.isFinite(d.seen) && d.seen > now - 90000;
+  online(d) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
+    parked(d, now));
 const MATCH_FRESH = 60000;
 // Heartbeats alone must never refresh a GPS location. Explicit fixed pins
 // and legacy clients remain supported for controlled pilot tests.
 const matchingReady = (d, now = Date.now()) =>
   reachable(d, now) &&
-  (d.matchingSource !== "gps" ||
+  (parked(d, now) || d.matchingSource !== "gps" ||
     (Number.isFinite(d.matchingAt) &&
       d.matchingAt > now - MATCH_FRESH &&
       pin(d.pin) &&
