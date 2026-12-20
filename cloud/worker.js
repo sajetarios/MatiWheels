@@ -1495,6 +1495,7 @@ class Pilot {
         delete check.documents;
         check.legacy = check.state !== "registered";
       }
+      if (check.privateReview && check.state==="pending" && check.deadline<=Date.now())check.state="expired";
       if (check.state === "approved" && check.expires <= Date.now())
         check.state = "expired";
       return {
@@ -2087,7 +2088,7 @@ export default {
       const origin = request.headers.get("Origin");
       check(!origin || origin === url.origin, "Origin denied.", 403);
       const pilot = new Pilot(env);
-      pilot.publicReview = url.hostname !== "localhost" && url.hostname !== "127.0.0.1" && url.hostname.endsWith(".pages.dev");
+      pilot.publicReview = url.hostname.endsWith(".pages.dev") || url.hostname==="matiwheels.ph" || url.hostname.endsWith(".matiwheels.ph");
       pilot.roadFares = url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
       const started=Date.now();
       pilot.sample = ctx?.waitUntil && sampleCapacity();

@@ -15,6 +15,7 @@ function driverReviewPanel(box,c,v){
   })[c.state]||'Driver registration saved'
   reviewNode(box,'h1',title).setAttribute('role','status')
   add(box,['Car','Motorcycle','Pedicab'][v]+(c.vehicle?' · '+c.vehicle.number+' · '+c.vehicle.color+' '+c.vehicle.model:''))
+  if(c.bodyNumber && c.plateNumber)add(box,'Body number · '+c.bodyNumber)
   if(c.note)add(box,'Administrator feedback · '+c.note)
   if(pending){
     add(box,'Your application is with Super Admin. Check here for a decision. If it is still pending after 30 days, you’ll need to resubmit.')
@@ -54,7 +55,7 @@ async function reviewJPEG(file){
 function driverReviewForm(box,c,v){
   editingApplication=true
   box.replaceChildren()
-  const session=token,old=c.vehicle||{}
+  const session=token,old=c.privateReview?c.vehicle||{}:{}
   const form=reviewNode(box,'form','','verifyForm')
   form.autocomplete='off'
   reviewNode(form,'h1','Complete verification')
@@ -81,13 +82,18 @@ function driverReviewForm(box,c,v){
   const vehicle=field(profile,'type','Vehicle type',['Car','Motorcycle','Pedicab'])
   vehicle.selectedIndex=v
   const power=field(profile,'power','Pedicab type',['Motorized','Pedal only'])
-  const plate=field(profile,'plate','Plate number','text',old.type!=='Pedicab'?old.number:'')
-  const body=field(profile,'body','Pedicab body number')
+  const plate=field(profile,'plate','Plate number','text',c.plateNumber??(old.type!=='Pedicab'?old.number:''))
+  const body=field(profile,'body','Pedicab body number','text',c.bodyNumber)
   for(const [key,label] of [['make','Make or builder'],['model','Model'],['year','Year built'],['color','Color']])
     field(profile,key,label,key==='year'?'number':'text',old[key])
   const seats=field(profile,'seats','Passenger seats',[])
   const ownership=field(profile,'ownership','Vehicle ownership',['Owned','Rented','Borrowed'])
   const permit=field(profile,'permit','Operating permit',['Provide permit','Not applicable'])
+  if(c.privateReview){
+    power.selectedIndex=c.motorized?0:1
+    ownership.value=c.ownership
+    permit.selectedIndex=c.hasPermit?0:1
+  }
   const dates=reviewNode(form,'section','')
   const files=reviewNode(form,'section','')
   const show=(input,on)=>{input.parentElement.hidden=!on;input.disabled=!on}

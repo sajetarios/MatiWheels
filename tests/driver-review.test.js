@@ -55,6 +55,8 @@ test('private submissions are sealed and bound to one reviewer session and revis
   await assert.rejects(decideReview({...db,adminDigest:'another'},d,decision),refused)
   await decideReview(db,d,decision)
   assert.equal(d.check.state,'approved')
+  assert.equal(d.check.plateNumber,'ABC 123')
+  assert.equal(d.check.bodyNumber,'MT-43')
   assert.equal(d.check.expires,Date.parse(tomorrow+'T00:00:00+08:00')+86400000)
   assert.equal(db.first('SELECT sealed FROM driver_reviews').sealed,null)
   await assert.rejects(readReview(db,d,{revision:2}),refused)

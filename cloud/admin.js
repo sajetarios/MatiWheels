@@ -392,6 +392,7 @@ function verificationTools(row,info,d) {
   const waiting=c.privateReview && c.state==="pending" && c.deadline>Date.now();
   const expiring=c.privateReview && c.state==="approved" && c.expires<=Date.now()+30*86400000;
   el(info,"small",vehicleNames[d.vehicle]+(v ? " · "+v.number+" · "+v.color+" "+v.make+" "+v.model+" · "+v.seats+" seats" : " · Vehicle number not submitted"));
+  if(c.bodyNumber)el(info,"small","Body no. "+c.bodyNumber+" · "+(c.plateNumber?"Plate "+c.plateNumber:"No plate declared"));
   if(c.legacy)el(info,"small","Previous registration · Request a new document review.");
   if(c.privateReview && c.state==="approved")el(info,"small",(expiring?"Renew soon · ":"Valid through ")+new Date(c.expires-1).toLocaleDateString("en-PH",{timeZone:"Asia/Manila"}));
   if(c.note)el(info,"small","Feedback · "+c.note);
@@ -419,7 +420,10 @@ function verificationTools(row,info,d) {
       const data=await res.json();
       if(!review.isConnected || !review.open || key!==session || document.hidden)return;
       if(!res.ok)throw Error(data.error||"Refresh the list and try again.");
+      el(privateBox,"p","Open each photo below before approving. If any details do not match, return the application for corrections.");
       for(const [label,value] of Object.entries(data.fields))el(privateBox,"p",label+" · "+value);
+      const inspected=new Set();
+      const count=Object.keys(data.images).length;
       for(const [label,jpeg] of Object.entries(data.images)){
         const doc=el(privateBox,"details","");
         el(doc,"summary",label);
@@ -427,6 +431,16 @@ function verificationTools(row,info,d) {
         image.alt=label;
         image.style.cssText="width:100%;height:auto;display:block;border-radius:8px";
         image.src="data:image/jpeg;base64,"+jpeg;
+        doc.addEventListener("toggle",async()=>{
+          if(!doc.open)return;
+          try {
+            await image.decode();
+            if(!doc.isConnected || !doc.open)return;
+            inspected.add(label);
+            doc.querySelector("summary").textContent=label+" ✓";
+            updateApproval();
+          }catch{if(doc.isConnected)el(doc,"p","Photo could not load. Request a replacement.");}
+        });
       }
       const label=el(privateBox,"label","I checked the driver, vehicle numbers, evidence and expiration dates.");
       const box=document.createElement("input");
@@ -438,7 +452,13 @@ function verificationTools(row,info,d) {
         }
       },true);
       approve.disabled=true;
-      box.onchange=()=>{approve.disabled=!box.checked};
+      const progress=el(privateBox,"small","");
+      function updateApproval(){
+        progress.textContent=inspected.size+" of "+count+" photos reviewed";
+        approve.disabled=!box.checked||inspected.size!==count||!count;
+      }
+      box.onchange=updateApproval;
+      updateApproval();
       open.hidden=true;
       button(privateBox,"Hide documents",clear);
     }catch(e){if(key===session)privateBox.textContent=e.message}
@@ -1087,7 +1107,7 @@ function draw(data, preserveInputs = true) {
       (a.sponsorship?.queuePosition || Infinity) - (b.sponsorship?.queuePosition || Infinity) ||
       a.name.localeCompare(b.name)) : data.drivers.slice().sort((a, b) => Number(b.check.state === "pending") - Number(a.check.state === "pending"));
     pagedList(main, drivers, {
-      searchLabel: "Search drivers", search: d => [d.id, d.name, vehicleNames[d.vehicle], d.check.vehicle?.number, d.check.state].join(" "),
+      searchLabel: "Search drivers", search: d => [d.id, d.name, vehicleNames[d.vehicle], d.check.vehicle?.number, d.check.bodyNumber, d.check.state].join(" "),
       filters: tab === "Sponsored" ? [["pending", "Pending requests"], ["active", "Active advertising"], ["none", "No placement"]] : [["registered","Registered"],["pending", "Pending review"], ["approved", "Approved"], ["online", "Online"],["correction","Needs corrections"],["rejected","Rejected"],["expiring","Due in 30 days"],["expired","Expired"]],
       matches: (d, value) => tab === "Sponsored" ? value === "none" ? !d.ad : d.ad?.state === value : value === "online" ? d.online : value==="expiring" ? d.check.state==="approved" && d.check.expires<=Date.now()+30*86400000 : d.check.state === value,
       render(list, d) {

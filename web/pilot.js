@@ -624,6 +624,7 @@ function paint(force){
   add(banner,cardName(vehicle))
   if(driver){
    add(banner,t.check.state==='approved'?(t.check.privateReview?'Driver approved · Valid through '+localDay(t.check.expires-1):'Sample approval expires '+localDay(t.check.expires)):'Verification required after your trip.')
+   if(t.check.bodyNumber && t.check.plateNumber)add(banner,'Body number · '+t.check.bodyNumber)
    if(t.check.requested || t.check.privateReview && t.check.expires-Date.now()<=30*86400000)
      add(banner,t.check.requested?'Verification requested. Go offline to update your details.':'Verification expires soon. Go offline to renew.')
    if(station){
@@ -753,7 +754,7 @@ function expirePortalSession(){
  clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
  token='';t=null;resetPickup();storedTag='';storedJPEG=''
  show('app',false);show('login',true);show('bar',false);show('pending',false)
- editingApplication=false;view?.guide(null);view?.track(null)
+ $('pending').replaceChildren();editingApplication=false;view?.guide(null);view?.track(null)
  document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
  if($('welcome'))$('welcome').hidden=true
  setMode('signin');$('authError').textContent='Please sign in again.'

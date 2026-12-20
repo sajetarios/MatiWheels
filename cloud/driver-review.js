@@ -85,10 +85,12 @@ export async function submitReview(db,u,q) {
   db.add("DELETE FROM driver_reviews WHERE deadline<=?",now);
   db.add("INSERT INTO driver_reviews(driver,revision,plate_key,body_key,sealed,deadline) VALUES(?,?,?,?,?,?) ON CONFLICT(driver) DO UPDATE SET revision=excluded.revision,plate_key=excluded.plate_key,body_key=excluded.body_key,sealed=excluded.sealed,deadline=excluded.deadline",
     u.id,revision,plateKey,bodyKey,sealed,deadline);
-  u.check={privateReview:true,state:"pending",vehicle,revision,submitted:now,deadline,validUntil:expires};
+  u.check={privateReview:true,state:"pending",vehicle,revision,submitted:now,deadline,validUntil:expires,
+    plateNumber:plate,bodyNumber:body,motorized:q.application.v!==2 || q.application.motorized,
+    ownership:q.application.ownership,hasPermit:q.application.v===2 || q.application.permit};
   u.vehicle=q.application.v;
   u.online=false;
-  delete u.pin;delete u.matchingAt;delete u.matchingSource;delete u.matchingAccuracy;
+  delete u.pin;delete u.matchingAt;delete u.matchingSource;delete u.matchingAccuracy;delete u.matchingWrittenAt;
   delete u.photoTag;
   db.add("DELETE FROM media WHERE driver=?",u.id);
   db.save(u);
@@ -102,6 +104,7 @@ export async function readReview(db,d,q) {
   const row=await db.first("SELECT sealed FROM driver_reviews WHERE driver=? AND revision=? AND deadline>?",d.id,c.revision,Date.now());
   check(row?.sealed,"Application unavailable.");
   const data=await envelope(db.env.MW_MEDIA,d.id,c.revision,row.sealed,true);
+  db.guard("SELECT 1 FROM driver_reviews WHERE driver=? AND revision=? AND sealed IS NOT NULL AND deadline>?",d.id,c.revision,Date.now());
   db.audit("driverReviewOpened",d.id,{revision:c.revision});
   await db.commit();
   return {...data,proof:await sign(db.env.MW_PEPPER,"review:"+d.id+":"+c.revision+":"+db.adminDigest)};

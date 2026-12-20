@@ -725,11 +725,15 @@ def run(engine, name, index):
         assert "Local Synthetic" not in reviewer.locator("body").inner_text()
         review.get_by_text("Open private documents",exact=True).click()
         review.get_by_text("Legal name · Local Synthetic",exact=True).wait_for()
-        review.get_by_text("Recent face photo",exact=True).click()
-        review.locator("img").first.evaluate("img => img.decode()")
         approve = review.get_by_text("Approve driver",exact=True)
         assert approve.is_disabled()
         review.locator('input[type=checkbox]').check()
+        assert approve.is_disabled()
+        docs = review.locator("[data-private-review] details")
+        assert docs.count() == 5
+        for doc in docs.all():
+            doc.locator("summary").click()
+            doc.locator("summary").filter(has_text="✓").wait_for()
         approve.click()
         reviewer.locator(".adminRecord").filter(has_text="Fixture"+str(index)).filter(has_text="approved").first.wait_for()
         fresh.bring_to_front()
