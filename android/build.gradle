@@ -1,5 +1,43 @@
 plugins { id 'com.android.application' version '8.9.2' }
 def releaseInfo = new groovy.json.JsonSlurper().parse(file('../release.json'))
+// Only Android client configuration belongs in resources. Never load a server key.
+def firebaseIds = [
+    google_app_id: '1:1022967108508:android:33f228f5f7feb95db3ee59',
+    gcm_defaultSenderId: '1022967108508',
+    project_id: 'matiwheels-5740b'
+]
+def packageNameMW = 'ph.matiwheels.pilot.passenger'
+def firebase = [
+    google_app_id: System.getenv('MW_FIREBASE_APP_ID') ?: firebaseIds.google_app_id,
+    gcm_defaultSenderId: System.getenv('MW_FIREBASE_SENDER') ?: firebaseIds.gcm_defaultSenderId,
+    project_id: System.getenv('MW_FIREBASE_PROJECT') ?: firebaseIds.project_id,
+    google_api_key: System.getenv('MW_FIREBASE_CLIENT_KEY')
+]
+def configPath = System.getenv('MW_GOOGLE_SERVICES_JSON')
+if (configPath) {
+    if (firebase.google_api_key) throw new GradleException('Choose one Firebase client key source')
+    def config
+    try {
+        config = new groovy.json.JsonSlurper().parse(file(configPath))
+    } catch (Exception ignored) {
+        throw new GradleException('Cannot read the Android Firebase configuration')
+    }
+    def matches = config.client?.findAll { it.client_info?.android_client_info?.package_name == packageNameMW }
+    if (config.private_key || matches?.size() != 1)
+        throw new GradleException('Expected the unified Android client configuration')
+    firebase.google_app_id = matches[0].client_info.mobilesdk_app_id
+    firebase.gcm_defaultSenderId = config.project_info?.project_number
+    firebase.project_id = config.project_info?.project_id
+    firebase.google_api_key = matches[0].api_key?.find { it.current_key }?.current_key
+}
+if (configPath || firebase.google_api_key) {
+    if (!firebaseIds.every { k, v -> firebase[k] == v } ||
+        !(firebase.google_api_key ==~ /AIza[A-Za-z0-9_-]{35}/))
+        throw new GradleException('Firebase client configuration does not match MatiWheels Unified')
+} else {
+    // Unconfigured debug builds must not start Firebase against the live project.
+    firebase.clear()
+}
 def generated = layout.buildDirectory.dir('generated/unified')
 tasks.register('unifiedSources', Sync) {
     into generated
@@ -19,15 +57,12 @@ android {
     namespace 'ph.matiwheels'
     compileSdk 35
     defaultConfig {
-        applicationId 'ph.matiwheels.pilot.passenger'
+        applicationId packageNameMW
         minSdk 26
         targetSdk 35
         versionCode releaseInfo.androidVersionCode
         versionName releaseInfo.version
-        ['google_app_id':'MW_FIREBASE_APP_ID','google_api_key':'MW_FIREBASE_CLIENT_KEY',
-         'gcm_defaultSenderId':'MW_FIREBASE_SENDER','project_id':'MW_FIREBASE_PROJECT'].each { name, key ->
-            resValue 'string',name,System.getenv(key) ?: ''
-        }
+        firebase.each { name, value -> resValue 'string',name,value }
     }
     sourceSets.main {
         java.srcDir generated
@@ -53,7 +88,8 @@ tasks.register('mapAssets', Sync) {
 preBuild.dependsOn unifiedSources,mapAssets
 tasks.configureEach {
     if(name == 'preReleaseBuild')doFirst {
-        ['MW_FIREBASE_APP_ID','MW_FIREBASE_CLIENT_KEY','MW_FIREBASE_SENDER','MW_FIREBASE_PROJECT','KEY','MW_SIGN_PASSWORD','MW_SIGN_ALIAS'].each{
+        if (!firebase.google_api_key) throw new GradleException('Missing Firebase Android client configuration')
+        ['KEY','MW_SIGN_PASSWORD','MW_SIGN_ALIAS'].each{
             if(!System.getenv(it)) throw new GradleException("Missing "+it)
         }
         if(!file('../out/pages/mati').exists())throw new GradleException('Run npm run build first')

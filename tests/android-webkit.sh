@@ -14,7 +14,21 @@ sdkmanager 'build-tools;35.0.0' 'platforms;android-35' 'build-tools;35.0.1' emul
 curl --retry 3 --max-time 150 -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$work/gradle.zip"
 echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $work/gradle.zip" | sha256sum -c -
 unzip -q "$work/gradle.zip" -d "$work"
-JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}" "$work/gradle-8.11.1/bin/gradle" -p android --no-daemon assembleDebug
+export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+gradle="$work/gradle-8.11.1/bin/gradle"
+export MW_GOOGLE_SERVICES_JSON="$work/google-services.json"
+cat > "$MW_GOOGLE_SERVICES_JSON" <<'JSON'
+{"project_info":{"project_id":"wrong-project","project_number":"1022967108508"},"client":[{"client_info":{"mobilesdk_app_id":"1:1022967108508:android:33f228f5f7feb95db3ee59","android_client_info":{"package_name":"ph.matiwheels.pilot.passenger"}},"api_key":[{"current_key":"FAKE_CLIENT_KEY"}]}]}
+JSON
+sed -i "s/FAKE_CLIENT_KEY/AIza$(printf %035d 0)/" "$MW_GOOGLE_SERVICES_JSON"
+if "$gradle" -p android --no-daemon help >"$work/invalid-config.log" 2>&1; then
+    echo 'Wrong Firebase project accepted' >&2
+    exit 1
+fi
+grep -F 'Firebase client configuration does not match' "$work/invalid-config.log" || { tail -40 "$work/invalid-config.log"; exit 1; }
+sed -i 's/wrong-project/matiwheels-5740b/' "$MW_GOOGLE_SERVICES_JSON"
+"$gradle" -p android --no-daemon assembleDebug
+unset MW_GOOGLE_SERVICES_JSON
 MW_CAPTURE_DISPLAY=1 python tests/alert-browser.py
 ln -s "$ANDROID_HOME/platforms/android-35" "$SDK/android-35"
 ln -s "$ANDROID_HOME/build-tools/35.0.1" "$SDK/android-15"
