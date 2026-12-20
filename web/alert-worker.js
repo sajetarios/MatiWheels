@@ -7,18 +7,21 @@ self.addEventListener("push", (event) =>
       const secret = await (await cache.match("/.mw-device"))?.text();
       if (!secret) return;
       const { ticket } = event.data.json();
-      const response = await fetch("/api/pilot", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ op: "resolveTicket", ticket, secret }),
-        cache: "no-store",
-      });
-      if (
-        !response.ok ||
-        (await (await cache.match("/.mw-device"))?.text()) !== secret
-      )
-        return;
-      const a = await response.json();
+      let a;
+      for(let attempt=0;attempt<2;attempt++){
+        try{
+          const response=await fetch("/api/pilot",{
+            method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({op:"resolveTicket",ticket,secret}),
+            cache:"no-store",redirect:"error",signal:AbortSignal.timeout(4000)
+          });
+          if(response.ok){a=await response.json();break}
+          if(response.status<500 && ![408,429].includes(response.status))return;
+        }catch{ /* A phone may still be reconnecting after waking. */ }
+        if(!attempt)await new Promise(resolve=>setTimeout(resolve,500));
+        if((await (await cache.match("/.mw-device"))?.text())!==secret)return;
+      }
+      if(!a || (await (await cache.match("/.mw-device"))?.text())!==secret)return;
       if (a.expires <= Date.now()) return;
       const offer = a.kind === "offer";
       const url =

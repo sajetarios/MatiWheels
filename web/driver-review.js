@@ -30,6 +30,12 @@ function driverReviewPanel(box,c,v){
     }else add(panel,'Have your ID, vehicle photos and documents ready. You can check everything before you send it.')
     add(panel,c.state==='correction'?'Update and resubmit':'Complete verification',()=>driverReviewForm(box,c,v)).className='primary'
   }
+  if(t.alertsAvailable&&window.mwAlerts?.verificationStatus){
+    const status=add(panel,'Checking phone notifications…')
+    status.setAttribute('role','status')
+    window.mwAlerts.verificationStatus(status,c.revision)
+    add(panel,'Notification settings',()=>window.mwAlerts.verificationSettings())
+  }
   add(panel,'Check status',async()=>{if(await call('get')&&!editingApplication&&!t.approved)verificationPanel()})
   modeControl(box)
 }

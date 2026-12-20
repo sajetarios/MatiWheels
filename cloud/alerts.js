@@ -272,6 +272,13 @@ export async function center(p, q, owner, role, session, expiry) {
       "SELECT * FROM alerts WHERE owner=? AND cleared=0 AND (kind!='safety' OR EXISTS(SELECT 1 FROM safety_cases WHERE id=alerts.target AND (source IN ('driver','passenger') OR opened<=? AND (closed IS NULL OR closed>=opened+60000)))) ORDER BY created DESC,rowid DESC LIMIT 80",
       owner,now-60000,
     );
+    const decision=role==="driver" && items.find(item=>item.kind==="decision");
+    if(decision){
+      const delivery=await p.first(
+        "SELECT j.state,j.fetched FROM alert_jobs j JOIN alert_devices d ON d.device=j.device AND d.proof=j.proof WHERE j.event=? AND d.owner=? AND d.session=? ORDER BY j.due DESC LIMIT 1",
+        decision.event,owner,session);
+      decision.pushState=delivery?.fetched?"fetched":delivery?.state||"unavailable";
+    }
     const prefs = await p.first(
       "SELECT muted FROM alert_preferences WHERE owner=?",
       owner,

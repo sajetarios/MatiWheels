@@ -437,12 +437,17 @@ function verificationTools(row,info,d) {
         const doc=el(privateBox,"details","");
         el(doc,"summary",label);
         if(c.allowReuse){
-          const line=el(doc,"label","Request a replacement");
-          const flag=document.createElement("input");
-          flag.type="checkbox";
-          flag.checked=replacements.has(label);
-          flag.onchange=()=>{if(flag.checked){replacements.add(label);box.checked=false}else replacements.delete(label);updateApproval()};
-          line.prepend(flag);
+          const flag=button(doc,"Request a replacement",()=>{
+            if(replacements.has(label))replacements.delete(label);
+            else {replacements.add(label);box.checked=false}
+            paintFlag();
+            updateApproval();
+          });
+          function paintFlag(){
+            flag.setAttribute("aria-pressed",String(replacements.has(label)));
+            flag.textContent=replacements.has(label)?"Replacement requested · Undo":"Request a replacement";
+          }
+          paintFlag();
         }
         const image=el(doc,"img","");
         image.alt=label;
