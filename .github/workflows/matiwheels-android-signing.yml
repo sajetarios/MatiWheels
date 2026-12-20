@@ -60,7 +60,22 @@ jobs:
           ! grep -q 'application-debuggable' "$RUNNER_TEMP/app.txt" || exit 1
           grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/app.txt"
           unzip -Z1 "$apk" > "$RUNNER_TEMP/entries.txt"
-          grep -Fx 'res/xml/update_paths.xml' "$RUNNER_TEMP/entries.txt"
+          "$tools/aapt" dump resources "$apk" > "$RUNNER_TEMP/resources.txt"
+          grep -F 'xml/update_paths' "$RUNNER_TEMP/resources.txt"
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+          grep -F 'ph.matiwheels.pilot.passenger.updates' "$RUNNER_TEMP/manifest.txt"
+          python - "$apk" <<'PYTHON'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as package:
+              matches=[]
+              for name in package.namelist():
+                  if not name.startswith('res/') or not name.endswith('.xml'): continue
+                  data=package.read(name)
+                  if any(all(item.encode(enc) in data for item in ['cache-path','verified-update/','updates']) for enc in ['utf-8','utf-16-le']):
+                      matches.append(name)
+              assert len(matches)==1, matches
+              print('Verified update folder in',matches[0])
+          PYTHON
           cp "$apk" "$RUNNER_TEMP/input.apk"
       - name: Sign with original release identity and verify compatibility
         env:
