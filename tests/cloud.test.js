@@ -665,7 +665,7 @@ test("Pages Worker and persistent D1", async (t) => {
     await d("shareNumber", { id, text: "09000000001" });
   });
   await t.test(
-    "Worker restart, fresh GPS only, no location in admin or closed records",
+    "Worker restart, private SOS, fresh GPS only in safety console, none in general reports or closed records",
     async () => {
       await mf.dispose();
       await start();
@@ -682,6 +682,36 @@ test("Pages Worker and persistent D1", async (t) => {
       };
       await d("liveFix", update);
       await d("liveFix", update, 409);
+      await api(who===pk?other:pk,passenger,"sos",{id:ride},403);
+      await api(pk,"admin","safety",{},403);
+      await p("sos",{id:ride});
+      await p("sos",{id:ride});
+      assert.equal((await d("get")).trip.safety,undefined);
+      await d("sos",{id:ride});
+      const incident=await owner("safety");
+      assert.deepEqual(incident.rides.find(r=>r.id===ride).gps.pos,update.pos);
+      assert.equal(incident.cases.length,2);
+      for(const c of incident.cases){
+        await owner("respond",{id:c.id,action:"ack"});
+        await owner("respond",{id:c.id,action:"resolve",outcome:"Verified safe"});
+      }
+      assert.equal((await owner("safety")).cases.length,0);
+      const report=await owner("compliance",{export:true});
+      assert.equal(report.cases.length,2);
+      assert.ok(!JSON.stringify(report).includes("126.21"));
+      await db.prepare("INSERT INTO safety_cases(id,ride,source,opened) VALUES(?,?,?,?)")
+        .bind("checkin",ride,"Long stop",Date.now()).run();
+      assert.equal((await p("get")).trip.safety.caseId,"checkin");
+      await d("safe",{id:ride,caseId:"checkin"},403);
+      assert.equal((await owner("safetyCount")).count,0);
+      await p("safe",{id:ride,caseId:"checkin"});
+      assert.equal((await p("get")).trip.safety,undefined);
+      await db.prepare("INSERT INTO safety_cases(id,ride,source,opened) VALUES(?,?,?,?)")
+        .bind("overdue",ride,"Off route",Date.now()-61000).run();
+      assert.equal((await owner("safetyCount")).count,1);
+      await p("safe",{id:ride,caseId:"overdue"},409);
+      await owner("respond",{id:"overdue",action:"ack"});
+      await owner("respond",{id:"overdue",action:"resolve",outcome:"Verified safe"});
       assert.deepEqual((await p("get")).trip.live.pos, update.pos);
       const receivedAt = Date.now(), observedAt = receivedAt - 20000;
       await db.prepare("UPDATE rides SET data=json_set(data,'$.live.at',?,'$.live.time',?) WHERE id=?")

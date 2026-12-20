@@ -24,7 +24,7 @@ spec.loader.exec_module(fixtures)
 
 SECTIONS = [
     "Overview", "Accounts", "Drivers", "Rides", "Wallet", "Revenue",
-    "Sponsored", "Routing & usage", "Fares & tariffs", "Activity", "Simulation",
+    "Sponsored", "Routing & usage", "Fares & tariffs", "Activity", "Simulation", "Safety", "Compliance",
 ]
 WIDTHS = [320, 390, 768, 1280]
 HOSTILE = '<img src=x onerror="window.injected=true">'
@@ -157,6 +157,10 @@ def exercise_width(browser, name, origin, width):
     def api(route):
         body = route.request.post_data_json
         op = body["op"]
+        if op == "safetyCount":
+            assert route.request.all_headers().get("authorization") == "Bearer " + fixtures.SESSION
+            route.fulfill(json={"count": 0})
+            return
         requests.append(body)
         expected = fixtures.UNLOCK if op == "unlock" else fixtures.SESSION
         assert route.request.all_headers().get("authorization") == "Bearer " + expected
@@ -171,6 +175,8 @@ def exercise_width(browser, name, origin, width):
         elif op == "routingUsage":
             route.fulfill(json={"routingUsage": fixtures.usage(
                 measured_at=page.evaluate("Date.now()"))})
+        elif op in ("safety", "compliance"):
+            route.fulfill(json={"cases": [], "rides": [], "now": 1800000000000})
         elif op == "finance":
             assert body["action"] == "report", "Layout checks must not change financial data"
             route.fulfill(json=finance_report())
@@ -184,8 +190,8 @@ def exercise_width(browser, name, origin, width):
     page.get_by_role("button", name="Unlock", exact=True).click()
     page.locator("main nav").wait_for(state="attached")
     fixtures.idle(page)
-    expect(page.locator("#admin-section option")).to_have_count(11)
-    expect(page.locator("[data-admin-tab]")).to_have_count(11)
+    expect(page.locator("#admin-section option")).to_have_count(13)
+    expect(page.locator("[data-admin-tab]")).to_have_count(13)
     if width <= 700:
         expect(page.locator("#admin-section")).to_be_visible()
         expect(page.locator(".adminNav")).not_to_be_visible()
@@ -415,7 +421,7 @@ def exercise_width(browser, name, origin, width):
     assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
     content = page.locator("body").inner_text()
     assert all(secret not in content for secret in [fixtures.UNLOCK, fixtures.SESSION, fixtures.HIDDEN_PROVIDER_KEY])
-    assert not any(r["op"] not in ["unlock", "list", "routingUsage", "finance"] for r in requests)
+    assert not any(r["op"] not in ["unlock", "list", "routingUsage", "finance", "safety", "compliance"] for r in requests)
     context.close()
     print(name, width, "Super Admin usability PASS", flush=True)
 
