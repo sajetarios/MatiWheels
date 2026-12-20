@@ -418,6 +418,7 @@ def run(engine, name, base):
         exercise_gps_waiting_retry(browser, name, base, routing_payload)
         exercise_basemap_recovery(browser, name, base)
         exercise_native_bridge(browser, name, base)
+        exercise_traffic_and_alternatives(browser, name, base)
         exercise_layout(browser, name, base)
     finally:
         browser.close()
@@ -952,6 +953,170 @@ def exercise_local_gps(page, account, requests):
     assert not page.locator(".mw-navigation").count()
     assert page.evaluate("!document.body.classList.contains('mw-driver-navigation')")
     assert page.locator("#dock [aria-label=Messages]").is_visible()
+
+
+def exercise_traffic_and_alternatives(browser, name, base):
+    """Verify traffic ON/OFF control, 4-level legend, last-updated time, alternative switching, wrong-way rerouting, and off-road stop arrival."""
+    ctx = browser.new_context(viewport={"width": 390, "height": 844})
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        html = f"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <link rel="stylesheet" href="{base}/leaf.css"><link rel="stylesheet" href="{base}/map.css">
+            <style>body{{margin:0}}#stage{{height:760px}}</style>
+            <div id="stage" class="mw-mapstage"><div id="map"><div class="credit">Mati test</div></div></div>
+            <script src="{base}/leaf.js"></script><script src="{base}/locations.js"></script><script src="{base}/streets.js"></script>"""
+        ctx.route(base + "/test-traffic-alt.html", lambda route: route.fulfill(content_type="text/html", body=html))
+        page.goto(base + "/test-traffic-alt.html")
+        page.evaluate("""() => {
+            window.routeCalls = [];
+            window.selectCalls = [];
+            window.nowMs = Date.now();
+            const fastRoute = {
+                code: 'Ok',
+                routes: [{
+                    distance: 1000, duration: 240,
+                    geometry: { coordinates: [[126.21, 6.95], [126.215, 6.95], [126.215, 6.954]] },
+                    legs: [{ steps: [
+                        { name: 'Quezon St', distance: 500, duration: 120, maneuver: { type: 'depart', modifier: 'straight', location: [126.21, 6.95] } },
+                        { name: 'Market Rd', distance: 500, duration: 120, maneuver: { type: 'turn', modifier: 'left', location: [126.215, 6.95] } },
+                        { name: '', distance: 0, duration: 0, maneuver: { type: 'arrive', location: [126.215, 6.954] } }
+                    ] }]
+                }]
+            };
+            const altRoute = {
+                code: 'Ok',
+                routes: [{
+                    distance: 1400, duration: 360,
+                    geometry: { coordinates: [[126.21, 6.95], [126.21, 6.954], [126.215, 6.954]] },
+                    legs: [{ steps: [
+                        { name: 'Bypass Ave', distance: 700, duration: 180, maneuver: { type: 'depart', modifier: 'straight', location: [126.21, 6.95] } },
+                        { name: 'Coastal Rd', distance: 700, duration: 180, maneuver: { type: 'turn', modifier: 'right', location: [126.21, 6.954] } },
+                        { name: '', distance: 0, duration: 0, maneuver: { type: 'arrive', location: [126.215, 6.954] } }
+                    ] }]
+                }]
+            };
+            const alts = [
+                { index: 0, label: 'Via Quezon St', distance: 1000, duration: 240, deltaSeconds: 0, deltaDistance: 0, route: fastRoute },
+                { index: 1, label: 'Via Bypass Ave', distance: 1400, duration: 360, deltaSeconds: 120, deltaDistance: 400, route: altRoute }
+            ];
+            let rev = 1;
+            const makeSnap = (idx) => ({
+                status: 'ready', tripId: 'alt-trip', stage: 4, provider: 'tomtom',
+                trafficAware: true, trafficSource: 'live', trafficOptimized: true,
+                trafficDelaySeconds: idx === 0 ? 120 : 0,
+                trafficSections: idx === 0 ? [{ startPointIndex: 0, endPointIndex: 1, magnitudeOfDelay: 2 }] : [],
+                trafficUpdatedAt: window.nowMs - 2000,
+                selectedIndex: idx,
+                alternatives: alts,
+                route: idx === 0 ? fastRoute : altRoute,
+                revision: 'rev-' + (++rev),
+                generatedAt: window.nowMs - 2000,
+                freshUntil: window.nowMs + 88000,
+                expiresAt: window.nowMs + 598000,
+                reason: 'traffic-aware'
+            });
+            window.trip = { id: 'alt-trip', s: 4, a: 0, b: 1, v: 2, routing: makeSnap(0) };
+            window.view = streets(document.querySelector('#map'), () => {}, () => {}, {
+                passenger: false,
+                startIncludesRoutingConsent: true,
+                onStartNavigation: async () => true,
+                requestRoute: async (payload) => {
+                    window.routeCalls.push(payload);
+                    window.nowMs += 4000;
+                    return { routing: makeSnap(0) };
+                },
+                selectRoute: async (payload) => {
+                    window.selectCalls.push(payload);
+                    return { routing: makeSnap(payload.index) };
+                }
+            });
+            window.view.guide(window.trip);
+            window.view.show(0, 1, null, false, true);
+            window.view.track({ pos: [6.95, 126.21], accuracy: 8, heading: 90, speed: 6, at: window.nowMs, remaining: 30000 }, 2);
+        }""")
+        # 1. Traffic overlay, timestamp, and alternative pills are visible
+        assert page.locator(".mw-traffic-segment").count() == 1
+        assert page.locator(".mw-traffic-updated").is_visible()
+        assert page.locator(".mw-traffic-updated").inner_text().startswith("Updated ")
+        assert "Drop-off ETA" in page.locator(".mw-distance").inner_text()
+        assert page.locator(".mw-alt-pill").count() == 2
+        assert page.locator(".mw-alt-route").count() == 1
+
+        # 2. Traffic ON/OFF toggle hides/restores road traffic overlays without dropping the route
+        toggle = page.locator(".mw-traffic-toggle")
+        assert toggle.get_attribute("aria-pressed") == "true"
+        toggle.click()
+        assert toggle.get_attribute("aria-pressed") == "false"
+        assert toggle.inner_text() == "Traffic off"
+        assert page.locator(".mw-traffic-segment").count() == 0
+        assert "Overlay hidden" in page.locator(".mw-flow-detail").inner_text()
+        toggle.click()
+        assert toggle.get_attribute("aria-pressed") == "true"
+        assert page.locator(".mw-traffic-segment").count() == 1
+
+        # 3. 4-level Traffic Legend popover opens and Escape closes it
+        legend_btn = page.locator(".mw-traffic-legend-btn")
+        legend_box = page.locator(".mw-traffic-legend-popover")
+        assert legend_box.is_hidden()
+        legend_btn.click()
+        assert legend_box.is_visible()
+        legend_text = legend_box.inner_text()
+        for word in ("Free-flowing", "Moderate", "Heavy", "Severe"):
+            assert word in legend_text, legend_text
+        page.keyboard.press("Escape")
+        assert legend_box.is_hidden()
+
+        # 4. Alternative route selection switches routes via selectRoute (zero op=route quota)
+        page.locator(".mw-alt-pill").nth(1).click()
+        page.locator(".mw-instruction").filter(has_text="Turn right onto Coastal Rd").wait_for()
+        assert page.evaluate("window.selectCalls.length === 1 && window.selectCalls[0].index === 1")
+        assert page.evaluate("window.routeCalls.length === 0"), "Switching alternatives must not request a fresh provider route"
+        assert page.locator(".mw-alt-pill").nth(1).get_attribute("aria-pressed") == "true"
+
+        # 5. Wrong-direction travel (facing south on northbound Bypass Ave) triggers automatic rerouting
+        page.evaluate("""async () => {
+            await window.view.startNavigation();
+        }""")
+        page.evaluate("""() => {
+            window.nowMs += 4000;
+            window.view.track({ pos: [6.951, 126.21], accuracy: 8, heading: 0, speed: 6, at: window.nowMs, remaining: 30000 }, 2);
+            window.nowMs += 3000;
+            window.view.track({ pos: [6.95085, 126.21], accuracy: 8, heading: 180, speed: 6, at: window.nowMs, remaining: 30000 }, 2);
+            window.nowMs += 3000;
+            window.view.track({ pos: [6.9507, 126.21], accuracy: 8, heading: 180, speed: 6, at: window.nowMs, remaining: 30000 }, 2);
+        }""")
+        page.wait_for_function("() => window.routeCalls.some(c => c.reason === 'off-route')")
+        last_route_call = page.evaluate("window.routeCalls.at(-1)")
+        assert last_route_call["heading"] == 180, last_route_call
+
+        # 6. Off-road Mati landmark (Dahican Beach ~271m from road end) still triggers arrival guidance
+        page.evaluate("""() => {
+            const now = Date.now();
+            const dahicanSnap = {
+                status: 'ready', tripId: 'dahican-trip', stage: 4, provider: 'tomtom',
+                trafficAware: true, trafficSource: 'live', trafficOptimized: true,
+                trafficDelaySeconds: 0, trafficSections: [],
+                route: { code: 'Ok', routes: [{
+                    distance: 400, duration: 60,
+                    geometry: { coordinates: [[126.278, 6.926], [126.2809, 6.9255]] },
+                    legs: [{ steps: [
+                        { name: 'Dahican Rd', distance: 400, duration: 60, maneuver: { type: 'depart', location: [126.278, 6.926] } },
+                        { name: '', distance: 0, duration: 0, maneuver: { type: 'arrive', location: [126.2809, 6.9255] } }
+                    ] }]
+                }] },
+                revision: 'dahican-1', generatedAt: now - 1000, freshUntil: now + 89000, expiresAt: now + 599000
+            };
+            window.view.guide({ id: 'dahican-trip', s: 4, a: 3, b: 4, v: 0, routing: dahicanSnap });
+            window.view.show(3, 4, null, false, true);
+            window.view.track({ pos: [6.9255, 126.2809], accuracy: 8, at: now + 1000, remaining: 30000 }, 0);
+        }""")
+        assert "near the drop-off" in page.locator(".mw-instruction").inner_text().lower()
+        assert not errors, errors
+        print(name, "traffic controls, alternatives, wrong-way reroute and off-road arrival PASS")
+    finally:
+        ctx.close()
 
 
 if __name__ == "__main__":

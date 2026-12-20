@@ -1,4 +1,4 @@
-# MatiWheels 0.51 release gate
+# MatiWheels 0.52 release gate
 
 Keep the pull request in draft until the real-device matrix passes against an isolated HTTPS deployment with synthetic accounts. The centralized branch deploys to production on merge when its deployment flags are enabled. Never use real rides for acceptance.
 

@@ -16,6 +16,20 @@ const mwNavigation=(()=>{
   const h=Math.sin(dy/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(dx/2)**2
   return 6371000*2*Math.atan2(Math.sqrt(h),Math.sqrt(Math.max(0,1-h)))
  }
+ function angleDiff(a,b){
+  if(!Number.isFinite(a)||!Number.isFinite(b))return null
+  const d=Math.abs((((a-b)%360)+540)%360-180)
+  return Math.min(180,d)
+ }
+ function smoothHeading(current,target,elapsed=1000){
+  if(!Number.isFinite(target))return current
+  const norm=((target%360)+360)%360
+  if(!Number.isFinite(current))return norm
+  const delta=(((norm-current+540)%360)+360)%360-180
+  if(Math.abs(delta)>110||elapsed>4000)return norm
+  const alpha=Math.abs(delta)>35?.72:.45
+  return (((current+delta*alpha)%360)+360)%360
+ }
  function metric(meters){
   return meters<1000?Math.round(Math.max(0,meters)/10)*10+' m':(meters/1000).toFixed(1)+' km'
  }
@@ -56,9 +70,9 @@ const mwNavigation=(()=>{
   }
   return {points,cumulative,length:cumulative.at(-1),distance:row.distance,duration:row.duration,steps,progress:0,offRoute:0}
  }
- function project(route,pos,minimum=0,maximum=route.length){
+ function project(route,pos,minimum=0,maximum=route.length,heading=null){
   let best=null
-  const scale=Math.cos(rad(pos[0]))
+  const scale=Math.cos(rad(pos[0])),useHeading=Number.isFinite(heading)
   for(let i=1;i<route.points.length;i++){
    const start=route.cumulative[i-1],length=route.cumulative[i]-start
    if(!length||route.cumulative[i]<minimum||start>maximum)continue
@@ -68,10 +82,14 @@ const mwNavigation=(()=>{
    fraction=Math.min(1,fraction)
    const point=[a[0]+(b[0]-a[0])*fraction,a[1]+(b[1]-a[1])*fraction]
    const away=distance(pos,point),along=start+fraction*length
+   const segBearing=bearing(a,b)
+   const diff=useHeading&&segBearing!=null?angleDiff(heading,segBearing):null
+   const score=away+(diff!=null?(diff>95?25:diff>60?10:0):0)
    // Keep the earlier segment at a crossing; a later GPS fix can advance it.
-   if(!best||away<best.away-1)best={away,along,point,index:i}
+   if(!best||score<best.score-1)best={away,along,point,index:i,bearing:segBearing,score}
   }
-  return best
+  if(!best)return null
+  return {away:best.away,along:best.along,point:best.point,index:best.index,bearing:best.bearing}
  }
  function maneuverInstruction(step){
   if(!step)return {text:'Continue to your stop',kind:'straight'}
@@ -82,13 +100,14 @@ const mwNavigation=(()=>{
   if(step.type==='depart'||step.type==='new name'||step.type==='notification')return {text:step.name?'Continue on '+step.name:'Continue on the road',kind:'straight'}
   if(modifier==='uturn')return {text:'Make a U-turn'+name,kind:'uturn'}
   if(step.type==='roundabout'||step.type==='rotary')return {text:'At the roundabout'+(Number.isInteger(step.exit)?', take exit '+step.exit:'')+name,kind:'roundabout'}
-  if(step.type==='exit roundabout'||step.type==='exit rotary')return {text:'Exit the roundabout'+name,kind:'right'}
-  if(step.type==='merge')return {text:'Merge'+(side==='straight'?'':' '+side)+name,kind:side}
-  if(step.type==='fork')return {text:'Keep '+side+name,kind:side}
-  if(step.type==='on ramp'||step.type==='off ramp')return {text:'Take the '+(step.type==='on ramp'?'ramp':'exit')+(side==='straight'?'':' on the '+side)+name,kind:side}
+  if(step.type==='exit roundabout'||step.type==='exit rotary')return {text:'Exit the roundabout'+name,kind:'roundabout'}
+  if(step.type==='merge')return {text:'Merge'+(side==='straight'?'':' '+side)+name,kind:side==='straight'?'straight':'slight-'+side}
+  if(step.type==='fork')return {text:'Keep '+side+name,kind:side==='straight'?'straight':'slight-'+side}
+  if(step.type==='on ramp'||step.type==='off ramp')return {text:'Take the '+(step.type==='on ramp'?'ramp':'exit')+(side==='straight'?'':' on the '+side)+name,kind:side==='straight'?'straight':'slight-'+side}
   if(side==='straight')return {text:step.name?'Continue on '+step.name:'Continue straight',kind:'straight'}
-  const action=modifier.startsWith('slight')?'Keep ':modifier.startsWith('sharp')?'Turn sharply ':'Turn '
-  return {text:action+side+name,kind:side}
+  if(modifier.startsWith('slight'))return {text:'Keep '+side+name,kind:'slight-'+side}
+  if(modifier.startsWith('sharp'))return {text:'Turn sharply '+side+name,kind:'sharp-'+side}
+  return {text:'Turn '+side+name,kind:side}
  }
  function instruction(step){
   const result=maneuverInstruction(step)
@@ -109,6 +128,26 @@ const mwNavigation=(()=>{
   }
   return {points,offsets,sections}
  }
+ function parseAlternatives(list){
+  if(!Array.isArray(list)||list.length<=1)return []
+  const out=[]
+  for(const item of list.slice(0,3)){
+   if(!item||!Number.isInteger(item.index)||!Number.isFinite(item.duration)||item.duration<0||!Number.isFinite(item.distance)||item.distance<0)continue
+   const rawCoords=item.route?.routes?.[0]?.geometry?.coordinates||item.geometry?.coordinates
+   const coords=Array.isArray(rawCoords)?rawCoords.map(p=>Array.isArray(p)?[p[1],p[0]]:null).filter(valid):[]
+   out.push({
+    index:item.index,
+    duration:item.duration,
+    distance:item.distance,
+    trafficDelaySeconds:Number.isFinite(item.trafficDelaySeconds)&&item.trafficDelaySeconds>=0?item.trafficDelaySeconds:null,
+    label:typeof item.label==='string'?item.label.slice(0,80):'',
+    deltaSeconds:Number.isFinite(item.deltaSeconds)?item.deltaSeconds:0,
+    deltaMeters:Number.isFinite(item.deltaDistance)?item.deltaDistance:Number.isFinite(item.deltaMeters)?item.deltaMeters:0,
+    points:coords.length>=2?coords:[]
+   })
+  }
+  return out
+ }
  function remainingTraffic(route){
   if(!route?.traffic?.sections?.length)return []
   const {points,offsets,sections}=route.traffic
@@ -128,31 +167,38 @@ const mwNavigation=(()=>{
   return result.sort((a,b)=>a.magnitude-b.magnitude)
  }
  function trafficIndicator(road,now,offline,passenger,loading=false){
-  if(!road)return {state:'pending',fresh:false,text:offline?'Traffic unavailable offline':loading?'Checking route traffic':passenger?'Waiting for driver route · Traffic pending':'Start navigation for route traffic'}
-  if(offline)return {state:'stale',fresh:false,label:'Offline',text:'Traffic unavailable offline'}
+  if(!road)return {state:'pending',fresh:false,source:'unavailable',severe:false,updatedAt:null,text:offline?'Traffic unavailable offline':loading?'Checking route traffic':passenger?'Waiting for driver route · Traffic pending':'Start navigation for route traffic'}
+  if(offline)return {state:'stale',fresh:false,source:road.trafficSource||'unavailable',severe:false,updatedAt:road.trafficUpdatedAt||null,label:'Offline',text:'Traffic unavailable offline'}
   // Leaving the loaded road invalidates its traffic estimate for this position;
   // it does not establish that the provider's traffic feed is stale.
-  if(road.offRoute>=2)return {state:'pending',label:loading?'Updating route':'Route update pending',fresh:false,text:loading?'Finding a road route from your location':'Off route · Waiting for an updated road route'}
-  if(road.provider!=='tomtom')return {state:'unknown',fresh:false,text:(providerNames[road.provider]||'Road')+' road estimate · No live traffic'}
-  if(!road.trafficAware||now>=road.freshUntil)return {state:'stale',fresh:false,text:'TomTom estimate · Traffic update pending'}
+  if(road.offRoute>=2)return {state:'pending',label:loading?'Updating route':'Route update pending',fresh:false,source:road.trafficSource||'unavailable',severe:false,updatedAt:road.trafficUpdatedAt||null,text:loading?'Finding a road route from your location':'Off route · Waiting for an updated road route'}
+  if(road.provider!=='tomtom')return {state:'unknown',fresh:false,source:'unavailable',severe:false,updatedAt:null,text:(providerNames[road.provider]||'Road')+' road estimate · No live traffic'}
+  if(road.trafficSource==='historical')return {state:'historical',label:'Historical estimate',fresh:false,source:'historical',severe:false,updatedAt:road.generatedAt||null,text:'TomTom historical estimate · No live traffic'}
+  if(!road.trafficAware||now>=road.freshUntil)return {state:'stale',fresh:false,source:road.trafficSource||'live',severe:false,updatedAt:road.trafficUpdatedAt||road.generatedAt||null,text:'TomTom estimate · Traffic update pending'}
   const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
+  const updatedAt=road.trafficUpdatedAt||road.generatedAt||null
   // Report an explicit zero even if no street sections were returned.
   // Keep the map neutral because street-level coverage is unknown.
-  if(delay===0&&!road.traffic)return {state:'unknown',label:'No reported delay',fresh:true,text:'TomTom traffic ETA · Street data unavailable'}
+  if(delay===0&&!road.traffic)return {state:'unknown',label:'No reported delay',fresh:true,source:'live',severe:false,updatedAt,text:'TomTom traffic ETA · Street data unavailable'}
   // The trip delay is a route-wide estimate. Never assign it to a street.
   const delayLevel=delay>=300||delay>=120&&delay>=road.duration*.3?3:delay>=120?2:delay>0?1:0
   const level=Math.max(severity,delayLevel)
   const state=level>=3?'major':level===2?'moderate':level===1?'minor':sections.length||delay===null||!road.traffic?'unknown':'clear'
   const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0&&road.traffic?'No reported delay':'Delay data unavailable'
   const label=severity===4?'Closure / indefinite delay':({major:'Heavy traffic',moderate:'Moderate traffic',minor:'Minor delay',clear:'No reported delay',unknown:'Traffic unavailable'})[state]
-  return {state,label,fresh:true,text:'TomTom traffic ETA · '+note}
+  return {state,label,fresh:true,source:'live',severe:severity===4,updatedAt,text:'TomTom traffic ETA · '+note}
  }
  function snapshot(value,now,trip){
   if(value?.status!=='ready'||!Object.keys(providerNames).includes(value.provider)||!['string','number'].includes(typeof value.revision))return null
   if(!Number.isFinite(now)||![value.generatedAt,value.freshUntil,value.expiresAt].every(Number.isFinite)||value.generatedAt>now+5000||value.generatedAt<=0||value.freshUntil<value.generatedAt||value.expiresAt<=now||value.expiresAt<value.freshUntil||value.expiresAt-value.generatedAt>600000)return null
   if(trip&&(value.tripId&&value.tripId!==trip.id||value.stage!=null&&value.stage!==trip.s))return null
   const route=parse(value.route)
-  return {...route,geometryOnly:value.geometryOnly===true,provider:value.provider,trafficAware:value.provider==='tomtom'&&value.trafficAware===true,trafficDelaySeconds:Number.isFinite(value.trafficDelaySeconds)&&value.trafficDelaySeconds>=0?value.trafficDelaySeconds:null,traffic:trafficData(value),generatedAt:value.generatedAt,freshUntil:value.freshUntil,expiresAt:value.expiresAt,revision:String(value.revision),attribution:typeof value.attribution==='string'?value.attribution.slice(0,240):''}
+  const rawSource=['live','historical','unavailable'].includes(value.trafficSource)?value.trafficSource:null
+  const trafficSource=value.provider==='tomtom'?(rawSource||(value.trafficAware===true?'live':'unavailable')):'unavailable'
+  const trafficAware=value.provider==='tomtom'&&value.trafficAware===true&&trafficSource==='live'
+  const alternatives=parseAlternatives(value.alternatives)
+  const selectedIndex=Number.isInteger(value.selectedIndex)&&value.selectedIndex>=0?value.selectedIndex:0
+  return {...route,geometryOnly:value.geometryOnly===true,provider:value.provider,trafficAware,trafficSource,trafficOptimized:trafficAware&&value.trafficOptimized!==false,trafficUpdatedAt:Number.isFinite(value.trafficUpdatedAt)?value.trafficUpdatedAt:(trafficAware?value.generatedAt:null),historicDuration:Number.isFinite(value.historicDuration)?value.historicDuration:null,trafficDelaySeconds:Number.isFinite(value.trafficDelaySeconds)&&value.trafficDelaySeconds>=0?value.trafficDelaySeconds:null,traffic:trafficAware?trafficData(value):null,alternatives,selectedIndex,generatedAt:value.generatedAt,freshUntil:value.freshUntil,expiresAt:value.expiresAt,revision:String(value.revision),attribution:typeof value.attribution==='string'?value.attribution.slice(0,240):''}
  }
  function guidance(route){
   let passed=route.distance*(route.length?Math.min(1,route.progress/route.length):1)
@@ -164,14 +210,20 @@ const mwNavigation=(()=>{
    passed=step.at+(length>0?step.distance*(route.progress-step.geometryAt)/length:0)
    passed=Math.min(route.distance,passed)
   }
-  const index=Math.max(0,route.steps.findIndex((s,i)=>i===route.steps.length-1||route.steps[i+1].at>passed+2))
-  const current=route.steps[index],next=route.steps[index+1]
+  const index=Math.max(0,route.steps.findIndex((s,i)=>{
+   if(i===route.steps.length-1)return true
+   const nextStep=route.steps[i+1]
+   if(passed<=2&&s.type==='depart'&&s.distance===0&&nextStep.type!=='arrive'&&nextStep.at<=2)return true
+   return nextStep.at>passed+2
+  }))
+  const current=route.steps[index],next=route.steps[index+1],after=route.steps[index+2]
   const remaining=Math.max(0,route.distance-passed)
   const continuation=next?.type==='arrive'&&remaining>45
   const turn=continuation?{text:current.name?'Continue on '+current.name:'Continue to your stop',kind:'straight'}:instruction(next||current)
+  const following=!continuation&&next&&after&&after.type!=='arrive'&&(after.at-next.at)<=250?{...instruction(after),distance:Math.max(0,after.at-next.at)}:null
   const currentFraction=current.distance?Math.max(0,Math.min(1,1-(passed-current.at)/current.distance)):0
   const duration=current.duration*currentFraction+route.steps.slice(index+1).reduce((sum,step)=>sum+step.duration,0)
-  return {...turn,index,maneuverPosition:(next||current).position,nextDistance:Math.max(0,(next?.at??route.distance)-passed),remaining,duration,continuation}
+  return {...turn,index,maneuverPosition:(next||current).position,nextDistance:Math.max(0,(next?.at??route.distance)-passed),remaining,duration,continuation,following}
  }
  function bearing(a,b){
   if(!valid(a)||!valid(b)||distance(a,b)<3)return null
@@ -240,7 +292,7 @@ const mwNavigation=(()=>{
   const pos=fix.pos
   if(!previous||elapsed<=0||elapsed>4000||accuracy>35||oldAccuracy>35)return pos
   const step=distance(previous,pos)
-  if(step>=Math.max(6,accuracy)||fix.speed>=1.5&&accuracy<=15)return pos
+  if(step>=Math.max(6,accuracy)||fix.speed>=1.5&&accuracy<=25)return pos
   const weight=(oldAccuracy**2+1)/(oldAccuracy**2+accuracy**2+2)
   const alpha=Math.max(.25,Math.min(.85,weight))
   return [previous[0]+(pos[0]-previous[0])*alpha,previous[1]+(pos[1]-previous[1])*alpha]
@@ -256,7 +308,7 @@ const mwNavigation=(()=>{
  function canSnap(accuracy,away){
   return accuracy<=20&&away<=Math.min(15,Math.max(5,accuracy*1.2))
  }
- return {deviationGap,deviationThreshold,filterPosition,course,canSnap,distance,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,arrivalCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
+ return {deviationGap,deviationThreshold,filterPosition,course,canSnap,distance,angleDiff,smoothHeading,metric,parse,snapshot,project,instruction,guidance,bearing,roadBearing,voiceEligible,voiceCue,arrivalCue,waze,remainingTraffic,trafficIndicator,retryDelay,requestOutcome}
 })()
 
 function streets(node,onPin,onNote,options={}){
@@ -274,14 +326,83 @@ function streets(node,onPin,onNote,options={}){
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
- let vector=null,lastVectorProvider=''
+ let vector=null,lastVectorProvider='',lastVectorTraffic=false
+ let trafficEnabled=true,legendOpen=false,selectingRoute=false,routeInitialized=false,wrongWayCount=0
+ let trafficOverlayState={available:false,active:false,updatedAt:null,error:false,enabled:true}
+ let navFlowLayer=null,navFlowTimer=0,navFlowCtrl=null,navFlowRide=null,previewTrafficBox=null
+ const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
+ const flowTileQuery='?apiVersion=2&tileSize=512&style=light'
+ function formatClock(ms){
+  if(!Number.isFinite(ms)||ms<=0)return ''
+  return new Date(ms).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})
+ }
+ function updateTrafficStamp(){
+  const stamp=panel?.querySelector('.mw-traffic-updated')
+  if(!stamp||!tripInfo)return
+  const offlineNow=offline||navigator.onLine===false
+  const liveAt=road&&road.provider==='tomtom'&&road.trafficAware&&road.trafficSource==='live'?road.trafficUpdatedAt||road.generatedAt:null
+  const tileAt=trafficEnabled&&trafficOverlayState.active?trafficOverlayState.updatedAt:null
+  const latest=Math.max(liveAt||0,tileAt||0)
+  const text=!offlineNow&&latest>0?'Updated '+formatClock(latest):''
+  stamp.hidden=!text
+  if(stamp.textContent!==text)stamp.textContent=text
+ }
+ function clearNavFlow(){
+  clearTimeout(navFlowTimer);navFlowTimer=0
+  navFlowCtrl?.abort();navFlowCtrl=null
+  navFlowLayer?.remove();navFlowLayer=null;navFlowRide=null
+ }
+ function syncNavFlow(rideId,allowed){
+  const need=!!allowed&&trafficEnabled&&!offline&&navigator.onLine!==false&&!document.hidden&&typeof options.mapResource==='function'&&stage.dataset.vector!=='on'&&m.hasLayer(tiles)
+  if(!need){clearNavFlow();return}
+  if(navFlowLayer&&navFlowRide===rideId)return
+  clearNavFlow()
+  navFlowRide=rideId
+  const ctrl=navFlowCtrl=new AbortController()
+  const layer=L.gridLayer({tileSize:512,minZoom:11,maxZoom:19,maxNativeZoom:17,bounds:[[6.84,126.09],[7.05,126.39]],noWrap:true,updateWhenIdle:true,keepBuffer:1,zIndex:4,opacity:0.88})
+  layer.createTile=function({z,x,y},done){
+   const tile=document.createElement('img'),signal=ctrl.signal
+   const raw=flowTileRoot+[z-1,x,y].join('/')+flowTileQuery
+   tile.alt=''
+   options.mapResource(rideId,raw,signal).then(res=>res.blob()).then(blob=>{
+    if(signal.aborted||tile.retired)return
+    if(blob.type!=='image/png')throw Error('Invalid traffic tile')
+    tile.onload=()=>{
+     trafficOverlayState={available:true,active:trafficEnabled,updatedAt:Date.now(),error:false,enabled:trafficEnabled}
+     updateTrafficStamp()
+     done(null,tile)
+    }
+    tile.onerror=()=>done(Error('Traffic tile unreadable'),tile)
+    tile.src=URL.createObjectURL(blob)
+   }).catch(err=>{if(!signal.aborted&&!tile.retired)done(err,tile)})
+   return tile
+  }
+  layer.on('tileunload',({tile})=>{tile.retired=true;tile.onload=tile.onerror=null;if(tile.src.startsWith('blob:'))URL.revokeObjectURL(tile.src)})
+  layer.on('tileerror',()=>{
+   if(navFlowLayer!==layer)return
+   trafficOverlayState={...trafficOverlayState,active:false,error:true}
+   clearNavFlow()
+   updateTrafficStamp()
+  })
+  layer.once('load',()=>{
+   if(navFlowLayer!==layer||ctrl.signal.aborted)return
+   navFlowTimer=setTimeout(()=>{if(navFlowLayer===layer){clearNavFlow();syncNavFlow(rideId,allowed)}},90000)
+  })
+  navFlowLayer=layer
+  layer.addTo(m)
+ }
  function syncVector(r){
   const provider=r.mapProvider||options.mapProvider||'openfreemap'
-  if(!r.vectorMap||offline||navigator.onLine===false){vector?.remove();vector=null;lastVectorProvider='';return}
-  if(vector&&lastVectorProvider!==provider){vector.remove();vector=null}
+  const wantOverlay=r.trafficOverlay===true||options.trafficOverlay===true
+  if(!r.vectorMap||offline||navigator.onLine===false){vector?.remove();vector=null;lastVectorProvider='';lastVectorTraffic=false;return}
+  if(vector&&(lastVectorProvider!==provider||lastVectorTraffic!==wantOverlay)){vector.remove();vector=null}
   if(!vector&&window.mwVectorMap&&(provider==='openfreemap'||options.mapResource)){
-   lastVectorProvider=provider
-   vector=window.mwVectorMap(stage,m,tiles,options.mapResource?(resource,signal)=>options.mapResource(r.id,resource,signal):null,{provider,archive:options.mapArchive||"local",styleUrl:r.mapStyleUrl||options.mapStyleUrl})
+   lastVectorProvider=provider;lastVectorTraffic=wantOverlay
+   vector=window.mwVectorMap(stage,m,tiles,options.mapResource?(resource,signal)=>options.mapResource(r.id,resource,signal):null,{
+    provider,archive:options.mapArchive||"local",styleUrl:r.mapStyleUrl||options.mapStyleUrl,
+    trafficOverlay:wantOverlay,trafficEnabled,
+    onTrafficState:st=>{trafficOverlayState=st;if(st.active)clearNavFlow();updateTrafficStamp()}
+   })
   }
  }
  const spokenCues=new Set(),arrivalLevels=new Map()
@@ -477,7 +598,7 @@ function streets(node,onPin,onNote,options={}){
    headingAnchor=result.anchor
    const heading=result.angle
    if(heading===null&&Date.now()-headingAt>30000)carHeading=null
-   if(heading!==null){carHeading=carHeading===null?heading:carHeading+((heading-carHeading+540)%360+360)%360-180;headingAt=Date.now()}
+   if(heading!==null){carHeading=mwNavigation.smoothHeading(carHeading,heading,Math.max(0,f.at-prevAt));headingAt=Date.now()}
   }else{carHeading=headingAnchor=null;headingAt=0}
   const goal=L.latLng(gps),first=!car
   if(first){
@@ -492,13 +613,13 @@ function streets(node,onPin,onNote,options={}){
    car.setOpacity(1);car.getElement()?.setAttribute('title','Driver · Live GPS')
    const origin=car.getLatLng(),dist=origin.distanceTo(goal)
    cancelAnimationFrame(frame)
-   if(dist>150||dist<2||(following&&tripInfo)||window.matchMedia('(prefers-reduced-motion: reduce)').matches)car.setLatLng(goal)
+   if(dist>150||dist<1||window.matchMedia('(prefers-reduced-motion: reduce)').matches)car.setLatLng(goal)
    else{
-    const start=performance.now()
+    const start=performance.now(),dur=tripInfo?220:600
     function tick(ts){
      if(!car)return
-     const a=Math.max(0,Math.min(1,(ts-start)/1200))
-     car.setLatLng([origin.lat+(goal.lat-origin.lat)*a,origin.lng+(goal.lng-origin.lng)*a])
+     const a=Math.max(0,Math.min(1,(ts-start)/dur)),e=1-(1-a)*(1-a)
+     car.setLatLng([origin.lat+(goal.lat-origin.lat)*e,origin.lng+(goal.lng-origin.lng)*e])
      if(a<1)frame=requestAnimationFrame(tick)
     }
     frame=requestAnimationFrame(tick)
@@ -533,7 +654,18 @@ function streets(node,onPin,onNote,options={}){
   return [from,r.s===2?start:end,start,end]
  }
  function turnIcon(kind){
-  const paths={straight:'M16 27V6m-7 7 7-7 7 7',left:'M23 27V15H7m7-7-7 7 7 7',right:'M9 27V15h16m-7-7 7 7-7 7',uturn:'M24 27V12a8 8 0 0 0-16 0v11m-5-6 5 6 5-6',roundabout:'M16 28v-7a8 8 0 1 1 8-8m-5-5 5 5 5-5',arrive:'M9 28V5h15l-3 5 3 5H9'}
+  const paths={
+   straight:'M16 27V6m-7 7 7-7 7 7',
+   left:'M23 27V15H7m7-7-7 7 7 7',
+   right:'M9 27V15h16m-7-7 7 7-7 7',
+   'slight-left':'M20 27v-9L10 8m0 8V8h8',
+   'slight-right':'M12 27v-9L22 8m0 8V8h-8',
+   'sharp-left':'M22 27V11L8 23m0-8v8h8',
+   'sharp-right':'M10 27V11l14 12m0-8v8h-8',
+   uturn:'M24 27V12a8 8 0 0 0-16 0v11m-5-6 5 6 5-6',
+   roundabout:'M16 28v-7a8 8 0 1 1 8-8m-5-5 5 5 5-5',
+   arrive:'M9 28V5h15l-3 5 3 5H9'
+  }
   return '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="'+(paths[kind]||paths.straight)+'"/></svg>'
  }
  function nativeVoice(){
@@ -667,28 +799,73 @@ function streets(node,onPin,onNote,options={}){
   finally{if(operation===startVersion){starting=false;if(leg===startLeg)updateGuide()}}
  }
  function clearGuidance(){
-  vector?.remove();vector=null
+  vector?.remove();vector=null;lastVectorProvider='';lastVectorTraffic=false
+  clearNavFlow()
   stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
   clearTimeout(panTimer);manualView=false
-  startVersion++;starting=false
+  startVersion++;starting=false;selectingRoute=false;legendOpen=false;routeInitialized=false;wrongWayCount=0
   request?.abort();request=null
   clearTimeout(retryTimer);clearTimeout(cooldownTimer);retryTimer=0;cooldownTimer=0
   clearTimeout(trafficTimer);trafficTimer=0;setDriveView(false);drivePreference=false
   panel?.remove();routeLayer?.remove();departure?.remove()
   delete stage.dataset.flow
+  delete stage.dataset.severe
   delete stage.dataset.tracking
   delete stage.dataset.navigation
   panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
   stage.querySelector('.mw-route-credit')?.remove()
  }
- let preview=null
- function guide(r,showPreview=false){
-  if(!showPreview){preview?.remove();preview=null}
+ const trafficLegendMarkup='<strong class="mw-legend-title">Road traffic conditions</strong><div class="mw-legend-items"><span data-level="clear">Free-flowing</span><span data-level="2">Moderate</span><span data-level="3">Heavy</span><span data-level="4">Severe / closure</span><span data-level="0">No live data</span></div><small class="mw-legend-note">Live traffic comes from TomTom when available. Historical or neutral blue routes do not show live congestion.</small>'
+ let preview=null,previewShowing=false,previewOverlayEnabled=false
+ function clearPreviewTraffic(){
+  previewTrafficBox?.remove();previewTrafficBox=null
+  if(!tripInfo)clearNavFlow()
+ }
+ function syncPreviewTraffic(show){
+  previewShowing=!!show
+  const enabled=!!show&&previewOverlayEnabled&&typeof options.mapResource==='function'
+  if(!enabled){clearPreviewTraffic();return}
+  if(!previewTrafficBox){
+   previewTrafficBox=document.createElement('div')
+   previewTrafficBox.className='mw-preview-traffic'
+   previewTrafficBox.innerHTML=`<button class="mw-traffic-toggle" type="button" aria-pressed="${trafficEnabled}">${trafficEnabled?'Traffic on':'Traffic off'}</button><button class="mw-traffic-legend-btn" type="button" aria-expanded="false" aria-label="Traffic legend">Legend</button><div class="mw-traffic-legend mw-preview-legend" hidden>${trafficLegendMarkup}</div>`
+   const toggleBtn=previewTrafficBox.querySelector('.mw-traffic-toggle')
+   const legBtn=previewTrafficBox.querySelector('.mw-traffic-legend-btn')
+   const legBox=previewTrafficBox.querySelector('.mw-preview-legend')
+   toggleBtn.onclick=()=>{
+    trafficEnabled=!trafficEnabled
+    toggleBtn.textContent=trafficEnabled?'Traffic on':'Traffic off'
+    toggleBtn.setAttribute('aria-pressed',String(trafficEnabled))
+    preview?.setTraffic?.(trafficEnabled)
+    syncNavFlow(null,true)
+   }
+   legBtn.onclick=()=>{
+    const open=legBox.hidden
+    legBox.hidden=!open
+    legBtn.setAttribute('aria-expanded',String(open))
+   }
+   stage.append(previewTrafficBox)
+  }else{
+   const toggleBtn=previewTrafficBox.querySelector('.mw-traffic-toggle')
+   toggleBtn.textContent=trafficEnabled?'Traffic on':'Traffic off'
+   toggleBtn.setAttribute('aria-pressed',String(trafficEnabled))
+  }
+  syncNavFlow(null,true)
+ }
+ function guide(r,showPreview=false,previewOptions={}){
+  if(previewOptions&&typeof previewOptions.trafficOverlay==='boolean')previewOverlayEnabled=previewOptions.trafficOverlay
+  else if(typeof options.trafficOverlay==='boolean')previewOverlayEnabled=options.trafficOverlay
+  if(!showPreview){preview?.remove();preview=null;clearPreviewTraffic()}
   if(!r||typeof r.id!=='string'||!r.id||![2,3,4].includes(r.s)||!inside(r.pin||stops[r.a])||!inside(stops[r.b])){
    if(tripInfo){clearGuidance();tripInfo=null;leg='';lastGps=null;last='';voiceEnabled=false;voiceFault='';clearCar()}
    if(showPreview&&!preview&&options.mapResource&&window.mwStreetPreview){
-    preview=window.mwStreetPreview(stage,m,tiles,(raw,signal)=>options.mapResource(null,raw,signal),{provider:options.mapProvider,archive:options.mapArchive||"local",styleUrl:options.mapStyleUrl})
+    preview=window.mwStreetPreview(stage,m,tiles,(raw,signal)=>options.mapResource(null,raw,signal),{
+     provider:options.mapProvider,archive:options.mapArchive||"local",styleUrl:options.mapStyleUrl,
+     trafficOverlay:previewOverlayEnabled,trafficEnabled,
+     onTrafficState:st=>{trafficOverlayState=st;if(st.active)clearNavFlow()}
+    })
    }
+   syncPreviewTraffic(showPreview)
    return
   }
   const key=r.id+':'+r.s+':'+JSON.stringify([r.pin||stops[r.a],stops[r.b]])
@@ -712,7 +889,7 @@ function streets(node,onPin,onNote,options={}){
   panel.innerHTML=`<div class="mw-navhead">
    <div class="mw-maneuver"><span class="mw-turn" aria-hidden="true"></span><div>
     <span class="mw-stage"></span><span class="mw-turn-distance"></span>
-    <strong class="mw-instruction"></strong><span class="mw-target"></span>
+    <strong class="mw-instruction"></strong><span class="mw-target"></span><span class="mw-next-after" hidden></span>
    </div><button class="mw-repeat" type="button" aria-label="Repeat direction" title="Repeat direction"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Zm4 3a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg></button></div>
    <div class="mw-speed" hidden><b></b>km/h</div>
   </div>
@@ -723,15 +900,20 @@ function streets(node,onPin,onNote,options={}){
   ${passenger?'':'<div class="mw-camera-control"><span class="mw-drive-status" hidden></span><button class="mw-drive" type="button" aria-pressed="false" aria-label="Drive view"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 22 21 12 16 2 21z"/></svg><span>Drive view</span></button></div>'}
   <div class="mw-navfooter">
    <div class="mw-trip-summary"><strong class="mw-distance"></strong><span class="mw-navstatus"></span></div>
-   <div class="mw-traffic-status" role="status" aria-label="Route traffic" aria-atomic="true"><span class="mw-signal" hidden></span><span class="mw-flow-detail"></span></div>
+   <div class="mw-traffic-status" role="status" aria-label="Route traffic" aria-atomic="true">
+    <div class="mw-traffic-copy"><span class="mw-signal" hidden></span><span class="mw-flow-detail"></span><span class="mw-traffic-updated" hidden></span></div>
+    <div class="mw-traffic-controls" hidden><button class="mw-traffic-toggle" type="button" aria-pressed="true" title="Toggle traffic overlay">Traffic on</button><button class="mw-traffic-legend-btn" type="button" aria-expanded="false" aria-label="Traffic legend" title="Traffic legend">Legend</button></div>
+   </div>
+   <div class="mw-alternatives" role="group" aria-label="Route alternatives" hidden></div>
    <div class="mw-primary-actions"><button class="mw-start" type="button"></button></div>
    ${passenger?'':'<button class="mw-voice" type="button" aria-pressed="false">Voice off</button>'}
    <details class="mw-options"><summary>Route details</summary><div class="mw-options-content">
     ${passenger?'':'<label>Voice volume <input class="mw-volume" type="range" min="0.1" max="1" step="0.1" value="1"></label>'}
     <button class="mw-road" type="button">Road route</button><p class="mw-navnotice" role="status"></p>
-    <div class="mw-traffic-legend" hidden><strong>Reported incidents on this route</strong><span data-level="1">Minor</span><span data-level="2">Moderate</span><span data-level="3">Major</span><span data-level="4">Closure / indefinite</span><span data-level="0">Unknown</span></div>
+    <div class="mw-traffic-legend">${trafficLegendMarkup}</div>
     <details class="mw-steps" hidden><summary>Route steps</summary><ol></ol></details>
    </div></details>
+   <div class="mw-traffic-legend-popover mw-traffic-legend" role="region" aria-label="Traffic legend" hidden>${trafficLegendMarkup}</div>
    <p class="mw-voice-status" role="status" hidden></p>
    <div class="mw-consent" hidden><strong>Show route, traffic and ETA?</strong><p></p>
     <button class="mw-load" type="button">Load route</button> <button class="mw-dismiss" type="button">Not now</button>
@@ -756,6 +938,17 @@ function streets(node,onPin,onNote,options={}){
   panel.querySelector('.mw-load').onclick=()=>{consentLeg=leg;consentRide=tripInfo.id;panel.querySelector('.mw-consent').hidden=true;loadRoad(false);updateGuide()}
   panel.querySelector('.mw-recenter').onclick=focusCar
   panel.querySelector('.mw-overview').onclick=()=>{setFollowing(false);updateGuide(true)}
+  panel.querySelector('.mw-traffic-toggle').onclick=()=>{
+   trafficEnabled=!trafficEnabled
+   vector?.setTraffic?.(trafficEnabled)
+   if(!trafficEnabled)clearNavFlow()
+   updateGuide()
+  }
+  panel.querySelector('.mw-traffic-legend-btn').onclick=()=>{
+   legendOpen=!legendOpen
+   panel.querySelector('.mw-options').open=false
+   updateGuide()
+  }
   if(!passenger){
    const camera=panel.querySelector('.mw-camera-control')
    camera.hidden=r.s===3
@@ -781,6 +974,7 @@ function streets(node,onPin,onNote,options={}){
    if(event.key!=='Escape')return
    const details=panel.querySelector('.mw-options')
    if(!panel.querySelector('.mw-consent').hidden)panel.querySelector('.mw-dismiss').click()
+   else if(legendOpen){legendOpen=false;updateGuide();panel.querySelector('.mw-traffic-legend-btn')?.focus()}
    else if(details.open){details.open=false;details.querySelector('summary').focus()}
   })
   if(m.getZoom()==null)m.setView(r.pin||stops[r.a],15,{animate:false})
@@ -806,7 +1000,7 @@ function streets(node,onPin,onNote,options={}){
   const display=road?mwNavigation.guidance(road):null
   const direct=inside(from)?m.distance(from,to):null
   const offlineNow=offline||navigator.onLine===false
-  if(offlineNow&&vector){vector.remove();vector=null}
+  if(offlineNow&&vector){vector.remove();vector=null;lastVectorProvider='';lastVectorTraffic=false}
   const offRoute=road?.offRoute>=2
   const liveEta=!!display&&goodGps&&!offlineNow&&r.s!==3&&!request&&road.offRoute===0
   const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':road.geometryOnly?'Road ETA only':'Guidance ready'):passenger&&!road?(hasGps?'GPS only':'No live GPS'):'Route preview'
@@ -815,13 +1009,15 @@ function streets(node,onPin,onNote,options={}){
   panel.querySelector('.mw-stage').textContent=r.s===2?'To pickup':r.s===3?'At pickup · Next stop':'On trip · Drop-off'
   panel.querySelector('.mw-navstatus').textContent=status
   let instruction=target,turnDistance='',kind='arrive'
+  const routeEnd=road?.points?.at(-1)
+  const nearStop=hasGps&&(m.distance(gps,to)<50||(routeEnd&&m.distance(gps,routeEnd)<45))
   if(!passenger){
    if(r.s===3)instruction='Start trip when your passenger is ready'
    else if(offlineNow)instruction='Reconnect to resume guidance'
    else if(offRoute)instruction=request?'Finding an updated road route':'You are off the loaded route'
    else if(road&&!hasGps)instruction='Resume live GPS'
    else if(road&&!goodGps)instruction='Waiting for precise GPS'
-   else if(display&&liveEta&&display.remaining<35&&m.distance(gps,to)<50)instruction=r.s===2?'You are near the pickup':'You are near the drop-off'
+   else if(display&&liveEta&&display.remaining<35&&nearStop)instruction=r.s===2?'You are near the pickup':'You are near the drop-off'
    else if(road?.geometryOnly)instruction='Turn directions unavailable'
    else if(display&&liveEta){instruction=display.text;turnDistance=mwNavigation.metric(display.nextDistance);kind=display.kind}
   }
@@ -834,11 +1030,16 @@ function streets(node,onPin,onNote,options={}){
   panel.querySelector('.mw-turn-distance').textContent=turnDistance
   panel.querySelector('.mw-instruction').textContent=instruction
   panel.querySelector('.mw-target').textContent=passenger||instruction===target?'':target
+  const nextAfter=panel.querySelector('.mw-next-after')
+  if(!passenger&&liveEta&&display?.following&&!road.geometryOnly){
+   nextAfter.textContent='Then '+display.following.text+(display.following.distance>=20?' ('+mwNavigation.metric(display.following.distance)+')':'')
+   nextAfter.hidden=false
+  }else{nextAfter.textContent='';nextAfter.hidden=true}
   const stats=panel.querySelector('.mw-distance')
   if(display){
    const minutes=Math.max(1,Math.ceil(Math.round(display.duration)/60))
    const arrival=new Date((road.progressAt??Date.now())+display.duration*1000).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})
-   const timing=liveEta?'ETA '+arrival:r.s===3?'Road estimate':'Last route estimate'
+   const timing=liveEta?(r.s===2?'Pickup ETA ':'Drop-off ETA ')+arrival:r.s===3?'Road estimate':'Last route estimate'
    stats.textContent=(liveEta&&display.remaining<20?'Nearby':minutes+' min')+' · '+mwNavigation.metric(display.remaining)+' · '+timing
   }else stats.textContent=direct===null?(passenger?'Waiting for driver GPS':'Share live GPS for pickup ETA'):mwNavigation.metric(direct)+' straight-line · No road ETA'
   const traffic=mwNavigation.trafficIndicator(road,Date.now(),offlineNow,passenger,!!request)
@@ -874,19 +1075,59 @@ function streets(node,onPin,onNote,options={}){
    cooldownTimer ||= setTimeout(()=>{cooldownTimer=0;updateGuide()},seconds>=120?30000:1000)
   }
   stage.dataset.flow=traffic.state
+  if(traffic.severe)stage.dataset.severe='yes'
+  else delete stage.dataset.severe
   const signal=indicator.querySelector('.mw-signal'),caption=indicator.querySelector('.mw-flow-detail')
   // Always show an honest traffic status, including when there is no road route.
   signal.hidden=false
   const label=traffic.label||(traffic.state==='stale'?'Traffic stale':traffic.state==='pending'?(request?'Checking traffic':'Traffic pending'):'Traffic unavailable')
   if(signal.textContent!==label)signal.textContent=label
-  if(caption.textContent!==detail)caption.textContent=detail
-  const trafficSections=traffic.fresh?mwNavigation.remainingTraffic(road):[]
-  panel.querySelector('.mw-traffic-legend').hidden=!trafficSections.length
+  const shownDetail=!trafficEnabled&&road?detail+' · Overlay hidden':detail
+  if(caption.textContent!==shownDetail)caption.textContent=shownDetail
+  const controls=indicator.querySelector('.mw-traffic-controls')
+  const wantOverlay=r.trafficOverlay===true||options.trafficOverlay===true
+  controls.hidden=!road&&!wantOverlay
+  const toggleBtn=controls.querySelector('.mw-traffic-toggle')
+  toggleBtn.textContent=trafficEnabled?'Traffic on':'Traffic off'
+  toggleBtn.setAttribute('aria-pressed',String(trafficEnabled))
+  const legendBtn=controls.querySelector('.mw-traffic-legend-btn')
+  legendBtn.setAttribute('aria-expanded',String(legendOpen))
+  panel.querySelector('.mw-traffic-legend-popover').hidden=!legendOpen
+  updateTrafficStamp()
+  syncNavFlow(r.id,wantOverlay)
+  const rawTrafficSections=traffic.fresh?mwNavigation.remainingTraffic(road):[]
+  const trafficSections=trafficEnabled?rawTrafficSections:[]
   // Invalidate the visual report even without a new poll or GPS sample.
   if(road){
    const now=Date.now(),deadline=road.freshUntil>now?road.freshUntil:road.expiresAt
    trafficTimer=setTimeout(()=>{trafficTimer=0;updateGuide()},Math.max(20,deadline-now+5))
   }
+  const altBar=panel.querySelector('.mw-alternatives')
+  const showAlts=!passenger&&r.s!==3&&typeof options.selectRoute==='function'&&road?.alternatives?.length>1
+  altBar.hidden=!showAlts
+  if(showAlts){
+   const altKey=road.loadedAt+':'+road.selectedIndex+':'+selectingRoute
+   if(altBar.dataset.key!==altKey){
+    altBar.replaceChildren()
+    for(const alt of road.alternatives){
+     const btn=document.createElement('button')
+     btn.type='button'
+     btn.className='mw-alt-pill'
+     const selected=alt.index===road.selectedIndex
+     btn.setAttribute('aria-pressed',String(selected))
+     btn.disabled=selectingRoute||offlineNow
+     const mins=Math.max(1,Math.ceil(Math.round(alt.duration)/60))
+     const deltaMin=Math.round((alt.deltaSeconds||0)/60)
+     const deltaText=selected?'':deltaMin>0?' (+'+deltaMin+' min)':deltaMin<0?' ('+deltaMin+' min)':' (same)'
+     const prefix=alt.index===0?(road.trafficOptimized?'Fastest · ':''):''
+     const via=alt.label?alt.label+' · ':''
+     btn.textContent=prefix+via+mins+' min'+deltaText+' · '+mwNavigation.metric(alt.distance)
+     btn.onclick=()=>switchRoute(alt.index)
+     altBar.append(btn)
+    }
+    altBar.dataset.key=altKey
+   }
+  }else altBar.dataset.key=''
   let notice=message||(road?(passenger?'The route is shared with your driver.':'Route updates every 90 seconds while moving, or 5 minutes when stopped. Rerouting starts after confirmed deviation.'):(passenger?'Waiting for your driver to start navigation.':'Start navigation for an arrival estimate.'))
   if(!canRoute)notice='Road guidance is unavailable in this build.'
   if(offlineNow)notice=road?'Offline · Loaded route kept. Road tiles and rerouting need a connection.':'Offline · Road guidance needs a connection.'
@@ -942,7 +1183,8 @@ function streets(node,onPin,onNote,options={}){
    displayHeading=(Math.atan2((pb[1]-pa[1])*Math.cos(pa[0]*Math.PI/180),pb[0]-pa[0])*180/Math.PI+360)%360
   }
   const passedPoints=road&&projection&&road.progress>0?[...road.points.slice(0,projection.index),projection.point]:[]
-  const renderVector=points=>vector?.update({start,end,points,passedPoints,trafficSections,state:traffic.state,
+  const unselectedAlts=road?.alternatives?.filter(alt=>alt.index!==road.selectedIndex&&alt.points.length>=2)||[]
+  const renderVector=points=>vector?.update({start,end,points,passedPoints,alternatives:unselectedAlts,trafficSections,trafficEnabled,state:traffic.state,
    weak:!!road?.offRoute,position:displayPos,heading:displayHeading,offline:offlineNow,
    drive:!!cameraViewport&&goodGps&&cameraViewport.dataset.driveView!=='waiting',
    angle:cameraAngle,speed:localSpeed,distance:display?.nextDistance})
@@ -950,15 +1192,18 @@ function streets(node,onPin,onNote,options={}){
   const points=road?(projection&&road.progress>0?[projection.point,...road.points.slice(projection.index)]:road.points):[from,to]
   renderVector(road?points:[])
   if(!hasGps&&r.s===2&&!car&&inside(from))departure=L.circleMarker(from,{radius:7,color:'#fff',fillColor:'#84c6ff',fillOpacity:.7}).addTo(m)
-  // Only verified zero delay gets a lime route. Blue is the neutral route.
-  if(road)for(const [color,weight] of [['#132b47',14],[traffic.state==='clear'?'#c0f635':'#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
+  for(const alt of unselectedAlts){
+   L.polyline(alt.points,{color:'#94a3b8',weight:6,dashArray:'8 8',interactive:false,smoothFactor:0,className:'mw-alt-route',opacity:offlineNow?.4:.72}).addTo(routeLayer)
+  }
+  // Green only for verified live free-flowing traffic when traffic display is ON; neutral blue otherwise.
+  if(road)for(const [color,weight] of [['#132b47',14],[trafficEnabled&&traffic.state==='clear'?'#22c55e':'#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
   for(const section of trafficSections){
-   const color=['#64748b','#ffce32','#ff8529','#ff3048','#ba102b'][section.magnitude]
+   const color=['#64748b','#f59e0b','#ff8529','#ff3048','#991b1b'][section.magnitude]
    const opts={color,weight:10,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
    if(section.points.length===1)L.circleMarker(section.points[0],{...opts,radius:5,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(routeLayer)
    else L.polyline(section.points,opts).addTo(routeLayer)
   }
-  if(!passenger&&liveEta&&!road.geometryOnly&&display.nextDistance>35&&display.nextDistance<350&&['left','right','uturn','roundabout'].includes(display.kind)){
+  if(!passenger&&liveEta&&!road.geometryOnly&&display.nextDistance>35&&display.nextDistance<350&&['left','right','slight-left','slight-right','sharp-left','sharp-right','uturn','roundabout'].includes(display.kind)){
    const icon=L.divIcon({className:'mw-road-turn',iconSize:[32,32],iconAnchor:[16,16],html:'<span>'+turnIcon(display.kind)+'</span>'})
    L.marker(display.maneuverPosition,{icon,interactive:false,keyboard:false,zIndexOffset:250}).addTo(routeLayer)
   }
@@ -1015,7 +1260,7 @@ function streets(node,onPin,onNote,options={}){
    const alreadySpoken=previousCue&&spokenCues.has(leg+':'+road.loadedAt+':'+previousCue.key),previousSpeechAt=lastSpeechAt
    parsed.loadedAt=String(state.revision)+':'+(++routeSerial);parsed.start=parsed.points[0];parsed.leg=leg
    stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
-   road=parsed;routingState=state;failures=0;message=''
+   road=parsed;routingState=state;failures=0;message='';routeInitialized=false;wrongWayCount=0
    lastRequest=Math.max(lastRequest,parsed.generatedAt)
    nextRequestAt=Math.max(nextRequestAt,parsed.generatedAt+mwNavigation.deviationGap)
    let credit=stage.querySelector('.mw-route-credit')
@@ -1034,6 +1279,26 @@ function streets(node,onPin,onNote,options={}){
    return true
   }catch{message='The route could not be displayed. Waiting for a valid update.';return false}
  }
+ async function switchRoute(index){
+  if(selectingRoute||!tripInfo||passenger||typeof options.selectRoute!=='function'||!road||road.selectedIndex===index||offline||navigator.onLine===false)return
+  selectingRoute=true
+  request?.abort();request=null
+  const reqLeg=leg,reqStage=tripInfo.s,ctrl=new AbortController()
+  const timer=setTimeout(()=>ctrl.abort(),10000)
+  updateGuide()
+  try{
+   const result=await options.selectRoute({op:'selectRoute',role:'driver',id:tripInfo.id,s:reqStage,index},{signal:ctrl.signal})
+   if(ctrl.signal.aborted||leg!==reqLeg||tripInfo?.s!==reqStage)return
+   const state=result?.routing??result
+   if(acceptRouting(state))updateGuide(false)
+   else{message=routingMessage(state);updateGuide()}
+  }catch{
+   if(leg===reqLeg&&tripInfo?.s===reqStage){message='Could not switch route. Keeping current route.';updateGuide()}
+  }finally{
+   clearTimeout(timer);selectingRoute=false
+   if(leg===reqLeg&&tripInfo?.s===reqStage)updateGuide()
+  }
+ }
  async function loadRoad(automatic=false,reason=road?'refresh':'start'){
   if(!tripInfo||!canRoute||passenger||typeof options.requestRoute!=='function'||consentLeg!==leg||request||offline||navigator.onLine===false||document.hidden)return
   const goodGps=!!gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()
@@ -1047,7 +1312,9 @@ function streets(node,onPin,onNote,options={}){
   const timer=setTimeout(()=>current.abort(),14000)
   message='';updateGuide()
   try{
-   const result=await options.requestRoute({op:'route',role:'driver',id:tripInfo.id,s:requestStage,consent:true,reason},{signal:current.signal})
+   const payload={op:'route',role:'driver',id:tripInfo.id,s:requestStage,consent:true,reason}
+   if(Number.isFinite(carHeading)&&Date.now()-headingAt<=15000)payload.heading=Math.round(((carHeading%360)+360)%360)%360
+   const result=await options.requestRoute(payload,{signal:current.signal})
    if(current.signal.aborted||request!==current||leg!==requestLeg||tripInfo?.s!==requestStage)return
    request=null
    const state=result?.routing??result
@@ -1109,15 +1376,27 @@ function streets(node,onPin,onNote,options={}){
    if(road.offRoute>=2)scheduleReroute()
    return
   }
+  const activeHeading=Number.isFinite(carHeading)&&Date.now()-headingAt<=15000?carHeading:null
   const movement=previous?mwNavigation.distance(previous,gps):0
-  const limit=Math.min(road.length,road.progress+Math.max(250,movement*2+gpsAccuracy*2))
-  const projected=mwNavigation.project(road,gps,Math.max(0,road.progress-30),limit)
+  const bootstrap=!routeInitialized
+  const minAlong=bootstrap?0:Math.max(0,road.progress-40)
+  const maxAlong=bootstrap?road.length:Math.min(road.length,road.progress+Math.max(250,movement*2.2+gpsAccuracy*2))
+  const projected=mwNavigation.project(road,gps,minAlong,maxAlong,activeHeading)
+  routeInitialized=true
   if(!projected)return
   if(projected.away>mwNavigation.deviationThreshold(gpsAccuracy)){
+   wrongWayCount=0
    road.offRoute+=gpsAccuracy<=12&&projected.away>85?2:1
-   if(road.offRoute>=2)scheduleReroute()
+   if(road.offRoute>=2)scheduleReroute('off-route')
    return
   }
+  const nearPlannedUturn=road.steps.some(s=>s.modifier==='uturn'&&Math.abs(s.at-projected.along)<45)
+  const movingBack=!bootstrap&&previous&&movement>=12&&projected.along<road.progress-18
+  const headingOpposite=!bootstrap&&!passenger&&!nearPlannedUturn&&activeHeading!=null&&projected.bearing!=null&&(movement>=8||(localSpeed!=null&&localSpeed>=8))&&mwNavigation.angleDiff(activeHeading,projected.bearing)>130
+  if(movingBack||headingOpposite){
+   wrongWayCount++
+   if(wrongWayCount>=2){road.offRoute=2;scheduleReroute('off-route');return}
+  }else wrongWayCount=0
   road.offRoute=0
   clearTimeout(retryTimer);retryTimer=0
   road.progress=Math.max(road.progress,projected.along)
@@ -1130,13 +1409,13 @@ function streets(node,onPin,onNote,options={}){
  }
  function connectivity(){
   offline=navigator.onLine===false
-  if(offline){stopSpeech();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0}
-  else resumeRouting()
+  if(offline){stopSpeech();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0;clearNavFlow()}
+  else{resumeRouting();if(!tripInfo&&previewShowing)syncPreviewTraffic(true)}
   updateGuide()
  }
  function visibility(){
-  if(document.hidden){stopSpeech();spokenCues.clear();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0}
-  else resumeRouting()
+  if(document.hidden){stopSpeech();spokenCues.clear();request?.abort();request=null;clearTimeout(retryTimer);retryTimer=0;clearNavFlow()}
+  else{resumeRouting();if(!tripInfo&&previewShowing)syncPreviewTraffic(true)}
   updateGuide()
  }
  m.on('resize',followPosition)
@@ -1145,6 +1424,6 @@ function streets(node,onPin,onNote,options={}){
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
  return {guide,show,choose,track,focusCar,startNavigation,focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
-  preview?.remove();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
+  preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}
 }

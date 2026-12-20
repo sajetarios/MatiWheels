@@ -1023,11 +1023,25 @@ public class Main extends Activity {
   final String session=key,ride=t.optString("id");final int stage=t.optInt("s");
   final JSONObject query=new JSONObject();
   try{
-   JSONObject input=new JSONObject(payload);String reason=input.optString("reason");
-   if(!input.optBoolean("consent")||!ride.equals(input.optString("id"))||stage!=input.optInt("s")||(stage!=2&&stage!=4)||!Arrays.asList("start","refresh","off-route").contains(reason)){
-    routeReply(requestId,null,"Trip changed.");return;
+   JSONObject input=new JSONObject(payload);
+   String op=input.optString("op","route");
+   if("selectRoute".equals(op)){
+    int index=input.optInt("index",-1);
+    if(!ride.equals(input.optString("id"))||stage!=input.optInt("s")||(stage!=2&&stage!=4)||index<0||index>2){
+     routeReply(requestId,null,"Trip changed.");return;
+    }
+    query.put("op","selectRoute").put("role","driver").put("id",ride).put("s",stage).put("index",index);
+   }else{
+    String reason=input.optString("reason");
+    if(!input.optBoolean("consent")||!ride.equals(input.optString("id"))||stage!=input.optInt("s")||(stage!=2&&stage!=4)||!Arrays.asList("start","refresh","off-route").contains(reason)){
+     routeReply(requestId,null,"Trip changed.");return;
+    }
+    query.put("op","route").put("role","driver").put("id",ride).put("s",stage).put("consent",true).put("reason",reason);
+    if(input.has("heading")&&!input.isNull("heading")){
+     int heading=input.optInt("heading",-1);
+     if(heading>=0&&heading<360)query.put("heading",heading);
+    }
    }
-   query.put("op","route").put("role","driver").put("id",ride).put("s",stage).put("consent",true).put("reason",reason);
   }catch(Exception error){routeReply(requestId,null,"Routing is unavailable.");return;}
   routeQueryBusy=true;
   new Thread(()->{

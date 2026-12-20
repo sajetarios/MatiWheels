@@ -446,3 +446,83 @@ test('pickup and destination voice milestones suppress jitter and prioritize nea
  assert.equal(cue(22,3),null)
  }
 })
+
+test('immediate turn after a synthetic zero-distance depart is not skipped and rapid next turn peeks ahead',()=>{
+ const data={code:'Ok',routes:[{
+  distance:600,duration:120,
+  geometry:{coordinates:[[126.21,6.95],[126.21,6.9515],[126.214,6.9515]]},
+  legs:[{steps:[
+   {name:'',distance:0,duration:0,maneuver:{type:'depart',modifier:'straight',location:[126.21,6.95]}},
+   {name:'Rizal St',distance:160,duration:35,maneuver:{type:'turn',modifier:'left',location:[126.21,6.95]}},
+   {name:'Quezon St',distance:440,duration:85,maneuver:{type:'turn',modifier:'sharp right',location:[126.21,6.9515]}},
+   {name:'',distance:0,duration:0,maneuver:{type:'arrive',location:[126.214,6.9515]}}
+  ]}]
+ }]}
+ const route=nav.parse(data)
+ const first=nav.guidance(route)
+ assert.equal(first.text,'Turn left onto Rizal St')
+ assert.equal(first.kind,'left')
+ assert.ok(first.following,'A follow-up turn within 250 m should be previewed')
+ assert.equal(first.following.kind,'sharp-right')
+ assert.equal(first.following.text,'Turn sharply right onto Quezon St')
+})
+
+test('heading-aware projection prefers the matching travel direction and smoothHeading dampens jitter without hiding U-turns',()=>{
+ const loop={code:'Ok',routes:[{
+  distance:800,duration:160,
+  geometry:{coordinates:[[126.21,6.95],[126.214,6.95],[126.214,6.9501],[126.21,6.9501]]},
+  legs:[{steps:[
+   {name:'Outbound',distance:400,duration:80,maneuver:{type:'depart',location:[126.21,6.95]}},
+   {name:'Return',distance:400,duration:80,maneuver:{type:'turn',modifier:'uturn',location:[126.214,6.95]}},
+   {name:'',distance:0,duration:0,maneuver:{type:'arrive',location:[126.21,6.9501]}}
+  ]}]
+ }]}
+ const route=nav.parse(loop)
+ const eastbound=nav.project(route,[6.95005,126.212],0,route.length,90)
+ const westbound=nav.project(route,[6.95005,126.212],0,route.length,270)
+ assert.equal(eastbound.index,1)
+ assert.equal(westbound.index,3)
+ assert.equal(nav.smoothHeading(null,90,500),90,'Initial heading snaps directly')
+ const damped=nav.smoothHeading(90,100,1000)
+ assert.ok(damped>90&&damped<100,'Small compass jitter is smoothed')
+ assert.equal(nav.smoothHeading(90,270,1000),270,'U-turn snaps immediately without lag')
+ assert.equal(nav.filterPosition([6.95,126.21],8,{pos:[6.95004,126.21],speed:5},20,1000)[0],6.95004,'Moving vehicle stays responsive up to 25m accuracy')
+})
+
+test('snapshot parses alternatives and trafficIndicator distinguishes live, historical, severe, and unavailable states',()=>{
+ const now=2000000
+ const altRoute=routeData()
+ altRoute.routes[0].distance=1400
+ altRoute.routes[0].duration=300
+ const live=nav.snapshot({
+  status:'ready',provider:'tomtom',trafficAware:true,trafficSource:'live',trafficOptimized:true,
+  trafficUpdatedAt:now-5000,trafficDelaySeconds:0,trafficSections:[{startPointIndex:1,endPointIndex:2,magnitudeOfDelay:4}],
+  selectedIndex:0,
+  alternatives:[
+   {index:0,label:'Via Quezon St',distance:1000,duration:240,deltaSeconds:0,deltaDistance:0,route:routeData()},
+   {index:1,label:'Via Bypass Rd',distance:1400,duration:300,deltaSeconds:60,deltaDistance:400,route:altRoute}
+  ],
+  route:routeData(),revision:'alt-1',generatedAt:now-5000,freshUntil:now+85000,expiresAt:now+595000
+ },now)
+ assert.equal(live.alternatives.length,2)
+ assert.equal(live.alternatives[1].points.length,3)
+ assert.equal(live.alternatives[1].deltaMeters,400)
+ const sev=nav.trafficIndicator(live,now,false,false)
+ assert.equal(sev.source,'live')
+ assert.equal(sev.severe,true)
+ assert.equal(sev.updatedAt,now-5000)
+
+ const historical=nav.snapshot({
+  status:'ready',provider:'tomtom',trafficAware:false,trafficSource:'historical',trafficOptimized:false,
+  historicDuration:260,route:routeData(),revision:'hist-1',generatedAt:now-2000,freshUntil:now+88000,expiresAt:now+598000
+ },now)
+ assert.equal(historical.trafficAware,false)
+ assert.equal(historical.trafficOptimized,false)
+ const histInd=nav.trafficIndicator(historical,now,false,false)
+ assert.equal(histInd.state,'historical')
+ assert.equal(histInd.source,'historical')
+ assert.equal(histInd.fresh,false)
+ assert.match(histInd.text,/historical/i)
+ assert.equal(nav.instruction({type:'exit roundabout',modifier:'right',name:'Dahican Rd'}).kind,'roundabout')
+ assert.equal(nav.instruction({type:'turn',modifier:'slight left',name:'Baywalk'}).kind,'slight-left')
+})
