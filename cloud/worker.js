@@ -345,7 +345,7 @@ class Pilot {
         check(false, "Check your sign-in details.", 401);
       }
       const usable = matches.filter(r => !r.disabled);
-      check(usable.length, "Account suspended. Contact the pilot coordinator.", 403);
+      check(usable.length, "Account suspended. Contact MatiWheels support.", 403);
       this.clearAuthFailures(acctBucket);
       // A fresh sign-in authenticates a profile independently. Only switchMode
       // rotates an existing session and requires both profiles to be idle.
@@ -372,16 +372,17 @@ class Pilot {
         "Check account details or sign in.",
       );
       const u = { name: q.name.trim() };
+      const launchDriver = role === "driver" && q.registration === "launch";
       if (role === "driver") {
         check(integer(v, 0, 2));
         Object.assign(u, {
           vehicle: v,
-          balance: 50000,
+          balance: launchDriver ? 0 : 50000,
           votes: 0,
           sum: 0,
           ref: id(),
           online: false,
-          check: { state: "new", revision: 1 },
+          check: { state: launchDriver ? "registered" : "new", revision: 1 },
         });
       }
       this.add(
@@ -393,7 +394,7 @@ class Pilot {
         verifier,
         json(u),
       );
-      if (role === "driver")
+      if (role === "driver" && !launchDriver)
         this.money(
           { balance: 0, id: this.actor },
           50000,
@@ -935,6 +936,7 @@ class Pilot {
   async application(u, q) {
     const c = u.check,
       draft = q.op === "saveApplication";
+    check(c.state !== "registered", "Driver verification is not open yet.");
     check(
       !online(u) &&
         c.state !== "pending" &&
