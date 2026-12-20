@@ -23,3 +23,40 @@ test('map scheduler interleaves traffic without raising the three-request cap', 
 test('shared map sources remain identical',()=>{
  for(const name of ['map.css','streets.js'])assert.equal(readFileSync('web/'+name,'utf8'),readFileSync('assets/'+name,'utf8'))
 })
+
+test('a failed flow tile preserves nearby traffic and a provider limit stops refresh',()=>{
+ const source=readFileSync('web/vector-map.js','utf8')
+ const logic=source.slice(source.indexOf('let partial=false'),source.indexOf('  function fail(error)',source.indexOf('let partial=false')))
+ const simulate=new Function('seenFlow','error',`
+   let failedFlow=false,removed=false,ready=true,trafficVisible=true,lastFlowAt=0,state
+   function onTrafficState(next){state=next}
+   function flowVisibility(){notifyTraffic()}
+   ${logic}
+   flowError(error)
+   return state
+ `)
+ const partial=simulate(true,Error('502'))
+ assert.equal(partial.active,true)
+ assert.equal(partial.partial,true)
+ assert.equal(simulate(false,Error('502')).error,true)
+ assert.equal(simulate(false,Error('429')).limited,true)
+})
+
+test('a transient failure does not disable the next vector refresh',()=>{
+ const source=readFileSync('web/vector-map.js','utf8')
+ const start=source.indexOf('timer=setInterval(()=>{',source.indexOf('const refreshMs='))
+ const refresh=source.slice(start,source.indexOf('},refreshMs)',start)+'},refreshMs)'.length)
+ const run=new Function('limited','document',`
+   let timer,removed=false,trafficVisible=true,failedFlow=true,seenFlow=false,partial=false
+   const navigator={onLine:true},refreshMs=90000,flow=[['traffic',['tile']]],finishFlow=()=>{}
+   let count=0
+   const map={getSource:()=>({setTiles:()=>count++}),off(){},once(){}}
+   function flowVisibility(){}
+   function setInterval(callback){callback()}
+   ${refresh}
+   return count
+ `)
+ assert.equal(run(false,{hidden:false}),1)
+ assert.equal(run(false,{hidden:true}),0)
+ assert.equal(run(true,{hidden:false}),0)
+})
