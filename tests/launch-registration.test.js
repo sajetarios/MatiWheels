@@ -10,7 +10,7 @@ const join = read('web/join/index.html')
 
 for (const role of ['passenger','driver']) {
   test(role + ' registration uses the public signup form', () => {
-    assert.ok(join.includes('/'+role+'/?signup=1'))
+    assert.ok(join.includes(role==='driver'?'/driver/?signup=1':'href="/?signup=1"'))
     const html = read('web/'+role+'/index.html')
     const form = html.slice(html.indexOf('<form id=auth'),html.indexOf('</form>'))
     assert.doesNotMatch(join + form,/pilot|fictional|sample|test only/i)
