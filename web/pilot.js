@@ -650,6 +650,15 @@ function editExterior(){
  }
 }
 
+function showReconnecting(){
+ $('conn').textContent='Reconnecting…'
+ $('alert').textContent=''
+ if(t.trip)return
+ $('title').textContent='Checking availability…'
+ $('detail').textContent='Waiting for a connection to confirm ride requests.'
+ const status=$('card').querySelector('.shift span')
+ if(status)status.textContent='○  Checking'
+}
 let previousPickup=0
 function paint(force){
  if(!t)return
@@ -662,7 +671,7 @@ function paint(force){
  $('app').dataset.stage=String(s)
  if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
- if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,t.approved?$('conn'):$('out'),async(a,intent)=>{
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small')||$('out'),async(a,intent)=>{
  const current=token
  if(callInFlight)await callInFlight.done
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
@@ -683,7 +692,14 @@ function paint(force){
  if(!driver)return historyPage(sheet('Your rides'))
  if(past?.s===6)return driverEarningsPage(sheet('Earnings'))
  add(sheet('Ride request'),'This request is no longer active.')
- },tr)
+ },tr,driver&&t.online&&!s&&t.approved?{
+   until:t.availableUntil,
+   change:parked=>{
+     if(!t.online||t.trip||$('alert').dataset.syncError)throw Error('Wait for your driver status to reconnect.')
+     if(!parked&&!confirm('Receive ride requests here for up to 30 minutes? End parked alerts before moving.'))return false
+     return call('park',{stop:parked})
+   }
+ }:null)
  else window.mwAlerts?.reset()
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
@@ -728,13 +744,9 @@ function paint(force){
  show('base',station);show('form',edit);show('cars',edit)
  const waiting=driver&&!s&&t.online
  $('parkOffers')?.remove()
- if(waiting&&t.alertsAvailable){
-  const parked=t.availableUntil>Date.now()
-  const label=parked?'End parked alerts · until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'Receive rides while parked · 30 min'
-  const park=add($('app'),label,()=>{
-   if(parked||confirm('Stay at this location for up to 30 minutes. Enable push in Alerts first. End parked alerts before moving.'))call('park',{stop:parked})
-  })
-  park.id='parkOffers';$('title').after(park)
+ if(waiting&&t.alertsAvailable&&t.availableUntil>Date.now()){
+   const park=add($('app'),'End parked alerts · until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}),()=>call('park',{stop:true}))
+   park.id='parkOffers'
  }
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
@@ -745,6 +757,7 @@ function paint(force){
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){
    $('base').before($('title'),$('card'),$('go'))
+   if($('parkOffers'))$('go').after($('parkOffers'))
    $('cancel').after($('verified'))
  }else if(driver){
    $('base').before($('verified'))
@@ -778,6 +791,7 @@ function paint(force){
  show('cancel',s>0&&s<=3);$('cancel').textContent=pending?'Decline offer':'Cancel ride'
  paymentPanel(edit,tr)
  renderExtras(s,edit,tr)
+ if(driver&&t.online&&$('alert').dataset.syncError)showReconnecting()
  tripActions(s,tr)
  if(appRole==="passenger"){
   passengerHome(edit,q,a,b,pin)
@@ -870,11 +884,12 @@ async function call(op,extra={}){
  if(op!=='get'||!t)$('alert').textContent=''
  if(appRole==='passenger')$('conn').hidden=true
  $('conn').textContent='Connected'
- if(op==='get'&&t?.role==='driver'&&$('alert').dataset.syncError==='1'){$('alert').textContent='';delete $('alert').dataset.syncError}
+ const recovered=$('alert').dataset.syncError==='1'&&data.role==='driver'
+ if(recovered){$('alert').textContent='';delete $('alert').dataset.syncError}
  portalSessions.tab.setItem(sessionName,token)
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
- if(JSON.stringify(t)!==JSON.stringify(data)){
+ if(recovered||JSON.stringify(t)!==JSON.stringify(data)){
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
    t=data;paint();refreshLive()
@@ -887,7 +902,10 @@ async function call(op,extra={}){
    ?'You are offline. Reconnect to restore your sign-in.'
    :'Reconnecting to your account… You can retry loading below.'
   $('alert').textContent=e.message;$('conn').hidden=false;$('conn').textContent='Retrying…'
-  if(t?.role==='driver'&&t.online&&op==='get'){$('alert').dataset.syncError='1';$('alert').textContent='Online status not confirmed. Reconnecting…';$('conn').textContent='Availability unconfirmed'}
+  if(t?.role==='driver'&&t.online&&op==='get'&&requestToken===token){
+    $('alert').dataset.syncError='1'
+    showReconnecting()
+  }
  }finally{
   if(callInFlight===currentCall){callInFlight=null;busy=false}
   finishCall()
