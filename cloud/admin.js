@@ -882,7 +882,7 @@ function drawMatiSvgMap(host, rows, selectedPos, zoomBarangay, onPickPoint, onPi
     const cx = toX(r.lon), cy = toY(r.lat);
     if (cx < -10 || cx > W + 10 || cy < -10 || cy > H + 10) continue;
     const fill = !r.active ? "#7d8890" : r.verified ? "#74d962" : "#f5b84c";
-    const c = node("circle", { cx, cy, r: zoomBarangay ? 4.2 : 2.8, fill, stroke: "#101112", "stroke-width": "0.8" });
+    const c = node("circle", { cx, cy, r: zoomBarangay ? 4.2 : 2.8, fill, stroke: "#17191c", "stroke-width": "0.8" });
     c.style.cursor = "pointer";
     const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
     t.textContent = `${r.name} (#${r.id} · ${r.barangay || "Mati"})`;
@@ -894,8 +894,8 @@ function drawMatiSvgMap(host, rows, selectedPos, zoomBarangay, onPickPoint, onPi
   }
   if (selectedPos && Number.isFinite(selectedPos[0]) && Number.isFinite(selectedPos[1])) {
     const sx = toX(selectedPos[1]), sy = toY(selectedPos[0]);
-    node("circle", { cx: sx, cy: sy, r: 8, fill: "none", stroke: "#ebff68", "stroke-width": "2" });
-    node("circle", { cx: sx, cy: sy, r: 3.5, fill: "#ebff68", stroke: "#101112", "stroke-width": "1" });
+    node("circle", { cx: sx, cy: sy, r: 8, fill: "none", stroke: "#b5d94c", "stroke-width": "2" });
+    node("circle", { cx: sx, cy: sy, r: 3.5, fill: "#b5d94c", stroke: "#17191c", "stroke-width": "1" });
   }
   svg.addEventListener("click", (ev) => {
     const rect = svg.getBoundingClientRect();

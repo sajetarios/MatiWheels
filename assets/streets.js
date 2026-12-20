@@ -559,13 +559,13 @@ function streets(node,onPin,onNote,options={}){
   if(k===last&&!force)return
   last=k
   pickup?.remove();dest?.remove();link?.remove();pinRing?.remove();pinRing=null
-  link=L.polyline([start,end],{color:'#edff64',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
+  link=L.polyline([start,end],{color:'#b5d94c',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
   if(pin&&edit&&pinAccuracy>0){
-   pinRing=L.circle(start,{radius:pinAccuracy,color:'#ebff68',weight:1.5,fillColor:'#ebff68',fillOpacity:.14,interactive:false}).addTo(m)
+   pinRing=L.circle(start,{radius:pinAccuracy,color:'#b5d94c',weight:1.5,fillColor:'#b5d94c',fillOpacity:.14,interactive:false}).addTo(m)
   }
   const destDraggable=edit&&b!==null&&typeof options.onDestPin==='function'
   dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:destDraggable,draggable:destDraggable,opacity:b===null?0:1,zIndexOffset:destDraggable?190:0}).addTo(m)
-  pickup=L.marker(start,{title:'Pickup',icon:icon('A','#edff64'),draggable:edit,zIndexOffset:200}).addTo(m)
+  pickup=L.marker(start,{title:'Pickup',icon:icon('A','#b5d94c'),draggable:edit,zIndexOffset:200}).addTo(m)
   if(tripInfo){
    pickup.getElement()?.classList.add('mw-pickup-pin')
    pickup.bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14],className:'mw-label mw-pickup-label'})
@@ -753,7 +753,7 @@ function streets(node,onPin,onNote,options={}){
   const goal=L.latLng(snappedMatch?.matched||gps),first=!car
   if(first){
    const name=['Car','Motorcycle','Pedicab'][v]||'Driver'
-   const body=['<path d="M6 17l3-8h14l3 8v8h-3v-3H9v3H6zM9 16h14l-2-5H11z" fill-rule="evenodd"/><path stroke="#ebff68" d="M9 19h3m8 0h3"/>','<g stroke="currentColor" fill="none" stroke-width="2.5"><circle cx="8" cy="21" r="4"/><circle cx="24" cy="21" r="4"/><path d="M8 21l5-8 5 8H8m10 0 3-9 3 9m-5-12h3l-1 5H10"/></g>','<g stroke="currentColor" stroke-width="2" fill="none"><path d="M4 8h14v12H4zM4 12h14M11 9v11m7-1 4-6 3 8m-5-9h3"/><circle cx="9" cy="22" r="3"/><circle cx="25" cy="22" r="3"/></g>'][v]||''
+   const body=['<path d="M6 17l3-8h14l3 8v8h-3v-3H9v3H6zM9 16h14l-2-5H11z" fill-rule="evenodd"/><path stroke="#b5d94c" d="M9 19h3m8 0h3"/>','<g stroke="currentColor" fill="none" stroke-width="2.5"><circle cx="8" cy="21" r="4"/><circle cx="24" cy="21" r="4"/><path d="M8 21l5-8 5 8H8m10 0 3-9 3 9m-5-12h3l-1 5H10"/></g>','<g stroke="currentColor" stroke-width="2" fill="none"><path d="M4 8h14v12H4zM4 12h14M11 9v11m7-1 4-6 3 8m-5-9h3"/><circle cx="9" cy="22" r="3"/><circle cx="25" cy="22" r="3"/></g>'][v]||''
    const svg=tripInfo?'<svg class="mw-heading-arrow" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 28 16 22 3 28Z" fill="currentColor" stroke="white" stroke-width="2.5" stroke-linejoin="round"/><circle cx="16" cy="16" r="9" fill="currentColor" stroke="white" stroke-width="3"/></svg>':'<svg width="32" height="32" viewBox="0 0 32 32" fill="currentColor">'+body+'</svg>'
    const size=tripInfo?48:40
    const carIcon=L.divIcon({className:'vehicle-dot',iconSize:[size,size],iconAnchor:[size/2,size/2],html:'<div class="mw-vehicle'+(tripInfo?' mw-position-arrow':'')+'">'+svg+'</div>'})
