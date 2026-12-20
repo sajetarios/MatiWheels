@@ -465,6 +465,25 @@ def exercise_preview_sync(page, passenger):
         if(!m.getCenter().equals(center)||m.getZoom()!==zoom)throw Error('GPS refresh reset manual view');
         showPins([6.95015,126.21709],true);
         if(m.getCenter().equals(center))throw Error('Fit pins did not recenter');
+        m.setZoom(3,{animate:false});
+        if(m.getZoom()<12||m.getBounds().contains([7.07,125.61]))throw Error('Regional zoom allowed');
+        const path=document.querySelector('.mw-city-boundary');
+        const covered=p=>{
+            const q=m.latLngToLayerPoint(p);
+            return path.isPointInFill(new DOMPoint(q.x,q.y));
+        };
+        if(covered([6.95012,126.21707])||!covered([6.89,126.21]))
+            throw Error('City boundary must expose Mati and mask the bay');
+        m.panTo([7.45,125.81],{animate:false});
+        if(!m.options.maxBounds.contains(m.getCenter()))throw Error('Panned outside Mati');
+        if(passenger){
+            const south=[6.339374,126.198637];
+            showPins(south,true);
+            if(!m.getBounds().contains(south)||!m.getBounds().contains([6.9568,126.20755]))
+                throw Error('Long Mati journey cropped');
+            showPins([6.95012,126.21707],true);
+            if(m.getMinZoom()!==12)throw Error('Local zoom floor was not restored');
+        }
         return errors;
     }""", passenger)
     assert max(errors) < 2.5, (passenger, errors)
@@ -560,6 +579,7 @@ def exercise_basemap_recovery(browser, name, base):
         assert page.locator(".mw-vector canvas").is_visible(), page.evaluate("testMapErrors")
         assert page.locator(".mw-vector").bounding_box()["height"] > 300
         assert page.locator(".mw-vector-credit").is_visible()
+        assert page.evaluate("!!testVector.getLayer('mw-city-mask')")
         assert page.locator(".mw-dim-toggle").is_visible()
         assert page.locator(".leaflet-tile").count() == 0
         page.wait_for_function("() => testVector.queryRenderedFeatures({layers:['fixture-roads']}).length>0")
