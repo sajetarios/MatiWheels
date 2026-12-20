@@ -610,7 +610,7 @@ function paint(force){
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
- if(!t.approved){view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
+ if(!t.approved){clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
  banner.replaceChildren();banner.hidden=!vehicle
@@ -643,6 +643,7 @@ function paint(force){
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
+ safetyControls(tr,displayMap)
  view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap))
  if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force)
  $('app').dataset.waiting=String(waiting)
@@ -726,6 +727,7 @@ function completeStartup(){
  window.mwBootComplete?.()
 }
 function expirePortalSession(){
+ clearSafety()
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
  clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
  token='';t=null;resetPickup();storedTag='';storedJPEG=''
@@ -1001,34 +1003,44 @@ async function keepNavigationVisible(session){
  }catch{}
 }
 let safetyRide, safetyDialog, askedCase, safetyButton
-function safetyControls(tr){
+function clearSafety(){
+ safetyDialog?.close()
+ safetyDialog?.remove()
+ safetyButton?.remove()
+ safetyRide=safetyDialog=safetyButton=askedCase=undefined
+}
+function safetyControls(tr,displayMap){
  const ride=tr&&tr.s>=2&&tr.s<=5?tr:null
  if(safetyRide!==ride?.id){
-  safetyDialog?.close();safetyDialog?.remove();safetyButton?.remove()
-  safetyRide=ride?.id;askedCase=null;safetyDialog=null
+  clearSafety()
+  safetyRide=ride?.id
  }
- if(!ride)return
  if(!safetyDialog){
   const dialog=safetyDialog=document.createElement('dialog')
+  dialog.id='rideSafety'
   dialog.setAttribute('aria-label','Ride safety')
   dialog.style.cssText='margin:auto;width:min(92vw,380px);padding:20px;border:1px solid #644047;border-radius:22px;background:#20191b;color:white;overflow:auto;max-height:85dvh'
   dialog.innerHTML=`<h2>Ride safety</h2><p></p>
    <button type="button" data-send style="background:#ba233d;color:white;width:100%;min-height:48px">Send SOS to MatiWheels</button>
    <div role="status" style="margin:10px 0"></div>
-   <a href="tel:911" style="display:block;padding:14px;color:white;text-align:center;font-weight:bold">Call 911</a>
+   <a href="tel:911">Call 911</a>
    <button type="button" data-safe>I'm safe</button>
    <button type="button" data-share>Share trip with a contact</button>
    <button type="button" data-close>Close</button>`
   document.body.append(dialog)
   const button=safetyButton=document.createElement('button')
   button.type='button'
-  button.style.cssText='background:#a91b36;color:white;font-weight:800;min-height:44px;min-width:60px;padding:8px 12px;border-radius:16px;float:right;margin:0 0 4px 6px'
+  button.id='safetyShield'
+  button.setAttribute('aria-haspopup','dialog')
+  button.setAttribute('aria-controls',dialog.id)
+  button.innerHTML=`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 3.5 5.5v5.1c0 5.4 3.7 9.3 8.5 11.4 4.8-2.1 8.5-6 8.5-11.4V5.5Z"/><path d="M12 8v7m-3.5-3.5h7"/></svg><span>SOS</span>`
+  button.title='Ride safety and emergency calling'
   button.onclick=()=>dialog.showModal()
   dialog.querySelector('[data-close]').onclick=()=>dialog.close()
   const status=dialog.querySelector('[role=status]')
   const send=dialog.querySelector('[data-send]'),safe=dialog.querySelector('[data-safe]')
   async function submit(op){
-   if(t?.trip?.id!==ride.id)return
+   if(!ride||t?.trip?.id!==ride.id)return
    send.disabled=safe.disabled=true
    status.textContent='Sending…'
    try{
@@ -1044,18 +1056,28 @@ function safetyControls(tr){
   send.onclick=()=>submit('sos')
   safe.onclick=()=>submit('safe')
   const share=dialog.querySelector('[data-share]')
-  share.hidden=!navigator.share
+  share.hidden=!ride||!navigator.share
+  send.hidden=!ride
   share.onclick=async()=>{
-   if(t?.trip?.id!==ride.id)return
+   if(!ride||t?.trip?.id!==ride.id)return
    const pos=t.trip.live?.pos
    try{await navigator.share({text:'Please check on me. MatiWheels ride '+ride.id+(pos?' · Last reported vehicle position '+pos.join(', '):'')})}
    catch(e){if(e.name!=='AbortError')status.textContent='Sharing unavailable. Contact someone directly.'}
   }
  }
- const host=ride.s===5?$('ridebox'):$('tracking')
- if(host && host.firstElementChild!==safetyButton)host.prepend(safetyButton)
- const info=ride.safety
- safetyButton.textContent=info?.caseId?'Check in · SOS':info?.sos?'SOS sent':'SOS'
+ // Keep the button outside Leaflet so a tap cannot change the pickup pin.
+ const host=displayMap?$('mapStage'):$('app')
+ if(safetyButton.parentElement!==host)host.append(safetyButton)
+ const info=ride?.safety
+ const label=info?.caseId?'Check in · SOS':info?.sos?'SOS sent':'SOS'
+ safetyButton.setAttribute('aria-label',label)
+ safetyButton.querySelector('span').textContent=info?.caseId?'Check in':info?.sos?'Sent':'SOS'
+ if(!ride){
+  safetyDialog.querySelector('h2').textContent='Emergency help'
+  safetyDialog.querySelector('p').textContent='You can call 911 without a booking. Once a driver accepts the ride, you can also send an SOS to MatiWheels.'
+  safetyDialog.querySelector('[data-safe]').hidden=true
+  return
+ }
  safetyDialog.querySelector('h2').textContent=info?.caseId?'Are you safe?':'Ride safety'
  safetyDialog.querySelector('p').textContent=(info?.caseId?info.reason+' detected. If you do not respond within a minute of detection, staff will see a review request. ':info?.sos?info.sos+'. ':info?.review?'Flagged for review. ':'')+'SOS sends your ride ID to the MatiWheels team. It does not call emergency services.'
  safetyDialog.querySelector('[data-safe]').hidden=!info?.caseId
@@ -1066,7 +1088,6 @@ function safetyControls(tr){
 }
 
 function renderLive(){
- safetyControls(t?.trip)
  const r=trackingTrip()
  show('tracking',!!r)
  if(!r){view?.track(null);lastPosition=null;clearTimeout(liveTimer);return}
