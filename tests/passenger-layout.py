@@ -363,6 +363,27 @@ def run(engine, name, origin):
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
             assert page.locator("#map").bounding_box()["height"] >= min(500, max(255, height * .44)), (name, width, height, "Map collapsed")
+            # The booking screen must show all ride types together above the action.
+            if height >= 667:
+                page.locator("main").evaluate("el => el.scrollTop = 0")
+                page.wait_for_function("""() => {
+                    const bike = document.querySelector('#cars button:nth-child(2) img')
+                    return bike && bike.complete && bike.naturalWidth > 0
+                }""")
+                layout = page.evaluate("""() => {
+                    const box = selector => document.querySelector(selector).getBoundingClientRect()
+                    const rows = Array.from(document.querySelectorAll('#cars button'), b => b.getBoundingClientRect())
+                    return {
+                        count: rows.length, aligned: rows.every(r => Math.abs(r.top - rows[0].top) < 1),
+                        visible: rows.every(r => r.top >= 0 && r.bottom <= box('#go').top && r.height >= 44),
+                        separate: box('#go').bottom <= box('#dock').top,
+                        headers: document.querySelectorAll('main > header .mwMark, #rideMenu').length,
+                        bike: document.querySelector('#cars button:nth-child(2) img').src.startsWith('data:image/svg+xml'),
+                        bottom: rows[0].bottom, action: box('#go').top
+                    }
+                }""")
+                assert layout["count"] == 3 and layout["headers"] == 1, (name, width, layout)
+                assert all(layout[k] for k in ["aligned","visible","separate","bike"]), (name, width, layout)
             for selector in ["#placeFieldB", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
                 reachable(page, selector)
             for button in page.locator("#dock button").all():
