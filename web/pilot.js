@@ -1000,7 +1000,73 @@ async function keepNavigationVisible(session){
   lock.addEventListener('release',()=>{if(navigationWake===lock)navigationWake=null},{once:true})
  }catch{}
 }
+let safetyRide, safetyDialog, askedCase, safetyButton
+function safetyControls(tr){
+ const ride=tr&&tr.s>=2&&tr.s<=5?tr:null
+ if(safetyRide!==ride?.id){
+  safetyDialog?.close();safetyDialog?.remove();safetyButton?.remove()
+  safetyRide=ride?.id;askedCase=null;safetyDialog=null
+ }
+ if(!ride)return
+ if(!safetyDialog){
+  const dialog=safetyDialog=document.createElement('dialog')
+  dialog.setAttribute('aria-label','Ride safety')
+  dialog.style.cssText='margin:auto;width:min(92vw,380px);padding:20px;border:1px solid #644047;border-radius:22px;background:#20191b;color:white;overflow:auto;max-height:85dvh'
+  dialog.innerHTML=`<h2>Ride safety</h2><p></p>
+   <button type="button" data-send style="background:#ba233d;color:white;width:100%;min-height:48px">Send SOS to MatiWheels</button>
+   <div role="status" style="margin:10px 0"></div>
+   <a href="tel:911" style="display:block;padding:14px;color:white;text-align:center;font-weight:bold">Call 911</a>
+   <button type="button" data-safe>I'm safe</button>
+   <button type="button" data-share>Share trip with a contact</button>
+   <button type="button" data-close>Close</button>`
+  document.body.append(dialog)
+  const button=safetyButton=document.createElement('button')
+  button.type='button'
+  button.style.cssText='background:#a91b36;color:white;font-weight:800;min-height:44px;min-width:60px;padding:8px 12px;border-radius:16px;float:right;margin:0 0 4px 6px'
+  button.onclick=()=>dialog.showModal()
+  dialog.querySelector('[data-close]').onclick=()=>dialog.close()
+  const status=dialog.querySelector('[role=status]')
+  const send=dialog.querySelector('[data-send]'),safe=dialog.querySelector('[data-safe]')
+  async function submit(op){
+   if(t?.trip?.id!==ride.id)return
+   send.disabled=safe.disabled=true
+   status.textContent='Sending…'
+   try{
+    const result=await fleetAPI(op,{id:ride.id,caseId:t.trip.safety?.caseId})
+    if(result.received!==true)throw Error()
+    status.textContent=op==='sos'?'Server received your SOS. Staff response is not guaranteed. Call 911 for immediate help.':'Check-in received.'
+    safe.hidden=true
+    call('get')
+   }catch{
+    status.textContent='Delivery unconfirmed. Retry or call 911 now if in danger.'
+   }finally{send.disabled=safe.disabled=false}
+  }
+  send.onclick=()=>submit('sos')
+  safe.onclick=()=>submit('safe')
+  const share=dialog.querySelector('[data-share]')
+  share.hidden=!navigator.share
+  share.onclick=async()=>{
+   if(t?.trip?.id!==ride.id)return
+   const pos=t.trip.live?.pos
+   try{await navigator.share({text:'Please check on me. MatiWheels ride '+ride.id+(pos?' · Last reported vehicle position '+pos.join(', '):'')})}
+   catch(e){if(e.name!=='AbortError')status.textContent='Sharing unavailable. Contact someone directly.'}
+  }
+ }
+ const host=ride.s===5?$('ridebox'):$('tracking')
+ if(host && host.firstElementChild!==safetyButton)host.prepend(safetyButton)
+ const info=ride.safety
+ safetyButton.textContent=info?.caseId?'Check in · SOS':info?.sos?'SOS sent':'SOS'
+ safetyDialog.querySelector('h2').textContent=info?.caseId?'Are you safe?':'Ride safety'
+ safetyDialog.querySelector('p').textContent=(info?.caseId?info.reason+' detected. If you do not respond within a minute of detection, staff will see a review request. ':info?.sos?info.sos+'. ':info?.review?'Flagged for review. ':'')+'SOS sends your ride ID to the MatiWheels team. It does not call emergency services.'
+ safetyDialog.querySelector('[data-safe]').hidden=!info?.caseId
+ if(info?.caseId && askedCase!==info.caseId && !safetyDialog.open){
+  askedCase=info.caseId
+  safetyDialog.showModal()
+ }
+}
+
 function renderLive(){
+ safetyControls(t?.trip)
  const r=trackingTrip()
  show('tracking',!!r)
  if(!r){view?.track(null);lastPosition=null;clearTimeout(liveTimer);return}
@@ -1104,7 +1170,7 @@ async function startLiveNavigation(){
  if(sharing)return true
  const r=trackingTrip()
  if(!driver||!r||!navigator.geolocation){note('Live location is unavailable on this device.');return false}
- if(!confirm('Start navigation and share your live GPS position with your assigned passenger? With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
+ if(!confirm('Start navigation and share your live GPS position with your assigned passenger and MatiWheels safety staff for monitoring and automatic safety checks? With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Sharing ends when the trip ends or you stop. Keep MatiWheels visible; switching apps pauses guidance and sharing.'))return false
  const release=await claimGPS('trip').catch(()=>null)
  if(!release){note('Navigation is active in another tab. Stop it there first.');return false}
  if(document.hidden||trackingTrip()?.id!==r.id||sharing){release();return false}

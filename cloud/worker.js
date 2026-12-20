@@ -1,3 +1,4 @@
+import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js";
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
 import { matiTile } from "./mati-tiles.js";
@@ -658,7 +659,7 @@ class Pilot {
       // Keep the existing response fields; clients already honor remaining.
       const remaining = liveDeadline(live) - Date.now();
       if (remaining > 0 && t.s >= 2 && t.s <= 4) {
-        const {routeProgress, ...position} = live;
+        const {routeProgress, watch, ...position} = live;
         view.live = { ...position, remaining };
         if (!driver) view.gpsState = "live";
       }
@@ -690,6 +691,7 @@ class Pilot {
         view.capacity=car.check.vehicle.seats;
         if(driver)view.manifest=rides.map(r=>({ref:r.id.slice(0,8),n:r.n,s:r.s,offered:!!r.offered,fare:r.fare}));
       }
+      if(t.s>=2 && t.s<=5)view.safety=await participant(this,t,u.role);
       out.trip = view;
     }
     return out;
@@ -1024,6 +1026,7 @@ class Pilot {
         if(selected?.groupId===t.groupId)t=selected;
       }
     }
+    if(op==="sos" || op==="safe")return raise(this,t,u,q);
     if (op === "previewMap") {
       check((!t || t.s===1) && (!driver || approved(u)), "Map preview unavailable.",403);
       return navigationMapResource(this.db,this.env,{owner:u.id,session:this.session,ride:null},q.resource);
@@ -1347,6 +1350,8 @@ class Pilot {
               nextFix.speed = Math.round(q.speed * 10) / 10;
             const routeProgress = await routeProgressForFix(this.db,t,nextFix,now);
             if (routeProgress) nextFix.routeProgress = routeProgress;
+            const reason=detect(t,nextFix,distance);
+            if(reason)record(this,t.id,reason,now);
             t.live = nextFix;
             delete t.weakGps;
             t.lastFix = q.time;
@@ -1534,6 +1539,7 @@ class Pilot {
     const passengers = accounts.length - drivers.length;
     return {
       drivers,
+      safetyPending:await pending(this),
       discoveryPolicy,
       favoritePolicy: FAVORITE_POLICY,
       tariffPolicies: await tariffReport(this.db,Date.now(),this.roadFares),
@@ -1559,6 +1565,8 @@ class Pilot {
   }
   async admin(q) {
     const { op, id: k } = q;
+    if(op==="safetyCount")return {count:await pending(this)};
+    if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);
     if (op === "finance") return finance(this,q);
     if (op === "routingUsage") return { routingUsage: await this.usage() };
     if (op === "ledgerExport") {

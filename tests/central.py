@@ -337,6 +337,21 @@ def run(engine, name, index):
         dk = d.evaluate("token")
         pk = p.evaluate("token")
         ride = d.evaluate("t.trip.id")
+        for client in [p,d]:
+            client.bring_to_front()
+            client.get_by_role("button", name="SOS", exact=True).click()
+            dialog = client.get_by_role("dialog", name="Ride safety")
+            assert dialog.locator("a").get_attribute("href") == "tel:911"
+            dialog.locator("[data-send]").click()
+            dialog.get_by_text("Server received your SOS", exact=False).wait_for()
+            dialog.locator("[data-close]").click()
+        a.bring_to_front()
+        a.locator("#admin-section").select_option("Safety")
+        a.get_by_text(f"{2+index*2} open alerts",exact=True).wait_for()
+        a.get_by_role("button", name="Acknowledge").first.click()
+        a.get_by_role("button", name="Resolve",exact=True).first.wait_for()
+        a.locator("#admin-section").select_option("Compliance")
+        a.get_by_text(f"{2+index*2} recorded",exact=False).wait_for()
         sid = secrets.token_hex(16)
         # Exercise the browser location provider, including WebKit timestamp units.
         ctx.set_geolocation({"latitude": 6.95, "longitude": 126.21, "accuracy": 15})

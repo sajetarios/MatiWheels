@@ -166,3 +166,15 @@ test("Navigation publication requires explicit production map readiness and enab
     assert.equal(result.createdObjects, 7);
   } finally { f.db.close(); }
 });
+
+test("Safety upgrade preserves existing data and refuses unrelated tables", async () => {
+  const safety = await readFile("cloud/migrations/0005-safety.sql","utf8");
+  const f = fixture();
+  try {
+    await assert.rejects(prepareProduction({env,migration,safety:safety+"DROP TABLE accounts;",...f}));
+    await prepareProduction({env,migration,safety,...f});
+    f.db.exec("INSERT INTO safety_cases(id,ride,source,opened) VALUES('sample','test','driver',1)");
+    assert.equal((await prepareProduction({env,migration,safety,...f})).createdObjects,0);
+    assert.equal(f.db.prepare("SELECT count(*) n FROM safety_cases").get().n,1);
+  } finally { f.db.close(); }
+});
