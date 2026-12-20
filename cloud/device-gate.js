@@ -8,20 +8,21 @@ const week = 7 * 86400;
 const headers = {
   "Cache-Control": "private, no-store",
   "X-Robots-Tag": "noindex, nofollow",
-  "Referrer-Policy": "no-referrer",
+  // Preserve Origin on our own form POST, while withholding referrers off-site.
+  "Referrer-Policy": "same-origin",
   "Content-Security-Policy":
     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
 };
-function locked(native = false, failed = false) {
+function locked(native = false, error = "") {
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatiWheels · Private device test</title>
  <style>*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui;color:#fff;background:#101112;display:grid;place-items:center;min-height:100svh}main{width:min(100%,430px);padding:28px}b{color:#ebff68;font-size:24px}input,button{border:0;border-radius:14px;padding:14px;font:inherit;width:100%;margin:8px 0}button{background:#ebff68;color:#111;font-weight:bold}small{color:#ccd1ca}</style>
  <main><b>MatiWheels</b><h1>Private device test</h1><p>Use made-up details only. No real bookings or payments.</p>
- ${failed ? '<p role="alert">Check the code and try again.</p>' : ""}
+ ${error ? '<p role="alert">' + error + "</p>" : ""}
  <form action="/test-access${native ? "?android=1" : ""}" method="post"><label>Tester code<input type="password" name="code" required maxlength="64" autocomplete="off"></label><button>Open test app</button></form>
  <small>Access lasts seven days on this device. Use a dedicated test phone.</small></main></html>`,
     {
-      status: failed ? 403 : 200,
+      status: error ? 403 : 200,
       headers: { ...headers, "Content-Type": "text/html; charset=utf-8" },
     },
   );
@@ -80,6 +81,7 @@ export default {
       return deny();
     const now = Math.floor(Date.now() / 1000);
     if (path === "/test-access" && request.method === "POST") {
+      const android = url.searchParams.get("android") === "1";
       if (
         request.headers.get("Origin") !== origin ||
         !request.headers
@@ -87,9 +89,11 @@ export default {
           ?.startsWith("application/x-www-form-urlencoded") ||
         Number(request.headers.get("Content-Length") || Infinity) > 1024
       )
-        return deny();
+        return locked(
+          android,
+          "This request was blocked. Open the private test site directly and try again.",
+        );
       const code = new URLSearchParams(await request.text()).get("code");
-      const android = url.searchParams.get("android") === "1";
       if (
         !code ||
         !(await matches(
@@ -98,7 +102,7 @@ export default {
           await sign(key, "tester:" + key),
         ))
       )
-        return locked(android, true);
+        return locked(android, "Check the code and try again.");
       const token = now + week + "." + crypto.randomUUID();
       return new Response(null, {
         status: 303,
