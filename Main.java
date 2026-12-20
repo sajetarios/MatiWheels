@@ -1162,7 +1162,7 @@ public class Main extends Activity {
  double distance(JSONArray p,int end){return Math.hypot((p.optDouble(0)-stops[end][0])*111,(p.optDouble(1)-stops[end][1])*110.4)*1.25;}
  void apply(double lat,double lon,boolean gps){
   if(!active||!editable())return;
-  if(!(lat>=6.9&&lat<=6.99&&lon>=126.17&&lon<=126.31)){note.setText("Outside the Mati test area. Tap the map to choose pickup.");return;}
+  if(!RideActions.inMati(lat,lon)){note.setText("Outside Mati City. Choose a point inside Mati.");return;}
   stopGps();
   try{draft=new JSONArray().put(Math.round(lat*10000)/10000.0).put(Math.round(lon*10000)/10000.0);}catch(Exception e){return;}
   drawPage();

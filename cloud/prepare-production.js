@@ -108,11 +108,12 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = [
     ...validateRoutingMigration(migration),
     ...(reviews ? validateTables(reviews,new Set(["driver_reviews"])) : []),
+    ...(coverage ? validateTables(coverage,new Set(["service_area"])) : []),
     ...(safety ? validateTables(safety,new Set(["safety_cases"])) : []),
     ...(hardening ? validateHardeningMigration(hardening) : []),
     ...(revenue ? validateRevenueMigration(revenue) : []),
@@ -164,7 +165,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews].filter(Boolean).join("\n")).digest("hex");
+  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage].filter(Boolean).join("\n")).digest("hex");
   log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
 }
@@ -230,7 +231,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const revenue = await readFile(new URL("migrations/0004-revenue.sql", import.meta.url), "utf8");
     const safety = await readFile(new URL("migrations/0005-safety.sql", import.meta.url), "utf8");
     const reviews = await readFile(new URL("migrations/0006-driver-reviews.sql", import.meta.url), "utf8");
-    await prepareProduction({ migration, hardening, revenue, safety, reviews, requireNavigation: major > 0 || minor >= 41 });
+    const coverage = await readFile(new URL("migrations/0007-service-area.sql", import.meta.url), "utf8");
+    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

@@ -1,5 +1,5 @@
 const stops=globalThis.matiLocations?.map(([,lat,lon])=>[lat,lon])??[[6.95012,126.21707],[6.9568,126.20755],[6.95196,126.21626],[6.95744,126.20773],[6.92443,126.28302],[6.93227,126.25522]]
-function inside(p){return Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&p[0]>=6.9&&p[0]<=6.99&&p[1]>=126.17&&p[1]<=126.31}
+function inside(p){return globalThis.matiArea.contains(p)}
 function rounded(p){return p.map(z=>Math.round(z*10000)/10000)}
 function customFare(pin,b,v,n){
  const km=Math.hypot((pin[0]-stops[b][0])*111,(pin[1]-stops[b][1])*110.4)*1.25
@@ -302,8 +302,19 @@ function streets(node,onPin,onNote,options={}){
  const stage=node.parentElement,creditNode=node.querySelector('.credit')
  // SVG keeps these few route paths crisp and avoids a queued canvas redraw
  // touching a destroyed context when a mobile WebView changes trip screens.
- const m=L.map(node,{boxZoom:false,preferCanvas:false,maxBounds:[[6.84,126.09],[7.05,126.39]],minZoom:11,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
- const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ const m=L.map(node,{boxZoom:false,preferCanvas:false,maxBounds:[[6.18,125.97],[7.20,126.51]],minZoom:8,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
+ const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:11,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ // Show local outlines beyond the original bundled street tiles.
+ const outline=L.layerGroup()
+ m.on('moveend',()=>{
+  const c=m.getCenter()
+  const outside=m.getZoom()<11||c.lat<6.85||c.lat>7.04||c.lng<126.10||c.lng>126.38
+  if(!outside){if(m.hasLayer(outline))m.removeLayer(outline);return}
+  if(!outline.getLayers().length)globalThis.matiArea.outlines().forEach(ring=>{
+   L.polygon(ring,{pane:'tilePane',interactive:false,color:'#497f69',weight:1,fillOpacity:.12}).addTo(outline)
+  })
+  if(!m.hasLayer(outline))outline.addTo(m)
+ })
  const passenger=options.passenger===true
  const canRoute=passenger||typeof options.requestRoute==='function'
  const names=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
@@ -346,7 +357,7 @@ function streets(node,onPin,onNote,options={}){
   clearNavFlow()
   navFlowRide=rideId
   const ctrl=navFlowCtrl=new AbortController()
-  const layer=L.gridLayer({tileSize:512,minZoom:11,maxZoom:19,maxNativeZoom:17,bounds:[[6.84,126.09],[7.05,126.39]],noWrap:true,updateWhenIdle:true,keepBuffer:1,zIndex:4,opacity:0.88})
+  const layer=L.gridLayer({tileSize:512,minZoom:11,maxZoom:19,maxNativeZoom:17,bounds:[[6.18,125.97],[7.20,126.51]],noWrap:true,updateWhenIdle:true,keepBuffer:1,zIndex:4,opacity:0.88})
   layer.createTile=function({z,x,y},done){
    const tile=document.createElement('img'),signal=ctrl.signal
    const raw=flowTileRoot+[z-1,x,y].join('/')+flowTileQuery
@@ -403,10 +414,10 @@ function streets(node,onPin,onNote,options={}){
   return {name:stopNames[best],meters:Math.round(bestD)}
  }
  function choose(p,acc){
-  if(!inside(p)){onNote('Outside the Mati test area. Choose a nearby pickup manually.');return false}
+  if(!inside(p)){onNote('Outside Mati City. Choose a point inside Mati.');return false}
   pinAccuracy=Number.isFinite(acc)&&acc>0?Math.min(500,acc):0
   const near=nearestLandmark(p)
-  onNote((pinAccuracy?'GPS ±'+Math.round(pinAccuracy)+' m · ':'')+'Near '+near.name+' (~'+mwNavigation.metric(near.meters)+')')
+  onNote((pinAccuracy?'GPS ±'+Math.round(pinAccuracy)+' m · ':'')+(near.meters>1000?globalThis.matiArea.name(p)+', Mati City':'Near '+near.name+' (~'+mwNavigation.metric(near.meters)+')'))
   onPin(rounded(p));return true
  }
  const icon=(text,color)=>tripInfo?L.divIcon({

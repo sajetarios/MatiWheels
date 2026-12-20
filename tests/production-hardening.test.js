@@ -18,7 +18,7 @@ import {
 } from "../cloud/routing.js";
 import { verifyProduction } from "../cloud/verify-production.js";
 
-function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql", "0004-revenue.sql", "0005-safety.sql"]) {
+function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql", "0004-revenue.sql", "0005-safety.sql", "0006-driver-reviews.sql", "0007-service-area.sql"]) {
   const sqlite = new DatabaseSync(":memory:");
   for (const file of migrations) sqlite.exec(readFileSync("cloud/migrations/" + file, "utf8"));
   const make = (query, args = []) => ({

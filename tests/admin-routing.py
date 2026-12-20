@@ -311,8 +311,8 @@ def monitor(browser, name, origin):
     refresh()
     expect(page.get_by_text("Includes ₱25 pickup")).to_be_visible()
     initial_list_count = requests.count("list")
-    assert page.locator("[data-admin-tab]").count() == 13
-    assert page.locator("#admin-section option").count() == 13
+    assert page.locator("[data-admin-tab]").count() == 14
+    assert page.locator("#admin-section option").count() == 14
     navigate(page, "Revenue")
     expect(page.get_by_text("Pilot · charges off")).to_be_visible()
     for panel in ["Summary", "Rates & credits", "Partners & codes", "Ledger"]:

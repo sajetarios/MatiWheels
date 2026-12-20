@@ -580,7 +580,8 @@ class Pilot {
         ...(!t && online(u) ? {
           matchingPoint: u.pin || points[u.zone],
           matchingSource: u.matchingSource === "gps" ? "gps" : "manual",
-          matchingReady: matchingReady(u),
+          matchingReady: matchingReady(u) && this.serves(u.pin || points[u.zone]),
+          coveragePaused: !this.serves(u.pin || points[u.zone]),
           ...(u.matchingSource === "gps" ? {
             matchingAt: u.matchingAt, matchingAccuracy: u.matchingAccuracy,
           } : {}),
@@ -701,6 +702,13 @@ class Pilot {
     }
     return out;
   }
+  serves(point) {
+    const id = globalThis.matiArea.locate(point);
+    return id !== null && !this.paused?.has(id);
+  }
+  guardArea() {
+    this.guard("SELECT 1 WHERE COALESCE((SELECT rev FROM service_area WHERE id=1),0)=?",this.areaRev);
+  }
   async choices(u, q, price = quote(q), rate = this.rate) {
     const fee = feeFor({...price,rate}),
       shared=q.pedicab==="shared",
@@ -715,7 +723,8 @@ class Pilot {
       );
     const paid = price.id ? price.monetized : this.enabled;
     const eligible=shared?await sharedAvailability(this,rows,q,fee):rows;
-    const choices=matchDrivers(eligible,q,fee,price,paid);
+    const choices=matchDrivers(eligible,q,fee,price,paid)
+      .filter(({d})=>this.serves(d.pin || points[d.zone]));
     if(q.pedicab==="exclusive")return choices.filter(x=>x.card.seats===5);
     return shared?choices.sort((a,b)=>Number(!!b.pool)-Number(!!a.pool)):choices;
   }
@@ -724,6 +733,9 @@ class Pilot {
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
     const group=q.v===0&&integer(q.n,7,24);
     const legacy = quote(group?{...q,n:1}:q);
+    check(this.serves(q.pin || points[q.a]),"Pickups are paused in this barangay. Choose another pickup.");
+    check(this.serves(points[q.b]),"Drop-offs are paused in this barangay. Choose another destination.");
+    if(q.op==="request")this.guardArea();
     if(group)check(!q.target&&!q.favorite&&!q.carSeats&&["fareQuote","request"].includes(q.op),"Check the Group Ride fare first.");
     if(q.pedicab==="shared")check(!q.pin,"Choose a named pickup for a shared pedicab.");
     check(!q.groupPlan||group);
@@ -1186,6 +1198,8 @@ class Pilot {
           const now = Date.now();
           const fix = q.matchingFix == null ? null : matchingFix(q.matchingFix, now);
           check(q.matchingFix == null || fix, "Fresh, accurate GPS is required. Retry or explicitly use a selected landmark.");
+          check(this.serves(fix?.pos || q.pin || points[q.zone]),"Matching is paused in this barangay.");
+          this.guardArea();
           clearMatching(u);
           Object.assign(u, { online: true, locationCount: integer(q.locationCount, 6, points.length) ? q.locationCount : 6, zone: q.zone, pin: q.pin || null,
             matchingSource: "manual", seen: now });
@@ -1239,7 +1253,7 @@ class Pilot {
             color,
             model,
             v: d.vehicle,
-            status: r.busy ? "Busy" : matchingReady(d) ? "Online" : online(d) ? "Location paused" : "Offline",
+            status: r.busy ? "Busy" : matchingReady(d) && this.serves(d.pin || points[d.zone]) ? "Online" : online(d) ? "Location paused" : "Offline",
           };
         }),
         favoritePolicy: FAVORITE_POLICY,
@@ -1586,6 +1600,7 @@ class Pilot {
       active: rides.length,
       rate: this.rate,
       monetization: this.enabled,
+      serviceArea: {barangays:globalThis.matiArea.barangays(),paused:[...(this.paused||[])],rev:this.areaRev},
       rev: this.settingRev,
       totals: [totals.n, totals.gross, totals.fees],
       recent,
@@ -1636,6 +1651,21 @@ class Pilot {
       if (cached) return cached;
     }
     let detail = {};
+    if(op==="coverage"){
+      const ids=new Set(globalThis.matiArea.barangays().map(row=>row.id));
+      check(q.rev===this.areaRev,"Coverage changed. Refresh before saving.");
+      check(Array.isArray(q.paused) && q.paused.length<ids.size &&
+        new Set(q.paused).size===q.paused.length && q.paused.every(id=>ids.has(id)),
+        "Choose valid barangays and leave at least one active.");
+      this.guardArea();
+      this.add("INSERT INTO service_area(id,paused,rev) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET paused=excluded.paused,rev=excluded.rev",
+        JSON.stringify(q.paused),this.areaRev+1);
+      this.audit("coverage","Mati",{before:[...this.paused],after:q.paused});
+      await this.commit();
+      this.paused=new Set(q.paused);
+      this.areaRev++;
+      return this.report();
+    }
     if (op === "tariffDraft" || op === "tariffApprove") {
       check(q.rev===this.settingRev,"Settings changed. Refresh and review again.");
       this.guard("SELECT 1 FROM settings WHERE rev=?",q.rev);
@@ -1964,16 +1994,18 @@ class Pilot {
     if (path === "/api/pilot" && ["previewMap","navigationMap","liveFix","liveCheck","liveStop","liveStart","route","selectRoute"].includes(q.op))
       return this.act(token,q,ip);
     const settings = await this.first(
-      `SELECT s.rate,s.rev,r.enabled,r.pass,
+      `SELECT s.rate,s.rev,r.enabled,r.pass,c.paused,c.rev areaRev,
        ${q.op==="finance"||q.n>6||q.op==="get"&&q.role==="passenger"
          ? "(SELECT json_extract(detail,'$.percent') FROM audit WHERE action='groupDiscount' ORDER BY seq DESC LIMIT 1)" : "NULL"}
-       groupPercent FROM settings s LEFT JOIN revenue_config r ON r.id=s.id WHERE s.id=1`,
+       groupPercent FROM settings s LEFT JOIN revenue_config r ON r.id=s.id LEFT JOIN service_area c ON c.id=s.id WHERE s.id=1`,
     );
     this.enabled = settings.enabled === 1;
     this.pass = settings.pass || 0;
     this.rate = settings.rate;
     this.groupPercent=settings.groupPercent??5;
     this.settingRev = settings.rev;
+    this.paused = new Set(JSON.parse(settings.paused || "[]"));
+    this.areaRev = settings.areaRev || 0;
     if (path !== "/admin/placements") return this.act(token, q, ip);
     const result = await this.admin(q);
     if (["credit", "approve"].includes(q.op) && q.idempotencyKey && IDEM_RE.test(q.idempotencyKey)) {

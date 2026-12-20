@@ -27,7 +27,7 @@ export function navigationResource(raw){
   const tile=p.match(/^\/maps\/orbis\/(?:map-display\/tile|display\/(?:vector|raster)\/tile|traffic\/flow\/(?:vector|raster)\/tile|traffic\/tile\/flow)\/(\d{1,2})\/(\d{1,8})\/(\d{1,8})(?:\.pbf)?$/);
   if(tile){
     const [z,x,y]=tile.slice(1).map(Number),n=2**z;
-    check(z>=8&&z<=22&&x<n&&y<n&&x>=tileX(126.09,z)&&x<=tileX(126.39,z)&&y>=tileY(7.05,z)&&y<=tileY(6.84,z),"Map tile outside the Mati service area.",403);
+    check(z>=8&&z<=22&&x<n&&y<n&&x>=tileX(125.97,z)&&x<=tileX(126.51,z)&&y>=tileY(7.20,z)&&y<=tileY(6.18,z),"Map tile outside the Mati service area.",403);
     kind=p.includes("/traffic/")?"flow":"map"; type=p.includes("/raster/")?"png":"tile";
   }else if(/^\/maps\/orbis\/assets\/styles\/[0-9.*-]{1,40}\/style$/.test(p)){
     check(url.searchParams.get("map")==="basic_street-light-driving"&&url.searchParams.get("trafficFlow")==="flow_relative-light"&&url.searchParams.get("apiVersion")==="1"&&[...url.searchParams.keys()].length===3,"Map style denied.",403);

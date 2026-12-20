@@ -17,7 +17,7 @@ public class LiveService extends Service implements LocationListener {
   Location fix=navigationFix;
   if(rideId==null||!rideId.equals(ride)||fix==null)return null;
   long age=SystemClock.elapsedRealtimeNanos()-fix.getElapsedRealtimeNanos();
-  if(age<0||age>24000000000L||!fix.hasAccuracy()||fix.getAccuracy()>100||fix.getLatitude()<6.9||fix.getLatitude()>6.99||fix.getLongitude()<126.17||fix.getLongitude()>126.31)return null;
+  if(age<0||age>24000000000L||!fix.hasAccuracy()||fix.getAccuracy()>100||!RideActions.inMati(fix.getLatitude(),fix.getLongitude()))return null;
   return new Location(fix);
  }
  private final Handler ui=new Handler(Looper.getMainLooper());
@@ -72,7 +72,7 @@ public class LiveService extends Service implements LocationListener {
    Location p=last;
    boolean moving=p!=null&&p.hasSpeed()&&p.getSpeed()>=1.5f;
    nextDelay=moving?3000:8000;
-   boolean current=p!=null&&p.getTime()>sentTime&&System.currentTimeMillis()-p.getTime()<22000&&p.hasAccuracy()&&p.getAccuracy()<=100&&p.getLatitude()>=6.9&&p.getLatitude()<=6.99&&p.getLongitude()>=126.17&&p.getLongitude()<=126.31;
+   boolean current=p!=null&&p.getTime()>sentTime&&System.currentTimeMillis()-p.getTime()<22000&&p.hasAccuracy()&&p.getAccuracy()<=100&&RideActions.inMati(p.getLatitude(),p.getLongitude());
    if(started&&current&&delivered!=null&&System.currentTimeMillis()-sentTime<15000
       &&(!p.hasSpeed()||p.getSpeed()<=1)&&p.getAccuracy()>=delivered.getAccuracy()*.6
       &&p.distanceTo(delivered)<5){

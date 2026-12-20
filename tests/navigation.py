@@ -95,7 +95,7 @@ def run(engine, name, base):
         <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
         <style>body{margin:0;background:#101112;padding:12px}#mapStage{height:620px}#map{height:100%}</style>
         <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">© OpenStreetMap contributors</div></div></div>
-        <script src="/leaf.js"></script><script src="/streets.js"></script></html>"""))
+        <script src="/leaf.js"></script><script src="/coverage.js"></script><script src="/streets.js"></script></html>"""))
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(getattr(error, "stack", str(error))))
     page.set_default_timeout(5000)
@@ -482,7 +482,7 @@ def exercise_basemap_recovery(browser, name, base):
         <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
         <style>body{margin:0;padding:10px;background:#101112}#mapStage{height:760px}</style>
         <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">© OpenStreetMap contributors</div></div></div>
-        <script src="/leaf.js"></script><script src="/vector-map.js"></script><script src="/streets.js"></script>
+        <script src="/leaf.js"></script><script src="/vector-map.js"></script><script src="/coverage.js"></script><script src="/streets.js"></script>
         </html>"""))
     page = ctx.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -752,7 +752,8 @@ def exercise_layout(browser, name, base):
                 page.wait_for_function("() => !busy")
                 page.evaluate("call('get')")
 
-            shared_fix([6.95,126.21])
+            # Keep the same test movement on land, north of the Central shoreline.
+            shared_fix([6.954,126.21])
             page.wait_for_function("""() => {
                 const car=document.querySelector('.vehicle-dot')?.getBoundingClientRect()
                 const box=document.querySelector('#map').getBoundingClientRect()
@@ -763,7 +764,7 @@ def exercise_layout(browser, name, base):
             assert page.locator(".mw-road").is_hidden()
             assert page.locator(".mw-primary-actions").is_hidden()
             now = page.evaluate("testNow")
-            account["trip"]["routing"] = routing_payload([6.95,126.21], [6.9568,126.20755], account["trip"]["id"], 4, now)
+            account["trip"]["routing"] = routing_payload([6.954,126.21], [6.9568,126.20755], account["trip"]["id"], 4, now)
             account["trip"]["routing"]["trafficSections"][0]["magnitudeOfDelay"] = 3
             page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
@@ -775,17 +776,17 @@ def exercise_layout(browser, name, base):
             assert page.locator(".mw-signal").evaluate("e=>getComputedStyle(e,'::before').backgroundColor") == "rgb(255, 48, 72)"
             assert page.locator(".mw-traffic-segment").get_attribute("stroke") == "#ff3048"
             assert not page.locator(".mw-voice").count()
-            shared_fix([6.95,126.209])
+            shared_fix([6.954,126.209])
             page.locator(".mw-distance").filter(has_not_text="1.0 km").wait_for()
-            shared_fix([6.953,126.209], advance=20000, accuracy=80)
+            shared_fix([6.957,126.209], advance=20000, accuracy=80)
             page.locator(".mw-navstatus").filter(has_text="Weak GPS").wait_for()
             assert not road_requests
-            shared_fix([6.953,126.209])
-            shared_fix([6.9531,126.209])
+            shared_fix([6.957,126.209])
+            shared_fix([6.9571,126.209])
             page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Off route'")
             assert not road_requests, "Passenger off-route detection must not spend the routing budget"
             now = page.evaluate("testNow")
-            account["trip"]["routing"] = routing_payload([6.9531,126.209], [6.9568,126.20755], account["trip"]["id"], 4, now, 2, "osrm")
+            account["trip"]["routing"] = routing_payload([6.9571,126.209], [6.9568,126.20755], account["trip"]["id"], 4, now, 2, "osrm")
             page.wait_for_function("() => !busy")
             page.evaluate("call('get')")
             page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Tracking driver'")
@@ -966,7 +967,7 @@ def exercise_traffic_and_alternatives(browser, name, base):
             <link rel="stylesheet" href="{base}/leaf.css"><link rel="stylesheet" href="{base}/map.css">
             <style>body{{margin:0}}#stage{{height:760px}}</style>
             <div id="stage" class="mw-mapstage"><div id="map"><div class="credit">Mati test</div></div></div>
-            <script src="{base}/leaf.js"></script><script src="{base}/locations.js"></script><script src="{base}/streets.js"></script>"""
+            <script src="{base}/leaf.js"></script><script src="{base}/locations.js"></script><script src="{base}/coverage.js"></script><script src="{base}/streets.js"></script>"""
         ctx.route(base + "/test-traffic-alt.html", lambda route: route.fulfill(content_type="text/html", body=html))
         page.goto(base + "/test-traffic-alt.html")
         page.evaluate("""() => {
