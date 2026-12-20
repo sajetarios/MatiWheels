@@ -703,15 +703,62 @@ def run(engine, name, index):
         fresh.get_by_text("Verification requested", exact=True).wait_for(timeout=20000)
         fresh.get_by_text("Complete verification", exact=True).click()
         form = fresh.locator(".verifyForm")
-        form.locator('[name=type]').select_option("Pedicab")
+        def fits_phone():
+            assert fresh.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert form.locator('[aria-current="step"]').count() == 1
+
+        def next_step():
+            fits_phone()
+            form.get_by_role("button", name="Continue", exact=True).click()
+
+        fresh.set_viewport_size({"width": 320, "height": 680})
+        next_step()
+        assert form.locator('[name=name][aria-invalid=true]').is_visible()
+        form.locator('[name=name]').fill("Local Synthetic")
+        form.locator('[name=type][value=Motorcycle]').check()
+        form.locator('[name=ownership]').select_option("Borrowed")
+        assert form.locator('[name=authority]').count() == 1
+        form.locator('[name=permitChoice]').select_option("Not applicable")
+        assert form.locator('[name=permitUntil]').count() == 0
+        form.locator('[name=type][value=Pedicab]').check()
+        assert form.locator('[name=permitUntil]').count() == 1
         form.locator('[name=power]').select_option("Pedal only")
-        for field, value in dict(name="Local Synthetic",body="T-84"+str(index),make="Local",model="Fixture"+str(index),year="2024",color="Green",permitUntil="2035-05-30").items():
+        form.locator('[name=ownership]').select_option("Owned")
+        assert form.locator('[name=authority], [name=license]').count() == 0
+        form.locator("summary").click()
+        assert form.locator("li").filter(has_text="Photo ID").is_visible()
+        next_step()
+        for field, value in dict(body="T-84"+str(index),make="Local",model="Fixture"+str(index),year="2024",color="Green").items():
             form.locator('[name="'+field+'"]').fill(value)
+        next_step()
         assert form.locator('input[type=file]').count()==5
+        proof = str(Path(__file__).resolve().parents[1] / "web/passenger/cityride.webp")
         for attachment in form.locator('input[type=file]').all():
-            attachment.set_input_files(str(Path(__file__).resolve().parents[1] / "web/passenger/cityride.webp"))
-        fresh.wait_for_function("() => document.querySelectorAll('.verifyForm img:not([hidden])').length===5")
-        assert fresh.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            attachment.set_input_files(proof)
+        form.get_by_text("5 of 5 photos ready",exact=True).wait_for()
+        form.get_by_role("button",name="Remove Recent face photo").click()
+        assert form.get_by_text("4 of 5 photos ready",exact=True).is_visible()
+        form.locator('[name=portrait]').set_input_files(proof)
+        form.get_by_text("5 of 5 photos ready",exact=True).wait_for()
+        fits_phone()
+        form.locator('[name=permitUntil]').fill("2020-05-30")
+        form.get_by_text("Review details",exact=True).click()
+        assert form.locator('[name=permitUntil][aria-invalid=true]').is_visible()
+        form.locator('[name=permitUntil]').fill("2035-05-30")
+        form.get_by_text("Review details",exact=True).click()
+        fits_phone()
+        assert form.get_by_text("Fixture"+str(index),exact=True).is_visible()
+        form.get_by_text("Submit for review",exact=True).click()
+        assert form.locator('[name=consent][aria-invalid=true]').is_visible()
+        form.locator('[name=consent]').check()
+        form.get_by_role("button",name="Edit vehicle").click()
+        form.locator('[name=color]').fill("Dark green")
+        fresh.set_viewport_size({"width": 375, "height": 812})
+        next_step()
+        assert form.locator(".reviewPreview img:visible").count() == 5
+        form.get_by_text("Review details",exact=True).click()
+        assert not form.locator('[name=consent]').is_checked()
+        assert form.get_by_text("Dark green",exact=True).is_visible()
         form.locator('[name=consent]').check()
         with fresh.expect_response(lambda r:r.url.endswith('/api/pilot/verification')) as submitted:
             form.get_by_text("Submit for review", exact=True).click()
