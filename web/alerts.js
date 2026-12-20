@@ -20,7 +20,14 @@
   }
   function reset() {
     if (!active) return;
-    closeAlerts().catch(() => {});
+    // Only dismiss alerts owned by the session being closed.
+    const previous=active.token;
+    (async()=>{
+      if(!window.caches)return;
+      const cache=await caches.open("mw-device-v1");
+      if((await (await cache.match("/.mw-account"))?.text())===await fingerprint(previous))
+        await closeAlerts();
+    })().catch(()=>{});
     active.dialog.remove();
     active.button.remove();
     clearInterval(active.timer);
@@ -28,6 +35,13 @@
   }
   window.mwAlerts = {
     reset,
+    verificationStatus(node,revision) {
+      if(active?.role!=="driver")return;
+      active.statusNode=node;
+      active.reviewRevision=revision;
+      active.paintStatus();
+    },
+    verificationSettings(){if(active?.role==="driver")active.openSettings()},
     refreshNative: () => active?.refresh(),
     mount(role, token, anchor, open, trip, parking) {
       if (!anchor || !token) return;
@@ -74,6 +88,29 @@
       let items = [],
         data = {},
         sequence = 0;
+      state.openSettings=()=>{
+        settings=true;
+        dialog.scrollTop=0;
+        render();
+        if(!dialog.open)dialog.showModal();
+        refresh();
+      };
+      state.paintStatus=()=>{
+        const node=state.statusNode;
+        if(!node?.isConnected)return;
+        const decision=items.find(a=>a.kind==="decision"&&a.event.endsWith("."+state.reviewRevision));
+        const detail={
+          unavailable:"No delivery record for this session.",
+          fetched:"Device retrieved the review alert.",
+          accepted:"Push service accepted the review alert.",
+          queued:"Review alert queued.",
+          failed:"Review alert failed. Check notification settings.",
+          obsolete:"Review alert no longer active."
+        }[decision?.pushState];
+        const status=!data.items?"Cannot confirm phone notification status.":data.registered?
+          "Phone notifications on for this driver account.":"Phone notifications off for this driver account. Open settings to enable them.";
+        node.textContent=[status,detail].filter(Boolean).join(" ");
+      };
       async function api(op, fields = {}) {
         if (active !== state) throw Error("Account changed.");
         const response = await fetch(
@@ -176,6 +213,7 @@
         const cache = await caches.open("mw-device-v1");
         const result = await api("alertRegister", { subscription });
         await closeAlerts();
+        await cache.delete("/.mw-test-result");
         await cache.put("/.mw-device", new Response(result.secret));
         await cache.put("/.mw-account", new Response(await fingerprint(token)));
         await refresh();
@@ -260,7 +298,11 @@
             if (!data.registered) return enable();
             await api("alertRemove");
             if (android) await native('pushOff');
-            else await caches.delete("mw-device-v1");
+            else {
+              const cache=await caches.open("mw-device-v1");
+              if((await (await cache.match("/.mw-account"))?.text())===await fingerprint(token))
+                await caches.delete("mw-device-v1");
+            }
             await refresh();
           });
           if (!data.registered && !android)
@@ -462,12 +504,9 @@
             const selector = await (await cache.match("/.mw-account"))?.text();
             const current = await fingerprint(token);
             if (id !== sequence || active !== state) return;
-            if (selector && selector !== current) {
-              await cache.delete("/.mw-device");
-              await cache.delete("/.mw-account");
-              await cache.delete("/.mw-test-result");
-              await closeAlerts();
-            }
+            // Another tab may own this browser's push subscription. Reading a
+            // different inbox must never unregister that account. The worker
+            // checks every ticket against the live owner and session.
             if (result.deviceCheck?.fetched && selector === current) {
               const receipt = await (
                 await cache.match("/.mw-test-result")
@@ -489,13 +528,15 @@
               result.registered &&
               selector === current &&
               !!(await cache.match("/.mw-device")) &&
-              window.Notification?.permission === "granted";
+              window.Notification?.permission === "granted" &&
+              !!(await (await navigator.serviceWorker?.getRegistration("/"))?.pushManager?.getSubscription());
           }
           if (id !== sequence || active !== state) return;
           data = result;
           items = data.items.filter(
             (a) => a.kind !== "deviceCheck" || a.created + 300000 <= Date.now(),
           );
+          state.paintStatus();
           tick();
           if (dialog.open) render();
           const params = new URLSearchParams(location.hash.slice(1)),
@@ -512,6 +553,7 @@
           }
         } catch (e) {
           if (active === state) {
+            if(state.statusNode?.isConnected)state.statusNode.textContent="Cannot confirm phone notification status. Check settings.";
             button.setAttribute(
               "aria-label",
               "Notifications unavailable. Retry",

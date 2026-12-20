@@ -417,6 +417,7 @@ function verificationTools(row,info,d) {
   const review=disclosure(row,"Review application · "+v.model,"driver-application-"+id,"adminRecordDetail");
   el(review,"p","Submitted "+new Date(c.submitted).toLocaleDateString("en-PH")+" · "+v.year+" "+v.make+" "+v.model);
   el(review,"small","Review on a private screen. Check the person, vehicle, identifiers, ownership, applicable permits and valid dates against the originals. Return unclear or incomplete submissions.");
+  const replacements=new Set();
   const privateBox=el(review,"div","");
   const open=button(review,"Open private documents",async()=>{
     const session=key;
@@ -435,6 +436,19 @@ function verificationTools(row,info,d) {
       for(const [label,jpeg] of Object.entries(data.images)){
         const doc=el(privateBox,"details","");
         el(doc,"summary",label);
+        if(c.allowReuse){
+          const flag=button(doc,"Request a replacement",()=>{
+            if(replacements.has(label))replacements.delete(label);
+            else {replacements.add(label);box.checked=false}
+            paintFlag();
+            updateApproval();
+          });
+          function paintFlag(){
+            flag.setAttribute("aria-pressed",String(replacements.has(label)));
+            flag.textContent=replacements.has(label)?"Replacement requested · Undo":"Request a replacement";
+          }
+          paintFlag();
+        }
         const image=el(doc,"img","");
         image.alt=label;
         image.style.cssText="width:100%;height:auto;display:block;border-radius:8px";
@@ -463,7 +477,7 @@ function verificationTools(row,info,d) {
       const progress=el(privateBox,"small","");
       function updateApproval(){
         progress.textContent=inspected.size+" of "+count+" photos reviewed";
-        approve.disabled=!box.checked||inspected.size!==count||!count;
+        approve.disabled=replacements.size>0||!box.checked||inspected.size!==count||!count;
       }
       box.onchange=updateApproval;
       updateApproval();
@@ -481,6 +495,12 @@ function verificationTools(row,info,d) {
       const note=prompt("Feedback for the driver (3–160 characters). Do not include document numbers.");
       if(note===null)return;
       if(note.trim().length<3||note.trim().length>160){$("#notice").textContent="Give a reason in 3–160 characters.";return}
+      if(op==="correction" && c.allowReuse){
+        const replace=[...replacements];
+        const message=replace.length?"Replace only: "+replace.join(", "):"Correct details only? No replacement photos selected.";
+        if(confirm(message+" Other photos stay private until the original deadline."))run(op,{id,revision,note:note.trim(),replace});
+        return;
+      }
       if(confirm(label+" · "+d.name+"? This will remove the private submission."))run(op,{id,revision,note:note.trim()});
     });
   }

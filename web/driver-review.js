@@ -23,8 +23,18 @@ function driverReviewPanel(box,c,v){
     add(panel,'Super Admin is reviewing your application. Check back here for updates. If there’s no decision within 30 days, please apply again.')
   }else if(c.state!=='suspended'){
     add(panel,'Before you can accept rides, Super Admin needs to verify your identity and vehicle.')
-    add(panel,'Have your ID, vehicle photos and documents ready. You can check everything before you send it.')
+    if(c.state==='correction'&&c.savedRevision&&c.deadline>Date.now()){
+      const needed=Object.keys(c.savedLabels).filter(k=>!c.savedKeys.includes(k)).map(k=>c.savedLabels[k])
+      add(panel,needed.length?'Replace only · '+needed.join(', '):'Details only · No new photos needed')
+      add(panel,'Saved photos available until '+new Date(c.deadline).toLocaleString('en-PH'))
+    }else add(panel,'Have your ID, vehicle photos and documents ready. You can check everything before you send it.')
     add(panel,c.state==='correction'?'Update and resubmit':'Complete verification',()=>driverReviewForm(box,c,v)).className='primary'
+  }
+  if(t.alertsAvailable&&window.mwAlerts?.verificationStatus){
+    const status=add(panel,'Checking phone notifications…')
+    status.setAttribute('role','status')
+    window.mwAlerts.verificationStatus(status,c.revision)
+    add(panel,'Notification settings',()=>window.mwAlerts.verificationSettings())
   }
   add(panel,'Check status',async()=>{if(await call('get')&&!editingApplication&&!t.approved)verificationPanel()})
   modeControl(box)
@@ -59,6 +69,7 @@ async function reviewJPEG(file){
 function driverReviewForm(box,c,v){
   editingApplication=true
   box.replaceChildren()
+  const saved=c.state==='correction'&&c.deadline>Date.now()?c.savedKeys||[]:[]
   const session=token,old=c.privateReview?c.vehicle||{}:{}
   const node=reviewNode
   const form=node(box,'form','','verifyForm')
@@ -206,7 +217,7 @@ function driverReviewForm(box,c,v){
   })
   function updateCount(){
     const items=Object.keys(requirements.docs)
-    const ready=items.filter(key=>attachments[key]?.data).length
+    const ready=items.filter(key=>attachments[key]?.data||attachments[key]?.saved).length
     tally.textContent=ready+' of '+items.length+' photos ready'
   }
   function photoCard(key,label){
@@ -243,6 +254,17 @@ function driverReviewForm(box,c,v){
     const date=dateFor[key]
     if(requirements.dates[date])field(wrapper,date,requirements.dates[date]+' date','date')
     const item={wrapper,input,data:null,clear,preparing:false}
+    item.saved=saved.includes(key)&&(params().v===v||['portrait','identity','license'].includes(key))
+    function showSaved(){
+      input.required=!item.saved
+      if(item.saved){
+        caption.textContent='Replace'
+        input.setAttribute('aria-label','Replace saved photo for '+label)
+        status.textContent='On file · No upload needed'
+        wrapper.classList.add('ready')
+      }else if(c.savedLabels?.[key])status.textContent='Replacement required'
+    }
+    showSaved()
     function clear(){
       input.value=''
       item.data=null
@@ -255,6 +277,7 @@ function driverReviewForm(box,c,v){
       caption.textContent='Add photo'
       input.setAttribute('aria-label','Add photo for '+label)
       status.textContent=''
+      showSaved()
       setError(input,'')
       agree.checked=false
       updateCount()
@@ -334,7 +357,7 @@ function driverReviewForm(box,c,v){
   const summary=node(review,'div','','reviewSummary')
   const privacy=node(review,'div','','reviewPrivacy')
   node(privacy,'h2','Who can see my information?')
-  node(privacy,'p','Only Super Admin can review your legal name and photos. Private files are removed after a decision. Access ends after 30 days.')
+  node(privacy,'p','Only Super Admin can review your legal name and photos. For corrections, we keep unflagged photos encrypted until approval, rejection or the original 30-day deadline. Returning an application removes flagged photos.')
   node(privacy,'p','Matched passengers may see your vehicle details, including the plate or body number. Approval lasts one year or until a document expires, whichever comes first.')
   if(t.approved)node(review,'p','Your driver access will pause until Super Admin approves this update.','reviewNotice')
   const agreeLine=node(review,'label','','reviewAgree')
@@ -342,7 +365,7 @@ function driverReviewForm(box,c,v){
   agree.type='checkbox'
   agree.name='consent'
   agree.required=true
-  node(agreeLine,'span','My details are correct. I have permission to use this vehicle and agree to this review.')
+  node(agreeLine,'span','My details are correct. I have permission to use this vehicle and agree to this review and reuse of saved photos for corrections.')
   errorFor(agree,review)
   function buildSummary(){
     summary.replaceChildren()
@@ -409,7 +432,7 @@ function driverReviewForm(box,c,v){
     if(input.type==='file'){
       const item=attachments[key]
       if(item.preparing)return 'Wait for the photo to finish preparing.'
-      return item.data?'':errors[key].textContent||'Add a photo to continue.'
+      return item.data||item.saved?'':errors[key].textContent||'Add a photo to continue.'
     }
     if(input.type==='date'){
       if(!value)return 'Enter the expiry date from your document.'
@@ -478,7 +501,8 @@ function driverReviewForm(box,c,v){
     a.body=a.v===2?body.value.trim():''
     a.year=Number(year.value)
     a.seats=Number(seats.value)
-    for(const key of Object.keys(requirements.docs))a.images[key]=attachments[key].data
+    a.allowReuse=true
+    for(const key of Object.keys(requirements.docs))if(attachments[key].data)a.images[key]=attachments[key].data
     sending=true
     form.setAttribute('aria-busy','true')
     const buttons=form.querySelectorAll('button')

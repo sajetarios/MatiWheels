@@ -70,8 +70,21 @@ export async function submitReview(db,u,q) {
     (["registered","new","approved","correction","rejected","expired"].includes(c.state) ||
       c.state==="pending" && (c.privateReview ? c.deadline<=now : db.publicReview)), "Go offline and resolve any active review or sponsorship first.");
   db.noTrip(u.id,u.id);
+  const a=q.application;
+  const resume=c.state==="correction" && c.savedRevision && c.deadline>now;
+  if(resume){
+    const row=await db.first("SELECT sealed FROM driver_reviews WHERE driver=? AND revision=? AND deadline>?",u.id,c.savedRevision,now);
+    check(row?.sealed,"Saved documents unavailable. Refresh and try again.");
+    const prior=await envelope(db.env.MW_MEDIA,u.id,c.savedRevision,row.sealed,true);
+    const images={...a?.images};
+    for(const key of c.savedKeys){
+      if(a?.v!==u.vehicle && !["portrait","license","identity"].includes(key))continue;
+      if(!Object.hasOwn(images,key))images[key]=prior.images[c.savedLabels[key]];
+    }
+    q.application={...a,images};
+  }
   const {vehicle,plate,body,expires,fields,images}=validateReview(q.application,now);
-  const revision=c.revision+1, deadline=now+30*day;
+  const revision=c.revision+1, deadline=resume ? c.deadline : now+30*day;
   const hash = (kind,num)=>num ? sign(db.env.MW_PEPPER,kind+":"+normalized(num)) : null;
   const plateKey=await hash("plate",plate),bodyKey=await hash("body",body);
   const duplicate=await db.first("SELECT 1 AS found FROM driver_reviews WHERE driver<>? AND (plate_key=? OR body_key=?) AND deadline>?",u.id,plateKey,bodyKey,now);
@@ -86,7 +99,7 @@ export async function submitReview(db,u,q) {
   db.add("DELETE FROM driver_reviews WHERE deadline<=?",now);
   db.add("INSERT INTO driver_reviews(driver,revision,plate_key,body_key,sealed,deadline) VALUES(?,?,?,?,?,?) ON CONFLICT(driver) DO UPDATE SET revision=excluded.revision,plate_key=excluded.plate_key,body_key=excluded.body_key,sealed=excluded.sealed,deadline=excluded.deadline",
     u.id,revision,plateKey,bodyKey,sealed,deadline);
-  u.check={privateReview:true,state:"pending",vehicle,revision,submitted:now,deadline,validUntil:expires,
+  u.check={privateReview:true,state:"pending",allowReuse:q.application.allowReuse===true,vehicle,revision,submitted:now,deadline,validUntil:expires,
     plateNumber:plate,bodyNumber:body,motorized:q.application.v!==2 || q.application.motorized,
     ownership:q.application.ownership,hasPermit:q.application.v===2 || q.application.permit};
   u.vehicle=q.application.v;
@@ -125,7 +138,20 @@ export async function decideReview(db,d,q) {
   }else{
     c.note=text(q.note,"feedback",160,3);
     c.state=q.op==="correction"?"correction":"rejected";
-    db.add("DELETE FROM driver_reviews WHERE driver=?",d.id);
+    if(c.state==="correction" && c.allowReuse){
+      const labels=globalThis.driverRequirements(d.vehicle,{...c,permit:c.hasPermit}).docs;
+      check(Array.isArray(q.replace) && q.replace.every(label=>Object.values(labels).includes(label)),
+        "Select the documents to replace or confirm a details-only correction.");
+      const row=await db.first("SELECT sealed FROM driver_reviews WHERE driver=? AND revision=? AND deadline>?",d.id,c.revision,now);
+      check(row?.sealed,"Application unavailable.");
+      const data=await envelope(db.env.MW_MEDIA,d.id,c.revision,row.sealed,true);
+      for(const label of q.replace)delete data.images[label];
+      c.savedKeys=Object.keys(labels).filter(k=>Object.hasOwn(data.images,labels[k]));
+      c.savedLabels=labels;
+      c.savedRevision=c.revision+1;
+      const sealed=await envelope(db.env.MW_MEDIA,d.id,c.savedRevision,{fields:data.fields,images:data.images});
+      db.add("UPDATE driver_reviews SET sealed=?,revision=? WHERE driver=?",sealed,c.savedRevision,d.id);
+    }else db.add("DELETE FROM driver_reviews WHERE driver=?",d.id);
   }
   c.decided=now;
   c.revision++;
