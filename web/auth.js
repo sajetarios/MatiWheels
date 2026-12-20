@@ -98,7 +98,7 @@ function syncAccount(){
  $('accountTitle').textContent=mode==='link'?'Link your profile':create?'Create an account':'Welcome back'
  $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'
  $('switchAuth').textContent=create?'Sign in':'Create account'
- $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Apply as driver':'Sign up'):'Sign in'
+ $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Register as a driver':'Create passenger account'):'Sign in'
  const masked=$('pass').type==='password'
  $('reveal').setAttribute('aria-label',masked?'Show password':'Hide password')
  $('reveal').innerHTML=icon('<path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>'+(masked?'':'<path d="M3 3l18 18"/>'))
@@ -110,6 +110,10 @@ new MutationObserver(syncAccount).observe($('newFields'),{attributes:true,attrib
 $('auth').addEventListener('click',e=>{if(e.target.closest('#switchAuth,#reveal'))syncAccount()})
 $('linkAccount').addEventListener('click',syncAccount)
 
+ if(!token&&!redirectingSession&&new URLSearchParams(location.search).get('signup')==='1'){
+  openLogin('signup')
+  history.replaceState(null,'',location.pathname)
+ }
  if(!token&&new URLSearchParams(location.search).get('login')==='1'&&mode==='signin')openLogin('signin');
 
  // The stylesheet precedes this blocking script. Keep the retry screen if it failed.

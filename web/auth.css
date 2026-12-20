@@ -192,3 +192,11 @@ body:not(.intro) #login.signInView::before{
 }
 
 :root{--mw-auth-ready:1}
+
+#auth #registrationInfo {
+  margin:0 0 14px;padding:14px 16px;border-radius:16px;
+  background:#f2f5ee;color:#263328;font-size:14px;line-height:1.45;text-align:left;
+}
+#auth #registrationInfo p,#auth #approval {font-size:14px;line-height:1.45;color:#424b44;margin:6px 0 10px}
+#auth #registrationInfo summary {cursor:pointer;font-weight:650;color:#244d32}
+main:has(#pending:not([hidden])):has(#login[hidden]):has(#app[hidden]) :is(header small,footer){display:none}

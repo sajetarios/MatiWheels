@@ -48,13 +48,21 @@ def run(engine, name, index):
             p.fill("#key", admin)
             p.click("form button")
             return p
-        # Start exactly where a new tester with no operator credentials starts.
+        # Verify the public signup routes separately from the welcome slider.
         p.goto(url + "/join/")
-        assert p.locator("a").count() == 2 and not p.locator("input, form").count()
+        assert p.locator("a").count() == 3 and not p.locator("input, form").count()
+        assert p.locator('a[href="/?login=1"]').count() == 1
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         path = "/" + role + "/"
-        p.locator(f'a[href="{path}"]').click()
-        p.wait_for_url(url + ("/" if role == "passenger" else path))
+        entry = "/" if role == "passenger" else path
+        p.locator(f'a[href="{entry}?signup=1"]').click()
+        p.wait_for_url(url + entry)
+        p.wait_for_selector("#registrationInfo")
+        assert p.input_value("#accountRole") == role
+        assert "fictional" not in p.locator("#auth").inner_text().lower()
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.evaluate("sessionStorage.clear()")
+        p.goto(url + entry)
         assert p.locator("html").get_attribute("data-role") == role
         manifest = p.locator('link[rel="manifest"]').get_attribute("href")
         assert manifest == path + "manifest.webmanifest"
@@ -86,10 +94,16 @@ def run(engine, name, index):
         p.locator("#display").wait_for(state="visible")
         assert slider.is_hidden()
         assert p.locator("#accountTitle").inner_text() == "Create an account"
-        p.fill("#mobile", mobile)
-        p.fill("#display", "Mika" if role == "driver" else "Pat")
         if role == "driver":
-            p.select_option("#carChoice", index=0)
+            # Existing simulator accounts still exercise the full sample review flow.
+            api("", op="signup", role="driver", name="Mika", phone=mobile, password=secret, v=0)
+            p.click("#switchAuth")
+            p.fill("#mobile", mobile)
+            p.fill("#pass", secret)
+            p.click("#enter")
+            return p
+        p.fill("#mobile", mobile)
+        p.fill("#display", "Pat")
         for field in ["#pass", "#repeat"]:
             p.fill(field, secret)
         p.click("#enter")
@@ -97,7 +111,7 @@ def run(engine, name, index):
 
     def api(key, status=200, **payload):
         r = ctx.request.post(
-            url + "/api/pilot", headers={"Authorization": "Bearer " + key}, data=payload
+            url + "/api/pilot", headers={"Authorization": "Bearer " + key} if key else {}, data=payload
         )
         assert r.status == status, (payload["op"], r.status, r.json().get("error"))
         return r.json()
@@ -647,6 +661,22 @@ def run(engine, name, index):
         shared.locator("#dock [aria-label=Profile]").wait_for()
         assert not shared.evaluate("t.online")
         shared.close()
+        # A fresh public registration must never enter synthetic document review.
+        fresh = browser.new_page(viewport={"width": 375, "height": 812})
+        fresh.goto(url + "/join/")
+        fresh.locator('a[href="/driver/?signup=1"]').click()
+        fresh.fill("#display", "Alex")
+        fresh.fill("#mobile", "0910000000" + str(index))
+        fresh.select_option("#carChoice", index=0)
+        for field in ["#pass", "#repeat"]:
+            fresh.fill(field, secret)
+        fresh.click("#enter")
+        fresh.get_by_text("Driver registration saved", exact=True).wait_for()
+        assert not fresh.locator("#app").is_visible()
+        assert "sample" not in fresh.locator("#pending").inner_text().lower()
+        fresh.reload()
+        fresh.get_by_text("Driver registration saved", exact=True).wait_for()
+        fresh.close()
         assert not errors, errors
         print(name, "central PASS")
     except Exception:

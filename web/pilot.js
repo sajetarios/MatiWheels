@@ -463,6 +463,17 @@ function verificationPanel(){
  const box=$('pending'),c=t.check
  box.replaceChildren()
  if(!c){box.textContent='Refresh to load driver verification.';return}
+ if(c.state==='registered'){
+  editingApplication=false
+  const title=document.createElement('h1')
+  title.textContent='Driver registration saved'
+  box.append(title)
+  add(box,'We saved your driver profile and vehicle type. Verification is not open yet.')
+  add(box,'You can sign back in here to check your status. You’ll need approval before accepting rides.')
+  add(box,'Check status',()=>call('get'))
+  modeControl(box)
+  return
+ }
  if(c.state==='pending'){
   editingApplication=false
   const h=document.createElement('h1');h.textContent='Under review';box.append(h)
@@ -866,12 +877,12 @@ function setMode(next){
  const create=next!=='signin',link=next==='link',isDriver=roleChoice()==='driver'
  if(mode!==next){$('pass').value=$('repeat').value=$('previous').value='';$('pass').type='password';$('reveal').textContent='Show'}
  mode=next
- show('roleBox',create);show('displayBox',create);show('carBox',create&&isDriver)
+ show('registrationInfo',next==='signup');show('roleBox',create);show('displayBox',create);show('carBox',create&&isDriver)
  show('newFields',create);show('approval',create&&isDriver);show('oldBox',link);show('linkAccount',!link)
  $('display').required=create;$('previous').required=link;$('repeat').required=create
  $('pass').autocomplete=create?'new-password':'current-password'
  $('pass').placeholder=create?'At least 15 characters':'Enter your password'
- $('enter').textContent=link?'Link profile':create?isDriver?'Apply as driver':'Create passenger account':'Sign in'
+ $('enter').textContent=link?'Link profile':create?isDriver?'Register as a driver':'Create passenger account':'Sign in'
  $('switchAuth').textContent=create?'Back to sign in':'Create account'
  $('authError').textContent=''
 }
@@ -896,6 +907,7 @@ $('auth').onsubmit=async event=>{
  const preferred=$('signinProfile')?.querySelector('input:checked')?.value
  if(mode==='signin'&&['passenger','driver'].includes(preferred))payload.choice=preferred
  if(mode!=='signin')Object.assign(payload,{name:$('display').value,v:$('carChoice').selectedIndex})
+ if(mode==='signup'&&payload.role==='driver')payload.registration='launch'
  if(mode==='link')payload.previous=$('previous').value.trim().toLowerCase()
  try{
   const submit=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),redirect:'error',signal:AbortSignal.timeout(18000)})

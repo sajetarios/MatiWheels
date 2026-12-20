@@ -198,16 +198,22 @@ body:has(#rideDetails[open]){overflow:hidden}
 <form id=auth method=post>
 <section>
 <label id=roleBox>Account type<select id=accountRole><option value=passenger>Passenger</option><option value=driver>Driver</option></select></label>
-<label id=displayBox>Display name<input id=display autocomplete=nickname maxlength=28 placeholder="Name for your rides"></label>
+<label id=displayBox>Display name<input id=display minlength=2 autocomplete=nickname maxlength=28 placeholder="Name for your rides"></label>
 <label id=carBox>Driver vehicle<select id=carChoice><option>Car</option><option>Motorcycle</option><option selected>Pedicab</option></select></label>
 <label for=mobile>Mobile number</label>
 <input type=tel id=mobile name=username inputmode=tel placeholder="09XX XXX XXXX" autocomplete=username required maxlength=30>
 <label for=pass>Password</label>
-<div class=passrow><input type=password id=pass autocomplete=current-password placeholder="Enter your password" required maxlength=128><button id=reveal type=button>Show</button></div>
+<div class=passrow><input type=password id=pass minlength=15 autocomplete=current-password placeholder="Enter your password" required maxlength=128><button id=reveal type=button>Show</button></div>
 <div id=newFields hidden><small>Use 15–128 characters. Try several unrelated words.</small>
-<label>Confirm password<input type=password id=repeat autocomplete=new-password maxlength=128></label>
-<label id=oldBox hidden>Previous pilot code<input type=password id=previous autocapitalize=none spellcheck=false autocomplete=off maxlength=40><small>Use once to keep your rides, approval and wallet. Existing profile details stay unchanged.</small></label>
-<p id=approval hidden>Next, complete your five-step application using fictional details only.</p></div>
+<label>Confirm password<input type=password id=repeat minlength=15 autocomplete=new-password maxlength=128></label>
+<label id=oldBox hidden>Previous access code<input type=password id=previous autocapitalize=none spellcheck=false autocomplete=off maxlength=40><small>Use once to keep your rides, approval and wallet. Existing profile details stay unchanged.</small></label>
+<p id=approval hidden>Register your vehicle type now. You’ll need verification and approval before you can accept rides.</p></div>
+<div id=registrationInfo hidden>
+<strong>Early registration · Mati City</strong>
+<p>Paid rides aren’t available yet. No ID or payment details needed.</p>
+<details><summary>Who can see my details?</summary>
+<p>We use your mobile number for sign-in. We don’t verify it by SMS yet. Your display name may be visible to other people on your trip. Administrators can see driver names and vehicle types.</p></details>
+</div>
 <div id=authError role=alert></div>
 <button class=primary id=enter>Sign in</button>
 <button type=button id=switchAuth>Create account</button>
@@ -215,7 +221,7 @@ body:has(#rideDetails[open]){overflow:hidden}
 <button type=button id=linkAccount>Link existing profile</button>
 </form>
 <details id="install"><summary>Add MatiWheels to your iPhone</summary><p>Open this page in Safari. Tap Share, then Add to Home Screen. Turn on Open as Web App and tap Add.</p></details>
-<small>Test rides only · Mobile numbers are not verified by SMS. Use your own number and a unique test password.</small></div>
+<small>Use your own mobile number and a unique password. SMS verification is not yet available.</small></div>
 <div class=row id=bar hidden><span id=chip></span><button id=out>Sign out</button></div>
 <div id=pending hidden></div>
 <div id=alert role=alert></div><div id=feedback role=status></div>
