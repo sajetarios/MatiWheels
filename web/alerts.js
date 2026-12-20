@@ -15,7 +15,8 @@
   }
   async function closeAlerts() {
     const sw = await navigator.serviceWorker?.getRegistration("/");
-    if (sw?.getNotifications) for (const alert of await sw.getNotifications()) alert.close();
+    if (sw?.getNotifications)
+      for (const alert of await sw.getNotifications()) alert.close();
   }
   function reset() {
     if (!active) return;
@@ -27,15 +28,20 @@
   }
   window.mwAlerts = {
     reset,
-    mount(role, token, anchor, open, trip) {
+    mount(role, token, anchor, open, trip, parking) {
       if (!anchor || !token) return;
       if (active?.token === token) {
         if (active.button.nextElementSibling !== anchor)
           anchor.before(active.button);
-        if (active.trip !== trip?.id + ":" + trip?.s || active.lastMessage!==trip?.messages?.at(-1)?.at) active.refresh();
-        active.lastMessage=trip?.messages?.at(-1)?.at;
+        if (
+          active.trip !== trip?.id + ":" + trip?.s ||
+          active.lastMessage !== trip?.messages?.at(-1)?.at
+        )
+          active.refresh();
+        active.lastMessage = trip?.messages?.at(-1)?.at;
         active.trip = trip?.id + ":" + trip?.s;
         active.until = trip?.offerUntil;
+        active.parking = parking;
         return;
       }
       reset();
@@ -45,11 +51,13 @@
       dialog.setAttribute("aria-label", "Notifications");
       button.className = "mw-bell";
       button.type = "button";
-      button.setAttribute("aria-haspopup","dialog");
-      button.innerHTML = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7M10 20a2.5 2.5 0 0 0 4 0"/></svg>';
-      const badge=make(button,"span",""), clock=make(button,"small","");
-      badge.hidden=true;
-      button.setAttribute("aria-label","Notifications");
+      button.setAttribute("aria-haspopup", "dialog");
+      button.innerHTML =
+        '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7M10 20a2.5 2.5 0 0 0 4 0"/></svg>';
+      const badge = make(button, "span", ""),
+        clock = make(button, "small", "");
+      badge.hidden = true;
+      button.setAttribute("aria-label", "Notifications");
       anchor.before(button);
       const state = (active = {
         role,
@@ -58,6 +66,7 @@
         dialog,
         trip: trip?.id + ":" + trip?.s,
         until: trip?.offerUntil,
+        parking,
       });
       let items = [],
         data = {},
@@ -83,20 +92,26 @@
       function tick() {
         const n = items.filter((a) => !a.seen).length;
         const seconds = Math.ceil((state.until - Date.now()) / 1000);
-        badge.hidden=!n;
-        badge.textContent=n>99?"99+":String(n);
-        clock.textContent=seconds>0?seconds+"s":"";
-        button.setAttribute("aria-label","Notifications, "+n+" unread"+(seconds>0?", "+seconds+" seconds left":""));
+        badge.hidden = !n;
+        badge.textContent = n > 99 ? "99+" : String(n);
+        clock.textContent = seconds > 0 ? seconds + "s" : "";
+        button.setAttribute(
+          "aria-label",
+          "Notifications, " +
+            n +
+            " unread" +
+            (seconds > 0 ? ", " + seconds + " seconds left" : ""),
+        );
         for (const el of dialog.querySelectorAll("[data-until]")) {
           const left = Math.ceil((+el.dataset.until - Date.now()) / 1000);
           el.textContent = left > 0 ? left + " seconds left" : "Offer ended";
         }
       }
-      let elapsed=0;
-      state.timer = setInterval(()=>{
-        if(state.until || dialog.open)tick();
-        if(++elapsed%45===0 && !document.hidden && !dialog.open)refresh();
-      },1000);
+      let elapsed = 0;
+      state.timer = setInterval(() => {
+        if (state.until || dialog.open) tick();
+        if (++elapsed % 45 === 0 && !document.hidden && !dialog.open) refresh();
+      }, 1000);
       async function choose(a, intent) {
         if (a.kind === "offer" && a.expires <= Date.now()) intent = "";
         if (
@@ -110,7 +125,9 @@
           return;
         await api("alertRead", { event: a.event });
         dialog.close();
-        if(!["deviceCheck","partnerCheck"].includes(a.kind))await open(a, intent);else dialog.showModal();
+        if (!["deviceCheck", "partnerCheck"].includes(a.kind))
+          await open(a, intent);
+        else dialog.showModal();
         await refresh();
       }
       async function enable() {
@@ -126,7 +143,12 @@
           throw Error(
             "Push is unavailable on this server. You can still check alert history.",
           );
-        if(!confirm("Enable notifications for this account? This replaces any other account on this device. Titles may appear on your lock screen."))return;
+        if (
+          !confirm(
+            "Enable notifications for this account? This replaces any other account on this device. Titles may appear on your lock screen.",
+          )
+        )
+          return;
         if ((await Notification.requestPermission()) !== "granted")
           throw Error("Enable notifications in your device settings.");
         await navigator.serviceWorker.register("/alert-worker.js", {
@@ -150,119 +172,265 @@
         await cache.put("/.mw-account", new Response(await fingerprint(token)));
         await refresh();
       }
+      let settings = false,
+        expanded = false;
+      const icons = {
+        close: "M6 6l12 12M6 18L18 6",
+        settings:
+          "M3 7h3m4 0h11M3 17h11m4 0h3M6 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+        back: "M19 12H5m6-6-6 6 6 6",
+        trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+        done: "M5 12l5 5L20 7",
+      };
+      function icon(parent, name) {
+        const svg = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "svg",
+        );
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("aria-hidden", "true");
+        const path = document.createElementNS(svg.namespaceURI, "path");
+        path.setAttribute("d", icons[name]);
+        svg.append(path);
+        parent.append(svg);
+      }
       function render() {
+        const scroll = dialog.scrollTop;
         dialog.replaceChildren();
-        const head = make(dialog, "header", "");
-        make(head, "strong", "Notifications");
+        const head = make(dialog, "div", "");
+        head.className = "mw-inbox-head";
         const info = make(dialog, "p", "");
         info.setAttribute("role", "status");
-        const action = (parent, label, run) => {
-          const b = make(parent, "button", label);
+        function action(parent, label, run, symbol) {
+          const b = make(parent, "button", symbol ? "" : label);
           b.type = "button";
+          if (symbol) {
+            b.setAttribute("aria-label", label);
+            b.title = label;
+            b.className = "mw-icon";
+            icon(b, symbol);
+          }
           b.onclick = async () => {
             b.disabled = true;
             try {
               await run();
             } catch (e) {
-              info.textContent = e.message;
+              dialog.querySelector("[role=status]").textContent = e.message;
             } finally {
               b.disabled = false;
             }
           };
-        };
-        action(head, "Close", () => dialog.close());
-        info.textContent = data.registered ? "Phone notifications on" : "Get updates even when the app is closed.";
-        if(role==="admin")info.textContent+=(data.pending?" · "+data.pending+" applications pending":"");
-        if (data.deviceCheckEnabled && !data.registered) make(dialog,"p","On iPhone, add MatiWheels to your Home Screen and open it there. Tap Enable push and allow notifications.");
-        if (data.delivery)
-          make(
-            dialog,
-            "small",
-            data.delivery.queued +
-              " queued · " +
-              Math.round(data.delivery.delay / 1000) +
-              "s overdue · " +
-              data.delivery.failures +
-              " failed in 30 days",
-          );
-        const controls = make(dialog, "section", "");
-        if (data.registered)
-          action(controls, "Disable on device", async () => {
+          return b;
+        }
+        function page(next) {
+          settings = next;
+          expanded = false;
+          dialog.scrollTop = 0;
+          render();
+          dialog.querySelector(".mw-inbox-head button").focus();
+        }
+        if (settings)
+          action(head, "Back to notifications", () => page(false), "back");
+        make(head, "h2", settings ? "Settings" : "Notifications");
+        if (!settings)
+          action(head, "Notification settings", () => page(true), "settings");
+        action(head, "Close", () => dialog.close(), "close");
+        if (!data.items) {
+          info.textContent = "Loading notifications…";
+          return;
+        }
+        if (settings) {
+          const controls = make(dialog, "div", "");
+          controls.className = "mw-options";
+          function toggle(label, on, run) {
+            const b = action(controls, label, run);
+            b.setAttribute("role", "switch");
+            b.setAttribute("aria-checked", String(!!on));
+            make(b, "span", "");
+          }
+          toggle("Phone notifications", data.registered, async () => {
+            if (!data.registered) return enable();
             await api("alertRemove");
             await caches.delete("mw-device-v1");
             await refresh();
           });
-        else action(controls, "Enable push", enable);
-        action(
-          controls,
-          data.muted ? "Unmute updates" : "Mute routine updates",
-          async () => {
+          if (!data.registered)
+            make(
+              controls,
+              "p",
+              "On iPhone, open MatiWheels from your Home Screen to enable notifications.",
+            );
+          toggle("Routine updates", !data.muted, async () => {
             await api("alertMute", { muted: !data.muted });
             await refresh();
-          },
-        );
-        if(role==="passenger")action(controls,data.favorites?"Mute favorite drivers":"Notify when favorites go online",async()=>{
-          await api("alertFavorites",{enabled:!data.favorites});
-          await refresh();
-        });
-        if(data.partnerCheckEnabled) {
-          make(dialog,"p","Private test · Only the paired passenger and driver can match. Test alerts create no booking or charge.");
-          action(controls,role==="driver"?"Test passenger alert":"Test driver alert", async()=>{
-            await api("alertPartnerCheck");
-            info.textContent="Test queued. Ask your partner if it appeared on the locked phone.";
           });
-        }
-        if(data.deviceCheckEnabled && data.registered) {
-          const c=data.deviceCheck;
-          if(c){
-            const when=ms=>new Date(ms).toLocaleTimeString();
-            let result;
-            if (c.local) {
-              result = c.local.accepted
-                ? "Phone accepted the notification at " + when(c.local.time) + ". Confirm whether you saw it while locked."
-                : "Phone received the test but could not post a notification. Check notification settings.";
-            } else if (c.fetched) {
-              result = "Fetched at " + when(c.fetched) + ". No local display result yet.";
-            } else if (c.expires < Date.now()) {
-              result = "Expired without a device response. Check your connection and try again.";
-            } else if (c.sent) {
-              result = "Accepted by push service. Waiting for device.";
-            } else if (c.state === "queued") {
-              result = "Scheduled for " + when(c.due) + ". Close the app and lock your phone. Allow one extra minute.";
-            } else result = "Delivery " + c.state + ". Enable push again and retry.";
-            make(dialog,"p","Test "+c.checkId+" · "+result)
+          make(
+            controls,
+            "p",
+            "Muting routine updates keeps ride requests, cancellations and safety alerts on.",
+          );
+          if (role === "passenger")
+            toggle("Favorite drivers online", data.favorites, async () => {
+              await api("alertFavorites", { enabled: !data.favorites });
+              await refresh();
+            });
+          if (state.parking) {
+            const parked = state.parking.until > Date.now();
+            const park = action(
+              controls,
+              parked ? "End parked alerts" : "Parked alerts · 30 min",
+              async () => {
+                if (!state.parking)
+                  throw Error("Refresh your driver status first.");
+                if (!parked && !data.registered)
+                  throw Error("Turn on phone notifications first.");
+                if (await state.parking.change(parked)) dialog.close();
+              },
+            );
+            park.className = "mw-parking";
+            make(
+              controls,
+              "p",
+              "Stay at the same location while parked. End alerts before moving.",
+            );
           }
-          if(!c||Date.now()>c.due)action(controls,"Test in 5 minutes",async()=>{
-            await api("alertDeviceCheck",{channel:"web"});await refresh()
-          })
-          action(controls,"Check result",refresh)
+          if (data.delivery)
+            make(
+              controls,
+              "p",
+              data.delivery.queued +
+                " queued · " +
+                data.delivery.failures +
+                " failed in 30 days",
+            );
+          if (data.partnerCheckEnabled || data.deviceCheckEnabled) {
+            const privateBox = make(dialog, "details", "");
+            privateBox.open = expanded;
+            privateBox.ontoggle = () => {
+              if (privateBox.isConnected) expanded = privateBox.open;
+            };
+            make(privateBox, "summary", "Private tests");
+            if (data.partnerCheckEnabled) {
+              make(
+                privateBox,
+                "p",
+                "Only paired accounts can match. Tests create no bookings or charges.",
+              );
+              action(
+                privateBox,
+                role === "driver"
+                  ? "Test passenger alert"
+                  : "Test driver alert",
+                async () => {
+                  await api("alertPartnerCheck");
+                  info.textContent =
+                    "Test queued. Ask your partner if it appeared on the locked phone.";
+                },
+              );
+            }
+            if (data.deviceCheckEnabled && data.registered) {
+              const c = data.deviceCheck;
+              if (c) {
+                const when = (ms) => new Date(ms).toLocaleTimeString();
+                let result;
+                if (c.local) {
+                  result = c.local.accepted
+                    ? "Phone accepted the notification at " +
+                      when(c.local.time) +
+                      ". Confirm whether you saw it while locked."
+                    : "Phone received the test but could not post a notification. Check notification settings.";
+                } else if (c.fetched) {
+                  result =
+                    "Fetched at " +
+                    when(c.fetched) +
+                    ". No local display result yet.";
+                } else if (c.expires < Date.now()) {
+                  result =
+                    "Expired without a device response. Check your connection and try again.";
+                } else if (c.sent) {
+                  result = "Accepted by push service. Waiting for device.";
+                } else if (c.state === "queued") {
+                  result =
+                    "Scheduled for " +
+                    when(c.due) +
+                    ". Close the app and lock your phone. Allow one extra minute.";
+                } else
+                  result =
+                    "Delivery " + c.state + ". Enable push again and retry.";
+                make(privateBox, "p", "Test " + c.checkId + " · " + result);
+              }
+              if (!c || Date.now() > c.due)
+                action(privateBox, "Test in 5 minutes", async () => {
+                  await api("alertDeviceCheck", { channel: "web" });
+                  await refresh();
+                });
+              action(privateBox, "Check result", refresh);
+            }
+          }
+          dialog.scrollTop = scroll;
+          return;
         }
-        const tools=make(dialog,"section","");
-        if(items.some(a=>!a.seen))action(tools, "Mark all read", async () => {
-          await api("alertRead", { event: null });
-          await refresh();
-        });
-        if(items.some(a=>a.seen))action(tools, "Delete read", async () => {
-          if(!confirm("Delete all read notifications?"))return;
-          await api("alertDeleteRead");
-          await refresh();
-        });
-        if (!items.length) make(dialog, "p", "No notifications yet.");
-        for (const a of items) {
-          const row = make(dialog, "article", "");
-          row.className=a.seen?"seen":"unread";
-          if(["cancel","offer","safety","account","security"].includes(a.kind))row.classList.add("urgent");
-          action(row,a.title, () => choose(a, ""));
-          action(row,"Delete",async()=>{
-            await api("alertClear",{event:a.event});
+        const tools = make(dialog, "div", "");
+        tools.className = "mw-history-tools";
+        if (items.some((a) => !a.seen))
+          action(tools, "Mark all read", async () => {
+            await api("alertRead", { event: null });
             await refresh();
           });
-          row.lastChild.setAttribute("aria-label","Delete "+a.title);
-          make(row, "p", a.body);
-          make(row, "small", new Date(a.created).toLocaleString());
-          if (a.kind === "offer")
-            make(row, "small", "").dataset.until = a.expires;
+        if (items.some((a) => a.seen))
+          action(tools, "Delete read", async () => {
+            if (!confirm("Delete all read notifications?")) return;
+            await api("alertDeleteRead");
+            await refresh();
+          });
+        if (!items.length) {
+          const empty = make(dialog, "div", "");
+          empty.className = "mw-empty";
+          icon(make(empty, "div", ""), "done");
+          make(empty, "h3", "You’re all caught up");
+          make(
+            empty,
+            "p",
+            role === "admin"
+              ? "New applications and safety alerts will appear here."
+              : "Ride updates and messages will appear here.",
+          );
         }
+        for (const a of items) {
+          const row = make(dialog, "div", "");
+          row.className = "mw-event " + (a.seen ? "seen" : "unread");
+          if (
+            ["cancel", "offer", "safety", "account", "security"].includes(
+              a.kind,
+            )
+          )
+            row.classList.add("urgent");
+          const link = action(row, "", () => choose(a, ""));
+          make(link, "span", a.title);
+          make(link, "span", a.body);
+          make(
+            link,
+            "time",
+            new Date(a.created).toLocaleString([], {
+              month: "short",
+              day: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+          );
+          action(
+            row,
+            "Delete " + a.title,
+            async () => {
+              await api("alertClear", { event: a.event });
+              await refresh();
+            },
+            "trash",
+          );
+          if (a.kind === "offer")
+            make(link, "small", "").dataset.until = a.expires;
+        }
+        dialog.scrollTop = scroll;
         tick();
       }
       async function refresh() {
@@ -282,9 +450,20 @@
               await closeAlerts();
             }
             if (result.deviceCheck?.fetched && selector === current) {
-              const receipt = await (await cache.match("/.mw-test-result"))?.json().catch(() => null);
-              if (receipt && result.items.some(a => a.kind === "deviceCheck" &&
-                  a.event === receipt.event && a.event.endsWith(result.deviceCheck.checkId)))
+              const receipt = await (
+                await cache.match("/.mw-test-result")
+              )
+                ?.json()
+                .catch(() => null);
+              if (
+                receipt &&
+                result.items.some(
+                  (a) =>
+                    a.kind === "deviceCheck" &&
+                    a.event === receipt.event &&
+                    a.event.endsWith(result.deviceCheck.checkId),
+                )
+              )
                 result.deviceCheck.local = receipt;
             }
             result.registered =
@@ -295,7 +474,9 @@
           }
           if (id !== sequence || active !== state) return;
           data = result;
-          items = data.items.filter(a=>a.kind!=="deviceCheck"||a.created+300000<=Date.now());
+          items = data.items.filter(
+            (a) => a.kind !== "deviceCheck" || a.created + 300000 <= Date.now(),
+          );
           tick();
           if (dialog.open) render();
           const params = new URLSearchParams(location.hash.slice(1)),
@@ -312,13 +493,19 @@
           }
         } catch (e) {
           if (active === state) {
-            button.setAttribute("aria-label","Notifications unavailable. Retry");
-            if (dialog.open) dialog.querySelector("p").textContent = e.message;
+            button.setAttribute(
+              "aria-label",
+              "Notifications unavailable. Retry",
+            );
+            if (dialog.open)
+              dialog.querySelector("[role=status]").textContent = e.message;
           }
         }
       }
       state.refresh = refresh;
       button.onclick = () => {
+        settings = expanded = false;
+        dialog.scrollTop = 0;
         render();
         dialog.showModal();
         refresh();
