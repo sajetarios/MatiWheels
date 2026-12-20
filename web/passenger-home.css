@@ -397,7 +397,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   & #go {position:fixed;bottom:calc(60px + env(safe-area-inset-bottom));background:var(--lime);min-height:50px;box-shadow:0 0 0 8px #101214}
   & #go:disabled {background:#33383c;color:#dae0e4}
   @media(max-height:710px) {
-   & #form .placeField small {display:none}
+   & #form .placeField small {line-height:1.15}
    & #form .placeField {min-height:40px}
    & #explore #cars {margin-top:6px}
    & #explore #cars button {min-height:62px;padding:3px 1px}
