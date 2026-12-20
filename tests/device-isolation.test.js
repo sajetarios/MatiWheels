@@ -33,8 +33,8 @@ test("Device build refuses live bindings, production, aliases and payments", asy
     403,
   );
   assert.equal(await call(live, testSite, { DB: {} }), 403);
-  // Only the isolated binding gets as far as the missing-secret check.
-  assert.equal(await call(devices, testSite, isolated), 503);
+  // Even an isolated database requires tester authentication.
+  assert.equal(await call(devices, testSite, isolated), 403);
 });
 
 test("Retry workers sign only for their respective fixed origins", async (t) => {
@@ -59,4 +59,67 @@ test("Retry workers sign only for their respective fixed origins", async (t) => 
       "Bearer " + (await sign(secret, "clock:" + body.time)),
     );
   }
+});
+
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { readFile } from "node:fs/promises";
+test("The device Worker protects assets and API, unlocks Android and web with short-lived cookies and rejects forgery", async (t) => {
+  const code = randomBytes(20).toString("hex");
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      cf: false,
+      modules: true,
+      scriptPath: "out/device-test/_worker.js",
+      compatibilityDate: "2026-06-01",
+      d1Databases: ["TEST_DB"],
+      bindings: { MW_TEST_PASS: code },
+    }),
+  );
+  t.after(() => mf.dispose());
+  const request = (path, opts = {}) =>
+    mf.dispatchFetch(testSite + path, { ...opts, redirect: "manual" });
+  const login = (code, android = false, origin = testSite) =>
+    request("/test-access" + (android ? "?android=1" : ""), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Origin: origin,
+      },
+      body: new URLSearchParams({ code }).toString(),
+    });
+  assert.match(await (await request("/")).text(), /Tester code/);
+  assert.equal((await request("/release.json")).status, 403);
+  assert.equal((await login(code, false, production)).status, 403);
+  assert.equal((await login("wrong")).status, 403);
+  for (const native of [true, false]) {
+    const result = await login(code, native);
+    assert.equal(result.status, 303);
+    assert.equal(
+      result.headers.get("location"),
+      native ? "/test-android" : "/",
+    );
+    const cookie = result.headers.get("set-cookie");
+    assert.match(cookie, /Secure; HttpOnly; Path=\/; SameSite=Strict/);
+    const headers = { Cookie: cookie.split(";")[0] };
+    assert.match(
+      await (await request("/test-android", { headers })).text(),
+      /confirmed/,
+    );
+    const api = (Cookie) =>
+      request("/api/pilot", {
+        method: "POST",
+        headers: { Cookie, "Content-Type": "application/json" },
+        body: '{"op":"get"}',
+      });
+    assert.equal((await api(headers.Cookie + "a")).status, 403);
+    assert.equal((await api(headers.Cookie)).status, 503);
+  }
+  assert.doesNotMatch(
+    await readFile("out/pages/_worker.js", "utf8"),
+    /MW_TEST_PASS|__Host-mw_device_test/,
+  );
+  assert.deepEqual(
+    JSON.parse(await readFile("out/device-test/_routes.json", "utf8")).include,
+    ["/*"],
+  );
 });

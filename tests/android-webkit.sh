@@ -31,6 +31,10 @@ MW_DEVICE_TEST=true "$gradle" -p android --no-daemon assembleDebug
 for main in Main OtherMain; do
     grep -F 'END=BuildConfig.PILOT_API' "android/build/generated/unified/$main.java"
 done
+for access in PilotAccess OtherPilotAccess; do
+    grep -F "__Host-mw_device_test=" "android/build/generated/unified/$access.java"
+    grep -F "BuildConfig.ACCESS_ORIGIN" "android/build/generated/unified/$access.java"
+done
 unset MW_GOOGLE_SERVICES_JSON
 MW_CAPTURE_DISPLAY=1 python tests/alert-browser.py
 ln -s "$ANDROID_HOME/platforms/android-35" "$SDK/android-35"

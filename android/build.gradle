@@ -42,6 +42,12 @@ def generated = layout.buildDirectory.dir('generated/unified')
 tasks.register('unifiedSources', Sync) {
     into generated
     filter { line -> line.replace('"https://matiwheels-pilot.pages.dev/api/pilot"', 'BuildConfig.PILOT_API') }
+    // Existing private-origin WebView forwards only the tester cookie to the test API.
+    filter { line -> line.replace('"https://private-pilot.invalid"', 'BuildConfig.ACCESS_ORIGIN')
+        .replace('CF_Authorization=', '__Host-mw_device_test=')
+        .replace('renewed = true;', 'CookieManager.getInstance().flush(); renewed = true;')
+        .replace('/Leaflet-LICENSE.txt', '/test-android')
+        .replace('MatiWheels · Private pilot','MatiWheels · Device test') }
     from('..') { include 'Main.java','RideActions.java','PilotAccess.java','LiveService.java','driver/Modes.java' }
     from('../driver') {
         include 'Main.java'
@@ -83,12 +89,14 @@ android {
     buildFeatures { buildConfig true }
     buildTypes {
         debug {
+            buildConfigField 'String', 'ACCESS_ORIGIN', '"https://matiwheels-alert-test.pages.dev"'
             def deviceTests = System.getenv('MW_DEVICE_TEST') == 'true'
             buildConfigField 'String', 'PILOT_API', (deviceTests ?
                 '"https://matiwheels-alert-test.pages.dev/api/pilot"' : '"https://offline.invalid/api/pilot"')
             manifestPlaceholders = [appLabel: 'MatiWheels TEST']
         }
         release {
+            buildConfigField 'String', 'ACCESS_ORIGIN', '"https://private-pilot.invalid"'
             signingConfig signingConfigs.production
             buildConfigField 'String', 'PILOT_API', '"https://matiwheels-pilot.pages.dev/api/pilot"'
             manifestPlaceholders = [appLabel: 'MatiWheels']

@@ -44,7 +44,7 @@ await writeFile(
   output + "/_routes.json",
   JSON.stringify({
     version: 1,
-    include: ["/api/*", "/admin/placements"],
+    include: devices ? ["/*"] : ["/api/*", "/admin/placements"],
     exclude: [],
   }),
 );
@@ -95,7 +95,7 @@ const start = source.indexOf("function appSpec("),
 if (start < 0 || end <= start)
   throw Error("Verify v0.14 validation boundaries");
 await build({
-  entryPoints: ["cloud/worker.js"],
+  entryPoints: [devices ? "cloud/device-gate.js" : "cloud/worker.js"],
   define: { __MW_DEVICE_TEST__: JSON.stringify(devices) },
   outfile: output + "/_worker.js",
   bundle: true,
