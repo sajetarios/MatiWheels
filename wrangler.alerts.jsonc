@@ -1,0 +1,8 @@
+{
+  "name":"matiwheels-alert-clock",
+  "main":"cloud/alert-clock.js",
+  "compatibility_date":"2026-06-01",
+  "workers_dev":false,
+  "preview_urls":false,
+  "triggers":{"crons":["* * * * *"]}
+}

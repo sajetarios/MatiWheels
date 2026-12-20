@@ -18,7 +18,7 @@ import {
 } from "../cloud/routing.js";
 import { verifyProduction } from "../cloud/verify-production.js";
 
-function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql", "0004-revenue.sql", "0005-safety.sql", "0006-driver-reviews.sql", "0007-service-area.sql"]) {
+function createDB(migrations = ["0001.sql", "0002-routing.sql", "0003-production-hardening.sql", "0004-revenue.sql", "0005-safety.sql", "0006-driver-reviews.sql", "0007-service-area.sql", "0008-alerts.sql"]) {
   const sqlite = new DatabaseSync(":memory:");
   for (const file of migrations) sqlite.exec(readFileSync("cloud/migrations/" + file, "utf8"));
   const make = (query, args = []) => ({
@@ -793,4 +793,112 @@ test("Concurrent organizers cannot reserve the same cars or reuse a changed grou
   assert.equal(entries.filter(r=>r.trip).length,1);
   assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides WHERE stage=1").get().n,2);
   assert.equal(db.sqlite.prepare("SELECT count(distinct p) n FROM rides WHERE stage=1").get().n,1);
+});
+
+test('push transport signs VAPID, encrypts capabilities and retries transient delivery failures',async t=>{
+ const {drain,notify,proximity}=await import('../cloud/alerts.js')
+ const db=createDB(),keyPair=async()=>crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify'])
+ const vapid=await keyPair(),client=await keyPair()
+ const pub=async k=>Buffer.from(await crypto.subtle.exportKey('raw',k.publicKey)).toString('base64url')
+ const env=makeEnv(db,{VAPID_PUBLIC_KEY:await pub(vapid),VAPID_PRIVATE_KEY:(await crypto.subtle.exportKey('jwk',vapid.privateKey)).d})
+ const token=(await api(env,{op:'signup',role:'passenger',phone:'09170000112',name:'Jane Rider',password:'synthetic rider passphrase'})).data.token
+ const owner=db.sqlite.prepare('SELECT id FROM accounts').get().id
+ const request=(op,fields={})=>api(env,{role:'passenger',op,...fields},{token})
+ const subscription={endpoint:'https://fcm.googleapis.com/fcm/send/example',keys:{p256dh:await pub(client),auth:Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url')}}
+ assert.equal((await request('alertRegister',{subscription:{...subscription,endpoint:'https://localhost/push'}})).status,409)
+ const registration=await request('alertRegister',{subscription})
+ assert.equal(registration.status,200)
+ assert.ok(!db.sqlite.prepare('SELECT sealed FROM alert_devices').get().sealed.includes('googleapis'))
+ const p={env,add:(sql,...args)=>db.sqlite.prepare(sql).run(...args)}
+ const event=i=>notify(p,owner,'decision','test'+i,'Private ride','Pickup details')
+ event(1);event(1)
+ assert.equal((await request('alerts')).data.items.length,1)
+ const sent=[],codes=[503,201,410]
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+ sent.push({url,options})
+ return new Response('',{status:codes.shift()})
+ })
+ const job=()=>db.sqlite.prepare('SELECT * FROM alert_jobs ORDER BY rowid DESC LIMIT 1').get()
+ await drain(env)
+ assert.equal(job().state,'queued')
+ assert.equal(sent.length,1)
+ assert.match(sent[0].options.headers.get('Authorization'),/^vapid t=/)
+ assert.equal(sent[0].options.headers.get('Content-Encoding'),'aes128gcm')
+ assert.ok(!Buffer.from(sent[0].options.body).toString().includes('Pickup details'))
+ await drain(env);assert.equal(sent.length,1)
+ db.sqlite.exec('UPDATE alert_jobs SET due=0')
+ await Promise.all([drain(env),drain(env)])
+ assert.equal(sent.length,2)
+ assert.equal(job().state,'accepted')
+ const read=secret=>api(env,{op:'resolveTicket',secret,ticket:job().ticket})
+ assert.equal((await read('f'.repeat(64))).status,410)
+ assert.equal((await read(registration.data.secret)).data.title,'Private ride')
+ assert.equal((await read(registration.data.secret)).status,410)
+ await request('alertRead',{event:null})
+ assert.equal((await request('alerts')).data.items[0].seen,1)
+ await request('alertClear',{event:null})
+ assert.equal((await request('alerts')).data.items.length,0)
+ event(2);await drain(env)
+ assert.equal(job().state,'gone')
+ assert.equal((await request('alerts')).data.registered,false)
+ const ride={p:owner,s:2,id:'ride1'},d={name:'Dana',check:{vehicle:{color:'Red',model:'Car'}}}
+ const fix=(meters,seconds=15,time=Date.now(),accuracy=10)=>proximity(p,ride,d,{time,accuracy,routeProgress:{stage:2,meters,seconds,gap:5,fixTime:time}})
+ assert.equal(fix(120,20,Date.now()-31000),undefined)
+ assert.equal(fix(120,500),undefined)
+ assert.equal(fix(490).level,1)
+ assert.equal(fix(499),undefined)
+ assert.equal(fix(195).level,2)
+ assert.equal(fix(199),undefined)
+ assert.equal(fix(19).level,3)
+ assert.equal(fix(10),undefined)
+})
+
+test("Controlled production push restricts matching, registration, delayed checks and cross-phone tests to two role IDs",async t=>{
+ const {db,env}=await dispatchFixture(t,{d1:4,d2:4});
+ env.FCM_SERVICE_ACCOUNT="synthetic-only";
+ const origin="https://matiwheels-pilot.pages.dev";
+ const as=(role,index)=>(op,extra={})=>api(env,{role,op,...extra},{origin,token:String(index).repeat(64)});
+ const rider=as("passenger",1), other=as("passenger",2), driver=as("driver",4), outside=as("driver",5);
+ const sub={channel:"android",subscription:"x".repeat(90)};
+ assert.equal((await driver("alertRegister",sub)).status,403);
+ db.sqlite.exec("INSERT INTO alert_pilot VALUES('passenger','p1'),('driver','d1')");
+ assert.equal((await other("alerts")).status,403);
+ assert.equal((await outside("alertRegister",sub)).status,403);
+ assert.equal((await outside("park")).status,403);
+ assert.equal((await other("get")).data.alertsAvailable,false);
+ assert.equal((await rider("get")).data.alertsAvailable,true);
+ assert.equal((await rider("alertPartnerCheck")).status,409);
+ const route={v:0,a:0,b:1,n:1,method:"Cash"};
+ const preview=await rider("preview",route);
+ assert.equal(preview.data.choices.length,1);
+ const ordinary=await other("preview",route);
+ assert.equal(ordinary.data.choices.length,1);
+ assert.notEqual(ordinary.data.available.ref,preview.data.available.ref);
+ const registered=await driver("alertRegister",sub);
+ assert.equal(registered.status,200);
+ assert.equal((await rider("alertPartnerCheck",{target:"d2"})).status,200);
+ assert.equal((await rider("alertPartnerCheck")).status,429);
+ assert.equal((await other("alertPartnerCheck")).status,403);
+ assert.equal((await driver("alerts")).data.items[0].kind,"partnerCheck");
+ assert.equal((await driver("alertDeviceCheck",{channel:"android"})).status,200);
+ assert.equal((await driver("alertDeviceCheck",{channel:"android"})).status,429);
+ assert.equal(db.sqlite.prepare("SELECT count(*) n FROM alert_jobs").get().n,2);
+ assert.equal(db.sqlite.prepare("SELECT count(*) n FROM alerts WHERE owner!='d1'").get().n,0);
+ for (const name of ["rides","wallet","payment_intents"])
+   assert.equal(db.sqlite.prepare("SELECT count(*) n FROM "+name).get().n,0);
+ const ticket=db.sqlite.prepare("SELECT ticket FROM alert_jobs ORDER BY due LIMIT 1").get().ticket;
+ const read=()=>api(env,{op:"resolveTicket",ticket,secret:registered.data.secret},{origin});
+ db.sqlite.exec("DELETE FROM alert_pilot WHERE role='driver'");
+ assert.equal((await read()).status,410);
+ assert.equal((await rider("preview",route)).data.choices.length,0);
+ db.sqlite.exec("INSERT INTO alert_pilot VALUES('driver','d1')");
+ assert.equal((await read()).status,200);
+ assert.equal((await read()).status,410);
+ const quote=await rider("fareQuote",{...route,consent:true});
+ const booking=await rider("request",{...route,priceQuote:quote.data.priceQuote});
+ assert.equal(booking.status,200);
+ assert.equal(db.sqlite.prepare("SELECT d FROM rides").get().d,"d1");
+ await driver("skip",{id:booking.data.trip.id});
+ assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides WHERE stage<6").get().n,0);
+ assert.equal(db.sqlite.prepare("SELECT count(*) n FROM alerts WHERE owner='d2'").get().n,0);
 });
