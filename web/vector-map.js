@@ -174,9 +174,18 @@ window.mwVectorMap = (() => {
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,markerRaf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false,lastFlowAt=0
   const mapListeners=[]
   let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0
+  let partial=false,limited=false
+  function flowError(error){
+   if(removed)return
+   if(/429/.test(error?.message))limited=true
+   partial=seenFlow
+   failedFlow=!seenFlow
+   if(ready)flowVisibility(seenFlow)
+   else notifyTraffic()
+  }
   function notifyTraffic(){
    if(typeof onTrafficState!=='function')return
-   onTrafficState({available:seenFlow&&!failedFlow,active:trafficVisible&&seenFlow&&!failedFlow,updatedAt:lastFlowAt||null,error:failedFlow,enabled:trafficVisible})
+   onTrafficState({available:seenFlow&&!failedFlow,active:trafficVisible&&seenFlow&&!failedFlow,updatedAt:lastFlowAt||null,error:failedFlow,partial,limited,enabled:trafficVisible})
   }
   function fail(error){
    if(removed)return
@@ -360,7 +369,7 @@ window.mwVectorMap = (() => {
    const key=type+'|'+raw,hit=recent.get(key)
    if(hit&&Date.now()<hit.until){
     if(traffic){
-     seenFlow=true;failedFlow=false;lastFlowAt=Math.max(lastFlowAt,hit.at||Date.now())
+     partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=Math.max(lastFlowAt,hit.at||Date.now())
      if(ready&&!removed)flowVisibility(trafficVisible)
      else notifyTraffic()
     }
@@ -384,7 +393,7 @@ window.mwVectorMap = (() => {
     recent.set(key,{data:data.slice(0),at:now,until:now+1000*Math.min(seconds,traffic?45:300)})
    }
    if(traffic){
-    seenFlow=true;failedFlow=false;lastFlowAt=now
+    partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=now
     if(ready&&!removed)flowVisibility(trafficVisible)
     else notifyTraffic()
    }
@@ -411,7 +420,7 @@ window.mwVectorMap = (() => {
       return await fetchProxiedTile(raw,type,abort)
      }catch(error){
       if(!abort.signal.aborted&&!removed){
-       if(traffic){failedFlow=true;if(ready)flowVisibility(false)}
+       if(traffic){flowError(error)}
        else if(!raw.includes('/assets/'))queueMicrotask(()=>fail(error))
       }
       throw error
@@ -428,7 +437,7 @@ window.mwVectorMap = (() => {
        return await fetchProxiedTile(raw,type,abort)
       }catch(error){
        if(!abort.signal.aborted&&!removed){
-        failedFlow=true;if(ready)flowVisibility(false)
+        flowError(error)
        }
        throw error
       }
@@ -514,9 +523,9 @@ window.mwVectorMap = (() => {
       timer=setInterval(()=>{
        if(removed)return
        if(!trafficVisible)return
+       seenFlow=false;partial=false;failedFlow=limited
        flowVisibility(false)
-       if(removed||document.hidden||!navigator.onLine||!flow.length||failedFlow)return
-       seenFlow=false
+       if(removed||document.hidden||!navigator.onLine||!flow.length||limited)return
        for(const [id,urls] of flow){map.getSource(id)?.setTiles?.(urls);if(removed)return}
        map.off('idle',finishFlow);map.once('idle',finishFlow)
       },refreshMs)
@@ -534,7 +543,7 @@ window.mwVectorMap = (() => {
    listen('error',e=>{
     if(removed)return
     if(e?.sourceId==='mw-traffic-flow'||flow.some(([id])=>id===e?.sourceId)){
-     failedFlow=true;if(ready)flowVisibility(false)
+     flowError(e.error)
      return
     }
     if(!ready||baseSource(e?.sourceId)||/webgl/i.test(e?.error?.message))fail(e?.error||Error('Map load failed'))
@@ -568,7 +577,7 @@ window.mwVectorMap = (() => {
       failedFlow=false
       try{installHybridFlow()}catch{failedFlow=true}
      }
-     if(trafficVisible&&failedFlow){
+     if(trafficVisible&&failedFlow&&!limited){
       failedFlow=false
       for(const [id,urls] of flow)map.getSource(id)?.setTiles?.(urls)
      }

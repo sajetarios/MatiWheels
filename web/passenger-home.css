@@ -307,3 +307,18 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
  html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main { --home-dock-space: calc(82px + env(safe-area-inset-bottom)); }
  html[data-role=passenger] #app[data-stage="0"] #go { position: static; width: 100%; }
 }
+
+@media screen {
+ html[data-role=passenger] #app[data-stage="0"] #mapStage:not(:has(#map.big)){
+  height:clamp(270px,calc(100dvh - 426px),540px);margin-bottom:6px;border-radius:18px;
+ }
+ html[data-role=passenger] #app[data-stage="0"] :is(#form,#pay,#selectionActions .lastRideRating){
+  background:linear-gradient(145deg,#232c27,#191f1c);border-color:#38453d;border-radius:18px;
+ }
+ html[data-role=passenger] #app[data-stage="0"] #form label{grid-template-columns:68px minmax(0,1fr);color:#bccabd}
+ #app #form .placeField strong{font-size:15px;letter-spacing:-.015em}
+ #app #form .placeField small{color:#b5c3ba;font-size:12px}
+ #app #explore #cars button{border-radius:16px;line-height:1.35}
+ #app #explore #cars button:focus-visible,#app #methods button:focus-visible{outline:2px solid #eaff88;outline-offset:2px}
+ html[data-role=passenger] #app[data-stage="0"] #go{border-radius:17px;font-weight:750;box-shadow:0 5px 20px #090e0b40}
+}
