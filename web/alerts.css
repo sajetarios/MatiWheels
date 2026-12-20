@@ -32,7 +32,7 @@ body button.mw-bell {
   gap: 4px;
   border-radius: 30px;
   background: #26272b;
-  color: #f6f7f4;
+  color: #f5f6f7;
 }
 body main > header:has(.mw-bell) {
   gap: 8px;
@@ -48,7 +48,7 @@ body .mw-bell span:not([hidden]) {
   position: absolute;
   right: -3px;
   top: -3px;
-  background: #ebff68;
+  background: #b5d94c;
   color: #151711;
   min-width: 18px;
   line-height: 18px;
@@ -69,7 +69,7 @@ body dialog.mw-inbox {
   overflow: auto;
   overscroll-behavior: contain;
   padding: 0 20px 20px;
-  background: #191a1e;
+  background: #24272b;
   color: #f5f6f4;
   border: 1px solid #35363a;
   border-radius: 26px;
@@ -88,7 +88,7 @@ body .mw-inbox .mw-inbox-head {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #191a1e;
+  background: #24272b;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -158,7 +158,7 @@ body .mw-inbox .mw-empty > div {
   margin: 0 auto 15px;
   border-radius: 50%;
   background: #32372a;
-  color: #e8fe72;
+  color: #b5d94c;
 }
 body .mw-inbox .mw-empty svg {
   width: 26px;
@@ -179,7 +179,7 @@ body .mw-inbox .mw-history-tools {
 }
 body .mw-inbox .mw-history-tools button {
   padding: 0;
-  color: #ebff68;
+  color: #b5d94c;
 }
 body .mw-inbox .mw-event {
   display: flex;
@@ -204,7 +204,7 @@ body .mw-inbox .mw-event.unread span:first-child:before {
   width: 8px;
   margin-right: 7px;
   border-radius: 50%;
-  background: #ebff68;
+  background: #b5d94c;
 }
 body .mw-inbox .mw-event.urgent.unread span:first-child:before {
   background: #ff9978;
@@ -252,7 +252,7 @@ body .mw-inbox button[role="switch"] span:after {
   background: white;
 }
 body .mw-inbox button[aria-checked="true"] span {
-  background: #ebff68;
+  background: #b5d94c;
 }
 body .mw-inbox button[aria-checked="true"] span:after {
   transform: translateX(17px);
@@ -270,7 +270,7 @@ body .mw-inbox summary {
 }
 body .mw-inbox details button,
 body .mw-inbox .mw-parking {
-  color: #ebff68;
+  color: #b5d94c;
 }
 body .mw-inbox button:disabled {
   opacity: 0.55;
@@ -304,4 +304,4 @@ body .mw-inbox button:active {
 body .mw-bell small:empty {display:none}
 body .mw-bell small::before {content:none}
 body .mw-bell small {color:inherit}
-body dialog.mw-inbox button:focus-visible {outline:2px solid #ebff68;outline-offset:-2px}
+body dialog.mw-inbox button:focus-visible {outline:2px solid #b5d94c;outline-offset:-2px}

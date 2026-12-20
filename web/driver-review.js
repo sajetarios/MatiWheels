@@ -83,8 +83,8 @@ function driverReviewForm(box,c,v){
     '/passenger/cityride.webp',
     'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 96">
  <defs>
-  <linearGradient id="paint" x2="0" y2="1"><stop stop-color="#f3ff98"/><stop offset=".4" stop-color="#cafa23"/><stop offset="1" stop-color="#739900"/></linearGradient>
-  <g id="wheel"><circle r="21" fill="#101215" stroke="#697078" stroke-width="2"/><circle r="15" fill="#22262b" stroke="#d3ff48" stroke-width="2"/>
+  <linearGradient id="paint" x2="0" y2="1"><stop stop-color="#c4db8e"/><stop offset=".4" stop-color="#b5d94c"/><stop offset="1" stop-color="#739900"/></linearGradient>
+  <g id="wheel"><circle r="21" fill="#101215" stroke="#697078" stroke-width="2"/><circle r="15" fill="#22262b" stroke="#b5d94c" stroke-width="2"/>
   <path d="M-14 0h28M0-14v28M-10-10l20 20M-10 10l20-20" stroke="#939ca5" stroke-width="2.6"/><circle r="7" fill="#dee2e6" stroke="#51595f" stroke-width="2"/></g>
  </defs>
  <ellipse cx="93" cy="90" rx="83" ry="4" opacity=".36"/>
