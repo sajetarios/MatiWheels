@@ -1,58 +1,75 @@
 #!/usr/bin/env node
-/**
- * Non-destructive Cloudflare D1 production database provisioning.
- * No credentials, records, or pilot database bindings are copied.
- * Requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
- * This script ONLY creates/locates a D1 database; it does not bind or deploy
- * the current hosted backend, whose configuration is not in this repository.
- */
+// Provisioning completed in Cloudflare. Only check the reviewed target.
 const account = process.env.CLOUDFLARE_ACCOUNT_ID;
 const token = process.env.CLOUDFLARE_API_TOKEN;
-const name = "matiwheels-production";
-if (!account || !token) {
-  console.error("Missing Cloudflare account ID or API token; no changes made.");
-  process.exit(2);
-}
-const base = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) + "/d1/database";
-async function call(path, method="GET", body) {
-  const r = await fetch(base + path, {
-    redirect: "error", method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-    ...(body ? { body: JSON.stringify(body) } : {})
+const uuid = '90795bf4-afd4-4bfb-b9a1-730f14c92f23';
+const tables = [
+  "accounts",
+  "sessions",
+  "attempts",
+  "rides",
+  "links",
+  "wallet",
+  "media",
+  "audit",
+  "stale",
+  "owners",
+  "routing_usage",
+  "routing_provider_state",
+  "routing_jobs",
+  "routing_routes",
+  "routing_abort",
+  "idempotency_keys",
+  "payment_intents",
+  "payment_webhook_events",
+  "routing_v2_usage",
+  "routing_v2_state",
+  "fare_distance_cache",
+  "revenue_config",
+  "revenue_entries",
+  "revenue_offers",
+  "revenue_orders",
+  "safety_cases",
+  "driver_reviews",
+  "service_area",
+  "alert_devices",
+  "alerts",
+  "alert_preferences",
+  "alert_jobs",
+  "alert_pilot",
+  "location_overrides",
+  "location_suggestions",
+  "location_revisions",
+  "nav_config",
+  "nav_telemetry"
+];
+const sql = `SELECT
+ (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*') AS tables_total,
+ (SELECT count(*) FROM sqlite_schema WHERE type='index' AND tbl_name NOT GLOB '_cf_*') AS indexes_total,
+ (SELECT count(*) FROM settings) AS settings_rows,
+ ${tables.map(t => '(SELECT count(*) FROM '+t+')').join('+')} AS all_other_rows`;
+async function request(query) {
+  const url = 'https://api.cloudflare.com/client/v4/accounts/'+encodeURIComponent(account)+'/d1/database/'+uuid;
+  const response = await fetch(url+(query?'/query':''), {
+    method: query?'POST':'GET', redirect:'error', signal:AbortSignal.timeout(30000),
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body: query?JSON.stringify({sql:query}):undefined
   });
-  const j = await r.json();
-  if (!r.ok || !j.success) throw new Error("Cloudflare D1 request failed: HTTP " + r.status);
-  return j;
+  if (!response.ok) throw Error();
+  const data = await response.json();
+  if (data.success !== true) throw Error();
+  return data.result;
 }
 try {
-  let found;
-  // Cloudflare D1 API supports pagination. Limit the search before creating.
-  for (let page=1; page<=100; page++) {
-    const reply=await call("?page="+page+"&per_page=50");
-    const records=reply.result;
-    if (!Array.isArray(records)) throw new Error("Invalid inventory.");
-    found=records.find(x=>x.name===name);
-    if (found || (reply.result_info?.total_pages != null ? page>=reply.result_info.total_pages : records.length<50)) break;
-    if (page===100) throw new Error("Too many pages to establish uniqueness; refusing to create a duplicate.");
-  }
-  if (!found) {
-    const created=await call("", "POST", {name});
-    found=created.result;
-
-  } else {
-    console.log("Production D1 database already exists. No change made.");
-  }
-  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(found?.uuid) || found?.name!==name) throw new Error("Unexpected database response.");
-  const check = await call("/"+found.uuid+"/query", "POST", {
-    sql: "SELECT COUNT(*) AS objects FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND name <> '_cf_KV'"
-  });
-  const result = check.result?.[0];
-  if (result?.success !== true || result.results?.[0]?.objects !== 0)
-    throw new Error("Cannot certify a blank database. Stop for independent review.");
-  console.log("Verified blank D1 schema. Bindings have not been checked.");
-  console.log("Database name: "+found.name);
-  console.log("Database UUID: "+found.uuid);
-  console.log("NOT DEPLOYED: No bindings or schema changes performed.");
-} catch (error) {
-  console.error(error.message.startsWith("Cannot certify") ? error.message : "D1 provisioning or validation failed. Verify inventory before retrying.");
-  process.exit(1);
+  if (!account || !token) throw Error();
+  const db = await request();
+  if (db.uuid !== uuid || db.name !== 'matiwheels-production') throw Error();
+  const [result] = await request(sql);
+  const row = result?.results?.[0];
+  if (result?.success !== true || row?.tables_total !== 39 || row.indexes_total !== 67 ||
+      row.settings_rows !== 1 || row.all_other_rows !== 0) throw Error();
+  console.log('Verified pre-launch counts on matiwheels-production. Bindings require separate review.');
+} catch {
+  console.error('Cannot verify clean pre-launch D1 state. No changes attempted.');
+  process.exitCode = 1;
 }
