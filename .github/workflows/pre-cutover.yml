@@ -1,0 +1,30 @@
+name: Pre-cutover isolation
+on:
+  pull_request:
+    paths:
+      - 'scripts/provision-production-d1.mjs'
+      - '.github/workflows/pre-cutover.yml'
+permissions:
+  contents: read
+jobs:
+  signed-out:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --check scripts/provision-production-d1.mjs
+      - name: Require Cloudflare Access on all restricted hosts before cutover
+        run: |
+          node --input-type=module <<'NODE'
+          for (const host of ['matiwheels-pilot.pages.dev','app.matiwheels.com','matiwheels-official-app.pages.dev','preview.matiwheels-official-app.pages.dev']) {
+            for (const path of ['/','/driver/','/api/locations','/api/pilot','/admin/','/admin/readiness','/api/app','/release.json']) {
+              const res=await fetch('https://'+host+path, {redirect:'manual',signal:AbortSignal.timeout(12000)});
+              const target=new URL(res.headers.get('location')||'https://invalid.invalid');
+              const protectedRoute=[302,303,307].includes(res.status)&&target.origin==='https://fragrant-wind-ab8e.cloudflareaccess.com'&&target.pathname.startsWith('/cdn-cgi/access/login/'+host);
+              console.log(host,path,res.status,protectedRoute?'Access challenge':'unverified');
+              if(!protectedRoute) process.exitCode=1;
+            }
+          }
+          NODE

@@ -3,7 +3,7 @@
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests
   Strict-Transport-Security: max-age=31536000
 /*.html
   Cache-Control: public, max-age=300
@@ -16,7 +16,12 @@
 /assets/*
   Cache-Control: public, max-age=604800
 
-/downloads/MatiWheels-v0.58.apk
+/downloads/MatiWheels.apk
   Content-Type: application/vnd.android.package-archive
-  Content-Disposition: attachment; filename="MatiWheels-v0.58.apk"
-  Cache-Control: public, max-age=86400, immutable
+  Content-Disposition: attachment; filename="MatiWheels.apk"
+  Cache-Control: no-store
+
+/downloads/android.json
+  Cache-Control: no-store
+/
+  Cache-Control: no-cache

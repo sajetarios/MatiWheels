@@ -24,7 +24,42 @@ assert(!/mailto:/i.test(html + privacy), "avoid unconfigured email addresses");
 assert(html.includes('href="#partners"') && html.includes('id="partners"'));
 console.log("MatiWheels website smoke tests passed");
 assert(!/pilot|testing|ahead of launch|official launch|illustrative service/i.test(html))
-assert(html.match(/download="MatiWheels-v0.58.apk"/g)?.length >= 2)
+assert(html.match(/href="#install" data-android/g)?.length >= 2)
+assert(!html.includes('.apk') && html.includes('id="android-status"'))
+assert((await get('_headers')).includes('/downloads/MatiWheels.apk'))
 assert((await get('_headers')).includes('application/vnd.android.package-archive'))
 assert((await get('assets/motorcycle.svg')).includes('viewBox="0 0 184 96"'))
 assert(css.includes('#b5d94c') && css.includes('#17191c'))
+
+// Verify the actual packaging entry point as well as the source HTML.
+const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
+const { join } = await import('node:path')
+const { tmpdir } = await import('node:os')
+const { fileURLToPath } = await import('node:url')
+const { spawnSync } = await import('node:child_process')
+const dir = await mkdtemp(join(tmpdir(), 'mw-distribution-'))
+try {
+  const script = fileURLToPath(new URL('tests/package.py', root))
+  const archive = join(dir, 'site.zip')
+  const candidate = join(dir,'unapproved.apk')
+  await writeFile(candidate, 'invalid')
+  const run = (...args) => spawnSync('python', [script, ...args], {encoding:'utf8'})
+  assert.equal(run(candidate, archive).status, 1, 'unapproved binary must be refused')
+  const pin = await get('android-release.json').catch(error=>{
+    if(error.code!=='ENOENT')throw error
+    return null
+  })
+  if (pin===null) {
+    const result=run(archive)
+    assert.equal(result.status,0,result.stderr)
+    const files=spawnSync('unzip',['-Z1',archive],{encoding:'utf8'})
+    assert.equal(files.status,0)
+    assert(files.stdout.includes('index.html') && !/downloads\/|\.apk/i.test(files.stdout))
+  } else {
+    const info=JSON.parse(pin)
+    assert(Number.isSafeInteger(info.code) && info.code>=59 && /^[0-9a-f]{64}$/.test(info.sha256))
+    assert.notEqual(info.sha256,'6e02680c38c0a72b186ed4de722e665a6150e14246e40bea70beae83a88cb5ce')
+    assert.notEqual(run(archive).status,0)
+  }
+} finally {await rm(dir,{force:true,recursive:true})}
+await import('./rate-sync.mjs')
