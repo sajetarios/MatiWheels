@@ -39,6 +39,7 @@ const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 export default {
  async fetch(request,env,ctx) {
   const url=new URL(request.url);
+  if(url.pathname==='/admin'||url.pathname.startsWith('/admin/'))return serveOwner(request,url);
   if(url.pathname!=='/api/fare-rates')return env.ASSETS.fetch(request);
   if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}});
   if(url.search)return new Response(null,{status:400,headers});
@@ -64,3 +65,61 @@ export default {
   }
  }
 };
+
+// Access protects /admin and descendants on the apex under the existing owner application.
+// The official origin independently verifies the signed assertion and pinned owner.
+const consoleOrigin = 'https://matiwheels-official-app.pages.dev';
+const sharedScripts = new Set(['coverage.js','locations.js','tariff-preview.js','sessions.js']);
+const consoleScripts = new Set(['admin.js','revenue-ui.js','simulation.js']);
+async function serveOwner(request,url) {
+  const headers = new Headers({
+    'Cache-Control':'private, no-store',
+    'Referrer-Policy':'no-referrer',
+    'X-Content-Type-Options':'nosniff',
+    'X-Frame-Options':'DENY',
+    'X-Robots-Tag':'noindex, nofollow',
+    'Content-Security-Policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  });
+  const deny = status => new Response('Unavailable',{status,headers});
+  if(url.origin!=='https://matiwheels.com') return deny(404);
+  const h=request.headers;
+  const assertion=h.get('Cf-Access-Jwt-Assertion');
+  if(!assertion || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(assertion)) return deny(403);
+  const path=url.pathname;
+  const name=path.slice('/admin/'.length);
+  const action=path==='/admin/placements';
+  const page=path==='/admin/' || path==='/admin';
+  const script=sharedScripts.has(name)||consoleScripts.has(name);
+  if(!page && !action && !script && path!=='/admin/readiness') return deny(404);
+  if(request.method!==(action?'POST':'GET')) return deny(405);
+  if(h.has('Origin') && h.get('Origin')!==url.origin) return deny(403);
+  const upstream=new Headers({Cookie:'CF_Authorization='+assertion});
+  if(action){
+    if(h.get('Origin')!==url.origin || h.get('X-MW-Browser')!=='1' ||
+       !/^application\/json(?:;|$)/i.test(h.get('Content-Type')||'')) return deny(403);
+    const auth=h.get('Authorization')||'';
+    const ownerCookies=(h.get('Cookie')||'').split(';').map(s=>s.trim())
+      .filter(s=>/^__Host-mw-admin-[a-f0-9]{32}=[a-f0-9]{32}$/.test(s));
+    upstream.set('Cookie',[upstream.get('Cookie'),...ownerCookies].join('; '));
+    upstream.set('Authorization',auth);
+    upstream.set('X-MW-Browser','1');
+    upstream.set('Origin',consoleOrigin);
+    upstream.set('Content-Type','application/json');
+  }
+  const target=page?'/admin/':sharedScripts.has(name)?'/'+name:path;
+  try {
+    const res=await fetch(consoleOrigin+target,{method:request.method,headers:upstream,
+      body:action?request.body:undefined,redirect:'manual',cache:'no-store'});
+    const mime=res.headers.get('Content-Type')||'';
+    if(res.status>=300 && res.status<400) return deny(403);
+    if(!(page?/^text\/html\b/i:script?/^(text|application)\/javascript\b/i:/^application\/json\b/i).test(mime))
+      return deny(res.status===403?403:502);
+    headers.set('Content-Type',mime);
+    if(action) for(const cookie of res.headers.getSetCookie()){
+      if(/^__Host-mw-admin-[a-f0-9]{32}=(?:[a-f0-9]{32})?; Path=\/; HttpOnly; Secure; SameSite=Strict(?:; Max-Age=0)?$/.test(cookie))
+        headers.append('Set-Cookie',cookie);
+    }
+    const body=page?(await res.text()).replace(/src="\/(coverage|locations|tariff-preview|sessions)\.js/g,'src="/admin/$1.js'):res.body;
+    return new Response(body,{status:res.status,headers});
+  } catch {return deny(502)}
+}

@@ -1,1 +1,1 @@
-{"version":1,"include":["/api/fare-rates"],"exclude":[]}
+{"version":1,"include":["/api/fare-rates","/admin","/admin/*"],"exclude":[]}
