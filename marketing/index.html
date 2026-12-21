@@ -15,9 +15,9 @@
   <meta property="og:title" content="Mati City Ride-Hailing App | MatiWheels">
   <meta property="og:description" content="Compare car, pedicab and motorcycle options in Mati City, Davao Oriental. Plan a route, check estimated fares or apply as a driver. Registration is free.">
   <meta property="og:url" content="https://matiwheels.com/">
-  <meta property="og:image" content="https://matiwheels.com/assets/fortuner.webp">
+  <meta property="og:image" content="https://matiwheels.com/assets/mati-baywalk.webp">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/styles.css?v=travel-1">
+  <link rel="stylesheet" href="/styles.css?v=motion-1">
   <script src="/site.js?v=local-2" defer></script>
 </head>
 <body itemscope itemtype="https://schema.org/WebSite">
@@ -49,9 +49,9 @@
   <section class="hero" aria-labelledby="hero-heading">
     <div class="container hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="eyebrow-icon" aria-hidden="true">✳</span> Made for Mati City, Davao Oriental</p>
-        <h1 id="hero-heading">Your city.<br>Your ride.<br><span>Your Mati.</span></h1>
-        <p class="hero-lead">MatiWheels is a ride-hailing app for Mati City, Davao Oriental. Compare ride options and plan your route from the public market to Mati Baywalk.</p>
+        <p class="eyebrow"><span class="hero-location-dot" aria-hidden="true"></span> Made for Mati City, Davao Oriental</p>
+        <h1 id="hero-heading">Mati moves<br><span>with you.</span></h1>
+        <p class="hero-lead">From everyday errands to coastal escapes. Compare car, motorcycle and pedicab rides, and plan your next trip around Mati City.</p>
         <div class="hero-actions">
           <a class="button button-dark" href="#install" data-android>Android availability <span aria-hidden="true">↓</span></a>
           <a class="button button-light" href="https://app.matiwheels.com/?signup=1">Join as passenger <span aria-hidden="true">↗</span></a>
@@ -60,20 +60,66 @@
         <div class="hero-note">Android download paused pending verification.</div>
         <p class="platform"><a href="https://app.matiwheels.com/">Open web app</a> · <a href="#install">iPhone instructions</a> · <a href="#drivers">Drive with us</a></p>
       </div>
-      <div class="hero-art" aria-label="MatiWheels car and route illustration">
-        <div class="hero-circle circle-one" aria-hidden="true"></div>
-        <div class="hero-circle circle-two" aria-hidden="true"></div>
-        <svg class="route-lines" viewBox="0 0 600 530" fill="none" aria-hidden="true"><path d="M40 418C106 325 145 446 213 360S331 193 435 215 512 102 562 78" stroke="#e9f3b4" stroke-width="42" stroke-linecap="round"/><path d="M40 418C106 325 145 446 213 360S331 193 435 215 512 102 562 78" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-dasharray="8 12"/><circle cx="40" cy="418" r="15" fill="#657c16" stroke="#fff" stroke-width="8"/><circle cx="562" cy="78" r="15" fill="#657c16" stroke="#fff" stroke-width="8"/></svg>
-        <div class="map-tag tag-start"><span aria-hidden="true">●</span> Mati City</div>
-        <div class="map-tag tag-end"><span aria-hidden="true">●</span> Mati Baywalk</div>
-        <div class="vehicle-stage">
-          <div class="vehicle-glow"></div>
-          <img class="hero-car" src="/assets/fortuner.webp" alt="Example of a car" width="560" height="350">
-        </div>
-        <div class="floating-card favorite-card"><span class="favorite-heart" aria-hidden="true">♥</span><span><strong>Favorite drivers</strong><small>Find familiar faces when available</small></span></div>
-        <div class="floating-card safety-card"><span class="shield-icon" aria-hidden="true">✦</span><span><strong>Safety in focus</strong><small>SOS and trip tools</small></span></div>
-        <p class="art-caption"></p>
-      </div>
+      <figure class="hero-art journey-card" aria-label="Illustrated Mati City journey">
+        <div class="journey-heading"><span class="journey-kicker"><span aria-hidden="true"></span> MATI CITY, IN MOTION</span><strong>From town to coast.</strong></div>
+        <input class="journey-toggle" type="checkbox" id="journey-pause">
+        <label class="journey-pause" for="journey-pause">Pause motion</label>
+        <svg class="journey-map" viewBox="0 0 560 342" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="journey-map-title journey-map-desc">
+          <title id="journey-map-title">A stylized trip from Mati public market to the baywalk</title>
+          <desc id="journey-map-desc">An illustrated coastal town with hills, streets, a bay and a moving ride marker. This is not a real map or a live vehicle location.</desc>
+          <rect width="560" height="342" fill="#e9eee1"/>
+          <path d="M0 0H560V342H430C411 314 428 289 397 260C374 238 394 212 435 189C489 159 457 126 484 103C511 80 465 48 430 0Z" fill="#c9e0df"/>
+          <path d="M430 0C465 48 511 80 484 103C457 126 489 159 435 189C394 212 374 238 397 260C428 289 411 314 430 342" fill="none" stroke="#fffdf2" stroke-width="9"/>
+          <path d="M0 0H270C244 34 221 38 186 49C155 60 140 104 110 110C61 121 31 102 0 133Z" fill="#b7c6a3"/>
+          <path d="M0 40C31 40 52 19 85 24C120 29 118 57 153 51C183 45 210 23 250 12M0 65C38 67 54 43 85 46C116 49 115 81 151 74C176 70 197 46 224 42M0 92C37 92 63 68 90 71C122 75 114 96 148 92" fill="none" stroke="#91a87f" stroke-width="2" stroke-linecap="round"/>
+          <g fill="none" stroke="#f8faf4" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M-10 174H130L197 107H446M-10 242H180L230 192H305L357 140H441M15 320L115 220V129M80 342L200 222V109M177 342V245L231 191V74M250 342V257L306 201V66M310 342V255L357 208V76M358 342V253L433 178M-5 282H165L220 227H375"/>
+          </g>
+          <g fill="#d1d9c4">
+            <rect x="30" y="193" width="29" height="33" rx="5"/><rect x="68" y="195" width="31" height="31" rx="5"/>
+            <rect x="125" y="145" width="34" height="28" rx="5"/><rect x="163" y="129" width="21" height="24" rx="4"/>
+            <rect x="245" y="117" width="43" height="28" rx="5"/><rect x="253" y="153" width="34" height="25" rx="5"/>
+            <rect x="318" y="111" width="25" height="25" rx="4"/><rect x="369" y="104" width="49" height="22" rx="5"/>
+            <rect x="265" y="270" width="30" height="40" rx="5"/><rect x="189" y="278" width="35" height="26" rx="5"/>
+            <rect x="115" y="292" width="35" height="29" rx="5"/><rect x="322" y="272" width="22" height="38" rx="4"/>
+          </g>
+          <g fill="#a5b99a" stroke="#8ba37d" stroke-width="1">
+            <circle cx="35" cy="144" r="9"/><circle cx="53" cy="132" r="6"/><circle cx="72" cy="152" r="8"/><circle cx="95" cy="134" r="9"/>
+            <circle cx="389" cy="64" r="9"/><circle cx="409" cy="72" r="7"/><circle cx="431" cy="60" r="10"/>
+            <circle cx="375" cy="292" r="8"/><circle cx="388" cy="305" r="10"/><circle cx="359" cy="307" r="6"/>
+          </g>
+          <g stroke="#9bbfbd" stroke-width="2" fill="none" stroke-linecap="round">
+            <path d="M491 45h34m-20 12h30M485 215h37m-20 12h31M459 287h40m-17 12h44M505 149h26"/>
+          </g>
+          <path d="M112 242H184L234 192H304L356 140H436" fill="none" stroke="#fff" stroke-width="17" stroke-linejoin="round" stroke-linecap="round"/>
+          <path d="M112 242H184L234 192H304L356 140H436" fill="none" stroke="#728b31" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="journey-trace" d="M112 242H184L234 192H304L356 140H436" fill="none" stroke="#dcecae" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 12"/>
+          <circle cx="112" cy="242" r="9" fill="#fff" stroke="#52692b" stroke-width="4"/>
+          <g transform="translate(436 140)">
+            <path d="M0 0C-8-9-18-19-18-31a18 18 0 0 1 36 0C18-19 8-9 0 0Z" fill="#26352d" stroke="#fff" stroke-width="3"/>
+            <circle cy="-31" r="6" fill="#c7db89"/>
+          </g>
+          <g fill="#26352d" font-family="system-ui,sans-serif" font-weight="700" font-size="13">
+            <rect x="23" y="256" width="139" height="30" rx="15" fill="#fff" fill-opacity=".96"/>
+            <circle cx="38" cy="271" r="4" fill="#728b31"/><text x="49" y="275">Public market</text>
+            <rect x="366" y="76" width="145" height="30" rx="15" fill="#fff" fill-opacity=".96"/>
+            <circle cx="381" cy="91" r="4" fill="#728b31"/><text x="392" y="95">Mati Baywalk</text>
+          </g>
+          <g fill="#617a77" font-family="system-ui,sans-serif" font-weight="600" font-size="11" letter-spacing="2">
+            <text x="467" y="262" transform="rotate(-90 467 262)">PUJADA BAY</text>
+          </g>
+          <g transform="translate(22 15)">
+            <rect width="101" height="27" rx="13.5" fill="#fff" fill-opacity=".82"/>
+            <text x="12" y="18" fill="#52694b" font-family="system-ui,sans-serif" font-weight="700" font-size="10" letter-spacing="1.3">COASTAL MATI</text>
+          </g>
+          <g class="journey-rider" transform="translate(234 192)">
+            <circle r="19" fill="#26352d" fill-opacity=".15"/>
+            <circle r="15" fill="#26352d" stroke="#fff" stroke-width="2.5"/>
+            <path d="M-6 -7L8 0 -6 7 -3 0Z" fill="#c7db89" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <figcaption class="journey-footer"><div class="journey-route"><span class="journey-route-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="18" r="2"/><path d="M7 18h4a4 4 0 0 0 0-8H9a3 3 0 0 1 0-6h6"/><path d="m15 1 3 3-3 3"/></svg></span><span><strong>Everyday journeys</strong><small>Illustrated route · Not live GPS</small></span></div><a class="journey-link" href="#rides">Explore rides <span aria-hidden="true">↗</span></a></figcaption>
+      </figure>
     </div>
   </section>
 
