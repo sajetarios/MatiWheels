@@ -1,6 +1,6 @@
 import {arm,updateMotion,needsFix,endParking,validBinding,checkedProfile,HOUR} from "./availability.js";
 import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
-import { submitReview, readReview, decideReview } from "./driver-review.js";
+import { correctionDetails, submitReview, readReview, decideReview } from "./driver-review.js";
 import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js";
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
@@ -1147,6 +1147,7 @@ class Pilot {
       check(this.alertsFor(u), "Alerts are not enabled for this account.", 403);
       return center(this,q,u.id,u.role,this.session,row.sessionExpiry);
     }
+    if(op==="correctionDetails") return correctionDetails(this,u,q);
     if(op==="submitVerification") return submitReview(this,u,q);
     if(op==="locations") return publicLocationsDelta(this.db);
     if(op==="suggestLocation") return submitLocationSuggestion(this,u,q);

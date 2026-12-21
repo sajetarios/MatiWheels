@@ -25,7 +25,8 @@ function driverReviewPanel(box,c,v){
     add(panel,'Before you can accept rides, Super Admin needs to verify your identity and vehicle.')
     if(c.state==='correction'&&c.savedRevision&&c.deadline>Date.now()){
       const needed=Object.keys(c.savedLabels).filter(k=>!c.savedKeys.includes(k)).map(k=>c.savedLabels[k])
-      add(panel,needed.length?'Replace only · '+needed.join(', '):'Details only · No new photos needed')
+      if(needed.length)add(panel,'Requested photos · '+needed.join(', '))
+      if(c.editFields?.length)add(panel,'Requested details · '+c.editFields.join(', '))
       add(panel,'Saved photos available until '+new Date(c.deadline).toLocaleString('en-PH'))
     }else add(panel,'Have your ID, vehicle photos and documents ready. You can check everything before you send it.')
     add(panel,c.state==='correction'?'Update and resubmit':'Complete verification',()=>driverReviewForm(box,c,v)).className='primary'
@@ -66,11 +67,25 @@ async function reviewJPEG(file){
   }finally{URL.revokeObjectURL(url)}
 }
 
-function driverReviewForm(box,c,v){
+async function driverReviewForm(box,c,v){
+  const session=token,old=c.privateReview?c.vehicle||{}:{}
+  let plan
+  if(c.state==='correction'&&c.savedRevision&&c.deadline>Date.now()){
+    const status=reviewNode(box,'p','Checking saved details…')
+    status.setAttribute('role','status')
+    try{
+      plan=await fleetAPI('correctionDetails',{revision:c.revision})
+      if(token!==session||!status.isConnected)return
+    }catch(e){
+      if(token===session&&status.isConnected)status.textContent=e.message||'Refresh to load your saved details.'
+      return
+    }
+  }
+  const saved=plan?.saved||[]
+  const locked=key=>plan&&!plan.unlocked.includes(key)
+  const formatDate=value=>new Date(value+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})
   editingApplication=true
   box.replaceChildren()
-  const saved=c.state==='correction'&&c.deadline>Date.now()?c.savedKeys||[]:[]
-  const session=token,old=c.privateReview?c.vehicle||{}:{}
   const node=reviewNode
   const form=node(box,'form','','verifyForm')
   form.autocomplete='off'
@@ -182,7 +197,11 @@ function driverReviewForm(box,c,v){
 
   if(c.note)node(driverPage,'p','From the reviewer · '+c.note,'reviewNotice')
   if(t.approved)node(driverPage,'p','Sending a new application pauses your driver access until approval.','reviewNotice')
-  const fullName=field(driverPage,'name','Full name as shown on your ID')
+  const fullName=field(driverPage,'name','Full name as shown on your ID','text',plan?.values.name)
+  if(locked('name')){
+    fullName.disabled=true
+    node(fullName.parentElement,'span','On file · Locked','reviewFileStatus')
+  }
   fullName.maxLength=100
   fullName.placeholder='e.g. Juan Dela Cruz'
   const group=node(driverPage,'fieldset','','reviewTypes')
@@ -267,6 +286,22 @@ function driverReviewForm(box,c,v){
   function photoCard(key,label){
     const wrapper=node(files,'div','','reviewFile')
     node(wrapper,'h2',label)
+    const date=dateFor[key]
+    function expiry(){
+      if(!requirements.dates[date])return
+      const value=plan?.values[date]
+      if(locked(date)){
+        fields[date]={value}
+        node(wrapper,'p',requirements.dates[date]+' · '+formatDate(value)+' · Locked','reviewHint')
+      }else field(wrapper,date,requirements.dates[date]+' date','date',plan?.expired.includes(key)?'':value)
+    }
+    if(saved.includes(key)){
+      wrapper.classList.add('ready')
+      node(wrapper,'span','🔒 On file · No upload needed','reviewFileStatus')
+      expiry()
+      return {wrapper,saved:true,clear(){}}
+    }
+    if(plan?.expired.includes(key))node(wrapper,'p','Expired · Add the renewed document and its new expiry date.','reviewNotice')
     const hint=photoTips[key]&&node(wrapper,'p',photoTips[key],'reviewHint')
     const preview=action(wrapper,'',()=>{
       const large=preview.classList.toggle('expanded')
@@ -295,20 +330,9 @@ function driverReviewForm(box,c,v){
     const status=node(wrapper,'span','','reviewFileStatus')
     status.setAttribute('role','status')
     errorFor(input,wrapper,hint)
-    const date=dateFor[key]
-    if(requirements.dates[date])field(wrapper,date,requirements.dates[date]+' date','date')
+    expiry()
     const item={wrapper,input,data:null,clear,preparing:false}
-    item.saved=saved.includes(key)&&(params().v===v||['portrait','identity','license'].includes(key))
-    function showSaved(){
-      input.required=!item.saved
-      if(item.saved){
-        caption.textContent='Replace'
-        input.setAttribute('aria-label','Replace saved photo for '+label)
-        status.textContent='On file · No upload needed'
-        wrapper.classList.add('ready')
-      }else if(c.savedLabels?.[key])status.textContent='Replacement required'
-    }
-    showSaved()
+    if(plan&&!plan.expired.includes(key))status.textContent='Replacement required'
     function clear(){
       input.value=''
       item.data=null
@@ -321,7 +345,7 @@ function driverReviewForm(box,c,v){
       caption.textContent='Add photo'
       input.setAttribute('aria-label','Add photo for '+label)
       status.textContent=''
-      showSaved()
+      if(plan)status.textContent='Replacement required'
       setError(input,'')
       agree.checked=false
       updateCount()
@@ -379,7 +403,8 @@ function driverReviewForm(box,c,v){
     }
     requirements=driverRequirements(a.v,a)
     const {docs}=requirements
-    prompt.textContent='What to prepare · '+Object.keys(docs).length+' photos'
+    const needed=Object.keys(docs).filter(key=>!saved.includes(key))
+    prompt.textContent=needed.length?'Photos to upload · '+needed.length:'No uploads needed'
     list.replaceChildren()
     // Drop irrelevant files immediately. A different vehicle needs fresh vehicle evidence.
     for(const [key,item] of Object.entries(attachments)){
@@ -392,7 +417,7 @@ function driverReviewForm(box,c,v){
       }
     }
     for(const [key,label] of Object.entries(docs)){
-      node(list,'li',label)
+      if(needed.includes(key))node(list,'li',label)
       const item=attachments[key]??=photoCard(key,label)
       files.append(item.wrapper)
     }
@@ -426,7 +451,7 @@ function driverReviewForm(box,c,v){
       const block=node(summary,'div','','reviewGroup')
       const top=node(block,'div','','reviewGroupTitle')
       node(top,'h2',steps[index])
-      action(top,'Edit',()=>openStep(index),'reviewEdit').setAttribute('aria-label','Edit '+steps[index].toLowerCase())
+      if(active.includes(index))action(top,'Edit',()=>openStep(index),'reviewEdit').setAttribute('aria-label','Edit '+steps[index].toLowerCase())
       const dl=node(block,'dl','')
       for(const [label,value] of rows){
         if(!value)continue
@@ -438,7 +463,7 @@ function driverReviewForm(box,c,v){
   const alert=node(sheet,'p','','reviewError')
   alert.setAttribute('role','alert')
   const actions=node(sheet,'div','','reviewActions')
-  const back=action(actions,'Back',()=>openStep(step-1),'reviewBack')
+  const back=action(actions,'Back',()=>openStep(active[active.indexOf(step)-1]),'reviewBack')
   const next=action(actions,'Continue',advance,'reviewNext')
   const send=node(actions,'button','Submit for review','reviewNext')
   send.type='submit'
@@ -452,7 +477,7 @@ function driverReviewForm(box,c,v){
     if(sending)return
     step=index
     if(step===3)buildSummary()
-    count.textContent='Step '+(step+1)+' of 4'
+    count.textContent='Step '+(active.indexOf(step)+1)+' of '+active.length
     markers.forEach((mark,i)=>{
       mark.classList.toggle('done',i<step)
       if(i===step)mark.setAttribute('aria-current','step')
@@ -461,10 +486,10 @@ function driverReviewForm(box,c,v){
     })
     heading.textContent=titles[step]
     heading.setAttribute('aria-label',count.textContent+' · '+titles[step])
-    back.hidden=step===0
+    back.hidden=step===active[0]
     next.hidden=step===3
     send.hidden=step!==3
-    next.textContent=step===2?'Review details':'Continue'
+    next.textContent=active[active.indexOf(step)+1]===3?'Review details':'Continue'
     alert.textContent=''
     heading.focus({preventScroll:true})
     scrollTo(0,0)
@@ -511,7 +536,7 @@ function driverReviewForm(box,c,v){
     return false
   }
   function advance(){
-    if(!sending&&step<3&&validPage(step))openStep(step+1)
+    if(!sending&&step<3&&validPage(step))openStep(active[active.indexOf(step)+1])
   }
   function changed(event){
     dirty=true
@@ -540,11 +565,14 @@ function driverReviewForm(box,c,v){
     if(step<3){advance();return}
     for(let index=0;index<4;index++)if(!validPage(index))return
     const a={...params(),images:{},consent:agree.checked}
-    for(const key of ['name','plate','make','model','color',...Object.keys(requirements.dates)])
-      a[key]=fields[key].value.trim()
-    a.body=a.v===2?body.value.trim():''
-    a.year=Number(year.value)
-    a.seats=Number(seats.value)
+    for(const key of ['name',...Object.keys(requirements.dates)])
+      if(!locked(key))a[key]=fields[key].value.trim()
+    if(!plan||plan.vehicleEditable){
+      for(const key of ['plate','make','model','color'])a[key]=fields[key].value.trim()
+      a.body=a.v===2?body.value.trim():''
+      a.year=Number(year.value)
+      a.seats=Number(seats.value)
+    }
     a.allowReuse=true
     for(const key of Object.keys(requirements.docs))if(attachments[key].data)a.images[key]=attachments[key].data
     sending=true
@@ -574,5 +602,23 @@ function driverReviewForm(box,c,v){
     }
   }
   configure(true)
-  openStep(0)
+  const active=[0,1,2,3]
+  if(plan){
+    for(const input of [...radios,power,ownership,permit])input.disabled=true
+    if(!plan.vehicleEditable){
+      for(const input of vehiclePage.querySelectorAll('input,select'))input.disabled=true
+      active.splice(active.indexOf(1),1)
+    }
+    if(locked('name'))active.shift()
+    const needsPhotos=Object.keys(requirements.docs).some(key=>!saved.includes(key))
+    if(!needsPhotos&&!plan.unlocked.some(key=>key.endsWith('Until')))active.splice(active.indexOf(2),1)
+    titles[2]=needsPhotos?'Update requested photos':'Correct expiry dates'
+    if(active[0]!==0&&c.note)pages[active[0]].prepend(node(pages[active[0]],'p','From the reviewer · '+c.note,'reviewNotice'))
+    const notice=node(sheet,'p','Only requested or expired items need an update. Everything else stays locked.','reviewHint')
+    sheet.insertBefore(notice,heading)
+    progress.style.gridTemplateColumns='repeat('+active.length+',1fr)'
+    markers.forEach((mark,i)=>{if(!active.includes(i))mark.remove()})
+    for(const item of Object.values(attachments))if(item.saved)files.append(item.wrapper)
+  }
+  openStep(active[0])
 }
