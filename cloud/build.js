@@ -44,7 +44,7 @@ await writeFile(
   output + "/_routes.json",
   JSON.stringify({
     version: 1,
-    include: devices ? ["/*"] : ["/api/*", "/admin/placements"],
+    include: devices ? ["/*"] : ["/api/*", "/admin*"],
     exclude: [],
   }),
 );

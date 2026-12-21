@@ -904,3 +904,17 @@ test("Opt-in production push keeps paired matching and phone tests private",asyn
  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides WHERE stage<6").get().n,0);
  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM alerts WHERE owner='d2'").get().n,0);
 });
+
+test("Official app host keeps driver review and excludes admin and payment callbacks", async t => {
+  const origin = "https://app.matiwheels.com";
+  const {env} = await dispatchFixture(t,{d1:4,d2:4});
+  for (const path of ["/admin","/admin/","/admin/placements","/api/v2/webhooks/payment"]) {
+    const response = await worker.fetch(new Request(origin+path),env,{});
+    assert.equal(response.status,404);
+  }
+  const routes = JSON.parse(readFileSync("out/pages/_routes.json","utf8"));
+  assert.ok(routes.include.includes("/admin*"));
+  const result = await api(env,{role:"driver",op:"get"},{origin,token:"4".repeat(64)});
+  assert.equal(result.status,200);
+  assert.equal(result.data.publicReview,true);
+});
