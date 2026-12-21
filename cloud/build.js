@@ -10,7 +10,7 @@ try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", 
 const devices = process.argv.includes("--device-test");
 const official = process.argv.includes('--official');
 if (official && devices) throw Error('Cannot combine official and test builds');
-const output = devices ? "out/device-test" : "out/pages";
+const output = official ? "out/official" : devices ? "out/device-test" : "out/pages";
 await rm(output, { force: true, recursive: true });
 await cp("web", output, { recursive: true });
 if (!official && !devices) {

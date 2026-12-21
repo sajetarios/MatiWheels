@@ -60,7 +60,7 @@ function makeEnv(db, extra = {}) {
   };
 }
 
-async function api(env, body, { path = "/api/pilot", token = "", headers = {}, origin = "https://localhost" } = {}) {
+async function api(env, body, { path = "/api/pilot", token = "", headers = {}, origin = "https://localhost", handler = worker } = {}) {
   const req = new Request(origin + path, {
     method: "POST",
     headers: {
@@ -70,7 +70,7 @@ async function api(env, body, { path = "/api/pilot", token = "", headers = {}, o
     },
     body: JSON.stringify(body),
   });
-  const res = await worker.fetch(req, env, {});
+  const res = await handler.fetch(req, env, {});
   return { status: res.status, data: await res.json() };
 }
 
@@ -908,13 +908,19 @@ test("Opt-in production push keeps paired matching and phone tests private",asyn
 test("Official app host keeps driver review and excludes admin and payment callbacks", async t => {
   const origin = "https://app.matiwheels.com";
   const {env} = await dispatchFixture(t,{d1:4,d2:4});
+  const {default:official}=await import('../out/official/_worker.js');
+  assert.equal((await worker.fetch(new Request(origin+'/api/pilot'),env,{})).status,403);
+  const {DB,MW_MEDIA,MW_ADMIN_KEY,MW_PEPPER,...rest}=env;
+  DB.sqlite.exec(readFileSync('cloud/official-identity.sql','utf8'));
+  const bindings={...rest,OFFICIAL_DB:DB,OFFICIAL_MEDIA:MW_MEDIA,OFFICIAL_PEPPER:MW_PEPPER,
+    OFFICIAL_ADMIN_KEY:MW_ADMIN_KEY,MW_PRODUCTION_MODE:'true'};
   for (const path of ["/admin","/admin/","/admin/placements","/api/v2/webhooks/payment"]) {
-    const response = await worker.fetch(new Request(origin+path),env,{});
+    const response = await official.fetch(new Request(origin+path),bindings,{});
     assert.equal(response.status,404);
   }
-  const routes = JSON.parse(readFileSync("out/pages/_routes.json","utf8"));
+  const routes = JSON.parse(readFileSync("out/official/_routes.json","utf8"));
   assert.ok(routes.include.includes("/admin*"));
-  const result = await api(env,{role:"driver",op:"get"},{origin,token:"4".repeat(64)});
+  const result = await api(bindings,{role:"driver",op:"get"},{handler:official,path:"/api/app",origin,token:"4".repeat(64)});
   assert.equal(result.status,200);
   assert.equal(result.data.publicReview,true);
 });
