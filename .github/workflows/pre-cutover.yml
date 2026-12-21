@@ -33,6 +33,11 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           const get=async path=>fetch('https://app.matiwheels.com'+path,{redirect:'manual',signal:AbortSignal.timeout(12000)});
+          for(const route of ['/','/driver/','/release.json','/api/locations','/api/app','/admin/']) {
+            const probe=await get(route+'?revision='+Date.now());
+            const loc=new URL(probe.headers.get('location')||'/',probe.url);
+            console.log('Route',route,probe.status,probe.headers.get('cf-cache-status'),loc.hostname,loc.pathname.startsWith('/cdn-cgi/access/login/')?loc.pathname.split('/')[4]:'');
+          }
           const metadata=await get('/release.json');
           if(metadata.status!==200){
             const target = new URL(metadata.headers.get('location')||'/',metadata.url);
