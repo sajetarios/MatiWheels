@@ -1,0 +1,40 @@
+name: MatiWheels
+options:
+  deploymentTarget:
+    iOS: '16.4'
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk.git
+    from: 12.0.0
+targets:
+  MatiWheels:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: GoogleService-Info.plist
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ph.matiwheels.driverapp
+        SWIFT_VERSION: '5.0'
+        TARGETED_DEVICE_FAMILY: '1,2'
+        CODE_SIGN_STYLE: Automatic
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: '0.1'
+    dependencies:
+      - package: Firebase
+        product: FirebaseMessaging
+    info:
+      path: Info.plist
+      properties:
+        UILaunchScreen: {}
+        UIBackgroundModes: [location, remote-notification]
+        NSLocationWhenInUseUsageDescription: MatiWheels uses your location for pickup and nearby requests. While online, driver location can update in the background for up to one hour.
+        NSCameraUsageDescription: Take a driver verification photo.
+        NSPhotoLibraryUsageDescription: Select a verification photo.
+        FirebaseAppDelegateProxyEnabled: false
+    entitlements:
+      path: MatiWheels.entitlements
+      properties:
+        aps-environment: development

@@ -311,7 +311,7 @@ export async function center(p, q, owner, role, session, expiry) {
     };
   }
   if (q.op === "alertRegister") {
-    const native = q.channel === "android",
+    const native = q.channel === "android" || q.channel === "ios",
       s = q.subscription;
     if (native)
       check(
@@ -319,7 +319,7 @@ export async function center(p, q, owner, role, session, expiry) {
           role !== "admin" &&
           typeof s === "string" &&
           /^[\w:-]{40,2048}$/.test(s),
-        "Android alerts are unavailable.",
+        "Native notifications are unavailable.",
         503,
       );
     else {
@@ -494,6 +494,11 @@ async function fcm(account, token, ticket, ttl) {
           token,
           data: { ticket },
           android: { priority: "high", ttl: ttl + "s" },
+          apns: {
+            headers: {"apns-push-type":"alert","apns-priority":"10","apns-collapse-id":ticket,
+              "apns-expiration":String(Math.floor(Date.now()/1000)+ttl)},
+            payload:{aps:{alert:{title:"MatiWheels",body:"Open your inbox to review a new notification."},sound:"default"}},
+          },
         },
       }),
     },

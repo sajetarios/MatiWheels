@@ -1,0 +1,5 @@
+GoogleService-Info.plist
+*.xcodeproj/
+DerivedData/
+Info.plist
+*.entitlements
