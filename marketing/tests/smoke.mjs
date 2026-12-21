@@ -62,3 +62,4 @@ try {
     assert.notEqual(run(archive).status,0)
   }
 } finally {await rm(dir,{force:true,recursive:true})}
+await import('./rate-sync.mjs')

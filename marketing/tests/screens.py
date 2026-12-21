@@ -5,6 +5,14 @@ with sync_playwright() as engines:
     for engine in (engines.chromium, engines.webkit):
         browser = engine.launch()
         page = browser.new_page(reduced_motion="reduce")
+        defaults = dict(schema=1, checkedAt=1800000000000, groupPercent=5, roads=[None,None], fuelCents=6950)
+        data = dict(defaults)
+        def serve_rates(route):
+            if data:
+                route.fulfill(json=data)
+            else:
+                route.fulfill(status=503)
+        page.route("**/api/fare-rates", serve_rates)
         for width, height in [(320,568),(390,844),(430,932),(844,390),(768,1024),(1024,768),(1041,810),(1366,768),(1920,1080)]:
             page.set_viewport_size(dict(width=width, height=height))
             for route in ["/","/privacy/","/404.html"]:
@@ -63,4 +71,30 @@ with sync_playwright() as engines:
             page.locator(".mw-options button").nth(i).click()
             assert page.locator(".mw-slide").nth(i).is_visible()
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        # Reload through the same refresh path used after connectivity resumes.
+        def sync_rates(expected):
+            page.evaluate("window.dispatchEvent(new Event('online'))")
+            page.wait_for_function("t=>document.querySelector('.sum')?.textContent===t",arg=expected,timeout=5000)
+        page.fill("#people","10")
+        page.locator("#invoice").scroll_into_view_if_needed()
+        data["groupPercent"]=0
+        sync_rates("₱374.00")
+        data["groupPercent"]=10
+        data["roads"]=[dict(vehicle=0,model="road",baseCents=7000,includedMeters=1000,perKmCents=1000,thresholdMeters=3000,laterKmCents=2000,minuteCents=100),
+                       dict(vehicle=1,model="road",baseCents=6000,includedMeters=2000,perKmCents=1000,thresholdMeters=7000,laterKmCents=1500,minuteCents=100)]
+        data["fuelCents"]=8500
+        sync_rates("₱287.10")
+        page.locator(".fare-types button").nth(1).click()
+        assert page.inner_text(".sum")=="₱28.00"
+        assert "₱4.00/km" in page.locator("#formula").text_content()
+        page.locator(".fare-types button").nth(2).click()
+        assert page.locator("#minutes").is_visible()
+        assert page.inner_text(".sum")=="₱105.00"
+        data.clear()
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.wait_for_selector("#retryRates")
+        assert not page.locator(".sum").count()
+        data.update(defaults)
+        page.click("#retryRates")
+        assert page.inner_text(".sum")=="₱80.00"
         browser.close()
