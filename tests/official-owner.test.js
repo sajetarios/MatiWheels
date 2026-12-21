@@ -77,6 +77,18 @@ test("verify Access signature, application, validity and subject for the admin o
     );
   };
   const id = await verify();
+  const cookie = new Request(ownerOrigin + "/admin/", {
+    headers: { Cookie: "CF_Authorization=" + signed },
+  });
+  assert.equal(
+    await ownerIdentity(cookie, async () => [{ ...jwk, kid: "test" }]),
+    id,
+  );
+  cookie.headers.set("Cf-Access-Jwt-Assertion", "invalid");
+  assert.equal(
+    await ownerIdentity(cookie, async () => [{ ...jwk, kid: "test" }]),
+    null,
+  );
   await exerciseWorker(signed, { ...jwk, kid: "test" }, async () => {
     await verify({ sub: "other" });
     return signed;

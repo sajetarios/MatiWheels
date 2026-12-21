@@ -367,8 +367,17 @@ def pwa_session_reopen(browser):
         state["failure"] = None
         page.evaluate("window.dispatchEvent(new Event('online'))")
         page.wait_for_function("role=>t?.role===role", arg=role)
+        # A background refresh in the old page must not consume the 401
+        # before reload. Revoke only after the old process is fully closed.
+        restored = ctx.storage_state()
+        ctx.close()
         state["failure"] = "revoked"
-        page.reload()
+        ctx = context(restored)
+        page = ctx.new_page()
+        with page.expect_response(lambda r: r.url == origin + "/api/pilot" and r.status == 401
+                                  and r.request.post_data_json.get("op") == "get"
+                                  and r.request.post_data_json.get("role") == role):
+            page.goto(origin + "/")
         page.wait_for_function("()=>document.querySelector('#authError').textContent.includes('again')")
         assert not page.locator("#app").is_visible()
         assert page.evaluate("role=>portalSessions.read(role)", role) == ""

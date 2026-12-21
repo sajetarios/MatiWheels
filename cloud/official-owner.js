@@ -13,7 +13,7 @@ let cached;
 async function keys() {
   if (cached?.until > Date.now()) return cached.keys;
   const response = await fetch(issuer + "/cdn-cgi/access/certs", {
-    redirect: "error",
+    redirect: "manual",
   });
   if (!response.ok) throw Error("Access keys unavailable");
   const { keys } = await response.json();
@@ -21,21 +21,34 @@ async function keys() {
   cached = { keys, until: Date.now() + 300000 };
   return keys;
 }
-export async function ownerIdentity(request, getKeys = keys) {
+export async function ownerIdentity(request, getKeys = keys, diagnostic = {}) {
   try {
-    const token = request.headers.get("Cf-Access-Jwt-Assertion");
+    diagnostic.stage = "Access assertion";
+    // Pages can forward the Access cookie instead of the assertion header.
+    // Both transports must pass the exact same cryptographic checks.
+    const token =
+      request.headers.get("Cf-Access-Jwt-Assertion") ??
+      request.headers
+        .get("Cookie")
+        ?.split(";")
+        .map((x) => x.trim())
+        .find((x) => x.startsWith("CF_Authorization="))
+        ?.slice("CF_Authorization=".length);
     if (
       !token ||
       token.length > 16384 ||
       new URL(request.url).origin !== ownerOrigin
     )
       return null;
+    diagnostic.stage = "Token format";
     const parts = token.split(".");
     if (parts.length !== 3) return null;
     const { alg, kid } = parse(parts[0]);
     if (alg !== "RS256" || !kid) return null;
+    diagnostic.stage = "Verification keys";
     const key = (await getKeys()).find((k) => k.kid === kid && k.kty === "RSA");
     if (!key) return null;
+    diagnostic.stage = "Signature";
     const algorithm = "RSASSA-PKCS1-v1_5";
     const pub = await crypto.subtle.importKey(
       "jwk",
@@ -47,8 +60,17 @@ export async function ownerIdentity(request, getKeys = keys) {
     const input = new TextEncoder().encode(parts[0] + "." + parts[1]);
     if (!(await crypto.subtle.verify(algorithm, pub, bytes(parts[2]), input)))
       return null;
+    diagnostic.stage = "Signed claims";
     const { iss, aud, exp, nbf, iat, type, sub, email } = parse(parts[1]);
     const now = Date.now() / 1000;
+    diagnostic.stage =
+      iss !== issuer
+        ? "Issuer"
+        : !Array.isArray(aud) || !aud.includes(audience)
+          ? "Audience"
+          : type !== "app"
+            ? "Application type"
+            : "Lifetime or subject";
     if (
       iss !== issuer ||
       !Array.isArray(aud) ||
@@ -65,6 +87,7 @@ export async function ownerIdentity(request, getKeys = keys) {
       !sub
     )
       return null;
+    diagnostic.stage = "Subject";
     const digest = await crypto.subtle.digest(
       "SHA-256",
       new TextEncoder().encode(iss + "|" + sub),
