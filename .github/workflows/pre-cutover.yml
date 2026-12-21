@@ -19,7 +19,13 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           for (const host of ['matiwheels-pilot.pages.dev','matiwheels-official-app.pages.dev','preview.matiwheels-official-app.pages.dev']) {
-            for (const path of ['/','/driver/','/api/locations','/api/pilot','/admin/','/admin/readiness','/api/app','/release.json']) {
+            const owner = host==='matiwheels-official-app.pages.dev';
+            if(owner)for(const path of ['/api/locations','/api/app','/api/pilot']){
+              const res=await fetch('https://'+host+path,{redirect:'manual',signal:AbortSignal.timeout(12000)});
+              console.log(host,path,res.status);
+              if(res.status!==403) process.exitCode=1;
+            }
+            for (const path of owner?['/admin/','/admin/readiness','/admin/placements']:['/','/driver/','/api/locations','/api/pilot','/admin/','/admin/readiness','/api/app','/release.json']) {
               const res=await fetch('https://'+host+path, {redirect:'manual',signal:AbortSignal.timeout(12000)});
               const target=new URL(res.headers.get('location')||'https://invalid.invalid');
               const protectedRoute=[302,303,307].includes(res.status)&&target.origin==='https://fragrant-wind-ab8e.cloudflareaccess.com'&&target.pathname.startsWith('/cdn-cgi/access/login/'+host);
@@ -60,7 +66,12 @@ jobs:
             assert.equal(manifest.start_url,'/');
             assert.equal(manifest.scope,'/');
           }
-          for(const path of ['/admin/','/admin/readiness','/api/pilot','/api/v2/webhooks/payment']){
+          for(const path of ['/admin/','/admin/readiness']){
+            const response=await get(path);
+            const target=new URL(response.headers.get('Location')||'https://invalid.invalid');
+            assert.ok(response.status===404 || (response.status===302 && target.origin==='https://fragrant-wind-ab8e.cloudflareaccess.com' && target.pathname.startsWith('/cdn-cgi/access/login/app.matiwheels.com')), path);
+          }
+          for(const path of ['/api/pilot','/api/v2/webhooks/payment']){
             assert.equal((await get(path)).status,404,path);
           }
           assert.equal((await get('/api/locations')).status,200);
