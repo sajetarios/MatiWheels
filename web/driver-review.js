@@ -148,6 +148,23 @@ function driverReviewForm(box,c,v){
     }else input.type=type
     input.required=true
     if(value!==''&&value!=null)input.value=String(value)
+    if(input.type==='date'){
+      const picker=node(wrap,'div','','reviewDate')
+      const face=node(picker,'span','','reviewDateFace')
+      face.setAttribute('aria-hidden','true')
+      const caption=node(face,'span','')
+      const action=node(face,'span','','reviewDateAction')
+      picker.append(input)
+      function renderDate(){
+        caption.textContent=input.valueAsDate
+          ? input.valueAsDate.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'})
+          : 'Select date'
+        action.textContent=input.value?'Change':''
+      }
+      input.addEventListener('input',renderDate)
+      input.addEventListener('change',renderDate)
+      renderDate()
+    }
     fields[key]=input
     errorFor(input,wrap,hint?node(wrap,'span',hint,'reviewHint'):null)
     return input
@@ -462,7 +479,7 @@ function driverReviewForm(box,c,v){
       return item.data||item.saved?'':errors[key].textContent||'Add a photo to continue.'
     }
     if(input.type==='date'){
-      if(!value)return 'Enter the expiry date from your document.'
+      if(!value)return 'Select the expiry date from your document.'
       if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value<localDay(Date.now()))return 'Use a document that is still valid today.'
       return ''
     }

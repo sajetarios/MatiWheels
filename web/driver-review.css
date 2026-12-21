@@ -77,6 +77,31 @@ main:has(.verifyForm) #alert:empty {display:none}
 }
 #pending .reviewField input[type=date] {appearance:auto;cursor:pointer}
 .reviewField input[type=date]::-webkit-date-and-time-value {text-align:left;min-height:1.25em}
+.reviewDateFace {display:none}
+/* Keep native date segments visible for desktop keyboard editing. */
+@media (pointer:coarse) {
+  .reviewDate {position:relative;margin-top:7px;isolation:isolate}
+  .reviewDateFace {
+    display:flex;align-items:center;gap:10px;padding:12px;min-height:50px;
+    background:#f4f8f5;border:1px solid #a4baac;border-radius:13px;
+    font:550 16px/1.3 system-ui,sans-serif;color:#203c2b;
+  }
+  .reviewDateFace::before {
+    content:"";flex:none;width:21px;height:21px;
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23275639' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='3'/%3E%3Cpath d='M7 3v4m10-4v4M3 10h18M8 15l3 3 5-5'/%3E%3C/svg%3E") center/contain no-repeat;
+  }
+  .reviewDateAction {margin-left:auto;font-size:14px;color:#275639;text-decoration:underline}
+  .reviewDateAction:empty {display:none}
+  #pending .reviewDate input[type=date] {
+    position:absolute;inset:0;width:100%;height:100%;min-height:0;
+    opacity:0;padding:0;margin:0;border:0;appearance:none;
+  }
+  #pending .reviewDate input::-webkit-calendar-picker-indicator {
+    position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;
+  }
+  .reviewDate:focus-within .reviewDateFace {outline:3px solid #276742;outline-offset:2px}
+  .reviewDate:has([aria-invalid]) .reviewDateFace {border-color:var(--error);background:#fff7f7}
+}
 .reviewField input::placeholder {color:#69716d;opacity:1}
 .reviewPair {display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .reviewTypes {border:0;padding:0;margin:0;min-inline-size:0}
