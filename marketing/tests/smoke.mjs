@@ -88,3 +88,5 @@ for (const [,route] of guides) {
   assert(!/<img[^>]+src="https?:/i.test(page), "guide image must be local");
   for (const m of page.matchAll(/href="(\/[a-z0-9-]+\/)"/g)) assert(routes.has(m[1]),"Unknown route: "+m[1]);
 }
+
+await import("./admin-route.mjs");
