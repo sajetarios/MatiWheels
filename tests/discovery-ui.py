@@ -8,7 +8,7 @@ from pathlib import Path
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ORIGIN = ""
 POLICY = {"periodDays": 30, "minimumRating": 4.8, "minimumRatings": 10,
@@ -75,17 +75,17 @@ def trusted_device(browser):
                 assert bottom<=height,layout
         print("Full-width login layout passed",path)
         toggle = page.get_by_role("switch", name="Keep me signed in")
-        assert not toggle.is_checked()
+        expect(toggle).not_to_be_checked()
         row = page.locator("#rememberLabel").bounding_box()
         assert row["height"] >= 44
         page.touchscreen.tap(row["x"]+25,row["y"]+16)
-        assert toggle.is_checked()
+        expect(toggle).to_be_checked()
         assert page.evaluate("getComputedStyle(document.querySelector('.trustTrack'),'::before').transform !== 'none'")
         page.touchscreen.tap(row["x"]+row["width"]-22,row["y"]+24)
-        assert not toggle.is_checked()
+        expect(toggle).not_to_be_checked()
         toggle.focus()
         page.keyboard.press("Space")
-        assert toggle.is_checked()
+        expect(toggle).to_be_checked()
         page.click("#switchAuth")
         assert not toggle.is_visible()
         page.click("#switchAuth")

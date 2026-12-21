@@ -143,3 +143,17 @@ test("an explicit passenger document retains its role despite a saved driver", (
   const unifiedEntry = page({ localStorage: p.localStorage });
   assert.equal(unifiedEntry.sessions.launchRole("passenger"), "driver");
 });
+
+test("admin lock sends the browser marker and cannot report a 403 as success",async()=>{
+  const window=new EventTarget(), document=new EventTarget();
+  const location=new URL("https://example.test/admin/");
+  const calls=[];
+  const sessions=script.runInNewContext({window,document,location,URLSearchParams,AbortSignal,
+    localStorage:storage(),sessionStorage:storage(),
+    fetch:async(path,init)=>{calls.push([path,init]);return new Response(null,{status:403})}});
+  await assert.rejects(sessions.end("admin","mwa."+"a".repeat(32)),/Sign out failed/);
+  const [[path,init]]=calls;
+  assert.equal(path,"/admin/placements");
+  assert.equal(init.headers["X-MW-Browser"],"1");
+  assert.equal(JSON.parse(init.body).op,"lock");
+});

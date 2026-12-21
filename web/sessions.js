@@ -111,11 +111,11 @@ const portalSessions = (() => {
   async function end(role, value) {
     const admin = role === 'admin'
     const response = await fetch(admin ? '/admin/placements' : '/api/pilot', {
-      method:'POST', headers:{Authorization:'Bearer '+value,'Content-Type':'application/json'},
+      method:'POST', headers:{...(admin?{'X-MW-Browser':'1'}:{}),Authorization:'Bearer '+value,'Content-Type':'application/json'},
       body:JSON.stringify(admin ? {op:'lock'} : {op:'logout',role}),
       keepalive:true, redirect:'error', signal:AbortSignal.timeout(8000)
     })
-    if (!response.ok && response.status !== (admin ? 403 : 401)) throw Error('Sign out failed')
+    if (!response.ok && (admin || response.status !== 401)) throw Error('Sign out failed')
     remove(role, value)
   }
   async function endAll(role, value, finish) {

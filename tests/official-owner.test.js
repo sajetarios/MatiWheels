@@ -158,7 +158,26 @@ async function exerciseWorker(assertion, key, other) {
     });
     assert.equal((await unlock(assertion, "wrong")).status, 403);
     assert.equal((await ready()).status, 200);
-    assert.equal((await unlock(assertion)).status, 200);
+    const unlocked = await unlock(assertion);
+    assert.equal(unlocked.status, 200);
+    const cookie = unlocked.headers.get("set-cookie").split(";")[0];
+    const { token } = await unlocked.json();
+    const admin = (op) =>
+      worker.fetch(
+        new Request(ownerOrigin + "/admin/placements", {
+          method: "POST",
+          headers: {
+            "X-MW-Browser": "1",
+            Origin: ownerOrigin,
+            "Cf-Access-Jwt-Assertion": assertion,
+            "Content-Type": "application/json",
+            Cookie: cookie,
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify({ op }),
+        }),
+        env,
+      );
     assert.equal((await unlock(assertion)).status, 200);
     assert.ok((await unlock(await other())).status >= 400);
     assert.deepEqual(await (await ready()).json(), {
@@ -166,6 +185,10 @@ async function exerciseWorker(assertion, key, other) {
       ownerConfigured: true,
     });
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 2);
+    assert.equal((await admin("activity")).status, 200);
+    assert.equal((await admin("lock")).status, 200);
+    assert.equal((await admin("activity")).status, 403);
+    assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 1);
   } finally {
     globalThis.fetch = original;
     db.sqlite.close();
