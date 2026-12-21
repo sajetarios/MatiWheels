@@ -8,10 +8,15 @@ permissions:
 
 jobs:
   provision:
+    if: github.ref == 'refs/heads/main'
+    concurrency: provision-official-d1
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     environment: production-infrastructure
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Require Cloudflare credentials
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
