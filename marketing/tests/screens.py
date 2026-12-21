@@ -15,7 +15,7 @@ with sync_playwright() as engines:
         page.route("**/api/fare-rates", serve_rates)
         for width, height in [(320,568),(390,844),(430,932),(844,390),(768,1024),(1024,768),(1041,810),(1366,768),(1920,1080)]:
             page.set_viewport_size(dict(width=width, height=height))
-            for route in ["/","/mati-city-fare-calculator/","/mati-to-dahican-beach/","/mati-city-car-motorcycle/","/privacy/","/getting-around-mati-city/","/mati-city-pedicab/","/404.html"]:
+            for route in ["/","/mati-city-fare-calculator/","/mati-to-dahican-beach/","/mati-city-car-motorcycle/","/privacy/","/getting-around-mati-city/","/mati-city-pedicab/","/sleeping-dinosaur-mati/","/mati-baywalk/","/subangan-museum/","/pujada-island/","/waniban-island/","/404.html"]:
                 page.goto("http://127.0.0.1:8090"+route)
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (engine.name, width, route)
                 if route not in ("/","/privacy/","/404.html"):
@@ -36,7 +36,7 @@ with sync_playwright() as engines:
                 assert page.locator("#install").evaluate("el=>el.open")
                 assert page.locator(".motor-image img").evaluate("i=>i.naturalWidth>0")
                 cards=page.locator("#travel-guides .trip-card")
-                assert cards.count()==5
+                assert cards.count()==10
                 for link in cards.all():
                     link.scroll_into_view_if_needed()
                     photo = link.locator("img")
