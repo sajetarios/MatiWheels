@@ -867,7 +867,7 @@ function expirePortalSession(){
  $('pending').replaceChildren();editingApplication=false;view?.guide(null);view?.track(null)
  document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
  if($('welcome'))$('welcome').hidden=true
- setMode('signin');$('authError').textContent='Please sign in again.'
+ setMode('signin');$('authError').textContent='Your session ended. Please sign in again.'
  completeStartup()
 }
 function syncShift(){
@@ -892,6 +892,9 @@ async function call(op,extra={}){
  if(driver&&!document.hidden&&(op==='get'||op==='online')){
    extra={...extra,foreground:true,push:window.mwAlerts?.ready?.(token)}
  }
+ // Only restore or recent foreground interaction can renew a trusted login.
+ if(op==='get'&&!document.hidden&&token.startsWith('mwp.')&&(!t||Date.now()-lastInteraction<60000))
+   extra={...extra,renewTrusted:true}
  if(op==='get')extra={...(driver?{locationCount:places.length}:{}),...(t?.trip?.invoice&&t.trip.s<5?{focus:t.trip.id}:{}),...extra,...matchingFields()}
  if(busy){if(op!=='get')$('alert').textContent='Syncing. Please tap again.';return}
  busy=true
@@ -901,10 +904,19 @@ async function call(op,extra={}){
  const currentCall={op,done:new Promise(resolve=>{finishCall=resolve})}
  callInFlight=currentCall
  try{
- let r=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
+ const send=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
+ let r=await send()
  let data=await r.json()
+ // Give the browser cookie jar one chance to finish restoring. Never
+ // replay a write, or retry a server-confirmed revocation.
+ if(op==='get'&&!t&&r.status===401&&data?.code==='missing_cookie'&&requestToken.startsWith('mwp.')){
+   await new Promise(resolve=>setTimeout(resolve,750))
+   if(requestToken!==token)return
+   r=await send()
+   data=await r.json()
+ }
  if(requestToken!==token)return
- if(!r.ok){if(r.status===401||(appRole&&r.status===403&&!t))expirePortalSession();throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401)expirePortalSession();throw Error(data.error||'Try again')}
  // A restored portal may only render a state for its own authenticated role.
  if(op==='get'&&appRole&&data?.role!==appRole){expirePortalSession();throw Error('Session could not be verified. Please sign in again.')}
  if(op==='get'){lastAccountRead=Date.now();completeStartup()}
@@ -1050,6 +1062,7 @@ $('auth').onsubmit=async event=>{
  if(location.protocol==='https:'){
   payload.browserSession=true
   payload.remember=mode==='signin'&&$('rememberDevice')?.checked===true
+  if(payload.remember)payload.trustedDays=30
  }
  const preferred=$('signinProfile')?.querySelector('input:checked')?.value
  if(mode==='signin'&&['passenger','driver'].includes(preferred))payload.choice=preferred
@@ -1832,6 +1845,7 @@ setInterval(()=>{
 },1000)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return
+ lastInteraction=Date.now()
  if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
  refreshSession()
  if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
