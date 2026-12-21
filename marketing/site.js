@@ -448,7 +448,18 @@ async function refreshRates(){
    recalc();
  }
 }
-changeType(0);
+const routePicker=el('terminalRoute');
+if(routePicker){
+ const guide=new URLSearchParams(location.search).get('guide');
+ if([...routePicker.options].some(option=>option.value===guide))routePicker.value=guide;
+ routePicker.onchange=()=>{
+   const sample=routePicker.selectedOptions[0].dataset;
+   el('distance').value=sample.km||'';
+   el('minutes').value=sample.min||'';
+   changeType(Number(sample.ride||0));
+ };
+ routePicker.onchange();
+}else changeType(0);
 let visible=false;
 const resume=()=>{
  if(!visible||document.hidden)return;

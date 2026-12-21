@@ -8,7 +8,7 @@
 <link rel="icon" type="image/png" href="/assets/app-icon.png">
 <link rel="stylesheet" href="/styles.css?v=local-2">
 <link rel="stylesheet" href="/dahican.css?v=2">
-<script src="/site.js?v=local-2" defer></script>
+<script src="/site.js?v=terminal-1" defer></script>
 <meta property="og:title" content="Mati City Fare Calculator | MatiWheels">
 <meta property="og:description" content="Estimate car, pedicab and motorcycle fares with MatiWheels. Adjust distance, travel time and passenger count to compare the same route.">
 <meta property="og:url" content="https://matiwheels.com/mati-city-fare-calculator/">
@@ -33,7 +33,16 @@
  <div class="container">
   <p class="mw-kicker">Fare estimator · Mati City</p>
   <h2 id="fareHeading" tabindex="-1">Estimate your fare</h2>
-  <p class="why">Select your ride and enter the trip details. The app confirms availability and your final quote.</p>
+  <label for="terminalRoute">From Mati Terminal to</label> <select id="terminalRoute" style="max-width:100%;padding:10px;border-radius:10px;font:inherit"><option value="getting-around-mati-city" data-km="2" data-min="10" data-ride="0">Mati City Hall</option>
+<option value="mati-baywalk" data-km="1.8" data-min="8" data-ride="0">Mati Park and Baywalk</option>
+<option value="mati-city-car-motorcycle" data-km="6" data-min="17" data-ride="2">Dahican airfield area</option>
+<option value="mati-city-pedicab" data-km="1.5" data-min="7" data-ride="1">Rizal Street</option>
+<option value="mati-to-dahican-beach" data-km="9" data-min="25" data-ride="0">Dahican Beach</option>
+<option value="pujada-island" data-km="12" data-min="30" data-ride="0">Masao • Pujada boat transfer</option>
+<option value="sleeping-dinosaur-mati" data-km="11" data-min="22" data-ride="0">Sleeping Dinosaur viewpoint</option>
+<option value="subangan-museum" data-km="3" data-min="10" data-ride="0">Subangan Museum</option>
+<option value="waniban-island" data-km="19" data-min="45" data-ride="0">Taganilao, Tamisan • Waniban boat transfer</option>
+<option value="custom">Custom destination</option></select><p class="why">One-way road examples only. Distances and times are approximate planning inputs. Check your map and edit both values below. Confirm island departure points first. Boat fares and admission are separate.</p>
   <p id="rateStatus" role="status">Checking app rates…</p>
   <div class="fare-types" role="group" aria-label="Fare vehicle">
     <button aria-pressed="true">Car</button><button aria-pressed="false">Pedicab</button><button aria-pressed="false">Motorcycle</button>
@@ -43,8 +52,8 @@
     <div id="service"><label for="variant">Ride option</label><select id="variant"></select></div>
     <label for="people" id="peopleLabel">Passengers · 1–24</label>
     <div class="counts"><button id="less" aria-label="Remove passenger">−</button><input id="people" type="number" min="1" max="24" value="1" inputmode="numeric"><button id="more" aria-label="Add passenger">+</button></div>
-    <div class="pair"><label>Road distance (km)<input type="number" min="0.001" max="200" step="0.001" value="5" id="distance" inputmode="decimal"></label>
-    <label id="timeLabel">Travel time (min)<input type="number" min="1" max="1440" value="15" id="minutes" inputmode="numeric"></label></div>
+    <div class="pair"><label>Road distance (km)<input type="number" min="0.001" max="200" step="0.001" value="2" id="distance" inputmode="decimal"></label>
+    <label id="timeLabel">Travel time (min)<input type="number" min="1" max="1440" value="10" id="minutes" inputmode="numeric"></label></div>
     <div id="groupInputs">
      <p class="group-info" hidden></p>
      <details><summary>Assumed car availability</summary>
