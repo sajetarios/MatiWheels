@@ -34,6 +34,10 @@ jobs:
           import assert from 'node:assert/strict';
           const get=async path=>fetch('https://app.matiwheels.com'+path,{redirect:'manual',signal:AbortSignal.timeout(12000)});
           const metadata=await get('/release.json');
+          if(metadata.status!==200){
+            const target = new URL(metadata.headers.get('location')||'/',metadata.url);
+            console.log('Release response',metadata.status,target.hostname,target.pathname.startsWith('/cdn-cgi/access/')?'Access redirect':'other response');
+          }
           assert.equal(metadata.status,200);
           const release=await metadata.json();
           assert.equal(release.revision,'b5b9dc4a21cac832b559d075b6bf61b76f14b1a5');
