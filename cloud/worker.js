@@ -176,6 +176,11 @@ class Pilot {
   sql(statement, ...values) {
     return this.db.prepare(statement).bind(...values);
   }
+  async renewAvailability(u,expiry,now) {
+    const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
+    if (!device) { endParking(u); return; }
+    arm(u,device,expiry,u.pin || points[u.zone],now);
+  }
   async usage() {
     const result = await routingUsage(this.db,this.env);
     result.capacity = await capacity(this.db,result.day).catch(()=>null);
@@ -1098,11 +1103,6 @@ class Pilot {
       delete u.photoTag;
       this.add("DELETE FROM media WHERE driver=?", u.id);
     }
-  }
-  async renewAvailability(u,expiry,now) {
-    const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
-    if (!device) { endParking(u); return; }
-    arm(u,device,expiry,u.pin || points[u.zone],now);
   }
   async act(token, q, ip) {
     this.session = await sign(this.env.MW_PEPPER, "session:" + token);
