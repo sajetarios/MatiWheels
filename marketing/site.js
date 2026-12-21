@@ -21,6 +21,7 @@ if (menu && nav) {
   });
 }
 document.addEventListener("click", event => {
+  if (event.target.closest('a[href="#install"]')) document.querySelector("#install").open = true;
   if (nav && menu && !nav.contains(event.target) && !menu.contains(event.target) && nav.classList.contains("is-open")) menu.click();
 });
 function showInstallHelp() {
