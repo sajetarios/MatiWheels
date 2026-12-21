@@ -34,7 +34,7 @@ if pin.exists():
     if html.count('download="MatiWheels.apk"')<2 or 'download is paused' in html:
         raise SystemExit('Download links missing')
 with ZipFile(argv[-1],"w",ZIP_DEFLATED) as z:
-    for name in ["_worker.js","_routes.json","privacy/index.html","404.html","_redirects","_headers","favicon.svg","site.js","styles.css","sitemap.xml","robots.txt","assets/fortuner.webp","assets/baobao.webp","assets/nmax.webp","assets/car.webp","assets/pedicab.webp","assets/motorcycle.svg","assets/app-icon.png"]:
+    for name in ["_worker.js","_routes.json","privacy/index.html","getting-around-mati-city/index.html","mati-city-pedicab/index.html","404.html","_redirects","_headers","favicon.svg","site.js","styles.css","sitemap.xml","robots.txt","assets/fortuner.webp","assets/baobao.webp","assets/nmax.webp","assets/car.webp","assets/pedicab.webp","assets/motorcycle.svg","assets/app-icon.png"]:
         z.write(root/name,name)
     z.writestr('index.html',html)
     if pin.exists():
