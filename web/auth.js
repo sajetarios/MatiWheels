@@ -65,7 +65,7 @@ $('roleBox').before(profiles)
 const remember=document.createElement('label')
 remember.id='rememberLabel'
 remember.htmlFor='rememberDevice'
-remember.innerHTML='<span>Keep me signed in<span id="trustDuration">For 24 hours on this trusted device</span></span><input type="checkbox" role="switch" id="rememberDevice" aria-label="Keep me signed in" aria-describedby="trustDuration"><span class="trustTrack" aria-hidden="true"></span>'
+remember.innerHTML='<span>Keep me signed in<span id="trustDuration">30 days on this device. Renews with use.</span></span><input type="checkbox" role="switch" id="rememberDevice" aria-label="Keep me signed in" aria-describedby="trustDuration"><span class="trustTrack" aria-hidden="true"></span>'
 $('authError').before(remember)
 $('repeat').placeholder='Repeat your password'
 const glyphs={
