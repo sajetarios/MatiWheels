@@ -29,3 +29,292 @@ function showInstallHelp() {
 }
 window.addEventListener("hashchange", showInstallHelp);
 showInstallHelp();
+
+// The controls are optional. Without JS, every ride remains readable.
+const stage = document.querySelector(".mw-stage");
+if (stage) {
+  const slides = [...stage.querySelectorAll("article")];
+  const options = [...document.querySelectorAll(".mw-options button")];
+  const arrows = document.querySelector(".mw-nav");
+  let current = 0;
+  function selectRide(index) {
+    current = (index + slides.length) % slides.length;
+    slides.forEach((slide, i) => {
+      slide.hidden = i !== current;
+      options[i].setAttribute("aria-pressed", String(i === current));
+    });
+    stage.classList.remove("running");
+    void stage.offsetWidth;
+    stage.classList.add("running");
+  }
+  options.forEach((button, index) => {
+    button.addEventListener("click", () => selectRide(index));
+    button.addEventListener("keydown", event => {
+      if (!["ArrowRight", "ArrowLeft"].includes(event.key)) return;
+      event.preventDefault();
+      selectRide(index + (event.key === "ArrowRight" ? 1 : -1));
+      options[current].focus();
+    });
+  });
+  arrows.firstElementChild.onclick = () => selectRide(current - 1);
+  arrows.lastElementChild.onclick = () => selectRide(current + 1);
+  let origin;
+  stage.addEventListener("pointerdown", event => {
+    origin = event.isPrimary && !event.target.closest("a") ? event : null;
+    if (origin) stage.setPointerCapture(event.pointerId);
+  });
+  stage.addEventListener("pointercancel", () => origin = null);
+  stage.addEventListener("pointerup", event => {
+    if (!origin || origin.pointerId !== event.pointerId) return;
+    const dx = event.clientX - origin.clientX;
+    if (Math.abs(dx) > Math.max(45, 1.5 * Math.abs(event.clientY - origin.clientY))) {
+      selectRide(current + (dx < 0 ? 1 : -1));
+    }
+    origin = null;
+  });
+  selectRide(0);
+  arrows.hidden = options[0].parentElement.hidden = false;
+
+  const demo = document.querySelector(".mw-demo");
+  const example = demo.querySelector(".mw-example");
+  const features = [...document.querySelectorAll(".mw-plan details")];
+  let favorite = false;
+
+  function previewFeature(index) {
+    const labels = ["Route preview", "Sample driver", "Group ride", "Three ways to ride"];
+    const images = [[0], [0], [0, 0], [0, 1, 2]][index];
+    const title = document.createElement("strong");
+    title.textContent = labels[index];
+    example.replaceChildren(...images.map(i => options[i].querySelector("img").cloneNode()), title);
+    const controls = document.createElement("div");
+    controls.className = "mw-controls";
+    function action(label, handler) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.onclick = handler;
+      controls.append(button);
+      return button;
+    }
+    if (index === 1) {
+      const update = () => {
+        save.setAttribute("aria-pressed", String(favorite));
+        save.textContent = favorite ? "♥  Saved" : "♡  Save favorite";
+      };
+      const save = action("", () => { favorite = !favorite; update(); });
+      update();
+    } else if (index === 2 || index === 3) {
+      action(index === 2 ? "Estimate group fare ↑" : "Compare fares ↑", () => {
+        document.querySelector('#people').value = index === 2 ? 10 : 1;
+        document.querySelector('#people').dispatchEvent(new Event('input'));
+        document.querySelector('#fareHeading').focus({preventScroll:true});
+        document.querySelector('#fares').scrollIntoView();
+      });
+    } else {
+      action("Replay route ↻", () => {
+        const route = demo.querySelector(".mw-route");
+        route.replaceWith(route.cloneNode());
+      });
+    }
+    if (index || !matchMedia("(prefers-reduced-motion: reduce)").matches) example.append(controls);
+    demo.classList.toggle("expanded", index !== 0);
+    for (const node of [example, demo.querySelector(".mw-route")]) {
+      node.getAnimations().forEach(animation => { animation.cancel(); animation.play(); });
+    }
+  }
+  previewFeature(0);
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.querySelectorAll(".mw-slide:not([hidden]) img, .mw-route")
+          .forEach(el => el.getAnimations().forEach(a => { a.cancel(); a.play(); }));
+        observer.unobserve(entry.target);
+      }
+    }, {threshold: 0.28});
+    observer.observe(stage);
+    observer.observe(demo);
+  }
+  features.forEach(item => item.addEventListener("toggle", () => {
+    if (item.open) features.forEach(other => { if (other !== item) other.open = false; });
+    previewFeature(Math.max(0, features.findIndex(other => other.open)));
+  }));
+}
+
+// Shared eight-tier fare arithmetic. A matrix is not an approved tariff until reviewed and activated.
+(() => {
+  "use strict";
+  const tiers = Object.freeze([
+    [5000, 5999, 1500, 200],
+    [6000, 7999, 2000, 300],
+    [8000, 8999, 2000, 400],
+    [9000, 9999, 2000, 500],
+    [10000, 12499, 2000, 600],
+    [12500, 14999, 2000, 700],
+    [15000, 17499, 2500, 800],
+    [17500, 20000, 3000, 900],
+  ].map(row => Object.freeze(row)));
+  function validMatrix(rows) {
+    return Array.isArray(rows) && rows.length===8 && rows.every((r,i)=>
+      Array.isArray(r) && r.length===4 && r.every(x=>Number.isSafeInteger(x)&&x>=0&&x<=100000) &&
+      r[0]>0 && r[0]<=r[1] && r[2]>0 && (i===0 || r[0]===rows[i-1][1]+1));
+  }
+  function quote(fuelCents, meters, rules = {}) {
+    if (!Number.isSafeInteger(fuelCents) || !Number.isSafeInteger(meters) ||
+        meters <= 0 || meters > 500000) return null;
+    const rows=rules.matrix??tiers;
+    if(!validMatrix(rows))return null;
+    const index = rows.findIndex(([lo, hi]) => fuelCents >= lo && fuelCents <= hi);
+    if (index < 0) return null;
+    const [, , baseCents, perKmCents] = rows[index];
+    const extraMeters = Math.max(0, meters - 3000);
+    // Calculate in integer centavos, with the explicitly approved distance rule.
+    const rounding = rules.rounding || "prorate", basis = rules.basis || "trip", riders = rules.riders ?? 1;
+    if (!["prorate","started-km","completed-km"].includes(rounding) ||
+        !["trip","passenger"].includes(basis) || !Number.isInteger(riders) || riders < 1 || riders > 5) return null;
+    const units = rounding === "started-km" ? Math.ceil(extraMeters/1000) :
+      rounding === "completed-km" ? Math.floor(extraMeters/1000) : extraMeters/1000;
+    const extraCents = Math.round(units * perKmCents);
+    const multiplier = basis === "passenger" ? riders : 1;
+    return { tier: index + 1, baseCents, perKmCents, extraMeters, extraCents,
+      fareCents: (baseCents + extraCents) * multiplier };
+  }
+  // Rates are centavos. Round the combined distance charge once.
+  function roadQuote(p, meters, minutes) {
+    const {vehicle,baseCents,includedMeters,perKmCents,thresholdMeters,
+      laterKmCents,minuteCents}=p;
+    const valid=(x,min,max)=>Number.isSafeInteger(x)&&x>=min&&x<=max;
+    if (![0,1].includes(vehicle) || !valid(meters,1,200000) || !valid(minutes,1,1440) ||
+        !valid(baseCents,1,100000) || !valid(includedMeters,0,199999) ||
+        !valid(perKmCents,1,100000) || !valid(minuteCents,0,100000) ||
+        !valid(thresholdMeters,includedMeters+1,200000) || !valid(laterKmCents,1,100000)) return null;
+    const first=Math.max(0,Math.min(meters,thresholdMeters)-includedMeters);
+    const later=Math.max(0,meters-thresholdMeters);
+    const extraCents=Math.round((first*perKmCents+later*laterKmCents)/1000);
+    const timeCents=minutes*minuteCents;
+    return {model:"road",baseCents,extraCents,timeCents,minutes,includedMeters,
+      perKmCents,thresholdMeters,laterKmCents,minuteCents,fareCents:baseCents+extraCents+timeCents};
+  }
+  globalThis.MWTariffPreview = Object.freeze({ tiers, quote, validMatrix, roadQuote });
+})();
+
+;(()=>{
+const matrix=globalThis.MWTariffPreview;
+const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
+function check(ok,message){if(!ok)throw new Error(message || 'Check the trip details.');}
+function allocate(n,available,prices,percent){
+  check(integer(n,7,24)&&integer(percent,0,100));
+  const plans=[];
+  for(let small=0;small<=Math.min(6,available[4]);small++){
+    const large=Math.max(0,Math.ceil((n-small*4)/6));
+    if(large>available[6]||small*4>=n+4)continue;
+    const seats=[...Array(small).fill(4),...Array(large).fill(6)];
+    plans.push({seats,total:small*prices[4]+large*prices[6],empty:small*4+large*6-n});
+  }
+  const best=plans.sort((a,b)=>a.total-b.total||a.seats.length-b.seats.length||a.empty-b.empty)[0];
+  check(best,"Not enough cars for the whole group. No cars reserved. Try again shortly.");
+  let gross=0,discount=0,remaining=n;
+  const cars=best.seats.map((size,i)=>{
+    const passengers=Math.min(size,Math.ceil(remaining/(best.seats.length-i)));
+    remaining-=passengers;
+    gross+=prices[size];
+    const subsidy=Math.round(gross*percent/100)-discount;
+    discount+=subsidy;
+    return {size,passengers,subsidy,cents:prices[size]-subsidy};
+  });
+  return {cars,gross,discount,percent,total:gross-discount};
+}
+
+function pilotPolicy(vehicle, saved) {
+  if(vehicle===2){
+    const fuelCents=saved?.fuelCents??6950;
+    return {vehicle,fuelCents,sourceWeek:saved?.sourceWeek??(saved?null:"2026-12-01"),automatic:saved?.automatic??false,basis:"passenger",rounding:"prorate",matrix:matrix.tiers,
+      authority:"Brigada Mati · October 22 · supplied eight-tier table",
+      fuelSource:saved?.fuelSource??"DOE Mindanao · Mati City RON 91 common price · Dec 1–7, 2026",
+      effectiveAt:saved?.effectiveAt??0,version:"ped40-"+(saved?.version??"6950")};
+  }
+  if(saved?.model==="road")return saved;
+  const car=vehicle===0;
+  return {vehicle,model:"road",basis:"trip",effectiveAt:0,version:car?"car40":"motor40",
+    authority:car?"MatiWheels sedan benchmark":"MatiWheels motorcycle benchmark",
+    baseCents:car?6500:5000,includedMeters:car?0:2000,perKmCents:car?1500:1000,
+    thresholdMeters:car?200000:7000,laterKmCents:1500,minuteCents:car?200:0};
+}
+
+function carClassPolicy(policy,q) {
+  if(policy?.vehicle!==0 || policy.model!=="road" ||
+     (q.n<=4 && q.carSeats!==6)) return policy;
+  const premiumPercent=20;
+  return {...policy,premiumPercent,version:policy.version+"-6seat-"+premiumPercent};
+}
+// Static tariff snapshot, 2026-12-21. Match the app fallback when no
+// approved rates or group discount overrides exist in the active database.
+const groupDiscount=5;
+const el=id=>document.getElementById(id);
+if(!el('fares'))return;
+const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const row=(label,c,cls='')=>'<div class="line '+cls+'"><span>'+label+'</span><b>'+peso(c)+'</b></div>';
+const val=id=>el(id).valueAsNumber;
+function recalc(){
+ const n=val('people'), group=n>=7, mins=val('minutes'), meters=Math.round(val('distance')*1000);
+ el('groupInputs').hidden=!group;
+ el('less').disabled=n<=1;
+ el('more').disabled=n>=24;
+ el('math').hidden=true;
+ document.querySelectorAll('[data-count]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.count===n)));
+ const fields=['people','distance','minutes',...(group?['small','large']:[])];
+ for(const id of fields){
+   const input=el(id);
+   if(!input.value||!input.validity.valid){
+     el('invoice').textContent='Enter a valid '+({people:'passenger count',minutes:'travel time in minutes',distance:'distance in km',small:'4-seater count',large:'6-seater count'})[id]+' from '+input.min+' to '+input.max+'.';
+     return;
+   }
+ }
+ const car=pilotPolicy(0), base=matrix.roadQuote(car,meters,mins);
+ const premium=carClassPolicy(car,{n:1,carSeats:6}).premiumPercent;
+ const prices={4:base.fareCents,6:base.fareCents+Math.round(base.fareCents*premium/100)};
+ let explanation=row('Base fare',base.baseCents)+row(val('distance')+' km × ₱15',base.extraCents)+row(mins+' min × ₱2',base.timeCents)+row('4-seat car',prices[4])+row('6-seat car · 20% more',prices[6]);
+ let html='';
+ if(group){
+   let plan;
+   try{plan=allocate(n,{4:val('small'),6:val('large')},prices,groupDiscount);}
+   catch(e){el('invoice').textContent='Too few seats for this group. Increase sample car availability or reduce the passenger count.';return;}
+   const {cars,gross,discount,total,percent}=plan;
+   const each=Math.floor(total/n),extra=total%n;
+   const split=extra ? extra+' × '+peso(each+1)+' + '+(n-extra)+' × '+peso(each) : n+' × '+peso(each);
+   html='<small>GROUP ESTIMATE · '+n+' RIDERS</small><div class="sum">'+peso(total)+'</div><div class="per">'+peso(Math.round(total/n))+' per person on average</div>';
+   html+='<h3>'+cars.length+' cars · One invoice</h3>';
+   cars.forEach((c,i)=>{
+    html+=row('Car '+(i+1)+' · '+c.passengers+' of '+c.size+' seats',c.cents,'carline');
+    explanation+=row('Car '+(i+1)+' · '+peso(prices[c.size])+' − '+peso(c.subsidy),c.cents);
+   });
+   html+=row('Before discount',gross)+row('Group discount ('+percent+'%)',-discount,'saving').replace('₱-','−₱')+row('Total',total,'total');
+   html+='<p class="split">Suggested split<br><b>'+split+'</b></p><p>One invoice shows each driver’s share. All drivers must accept the group request.</p>';
+   explanation+='<p>This estimate uses the lowest total for the assumed cars. Ties favor fewer cars, then fewer empty seats. The group discount applies to the combined fare.</p>';
+ }else{
+   const opts=[];
+   if(n<=4)opts.push(['4-seat car',prices[4]]);
+   opts.push(['6-seat car',prices[6]]);
+   if(n===1)opts.push(['Motorcycle',matrix.roadQuote(pilotPolicy(1),meters,mins).fareCents]);
+   if(n<=5){
+     const unit=matrix.quote(pilotPolicy(2).fuelCents,meters).fareCents;
+     opts.push(['Shared pedicab × '+n,unit*n],['Exclusive pedicab',unit*5]);
+     explanation+='<p>At the app’s ₱69.50/L fuel setting, the pedicab fare is ₱20 per seat for the first 3 km, then ₱3/km per seat. Exclusive rides cover five seats.</p>';
+   }
+   if(n===1)explanation+='<p>Motorcycle fare includes 2 km for ₱50, then ₱10/km through 7 km and ₱15/km beyond.</p>';
+   opts.sort((a,b)=>a[1]-b[1]);
+   html='<small>ESTIMATED TOTALS · '+n+(n===1?' RIDER':' RIDERS')+'</small><div class="sum">'+peso(opts[0][1])+'</div><div class="per">'+(opts.length===1?'Only option shown':'Lowest estimate')+'</div>';
+   opts.forEach(([name,c])=>html+=row(name,c,c===opts[0][1]?'saving':''));
+   html+='<p>For a multi-car estimate, enter 7–24 passengers. Prices assume enough seats are available.</p>';
+ }
+ el('invoice').innerHTML=html;
+ el('formula').innerHTML=explanation;
+ el('math').hidden=false;
+}
+document.querySelectorAll('#fares input').forEach(i=>i.addEventListener('input',recalc));
+function setCount(n){el('people').value=Math.min(24,Math.max(1,n));recalc();}
+el('less').onclick=()=>setCount((val('people')||2)-1);
+el('more').onclick=()=>setCount((val('people')||0)+1);
+document.querySelectorAll('[data-count]').forEach(b=>b.onclick=()=>setCount(+b.dataset.count));
+el('reset').onclick=()=>{document.querySelectorAll('#fares input').forEach(i=>i.value=i.defaultValue);recalc();};
+recalc();
+})();

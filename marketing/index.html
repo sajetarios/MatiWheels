@@ -15,10 +15,10 @@
   <meta property="og:title" content="Mati City Ride-Hailing App | MatiWheels">
   <meta property="og:description" content="Compare car, pedicab and motorcycle options in Mati City, Davao Oriental. Plan a route, check estimated fares or apply as a driver. Registration is free.">
   <meta property="og:url" content="https://matiwheels.com/">
-  <meta property="og:image" content="https://matiwheels.com/assets/car.webp">
+  <meta property="og:image" content="https://matiwheels.com/assets/fortuner.webp">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/styles.css?v=2">
-  <script src="/site.js?v=3" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=fares-20261221">
+  <script src="/site.js?v=fares-20261221" defer></script>
 </head>
 <body itemscope itemtype="https://schema.org/WebSite">
   <meta itemprop="name" content="MatiWheels">
@@ -67,7 +67,7 @@
         <div class="map-tag tag-end"><span aria-hidden="true">●</span> Mati Baywalk</div>
         <div class="vehicle-stage">
           <div class="vehicle-glow"></div>
-          <img class="hero-car" src="/assets/car.webp" alt="MatiWheels car illustration" width="560" height="350">
+          <img class="hero-car" src="/assets/fortuner.webp" alt="Example of a car" width="560" height="350">
         </div>
         <div class="floating-card favorite-card"><span class="favorite-heart" aria-hidden="true">♥</span><span><strong>Favorite drivers</strong><small>Find familiar faces when available</small></span></div>
         <div class="floating-card safety-card"><span class="shield-icon" aria-hidden="true">✦</span><span><strong>Safety in focus</strong><small>SOS and trip tools</small></span></div>
@@ -84,42 +84,103 @@
     </div>
   </section>
 
-  <section class="section rides-section" id="rides" aria-labelledby="rides-heading">
+  <section id="rides" aria-labelledby="rides-heading">
     <div class="container">
-      <div class="section-intro">
-        <p class="eyebrow green">EVERYDAY RIDES, YOUR WAY</p>
-        <h2 id="rides-heading">Compare rides in Mati City.</h2>
-        <p>From quick trips around town to journeys with your barkada, MatiWheels is designed around the ways people actually travel.</p>
+      <div class="mw-title">
+        <div><p class="mw-kicker">Getting around Mati City</p><h2 id="rides-heading">Choose a ride type.</h2></div>
+        <div class="mw-nav" hidden>
+          <button aria-label="Previous ride"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+          <button aria-label="Next ride"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+        </div>
       </div>
-      <div class="ride-grid">
-        <article class="ride-card car-card">
-          <div class="ride-image car-image"><img src="/assets/car.webp" alt="Illustration of a passenger car" loading="lazy" width="400" height="250"></div>
-          <div class="ride-card-body"><div class="ride-name-row"><h3>Car</h3><span class="mini-pill">Comfortable</span></div><p>Choose a car for your group. Larger groups can combine two or more cars on one invoice.</p><span class="ride-foot">4- and 6-seat options</span></div>
-        </article>
-        <article class="ride-card pedicab-card">
-          <div class="ride-image pedicab-image"><img src="/assets/pedicab.webp" alt="Illustration of a Mati pedicab" loading="lazy" width="400" height="250"></div>
-          <div class="ride-card-body"><div class="ride-name-row"><h3>Pedicab</h3><span class="mini-pill">Local favorite</span></div><p>Share the route with other passengers or reserve the whole pedicab for your group.</p><span class="ride-foot">Shared or exclusive</span></div>
-        </article>
-        <article class="ride-card motorcycle-card">
-          <div class="ride-image motor-image"><img src="/assets/motorcycle.svg" alt="MatiWheels motorcycle" width="368" height="192"></div>
-          <div class="ride-card-body"><div class="ride-name-row"><h3>Motorcycle</h3><span class="mini-pill">Quick trips</span></div><p>Traveling solo? Choose a motorcycle for a quick trip across town.</p><span class="ride-foot">1 passenger</span></div>
-        </article>
+      <p class="mw-match">Review the available driver and vehicle in the app before requesting a ride.</p>
+      <div class="mw-stage">
+        <div class="mw-copy" aria-live="polite" aria-atomic="true">
+          <article class="mw-slide ">
+            <div><small class="series">01 <i></i> 03</small><h3>Car</h3><strong class="spec">4 or 6 seats</strong><p>Ride with family or friends. For a bigger group, request multiple cars on one invoice.</p>
+              <a href="https://app.matiwheels.com/?login=1">Open app <span aria-hidden="true">↗</span></a>
+            </div>
+            <img src="/assets/fortuner.webp" alt="" decoding="async">
+          </article>
+          <article class="mw-slide ">
+            <div><small class="series">02 <i></i> 03</small><h3>Pedicab</h3><strong class="spec">Shared or exclusive</strong><p>Share your ride with other passengers or reserve the whole pedicab for your group.</p>
+              <a href="https://app.matiwheels.com/?login=1">Open app <span aria-hidden="true">↗</span></a>
+            </div>
+            <img src="/assets/baobao.webp" alt="" decoding="async">
+          </article>
+          <article class="mw-slide motor-image">
+            <div><small class="series">03 <i></i> 03</small><h3>Motorcycle</h3><strong class="spec">1 passenger</strong><p>Heading across town on your own? A motorcycle is a convenient choice for short trips.</p>
+              <a href="https://app.matiwheels.com/?login=1">Open app <span aria-hidden="true">↗</span></a>
+            </div>
+            <img src="/assets/nmax.webp" alt="" decoding="async">
+          </article>
+        </div>
       </div>
-
+      <div class="mw-options" role="group" aria-label="Choose a ride to explore" hidden>
+        <button><img src="/assets/fortuner.webp" alt="">Car<span aria-hidden="true">✓</span></button>
+        <button><img src="/assets/baobao.webp" alt="">Pedicab<span aria-hidden="true">✓</span></button>
+        <button><img src="/assets/nmax.webp" alt="">Motorcycle<span aria-hidden="true">✓</span></button>
+      </div>
+      <a class="to-fares" href="#fares">Compare fares ↓</a><p class="example-note">Vehicles shown are examples. The make, model and color depend on which driver is available.</p>
     </div>
   </section>
-
-  <section class="section features-section" id="features" aria-labelledby="features-heading">
-    <div class="container">
-      <div class="section-intro left">
-        <p class="eyebrow green">MORE THAN JUST A RIDE</p>
-        <h2 id="features-heading">Plan your trip your way.</h2>
+<section id="fares" aria-labelledby="fareHeading">
+ <div class="container">
+  <p class="mw-kicker">Fare estimator · Mati City</p>
+  <h2 id="fareHeading" tabindex="-1">How much for everyone?</h2>
+  <p class="why">Enter the road distance and estimated travel time for 1–24 passengers. Prices use the app’s rates as of 21 December 2026. Check the app for availability and a current quote.</p>
+  <div class="calc">
+   <div class="inputs">
+    <label for="people">Passengers</label>
+    <div class="counts"><button id="less" aria-label="Remove passenger">−</button><input id="people" type="number" min="1" max="24" value="10" inputmode="numeric"><button id="more" aria-label="Add passenger">+</button></div>
+    <div class="pair"><label>Road distance (km)<input type="number" min="0.001" max="200" step="0.001" value="5" id="distance" inputmode="decimal"></label>
+    <label>Travel time (min)<input type="number" min="1" max="1440" value="15" id="minutes" inputmode="numeric"></label></div>
+    <div id="groupInputs">
+     <p class="group-info">Groups of 7–24 get a 5% discount on the combined car fare.</p>
+     <details><summary>Assumed car availability</summary>
+      <div class="pair"><label>4-seaters<input id="small" type="number" min="0" max="6" value="6"></label><label>6-seaters<input id="large" type="number" min="0" max="4" value="4"></label></div>
+      <small>These are examples, not live driver counts. Change them to compare car combinations.</small>
+     </details>
+    </div>
+    <div class="presets"><button data-count="1">Solo</button><button data-count="5">5 riders</button><button data-count="10">10 riders</button><button id="reset">Reset</button></div>
+   </div>
+   <div class="bill"><div id="invoice" aria-live="polite" aria-atomic="true"></div>
+    <details id="math"><summary>How the fare is calculated</summary><div id="formula"></div></details>
+   </div>
+  </div>
+ </div>
+</section>
+  <section id="features" aria-labelledby="features-heading">
+    <div class="container mw-plan">
+      <div><p class="mw-kicker">Why MatiWheels</p><h2 id="features-heading">Plan your trip your way.</h2>
+        <details name="mw-feature" open>
+          <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 1 1 16 0c0 5-8 13-8 13z M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>Follow your route</summary>
+          <p>Track your trip on the map when location and network services are available.</p>
+        </details>
+        <details name="mw-feature" >
+          <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21 3 12C-3 4 7-1 12 6c5-7 15-2 9 6z"/></svg>Save a favorite driver</summary>
+          <p>Save a driver you like and request them again when they’re online and available.</p>
+        </details>
+        <details name="mw-feature" >
+          <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M1 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8m1 3q5 0 6 6"/></svg>Travel as a group</summary>
+          <p>For 7–24 passengers, compare a mix of 4- and 6-seat cars on one invoice.</p>
+        </details>
+        <details name="mw-feature" >
+          <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 17h20l-1-6-3-6H6l-3 6zM3 11h18M6 14h1m10 0h1M5 17v3m14-3v3"/></svg>Choose local transport</summary>
+          <p>Compare fares for the same distance and travel time.</p>
+        </details>
       </div>
-      <div class="features-grid">
-        <article class="feature-item"><span class="feature-icon">♡</span><h3>Choose your favorite driver</h3><p>Save the drivers you like. Request them again when they are online and available.</p></article>
-        <article class="feature-item"><span class="feature-icon">⌖</span><h3>Trip and route visibility</h3><p>Keep track of your journey with map and navigation features, when location and network services are available.</p></article>
-        <article class="feature-item"><span class="feature-icon">♧</span><h3>Group ride options</h3><p>Choose multiple cars for a larger group and see the total on one invoice.</p></article>
-        <article class="feature-item"><span class="feature-icon">◎</span><h3>Local transport choices</h3><p>Explore car, motorcycle and pedicab options built with Mati's local travel needs in mind.</p></article>
+      <div class="mw-demo" role="group" aria-label="Interactive examples only">
+        <svg aria-hidden="true" viewBox="0 0 500 360" preserveAspectRatio="xMidYMid slice">
+          <path fill="#a3dadd" d="M500 44Q365 89 371 195T169 360H500z"/>
+          <path fill="#bcdaa2" d="M0 45 160 0 206 88 0 156zM214 231l83-27 26 64-80 27z"/>
+          <path fill="none" stroke="#fff" stroke-width="12" d="M0 53 188 360M112 0l170 360M239 0l118 274M0 191l402-152M0 292l370-140M49 0l202 360M0 245 374 96M65 360l300-113M342 0l38 78"/>
+          <path fill="none" stroke="#fff" stroke-width="23" d="M432 0Q347 97 351 208T86 360"/>
+          <path class="mw-route" fill="none" stroke="#284a40" stroke-width="8" stroke-linejoin="round" stroke-linecap="round" pathLength="1" d="M103 293 69 219 193 171 162 130 325 68"/>
+          <circle cx="103" cy="293" r="11" fill="#fff" stroke="#284a40" stroke-width="6"/>
+          <path fill="#17191c" d="M325 70s-23-23-23-37a23 23 0 0 1 46 0c0 14-23 37-23 37"/><circle cx="325" cy="33" r="9" fill="#b5d94c"/>
+        </svg>
+        <div class="mw-example"><img src="/assets/fortuner.webp" alt=""><strong>Route preview</strong></div>
       </div>
     </div>
   </section>
