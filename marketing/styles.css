@@ -644,3 +644,7 @@ h1,h2,h3{overflow-wrap:anywhere}
 .ride-links .button{width:100%}
 
 }
+
+#travel-guides .guide-group-title{margin:24px 0 12px}
+.coast .journey .guide-sources{margin:28px 0 0;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.coast .guide-sources a{color:#486007;text-decoration:underline;text-underline-offset:3px}
