@@ -204,11 +204,18 @@ def pwa_session_reopen(browser):
             state["requests"].append((op, role))
             if op == "signin":
                 assert body.get("remember") is True and body.get("browserSession") is True
+                assert body.get("trustedDays") == 30
                 assert role in selectors
                 return route.fulfill(json={"token": selectors[role], "role": role}, headers={
                     "Set-Cookie": "__Host-mw-" + selectors[role][4:] + "=" + secrets[role]
-                    + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400",
+                    + "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000",
                 })
+            if state["failure"] == "cookie_delay" and op == "get":
+                assert body.get("renewTrusted") is True
+                state["failure"] = None
+                return route.fulfill(status=401, json={"error":"Sign in again.","code":"missing_cookie"})
+            if state["failure"] == "denied" and op == "get":
+                return route.fulfill(status=403, json={"error": "Request blocked"})
             if state["failure"] == "network" and op == "get":
                 return route.abort()
             authorized = role in selectors and headers.get("authorization") == "Bearer " + selectors[role]
@@ -269,9 +276,10 @@ def pwa_session_reopen(browser):
         saved = ctx.storage_state()
         cookie = next(c for c in saved["cookies"] if c["name"] == "__Host-mw-" + selectors[role][4:])
         assert cookie["secure"] and cookie["httpOnly"] and cookie["sameSite"] == "Strict"
-        assert cookie["expires"] > time.time() + 23 * 60 * 60
+        assert cookie["expires"] > time.time() + 29 * 86400
         saved_by_role[role] = saved
         ctx.close()
+        state["failure"] = "cookie_delay"
         reopened = context(saved)
         page = reopened.new_page()
         page.set_default_timeout(5000)
@@ -351,6 +359,11 @@ def pwa_session_reopen(browser):
         assert page.evaluate("role=>portalSessions.read(role)", role) == selectors[role]
         assert not page.locator("#auth").is_visible()
         assert page.locator("#mwBoot").is_visible()
+        state["failure"] = "denied"
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.wait_for_function("()=>!busy&&syncFailures>=2")
+        assert page.evaluate("role=>portalSessions.read(role)", role) == selectors[role]
+        assert not page.locator("#app").is_visible()
         state["failure"] = None
         page.evaluate("window.dispatchEvent(new Event('online'))")
         page.wait_for_function("role=>t?.role===role", arg=role)
