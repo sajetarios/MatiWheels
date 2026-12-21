@@ -45,3 +45,13 @@ test('both official entries use shared login, no legacy linking or test banner',
    assert.match(script,/api\/app/)
  }
 })
+
+test('native official profile stays independent of pilot and test storage',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const java=name=>readFileSync('android/src/main/java/ph/matiwheels/'+name+'.java','utf8');
+ assert.match(java('RidePush'),/BuildConfig.DEBUG \? "ride-alerts" : "mw-official-alerts"/);
+ assert.match(java('RideApplication'),/attachBaseContext[\s\S]*SDK_INT >= 28[\s\S]*setDataDirectorySuffix\("mw_official"\)/);
+ const activity=java('HybridActivity');
+ assert.match(activity,/getInt\("code",0\)!=BuildConfig.VERSION_CODE[\s\S]*page.clearCache\(true\)/);
+ assert.ok(activity.indexOf('page.clearCache(true)')<activity.indexOf('page.loadUrl(ORIGIN'));
+});

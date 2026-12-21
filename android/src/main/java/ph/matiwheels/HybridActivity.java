@@ -62,6 +62,15 @@ public final class HybridActivity extends Activity {
   updater=new NativeUpdate(this);
   openInbox="ph.matiwheels.OPEN_ALERT".equals(getIntent().getAction());
   page=new WebView(this);
+  // API 26/27 have no separate data directory. Rely on HTTPS origin isolation
+  // for cookies/storage and discard obsolete HTTP resources on native upgrade.
+  if(!BuildConfig.DEBUG){
+   SharedPreferences web=getSharedPreferences("mw-official-web",MODE_PRIVATE);
+   if(web.getInt("code",0)!=BuildConfig.VERSION_CODE){
+    page.clearCache(true);
+    web.edit().putInt("code",BuildConfig.VERSION_CODE).apply();
+   }
+  }
   FrameLayout root=new FrameLayout(this);
   root.setOnApplyWindowInsetsListener((v,i)->{
    v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;

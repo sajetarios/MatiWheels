@@ -15,7 +15,7 @@ import org.json.*;
 // No login credentials are stored on disk. A ticket can resolve only one
 // alert on the device registered to the still-authorized app session.
 public final class RidePush extends FirebaseMessagingService {
- static SharedPreferences prefs(Context c){return c.getSharedPreferences("ride-alerts",MODE_PRIVATE);}
+ static SharedPreferences prefs(Context c){return c.getSharedPreferences(BuildConfig.DEBUG ? "ride-alerts" : "mw-official-alerts",MODE_PRIVATE);}
  static JSONObject post(JSONObject body,String key) throws Exception {
   HttpURLConnection c=PilotAccess.open(Main.END,null);
   try{
