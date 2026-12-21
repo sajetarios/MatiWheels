@@ -12,7 +12,10 @@ import android.webkit.*;
 import android.widget.*;
 import androidx.webkit.*;
 import com.google.firebase.messaging.FirebaseMessaging;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class HybridActivity extends Activity {
@@ -20,9 +23,10 @@ public final class HybridActivity extends Activity {
  private static final String FINE="android.permission.ACCESS_FINE_LOCATION",COARSE="android.permission.ACCESS_COARSE_LOCATION",NOTIFY="android.permission.POST_NOTIFICATIONS";
  private WebView page;
  private NativeUpdate updater;
+ private AndroidBiometric biometric;
  boolean updateForeground(){
   return visible&&!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&trusted()
-   &&picker==null&&permissionResult==null&&pendingRide.isEmpty()&&LiveService.ride.isEmpty();
+   &&picker==null&&permissionResult==null&&(biometric==null||!biometric.active())&&pendingRide.isEmpty()&&LiveService.ride.isEmpty();
  }
  void whenIdle(Runnable action){
   if(!updateForeground())return;
@@ -60,6 +64,7 @@ public final class HybridActivity extends Activity {
  public void onCreate(Bundle state){
   super.onCreate(state);
   updater=new NativeUpdate(this);
+  biometric=new AndroidBiometric(this,ORIGIN);
   openInbox="ph.matiwheels.OPEN_ALERT".equals(getIntent().getAction());
   page=new WebView(this);
   // API 26/27 have no separate data directory. Rely on HTTPS origin isolation
@@ -93,7 +98,7 @@ public final class HybridActivity extends Activity {
     if(!main||!trusted()||msg.getType()!=WebMessageCompat.TYPE_STRING)return;
     try{
      String raw=msg.getData();
-     if(raw==null||raw.length()>512)return;
+     if(raw==null||raw.length()>4096)return;
      handle(new JSONObject(raw),reply);
     }catch(Exception ignored){}
    });
@@ -143,23 +148,57 @@ public final class HybridActivity extends Activity {
   }
  }
  private void answer(JavaScriptReplyProxy port,int seq,String error,JSONObject result){
-  try{port.postMessage(new JSONObject().put("seq",seq).put("error",error).put("result",result).toString());}catch(Exception ignored){}
+  answer(port,seq,error,"",result);
+ }
+ private void answer(JavaScriptReplyProxy port,int seq,String error,String code,JSONObject result){
+  try{
+   JSONObject out=new JSONObject().put("seq",seq).put("error",error).put("result",result);
+   if(code!=null&&!code.isEmpty())out.put("code",code);
+   port.postMessage(out.toString());
+  }catch(Exception ignored){}
  }
  private void stopRide(){stopService(new Intent(this,ShiftService.class));pendingRide="";stopService(new Intent(this,LiveService.class));}
  private void handle(JSONObject q,JavaScriptReplyProxy port)throws Exception{
   int seq=q.getInt("seq"),epoch=generation;
-  String op=q.getString("op"),key=q.getString("key"),role=q.getString("role"),id=q.optString("ride");
-  if(!key.matches("mw[pt]\\.[a-f0-9]{32}")||!("passenger".equals(role)||"driver".equals(role)))return;
+  String op=q.getString("op"),key=q.optString("key",""),role=q.getString("role"),id=q.optString("ride");
+  if(!("passenger".equals(role)||"driver".equals(role)))return;
+  if(op.equals("bioStatus")){
+   JSONObject st=new JSONObject().put("available",biometric.available()).put("enrolled",biometric.hasEnrolled());
+   answer(port,seq,"",st);return;
+  }
+  if(op.equals("bioGet")){
+   if(!visible||!trusted()){answer(port,seq,"Open MatiWheels to verify.","unavailable",null);return;}
+   String challenge=q.optString("challenge",""),rpId=q.optString("rpId",""),targetRole=q.optString("targetRole","auto");
+   List<String> allow=new ArrayList<>();
+   JSONArray arr=q.optJSONArray("allowCredentials");
+   if(arr!=null){for(int i=0;i<Math.min(arr.length(),16);i++){String c=arr.optString(i,"");if(!c.isEmpty())allow.add(c);}}
+   biometric.authenticate(targetRole,challenge,rpId,allow,new AndroidBiometric.Callback(){
+    public void onSuccess(JSONObject cred){if(epoch==generation)answer(port,seq,"",cred);}
+    public void onError(String code,String msg){if(epoch==generation)answer(port,seq,msg,code,null);}
+   });
+   return;
+  }
+  if(!key.matches("mw[pt]\\.[a-f0-9]{32}"))return;
   String fingerprint=RidePush.fingerprint(key);
   SharedPreferences prefs=RidePush.prefs(this);
   JSONObject result=new JSONObject();
   if(op.equals("bind")){
    if(!fingerprint.equals(prefs.getString("session",fingerprint)))RidePush.forget(this);
    if((!account.isEmpty()&&!account.equals(key))||(!LiveService.ride.isEmpty()&&!LiveService.owns(key,LiveService.ride)))stopRide();
-   account=key;result.put("shifts",true);
+   account=key;result.put("shifts",true);result.put("biometric",biometric.available());
    CookieManager.getInstance().flush();
   }else if(!key.equals(account)){answer(port,seq,"Sign in again.",result);return;}
-  else if(op.equals("logout")){
+  else if(op.equals("bioCreate")){
+   if(!visible||!trusted()){answer(port,seq,"Open MatiWheels to set up biometrics.","unavailable",null);return;}
+   String challenge=q.optString("challenge",""),rpId=q.optString("rpId",""),label=q.optString("label","");
+   biometric.create(role,challenge,rpId,label,new AndroidBiometric.Callback(){
+    public void onSuccess(JSONObject cred){if(epoch==generation&&key.equals(account))answer(port,seq,"",cred);}
+    public void onError(String code,String msg){if(epoch==generation&&key.equals(account))answer(port,seq,msg,code,null);}
+   });
+   return;
+  }else if(op.equals("bioRemove")){
+   biometric.remove(q.optString("credId",""));
+  }else if(op.equals("logout")){
    generation++;account="";stopRide();RidePush.forget(this);
   }else if(op.equals("pushOff")){stopService(new Intent(this,ShiftService.class));RidePush.forget(this);}
   else if(role.equals("driver")&&op.equals("shiftOff"))stopService(new Intent(this,ShiftService.class));
@@ -244,5 +283,5 @@ public final class HybridActivity extends Activity {
  }
  protected void onPause(){visible=false;updater.pause();LiveService.visible=false;if(page!=null)page.onPause();CookieManager.getInstance().flush();super.onPause();}
  public void onBackPressed(){if(page.canGoBack())page.goBack();else moveTaskToBack(true);}
- protected void onDestroy(){generation++;if(isFinishing())stopRide();if(picker!=null)picker.onReceiveValue(null);if(page!=null){page.destroy();page=null;}super.onDestroy();}
+ protected void onDestroy(){generation++;if(biometric!=null)biometric.cancel();if(isFinishing())stopRide();if(picker!=null)picker.onReceiveValue(null);if(page!=null){page.destroy();page=null;}super.onDestroy();}
 }

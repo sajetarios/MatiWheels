@@ -242,7 +242,9 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
 
     resp = page.goto(origin + "/")
     assert resp.status == 200
-    assert "publickey-credentials-get=(self)" in resp.headers.get("permissions-policy", "")
+    pp = resp.headers.get("permissions-policy", "")
+    assert "publickey-credentials-get=(self)" in pp
+    assert "publickey-credentials-create=(self)" in pp
     page.locator("#enter").wait_for()
     check_no_overflow(page, width, f"signin-{color_scheme}")
 
@@ -262,6 +264,7 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     expect(page.locator("#authError")).to_contain_text("Philippine")
     page.locator("#mobile").fill("+63 917 555 0101")
     page.locator("#enter").click()
+    # Sign-in screen must expose Forgot password and Face/Biometric CTA OR fallback note
     expect(page.locator("#forgotPasswordBtn")).to_be_visible()
     if width == 390:
         check_keyboard(page, "#pass")
@@ -275,6 +278,9 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
         expect(page.locator(".mwPasskeyFallbackNote")).to_be_visible()
     else:
         expect(page.locator("#passkeySigninBtn")).to_be_visible()
+        expect(page.locator("#passkeySigninBtn")).to_contain_text("Sign in with")
+        btn_text = page.locator("#passkeySigninBtn").inner_text().lower()
+        assert any(word in btn_text for word in ("face", "touch id", "fingerprint", "biometric")), btn_text
 
     # Switch to Create account -> email field, password strength meter, confirm password visibility toggle
     page.locator("#switchAuth").click()
@@ -544,6 +550,143 @@ def exercise_super_admin_recovery_workflow(browser, engine, origin):
     print(f"{engine} Super Admin Account Recovery workflow PASS", flush=True)
 
 
+def exercise_iphone_and_android_biometrics(browser, engine, origin):
+    """Verify iPhone Face ID login CTA above the fold, post-login setup prompt, and Android native BiometricPrompt bridge."""
+    # 1. iPhone Safari viewport: Face ID / Touch ID label + visible above 844px fold + post-login prompt banner
+    ios_ctx = browser.new_context(
+        viewport={"width": 390, "height": 844},
+        user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
+        is_mobile=True,
+        has_touch=True,
+        service_workers="block",
+    )
+    ios_ctx.add_init_script("""
+      if (!window.PublicKeyCredential) window.PublicKeyCredential = function PublicKeyCredential() {};
+      window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => Promise.resolve(true);
+      if (!navigator.credentials) {
+        Object.defineProperty(navigator, 'credentials', { value: { get: () => Promise.reject(Object.assign(new Error('cancelled'), { name: 'NotAllowedError' })), create: () => Promise.reject(Object.assign(new Error('cancelled'), { name: 'NotAllowedError' })) }, configurable: true });
+      }
+    """)
+    ios_page = ios_ctx.new_page()
+    ios_errors = []
+    ios_page.on("pageerror", lambda err: ios_errors.append(str(err)))
+
+    def ios_api(route):
+        op = route.request.post_data_json.get("op")
+        if op == "signin":
+            route.fulfill(json={"token": "mwp." + "b" * 32, "role": "passenger", "name": "Liza iOS", "emailStatus": "verified"})
+        elif op == "get":
+            route.fulfill(json={
+                "role": "passenger", "name": "Liza iOS", "approved": True, "online": False,
+                "vehicle": 0, "balance": 0, "currentRate": 10, "history": [], "trip": None,
+                "maskedMobile": "0917 ••• 2222", "emailStatus": "verified", "maskedEmail": "li•••s@example.test",
+                "passkeyCount": 0, "productionMode": True, "service": False,
+            })
+        elif op == "alerts":
+            route.fulfill(json={"alerts": [], "unread": 0})
+        elif op == "drivers":
+            route.fulfill(json={"drivers": [], "favoritePolicy": {"maxFavorites": 10}})
+        else:
+            route.fulfill(json={"ok": True})
+
+    ios_ctx.route(origin + "/api/app", ios_api)
+    ios_page.goto(origin + "/")
+    ios_page.locator("#enter").wait_for()
+    pk_btn = ios_page.locator("#passkeySigninBtn")
+    expect(pk_btn).to_be_visible()
+    expect(pk_btn).to_have_text("Sign in with Face ID / Touch ID")
+    boxes = ios_page.evaluate("""() => ({
+      enterBottom: document.querySelector('#enter').getBoundingClientRect().bottom,
+      bioBottom: document.querySelector('#passkeySigninBtn').getBoundingClientRect().bottom,
+      vh: window.innerHeight,
+    })""")
+    assert boxes["enterBottom"] <= boxes["vh"], f"Sign In below fold on iPhone: {boxes}"
+    assert boxes["bioBottom"] <= boxes["vh"], f"Face ID CTA below fold on iPhone: {boxes}"
+    check_no_overflow(ios_page, 390, f"iphone-faceid-{engine}")
+
+    # Sign in with password -> verified email + 0 passkeys => non-blocking Face ID setup banner appears
+    ios_page.locator("#mobile").fill("09172222222")
+    ios_page.locator("#enter").click()
+    ios_page.locator("#pass").fill("iphone face id setup passphrase 2026")
+    ios_page.locator("#enter").click()
+    ios_page.locator("#app:not([hidden])").wait_for()
+    bio_banner = ios_page.locator("#biometricPromptBanner")
+    expect(bio_banner).to_be_visible()
+    expect(bio_banner).to_contain_text("Face ID / Touch ID")
+    bio_banner.get_by_role("button", name="Not now").click()
+    expect(bio_banner).to_be_hidden()
+    assert not ios_errors, ios_errors
+    ios_ctx.close()
+
+    # 2. Android APK WebView without window.PublicKeyCredential: native MatiAndroid bioStatus + bioGet bridge
+    and_ctx = browser.new_context(
+        viewport={"width": 390, "height": 844},
+        user_agent="Mozilla/5.0 (Linux; Android 11; Pixel 4a) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36 MatiWheels/60",
+        is_mobile=True,
+        has_touch=True,
+        service_workers="block",
+    )
+    and_ctx.add_init_script("""
+      delete window.PublicKeyCredential;
+      window.nativeBioOps = [];
+      window.MatiAndroid = {
+        postMessage(raw) {
+          const msg = JSON.parse(raw);
+          window.nativeBioOps.push(msg.op);
+          if (msg.op === 'bioStatus') {
+            queueMicrotask(() => this.onmessage({ data: JSON.stringify({ seq: msg.seq, result: { available: true, enrolled: true } }) }));
+          } else if (msg.op === 'bioGet') {
+            queueMicrotask(() => this.onmessage({ data: JSON.stringify({ seq: msg.seq, result: {
+              id: 'android_native_cred_id_1234',
+              rawId: 'android_native_cred_id_1234',
+              type: 'public-key',
+              response: { clientDataJSON: 'Y2Q', authenticatorData: 'YWQ', signature: 'c2ln' },
+            } }) }));
+          } else {
+            queueMicrotask(() => this.onmessage({ data: JSON.stringify({ seq: msg.seq, result: { shifts: true, biometric: true } }) }));
+          }
+        }
+      };
+    """)
+    and_page = and_ctx.new_page()
+    and_errors = []
+    and_page.on("pageerror", lambda err: and_errors.append(str(err)))
+
+    def and_api(route):
+        op = route.request.post_data_json.get("op")
+        if op == "passkeyAuthBegin":
+            route.fulfill(json={"challengeId": "c" * 32, "publicKey": {"challenge": "AAAAAAAAAAAAAAAAAAAAAA", "rpId": "127.0.0.1", "userVerification": "required"}})
+        elif op == "passkeyAuthComplete":
+            assert route.request.post_data_json["credential"]["id"] == "android_native_cred_id_1234"
+            route.fulfill(json={"token": "mwp." + "e" * 32, "role": "passenger", "name": "Rico Android"})
+        elif op == "get":
+            route.fulfill(json={
+                "role": "passenger", "name": "Rico Android", "approved": True, "online": False,
+                "vehicle": 0, "balance": 0, "currentRate": 10, "history": [], "trip": None,
+                "maskedMobile": "0918 ••• 3333", "emailStatus": "verified", "maskedEmail": "ri•••o@example.test",
+                "passkeyCount": 1, "productionMode": True, "service": False,
+            })
+        elif op == "alerts":
+            route.fulfill(json={"alerts": [], "unread": 0})
+        elif op == "drivers":
+            route.fulfill(json={"drivers": [], "favoritePolicy": {"maxFavorites": 10}})
+        else:
+            route.fulfill(json={"ok": True})
+
+    and_ctx.route(origin + "/api/app", and_api)
+    and_page.goto(origin + "/")
+    and_btn = and_page.locator("#passkeySigninBtn")
+    expect(and_btn).to_be_visible()
+    expect(and_btn).to_have_text("Sign in with Face or Fingerprint")
+    and_btn.click()
+    and_page.locator("#app:not([hidden])").wait_for()
+    ops = and_page.evaluate("window.nativeBioOps")
+    assert "bioStatus" in ops and "bioGet" in ops, ops
+    assert not and_errors, and_errors
+    and_ctx.close()
+    print(f"{engine} iPhone Face ID & Android native BiometricPrompt UI PASS", flush=True)
+
+
 def main():
     off_srv, off_origin = serve_dir(OFFICIAL)
     pg_srv, pg_origin = serve_dir(PAGES)
@@ -556,6 +699,7 @@ def main():
                     exercise_portal_auth_and_security(browser, engine, off_origin, "light", 390, disable_passkey=False)
                     exercise_portal_auth_and_security(browser, engine, off_origin, "dark", 390, disable_passkey=True)
                     exercise_portal_auth_and_security(browser, engine, off_origin, "dark", 1280, disable_passkey=False)
+                    exercise_iphone_and_android_biometrics(browser, engine, off_origin)
                     exercise_pending_driver_security_modal(browser, engine, off_origin)
                     exercise_super_admin_recovery_workflow(browser, engine, pg_origin)
                 finally:

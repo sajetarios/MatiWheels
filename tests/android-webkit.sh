@@ -17,6 +17,8 @@ unzip -q "$work/gradle.zip" -d "$work"
 export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
 "$JAVA_HOME/bin/javac" -d "$work" android/src/main/java/ph/matiwheels/UpdatePolicy.java tests/UpdatePolicyTest.java
 "$JAVA_HOME/bin/java" -cp "$work" ph.matiwheels.UpdatePolicyTest
+"$JAVA_HOME/bin/javac" -d "$work" android/src/main/java/ph/matiwheels/WebAuthnCodec.java tests/WebAuthnCodecTest.java
+"$JAVA_HOME/bin/java" -cp "$work" ph.matiwheels.WebAuthnCodecTest
 gradle="$work/gradle-8.11.1/bin/gradle"
 export MW_GOOGLE_SERVICES_JSON="$work/google-services.json"
 cat > "$MW_GOOGLE_SERVICES_JSON" <<'JSON'

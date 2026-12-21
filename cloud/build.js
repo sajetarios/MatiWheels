@@ -89,14 +89,41 @@ for (const role of ["passenger", "driver"]) {
   if (official) { manifest.scope='/'; manifest.id='/'; manifest.name='MatiWheels'; manifest.short_name='MatiWheels'; }
   await writeFile(file, JSON.stringify(manifest) + "\n");
 }
+if (official) {
+  await mkdir(output + "/.well-known", { recursive: true });
+  await writeFile(
+    output + "/.well-known/assetlinks.json",
+    JSON.stringify(
+      [
+        {
+          relation: [
+            "delegate_permission/common.handle_all_urls",
+            "delegate_permission/common.get_login_creds",
+          ],
+          target: {
+            namespace: "android_app",
+            package_name: "ph.matiwheels.pilot.passenger",
+            sha256_cert_fingerprints: [
+              "7B:F4:E4:7B:E0:DD:B5:68:56:B6:C0:11:99:3F:A9:57:E2:D8:EB:C5:99:36:92:55:69:2C:65:38:BC:B3:26:03",
+            ],
+          },
+        },
+      ],
+      null,
+      2,
+    ) + "\n",
+  );
+}
 await writeFile(
   output + "/_headers",
   `/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
-  Permissions-Policy: camera=(), microphone=(), geolocation=(self), publickey-credentials-get=(self)
+  Permissions-Policy: camera=(), microphone=(), geolocation=(self), publickey-credentials-get=(self), publickey-credentials-create=(self)
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://tiles.openfreemap.org; font-src 'self' https://tiles.openfreemap.org; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+/.well-known/assetlinks.json
+  Cache-Control: public, max-age=300
 /admin/*
   Cache-Control: no-store
   Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'

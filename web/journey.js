@@ -76,7 +76,7 @@ function profilePage(body){
  const shieldSvg='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2 4 5.5v6c0 5 3.4 9.2 8 10.5 4.6-1.3 8-5.5 8-10.5v-6L12 2Z"/><path d="m9 12 2 2 4-4"/></svg>'
  const secBtn=add(links,'Security & Login',openSecuritySettings)
  secBtn.id='openSecuritySettings'
- const secSub=eStatus==='verified'?(t.passkeyCount?`${t.passkeyCount} passkey${t.passkeyCount===1?'':'s'} · Email verified`:'Email verified · Password & passkeys'):'Verify email · Password & passkeys'
+ const secSub=eStatus==='verified'?(t.passkeyCount?`Face ID / Fingerprint active (${t.passkeyCount}) · Email verified`:'Email verified · Password, Face ID & Fingerprint'):'Verify email · Password, Face ID & Fingerprint'
  secBtn.innerHTML=shieldSvg+'<span>Security &amp; Login<small style="display:block;font-size:12px;font-weight:400;margin-top:2px">'+secSub+'</small></span>›'
  add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
  add(body,'Sign out of all portals',()=>portalSessions.endAll(appRole,token,logout)).className='exit'

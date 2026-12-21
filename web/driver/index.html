@@ -117,7 +117,7 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 <label id=displayBox>Display name<input id=display minlength=2 autocomplete=nickname maxlength=28 placeholder="Name for your rides"></label>
 <label id=carBox>Driver vehicle<select id=carChoice><option>Car</option><option>Motorcycle</option><option selected>Pedicab</option></select></label>
 <label for=mobile>Mobile number</label>
-<input type=tel id=mobile name=username inputmode=tel placeholder="09XX XXX XXXX" autocomplete=username required maxlength=30>
+<input type=tel id=mobile name=username inputmode=tel placeholder="09XX XXX XXXX" autocomplete="username webauthn" required maxlength=30>
 <label id=emailBox hidden>Email address<input type=email id=signupEmail inputmode=email autocomplete=email placeholder="you@example.com" maxlength=254></label>
 <label for=pass>Password</label>
 <div class=passrow><input type=password id=pass minlength=15 autocomplete=current-password placeholder="Enter your password" required maxlength=128><button id=reveal type=button>Show</button></div>

@@ -104,25 +104,10 @@ Then verify live in a real browser (iOS Safari, Android Chrome, Desktop):
 
 ---
 
-## 4. Android App Compatibility & Passkey Domain Linking
+## 4. Android App Compatibility, Native Biometrics & Passkey Domain Linking
 
-- `android/src/main/java/ph/matiwheels/HybridActivity.java` enables native WebView WebAuthn (`WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP`) guarded by runtime feature detection (`WebViewFeature.WEB_AUTHENTICATION`), with automatic password fallback on older Android System WebView versions.
+- `android/src/main/java/ph/matiwheels/AndroidBiometric.java` and `WebAuthnCodec.java` provide native Android `BiometricPrompt` (Face Unlock + Fingerprint + device credential fallback) backed by hardware `AndroidKeyStore` ES256 keys on Android 9+ (API 28+), communicating with `web/security-ui.js` over the origin-scoped `MatiAndroid` bridge and verifying through the same server WebAuthn passkey flow.
+- `android/src/main/java/ph/matiwheels/HybridActivity.java` also enables native WebView WebAuthn (`WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP`) guarded by runtime feature detection (`WebViewFeature.WEB_AUTHENTICATION`), with automatic password fallback on older Android System WebView versions.
 - Existing signed **v0.59** Android APKs remain compatible (`cloud/isolation.js` keeps minimum native version at `59`).
 - **Signing Identity Preservation**: Do NOT generate a replacement keystore. When building and signing the v0.60 APK on the trusted release machine that holds the original MatiWheels keystore, run `android/release.sh` with the existing `KEY`, `MW_SIGN_ALIAS`, and `MW_SIGN_PASSWORD`.
-- **Digital Asset Links for In-App WebView Passkeys**: Once you extract the SHA-256 certificate fingerprint of the official signing keystore (`keytool -list -v -keystore "$KEY"`), host `/.well-known/assetlinks.json` at `https://app.matiwheels.com/.well-known/assetlinks.json`:
-  ```json
-  [
-    {
-      "relation": [
-        "delegate_permission/common.handle_all_urls",
-        "delegate_permission/common.get_login_creds"
-      ],
-      "target": {
-        "namespace": "android_app",
-        "package_name": "ph.matiwheels.pilot.passenger",
-        "sha256_cert_fingerprints": ["<OFFICIAL_KEYSTORE_SHA256_COLON_HEX>"]
-      }
-    }
-  ]
-  ```
-  And set the optional Cloudflare Pages environment variable `MW_ANDROID_APK_ORIGINS=android:apk-key-hash:<BASE64URL_SHA256>` on `matiwheels-official-app` so Android WebView Credential Manager assertions validate seamlessly alongside `https://app.matiwheels.com`.
+- **Digital Asset Links for In-App WebView Passkeys**: `node cloud/build.js --official` automatically generates `out/official/.well-known/assetlinks.json` for `ph.matiwheels.pilot.passenger` using the pinned official release signing certificate SHA-256 (`7B:F4:E4:7B:E0:DD:B5:68:56:B6:C0:11:99:3F:A9:57:E2:D8:EB:C5:99:36:92:55:69:2C:65:38:BC:B3:26:03`), and `cloud/webauthn.js` automatically trusts the matching `android:apk-key-hash:e_Tke-DdtWhWtsARmT-pV-LY68WZNpJVaSxlOLyzJgM` origin in official builds. Additional APK origins can still be appended via `MW_ANDROID_APK_ORIGINS`.

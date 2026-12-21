@@ -127,8 +127,9 @@ html[data-official] body #login.mwCompact.signInView #auth{margin:0;width:100%}
 }
 #login.mwCompact.signInView #auth #enter:after,#mwProfiles .mwConfirm:after{content:"";position:absolute;right:17px;width:18px;height:18px;background:#101410;clip-path:polygon(0 44%,76% 44%,44% 12%,53% 3%,100% 50%,53% 97%,44% 88%,76% 56%,0 56%)}
 #login.mwCompact.signInView #authError{color:#ffbba9}
-#login.mwCompact.signInView #auth #passkeySigninBtn{background:none;color:white;font-size:15px;border:0;min-height:46px;padding:8px;margin:6px 0}
-#login.mwCompact.signInView #passkeySigninBtn svg{stroke:currentColor;width:23px;height:23px}
+#login.mwCompact.signInView #auth #passkeySigninBtn{background:#182020;color:white;font-size:15px;border:1px solid #354137;border-radius:12px;min-height:46px;padding:10px 14px;margin:6px 0}
+#login.mwCompact.signInView #auth #passkeySigninBtn:hover:not(:disabled){background:#202a29;border-color:#536647}
+#login.mwCompact.signInView #passkeySigninBtn svg{stroke:var(--acid);width:22px;height:22px}
 #login.mwCompact.signInView #auth #passkeyAuthSection:not([hidden]){margin-bottom:clamp(12px,7svh,72px)}
 #login.mwCompact.signInView #auth #accountPrompt{font-size:15px;color:#eee}
 #login.mwCompact.signInView #auth :is(#switchAuth,#forgotPasswordBtn),#login.mwCompact.signInView #helpLogin button{color:var(--acid);background:none;font-size:15px;width:auto;min-height:44px}

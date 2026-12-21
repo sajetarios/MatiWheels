@@ -778,7 +778,8 @@ function paint(force){
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
  if(!t.approved){if(pickup)resetPickup();clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
- window.mwSecurity?.syncEmailReminderBanner?.(t,()=>openSecuritySettings())
+ window.mwSecurity?.syncEmailReminderBanner?.(t,()=>openSecuritySettings(),()=>window.mwSecurity?.syncBiometricPromptBanner?.(t,{authToken:token,role:appRole,onEnrolled:()=>call('get'),onOpenSecurity:()=>openSecuritySettings()}))
+ window.mwSecurity?.syncBiometricPromptBanner?.(t,{authToken:token,role:appRole,onEnrolled:()=>call('get'),onOpenSecurity:()=>openSecuritySettings()})
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
  banner.replaceChildren();banner.hidden=!vehicle
  if(vehicle){

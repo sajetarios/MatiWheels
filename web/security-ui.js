@@ -5,7 +5,7 @@
 
   const EYE_SHOW = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
   const EYE_HIDE = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg>';
-  const PASSKEY_ICON = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.5" cy="7.5" r="3.5"/><path d="M3 20v-1.5a6.5 6.5 0 0 1 10-5.4"/><circle cx="17.5" cy="14.5" r="2.5"/><path d="M17.5 17v4m0-2h2.2"/></svg>';
+  const FACE_ID_ICON = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><path d="M9 10v1.2M15 10v1.2M12 10v3h-1M9 15.6c.9.85 1.9 1.15 3 1.15s2.1-.3 3-1.15"/></svg>';
   const LOGO_SVG = '<svg viewBox="0 0 56 32" fill="none" stroke="#b5d94c" stroke-width="2.6" aria-hidden="true"><circle cx="39" cy="16" r="13"/><path d="M39 3V29M26 16H52M30 7L48 25M30 25L48 7M5 10H28M0 16H28M11 22H28"/></svg>';
 
   const b64uEncode = (buf) => {
@@ -22,8 +22,82 @@
     return out.buffer;
   };
 
+  let nativeBioAvailable = false;
+  let platformBioPromise = null;
+
   function passkeySupported() {
     return typeof window.PublicKeyCredential === 'function' && !!navigator.credentials;
+  }
+
+  function hasNativeAndroidBiometrics() {
+    return nativeBioAvailable || window.mwAndroid?.biometric === true;
+  }
+
+  function biometricSupported() {
+    return passkeySupported() || hasNativeAndroidBiometrics();
+  }
+
+  function detectBiometricProfile() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua) || !!window.MatiAndroid;
+    const isMac = !isIOS && /Macintosh|Mac OS X/i.test(ua);
+    if (isIOS) {
+      return {
+        kind: 'ios',
+        icon: FACE_ID_ICON,
+        signinLabel: 'Sign in with Face ID / Touch ID',
+        shortLabel: 'Face ID / Touch ID',
+        enrollLabel: 'Enable Face ID / Touch ID on this device',
+        setupTitle: 'Sign in faster with Face ID / Touch ID',
+        setupBody: 'Use Face ID or Touch ID next time instead of typing your password.',
+      };
+    }
+    if (isAndroid) {
+      return {
+        kind: 'android',
+        icon: FACE_ID_ICON,
+        signinLabel: 'Sign in with Face or Fingerprint',
+        shortLabel: 'Face or Fingerprint',
+        enrollLabel: 'Enable Face / Fingerprint on this device',
+        setupTitle: 'Sign in faster with Face or Fingerprint',
+        setupBody: 'Use your phone’s Face Unlock or Fingerprint next time instead of typing your password.',
+      };
+    }
+    if (isMac) {
+      return {
+        kind: 'mac',
+        icon: FACE_ID_ICON,
+        signinLabel: 'Sign in with Touch ID / Passkey',
+        shortLabel: 'Touch ID / Passkey',
+        enrollLabel: 'Enable Touch ID / Passkey on this Mac',
+        setupTitle: 'Sign in faster with Touch ID',
+        setupBody: 'Use Touch ID or your saved passkey next time instead of typing your password.',
+      };
+    }
+    return {
+      kind: 'generic',
+      icon: FACE_ID_ICON,
+      signinLabel: 'Sign in with Face, Fingerprint, or Passkey',
+      shortLabel: 'Face, Fingerprint, or Passkey',
+      enrollLabel: 'Enable Face, Fingerprint, or Passkey',
+      setupTitle: 'Sign in faster with Face or Fingerprint',
+      setupBody: 'Use your device’s face recognition, fingerprint, or passkey next time instead of typing your password.',
+    };
+  }
+
+  function hasPlatformBiometrics() {
+    if (hasNativeAndroidBiometrics()) return Promise.resolve(true);
+    if (!passkeySupported()) return Promise.resolve(false);
+    if (typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function') {
+      return Promise.resolve(false);
+    }
+    if (!platformBioPromise) {
+      platformBioPromise = window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
+        .then((ok) => !!ok)
+        .catch(() => false);
+    }
+    return platformBioPromise;
   }
 
   function formatManila(ms) {
@@ -894,15 +968,16 @@
   // 3. WebAuthn / Passkey Sign-in & Enrollment Helpers
   // -------------------------------------------------------------------------
   async function performPasskeySignin(btn) {
+    const profile = detectBiometricProfile();
     const errEl = $('authError');
     if (errEl) errEl.textContent = '';
-    if (!passkeySupported()) {
-      if (errEl) errEl.textContent = 'Passkeys are not supported on this device or browser. Sign in with your mobile number and password.';
+    if (!biometricSupported()) {
+      if (errEl) errEl.textContent = `${profile.shortLabel} sign-in is not supported on this device or browser. Sign in with your mobile number and password.`;
       return;
     }
     const prevLabel = btn.innerHTML;
     btn.disabled = true;
-    btn.textContent = 'Waiting for device verification…';
+    btn.textContent = `Waiting for ${profile.shortLabel}…`;
     try {
       const preferred = $('signinProfile')?.querySelector('input:checked')?.value || 'auto';
       const phone = ($('mobile')?.value || '').trim();
@@ -913,30 +988,44 @@
         ...(phone ? { phone } : {}),
       });
       if (!begin.ok || !begin.data?.publicKey) {
-        throw Error(begin.data?.error || 'Could not start passkey sign-in.');
+        throw Error(begin.data?.error || `Could not start ${profile.shortLabel} sign-in.`);
       }
       const pk = begin.data.publicKey;
-      const publicKey = {
-        ...pk,
-        challenge: b64uDecode(pk.challenge),
-        ...(Array.isArray(pk.allowCredentials)
-          ? {
-              allowCredentials: pk.allowCredentials.map((c) => ({
-                ...c,
-                id: b64uDecode(c.id),
-              })),
-            }
-          : {}),
-      };
+      let credential = null;
 
-      const assertion = await navigator.credentials.get({ publicKey });
-      if (!assertion || !assertion.response) throw Error('Passkey verification was cancelled.');
+      if (hasNativeAndroidBiometrics() && window.mwAndroid?.bioGet) {
+        try {
+          credential = await window.mwAndroid.bioGet({
+            challenge: pk.challenge,
+            rpId: pk.rpId,
+            targetRole: preferred,
+            allowCredentials: Array.isArray(pk.allowCredentials) ? pk.allowCredentials.map((c) => c.id) : [],
+          });
+        } catch (bioErr) {
+          // If no local native key exists yet but WebView WebAuthn is also available,
+          // try synced Credential Manager passkeys before surfacing setup guidance.
+          if (bioErr?.code !== 'no_credential' || !passkeySupported()) {
+            throw bioErr;
+          }
+        }
+      }
 
-      const payload = {
-        op: 'passkeyAuthComplete',
-        challengeId: begin.data.challengeId,
-        ...(preferred !== 'auto' ? { choice: preferred } : {}),
-        credential: {
+      if (!credential) {
+        const publicKey = {
+          ...pk,
+          challenge: b64uDecode(pk.challenge),
+          ...(Array.isArray(pk.allowCredentials)
+            ? {
+                allowCredentials: pk.allowCredentials.map((c) => ({
+                  ...c,
+                  id: b64uDecode(c.id),
+                })),
+              }
+            : {}),
+        };
+        const assertion = await navigator.credentials.get({ publicKey });
+        if (!assertion || !assertion.response) throw Error(`${profile.shortLabel} verification was cancelled.`);
+        credential = {
           id: assertion.id,
           rawId: b64uEncode(assertion.rawId),
           type: assertion.type,
@@ -946,7 +1035,14 @@
             signature: b64uEncode(assertion.response.signature),
             ...(assertion.response.userHandle ? { userHandle: b64uEncode(assertion.response.userHandle) } : {}),
           },
-        },
+        };
+      }
+
+      const payload = {
+        op: 'passkeyAuthComplete',
+        challengeId: begin.data.challengeId,
+        ...(preferred !== 'auto' ? { choice: preferred } : {}),
+        credential,
       };
       if (location.protocol === 'https:') {
         payload.browserSession = true;
@@ -956,20 +1052,24 @@
 
       const done = await postJson(payload);
       if (!done.ok || !done.data?.token) {
-        throw Error(done.data?.error || 'Passkey sign-in failed. Try again or use your password.');
+        throw Error(done.data?.error || `${profile.shortLabel} sign-in failed. Try again or use your password.`);
       }
+      if ($('pass')) $('pass').value = '';
       if (typeof openMode === 'function') {
         const redirected = openMode({ ...done.data, role: done.data.role || document.documentElement.dataset.role });
         if (redirected) return;
       }
       if (typeof call === 'function') await call('get');
+      if (typeof t !== 'undefined' && t) window.scrollTo(0, 0);
     } catch (e) {
       const msg =
-        e?.name === 'NotAllowedError' || e?.name === 'AbortError'
-          ? 'Passkey verification was cancelled or timed out. You can try again or sign in with your password.'
-          : e?.name === 'SecurityError' || e?.name === 'NotSupportedError'
-            ? 'Passkeys are unavailable in this browser context. Sign in with your mobile number and password.'
-            : e?.message || 'Passkey sign-in failed.';
+        e?.code === 'no_credential'
+          ? `No ${profile.shortLabel} sign-in is set up on this device yet. Sign in with your password first, then turn it on in Profile → Security & Login.`
+          : e?.code === 'cancelled' || e?.name === 'NotAllowedError' || e?.name === 'AbortError'
+            ? `${profile.shortLabel} sign-in was cancelled or isn’t set up on this device yet. Sign in with your password first, then turn it on in Profile → Security & Login.`
+            : e?.name === 'SecurityError' || e?.name === 'NotSupportedError'
+              ? `${profile.shortLabel} sign-in is unavailable in this browser context. Open MatiWheels in Safari or Chrome, or sign in with your mobile number and password.`
+              : e?.message || `${profile.shortLabel} sign-in failed.`;
       if (errEl) errEl.textContent = msg;
     } finally {
       btn.disabled = false;
@@ -978,45 +1078,58 @@
   }
 
   async function enrollPasskey(authToken, role, customLabel) {
-    if (!passkeySupported()) {
-      throw Error('This device or browser does not support WebAuthn passkeys. You can always use your password.');
+    const profile = detectBiometricProfile();
+    if (!biometricSupported()) {
+      throw Error(`This device or browser does not support ${profile.shortLabel} or passkey sign-in. You can always use your password.`);
     }
     const begin = await postJson({ op: 'passkeyRegisterBegin', role }, authToken);
     if (!begin.ok || !begin.data?.publicKey) {
-      throw Error(begin.data?.error || 'Could not start passkey setup.');
+      throw Error(begin.data?.error || 'Could not start biometric passkey setup.');
     }
     const pk = begin.data.publicKey;
-    const publicKey = {
-      ...pk,
-      challenge: b64uDecode(pk.challenge),
-      user: { ...pk.user, id: b64uDecode(pk.user.id) },
-      excludeCredentials: (pk.excludeCredentials || []).map((c) => ({ ...c, id: b64uDecode(c.id) })),
-    };
+    const label = customLabel || begin.data.suggestedLabel || '';
+    let credential;
 
-    const cred = await navigator.credentials.create({ publicKey });
-    if (!cred || !cred.response) throw Error('Passkey setup was cancelled.');
+    if (hasNativeAndroidBiometrics() && window.mwAndroid?.bioCreate) {
+      credential = await window.mwAndroid.bioCreate(role, authToken, {
+        challenge: pk.challenge,
+        rpId: pk.rpId,
+        userId: pk.user.id,
+        label: label || 'Android Biometric',
+      });
+    } else {
+      const publicKey = {
+        ...pk,
+        challenge: b64uDecode(pk.challenge),
+        user: { ...pk.user, id: b64uDecode(pk.user.id) },
+        excludeCredentials: (pk.excludeCredentials || []).map((c) => ({ ...c, id: b64uDecode(c.id) })),
+      };
+      const cred = await navigator.credentials.create({ publicKey });
+      if (!cred || !cred.response) throw Error(`${profile.shortLabel} setup was cancelled.`);
+      const transports = typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : [];
+      credential = {
+        id: cred.id,
+        rawId: b64uEncode(cred.rawId),
+        type: cred.type,
+        transports,
+        response: {
+          clientDataJSON: b64uEncode(cred.response.clientDataJSON),
+          attestationObject: b64uEncode(cred.response.attestationObject),
+        },
+      };
+    }
 
-    const transports = typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : [];
     const done = await postJson(
       {
         op: 'passkeyRegisterComplete',
         role,
         challengeId: begin.data.challengeId,
-        label: customLabel || begin.data.suggestedLabel || '',
-        credential: {
-          id: cred.id,
-          rawId: b64uEncode(cred.rawId),
-          type: cred.type,
-          transports,
-          response: {
-            clientDataJSON: b64uEncode(cred.response.clientDataJSON),
-            attestationObject: b64uEncode(cred.response.attestationObject),
-          },
-        },
+        label,
+        credential,
       },
       authToken,
     );
-    if (!done.ok) throw Error(done.data?.error || 'Could not save passkey.');
+    if (!done.ok) throw Error(done.data?.error || 'Could not save biometric passkey.');
     return done.data;
   }
 
@@ -1280,6 +1393,8 @@
     body.append(identityCard);
 
     // Card 2: Passkeys (Face ID, Touch ID, Fingerprint, Windows Hello)
+    const bioProfile = detectBiometricProfile();
+    const canBio = biometricSupported();
     const pkCard = document.createElement('section');
     pkCard.className = 'mwSecCard';
     const pkHead = document.createElement('div');
@@ -1292,9 +1407,9 @@
     pkCard.append(pkHead);
 
     const pkDesc = document.createElement('p');
-    pkDesc.textContent = passkeySupported()
-      ? 'Sign in faster with Face ID, Touch ID, Android fingerprint, or Windows Hello. Your device verifies your identity (or device PIN) — MatiWheels never sees or stores biometric data.'
-      : 'Passkeys are not supported in this browser or device. Your mobile number and password remain fully available.';
+    pkDesc.textContent = canBio
+      ? 'Sign in faster with Face ID, Touch ID, Android face/fingerprint, or Windows Hello. Your device verifies your identity (or device PIN) — MatiWheels never sees or stores biometric data.'
+      : 'Face / biometric passkeys are not supported in this browser or device. Your mobile number and password remain fully available.';
     pkCard.append(pkDesc);
 
     const pkStatus = document.createElement('div');
@@ -1302,25 +1417,25 @@
     pkStatus.setAttribute('role', 'status');
     pkCard.append(pkStatus);
 
-    if (passkeySupported()) {
+    if (canBio) {
       const addForm = document.createElement('form');
       const lbl = document.createElement('label');
-      lbl.textContent = 'Passkey device name (optional)';
+      lbl.textContent = 'Device name (optional)';
       const nameInp = document.createElement('input');
       nameInp.type = 'text';
       nameInp.maxLength = 48;
-      nameInp.placeholder = 'e.g. My iPhone Face ID or Work Laptop';
+      nameInp.placeholder = 'e.g. My iPhone Face ID or Android Phone';
       lbl.append(nameInp);
       const addBtn = document.createElement('button');
       addBtn.type = 'submit';
       addBtn.className = 'primary';
-      addBtn.textContent = 'Add passkey on this device';
+      addBtn.textContent = bioProfile.enrollLabel;
       addForm.append(lbl, addBtn);
       addForm.onsubmit = async (e) => {
         e.preventDefault();
         if (addBtn.disabled) return;
         addBtn.disabled = true;
-        addBtn.textContent = 'Waiting for device verification…';
+        addBtn.textContent = `Waiting for ${bioProfile.shortLabel}…`;
         setStatus(pkStatus, '', '');
         try {
           await enrollPasskey(authToken, role, nameInp.value.trim());
@@ -1328,15 +1443,15 @@
           await reload();
         } catch (err) {
           const msg =
-            err?.name === 'NotAllowedError' || err?.name === 'AbortError'
-              ? 'Passkey enrollment was cancelled.'
+            err?.code === 'cancelled' || err?.name === 'NotAllowedError' || err?.name === 'AbortError'
+              ? `${bioProfile.shortLabel} setup was cancelled.`
               : err?.name === 'InvalidStateError'
                 ? 'This device already has a passkey for this account.'
-                : err?.message || 'Could not add passkey.';
+                : err?.message || 'Could not enable biometric sign-in.';
           setStatus(pkStatus, 'err', msg);
         } finally {
           addBtn.disabled = false;
-          addBtn.textContent = 'Add passkey on this device';
+          addBtn.textContent = bioProfile.enrollLabel;
         }
       };
       pkCard.append(addForm);
@@ -1364,6 +1479,7 @@
           revokeBtn.disabled = false;
           return;
         }
+        window.mwAndroid?.bioRemove?.(role, authToken, pk.id).catch(() => {});
         onStateChanged?.();
         await reload();
       };
@@ -1643,9 +1759,9 @@
   }
 
   // -------------------------------------------------------------------------
-  // 5. Non-blocking Email Reminder Banner inside Portal
+  // 5. Non-blocking Email Reminder & Biometric Setup Banners inside Portal
   // -------------------------------------------------------------------------
-  function syncEmailReminderBanner(state, onOpenSecurity) {
+  function syncEmailReminderBanner(state, onOpenSecurity, onDismissed) {
     let banner = $('emailReminderBanner');
     const dismissedKey = 'mwEmailRemDismissed:' + (state?.role || '');
     let dismissed = false;
@@ -1691,9 +1807,110 @@
     laterBtn.onclick = () => {
       try { sessionStorage.setItem(dismissedKey, '1'); } catch {}
       banner.hidden = true;
+      onDismissed?.();
     };
     actions.append(openBtn, laterBtn);
     banner.append(copy, actions);
+  }
+
+  let bioPromptGen = 0;
+  function syncBiometricPromptBanner(state, opts = {}) {
+    const gen = ++bioPromptGen;
+    let banner = $('biometricPromptBanner');
+    const role = state?.role || opts.role || '';
+    const dismissedKey = 'mwBioPromptDismissed:' + role;
+    let dismissed = false;
+    try { dismissed = localStorage.getItem(dismissedKey) === '1' || sessionStorage.getItem(dismissedKey) === '1'; } catch {}
+
+    const emailBannerVisible = !!($('emailReminderBanner') && !$('emailReminderBanner').hidden);
+    const eligible = !!(state && state.passkeyCount === 0 && !state.trip && !dismissed && !emailBannerVisible && opts.authToken);
+    if (!eligible) {
+      if (banner) banner.hidden = true;
+      return;
+    }
+
+    hasPlatformBiometrics().then((supported) => {
+      if (gen !== bioPromptGen || !supported || $('app')?.hidden) {
+        if (banner) banner.hidden = true;
+        return;
+      }
+      if ($('emailReminderBanner') && !$('emailReminderBanner').hidden) {
+        if (banner) banner.hidden = true;
+        return;
+      }
+      banner = $('biometricPromptBanner');
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'biometricPromptBanner';
+        banner.setAttribute('role', 'region');
+        banner.setAttribute('aria-label', 'Biometric sign-in setup');
+        const anchor = $('verified') || $('app')?.firstElementChild;
+        if (anchor) anchor.before(banner);
+        else $('app')?.prepend(banner);
+      }
+      const profile = detectBiometricProfile();
+      banner.hidden = false;
+      banner.replaceChildren();
+
+      const lead = document.createElement('div');
+      lead.className = 'mwBioPromptLead';
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'mwBioPromptIcon';
+      iconWrap.innerHTML = profile.icon;
+      const copy = document.createElement('div');
+      copy.className = 'mwRemCopy';
+      const strong = document.createElement('strong');
+      strong.textContent = profile.setupTitle;
+      const p = document.createElement('p');
+      p.textContent = profile.setupBody;
+      copy.append(strong, p);
+      lead.append(iconWrap, copy);
+
+      const status = document.createElement('div');
+      status.className = 'mwStatusBox';
+      status.setAttribute('role', 'status');
+
+      const actions = document.createElement('div');
+      actions.className = 'mwRemActions';
+      const enableBtn = document.createElement('button');
+      enableBtn.type = 'button';
+      enableBtn.className = 'mwRemPrimary';
+      enableBtn.textContent = 'Enable now';
+      enableBtn.onclick = async () => {
+        if (enableBtn.disabled) return;
+        enableBtn.disabled = true;
+        enableBtn.textContent = `Waiting for ${profile.shortLabel}…`;
+        setStatus(status, '', '');
+        try {
+          await enrollPasskey(opts.authToken, role, '');
+          try { localStorage.setItem(dismissedKey, '1'); } catch {}
+          setStatus(status, 'ok', `${profile.shortLabel} sign-in enabled! You can use it next time on the login screen.`);
+          opts.onEnrolled?.();
+          setTimeout(() => { if (banner) banner.hidden = true; }, 1400);
+        } catch (err) {
+          const msg =
+            err?.code === 'cancelled' || err?.name === 'NotAllowedError' || err?.name === 'AbortError'
+              ? `${profile.shortLabel} setup was cancelled. You can enable it anytime in Profile → Security & Login.`
+              : err?.message || `Could not enable ${profile.shortLabel} right now.`;
+          setStatus(status, 'err', msg);
+          enableBtn.disabled = false;
+          enableBtn.textContent = 'Enable now';
+        }
+      };
+      const laterBtn = document.createElement('button');
+      laterBtn.type = 'button';
+      laterBtn.className = 'mwRemDismiss';
+      laterBtn.textContent = 'Not now';
+      laterBtn.onclick = () => {
+        try {
+          localStorage.setItem(dismissedKey, '1');
+          sessionStorage.setItem(dismissedKey, '1');
+        } catch {}
+        banner.hidden = true;
+      };
+      actions.append(enableBtn, laterBtn);
+      banner.append(lead, actions, status);
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -1703,8 +1920,30 @@
     const auth = $('auth');
     if (!auth) return;
 
-    // 1. Add Forgot Password link and Passkey sign-in right below Sign In button
-    //    so the primary Sign In CTA stays above the mobile fold on all devices.
+    // 1. Place Face ID / Biometric sign-in directly below Sign In so both CTAs
+    //    stay visible without scrolling on mobile, followed by Forgot Password.
+    const passkeyWrap = document.createElement('div');
+    passkeyWrap.id = 'passkeyAuthSection';
+
+    function renderPasskeySection() {
+      const profile = detectBiometricProfile();
+      passkeyWrap.replaceChildren();
+      if (biometricSupported()) {
+        const pkBtn = document.createElement('button');
+        pkBtn.type = 'button';
+        pkBtn.id = 'passkeySigninBtn';
+        pkBtn.innerHTML = profile.icon + '<span>' + profile.signinLabel + '</span>';
+        pkBtn.onclick = () => performPasskeySignin(pkBtn);
+        passkeyWrap.append(pkBtn);
+      } else {
+        const note = document.createElement('p');
+        note.className = 'mwPasskeyFallbackNote';
+        note.textContent = 'Face / biometric sign-in is unavailable on this browser — use your mobile number and password.';
+        passkeyWrap.append(note);
+      }
+    }
+    renderPasskeySection();
+
     const forgotRow = document.createElement('div');
     forgotRow.className = 'mwAuthInlineRow';
     forgotRow.id = 'forgotPasswordRow';
@@ -1715,25 +1954,19 @@
     forgotBtn.onclick = () => openRecoveryModal('otp');
     forgotRow.append(forgotBtn);
 
-    const passkeyWrap = document.createElement('div');
-    passkeyWrap.id = 'passkeyAuthSection';
-    if (passkeySupported()) {
-      const divider = document.createElement('div');
-      divider.className = 'mwDivider';
-      divider.textContent = 'or';
-      const pkBtn = document.createElement('button');
-      pkBtn.type = 'button';
-      pkBtn.id = 'passkeySigninBtn';
-      pkBtn.innerHTML = PASSKEY_ICON + '<span>Sign in with passkey</span>';
-      pkBtn.onclick = () => performPasskeySignin(pkBtn);
-      passkeyWrap.append(divider, pkBtn);
-    } else {
-      const note = document.createElement('p');
-      note.className = 'mwPasskeyFallbackNote';
-      note.textContent = 'Passkeys unavailable on this browser — use your mobile number and password.';
-      passkeyWrap.append(note);
+    $('enter')?.after(passkeyWrap, forgotRow);
+
+    // Inside the Android APK on logged-out login screens, probe native BiometricPrompt
+    // capability so older Android WebViews (API 28-33) still show Face / Fingerprint login.
+    const isLoggedOut = typeof token === 'undefined' || !token;
+    if (isLoggedOut && window.mwAndroid?.bioStatus) {
+      window.mwAndroid.bioStatus().then((st) => {
+        if (st?.available) {
+          nativeBioAvailable = true;
+          renderPasskeySection();
+        }
+      });
     }
-    $('enter')?.after(forgotRow, passkeyWrap);
 
     // 3. Wrap confirm password (#repeat) with visibility toggle & attach live password strength meter
     if ($('repeat')) wrapPasswordToggle($('repeat'));
@@ -1769,7 +2002,10 @@
     renderSecuritySheet,
     openSecurityModal,
     syncEmailReminderBanner,
+    syncBiometricPromptBanner,
     passkeySupported,
+    biometricSupported,
+    detectBiometricProfile,
     evaluateStrength,
   };
 

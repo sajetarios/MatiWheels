@@ -116,7 +116,8 @@
     $('switchAuth').textContent = 'Create account'
     $('accountPrompt').textContent = 'New here?'
     const label = $('passkeySigninBtn')?.querySelector('span')
-    if (label) label.textContent = 'Use a passkey'
+    const bioLabel = window.mwSecurity?.detectBiometricProfile?.()?.signinLabel
+    if (label && bioLabel) label.textContent = bioLabel
   }
   edit.onclick = () => {
     if (enter.disabled) return

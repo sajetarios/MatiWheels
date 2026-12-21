@@ -743,6 +743,8 @@ test("WebAuthn Passkeys: ES256 & RS256 enrollment, biometric UV enforcement, Kee
     const regBegin = await api({ op: "passkeyRegisterBegin", role: "passenger" }, { token: uA.data.token });
     assert.equal(regBegin.status, 200);
     assert.equal(regBegin.data.publicKey.authenticatorSelection.userVerification, "required");
+    assert.equal(regBegin.data.publicKey.authenticatorSelection.residentKey, "required");
+    assert.equal(regBegin.data.publicKey.authenticatorSelection.requireResidentKey, true);
     assert.equal(regBegin.data.publicKey.rp.id, "pilot.test");
 
     // Reject UV=false (flags 0x41 = AT+UP, no UV)
@@ -1046,6 +1048,83 @@ test("Migration 0010-auth-security.sql passes strict validator and reconcile-aut
         }
       }
     }
+  } finally {
+    db.sqlite.close();
+  }
+});
+
+// ===========================================================================
+// 8. Official Android Digital Asset Links & Pinned APK Origin Verification
+// ===========================================================================
+test("Official build emits /.well-known/assetlinks.json and trusts pinned official Android APK origin", async () => {
+  const assetLinks = JSON.parse(readFileSync("out/official/.well-known/assetlinks.json", "utf8"));
+  assert.equal(Array.isArray(assetLinks), true);
+  assert.equal(assetLinks.length, 1);
+  assert.ok(assetLinks[0].relation.includes("delegate_permission/common.get_login_creds"));
+  assert.ok(assetLinks[0].relation.includes("delegate_permission/common.handle_all_urls"));
+  assert.equal(assetLinks[0].target.namespace, "android_app");
+  assert.equal(assetLinks[0].target.package_name, "ph.matiwheels.pilot.passenger");
+  assert.deepEqual(assetLinks[0].target.sha256_cert_fingerprints, [
+    "7B:F4:E4:7B:E0:DD:B5:68:56:B6:C0:11:99:3F:A9:57:E2:D8:EB:C5:99:36:92:55:69:2C:65:38:BC:B3:26:03",
+  ]);
+
+  const officialWorker = (await import("../out/official/_worker.js")).default;
+  const db = createDB();
+  db.sqlite.exec("CREATE TABLE IF NOT EXISTS mw_official_identity(environment TEXT); DELETE FROM mw_official_identity; INSERT INTO mw_official_identity VALUES('matiwheels-production');");
+  const env = {
+    OFFICIAL_DB: db,
+    OFFICIAL_ADMIN_KEY: ADMIN_KEY,
+    OFFICIAL_PEPPER: PEPPER,
+    OFFICIAL_MEDIA: MEDIA,
+    MW_PRODUCTION_MODE: "true",
+    ASSETS: { fetch: async () => new Response("not found", { status: 404 }) },
+  };
+  const callOfficial = async (body, token = "") => {
+    const headers = { "Content-Type": "application/json", Origin: "https://app.matiwheels.com", "CF-Connecting-IP": "198.51.100.55" };
+    if (token) headers.Authorization = "Bearer " + token;
+    const res = await officialWorker.fetch(
+      new Request("https://app.matiwheels.com/api/app", { method: "POST", headers, body: JSON.stringify(body) }),
+      env,
+    );
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  };
+  try {
+    const signup = await callOfficial({
+      op: "signup",
+      role: "passenger",
+      name: "Official Android",
+      phone: "09225550101",
+      email: "official.android@example.test",
+      password: "official android biometric key 2026",
+    });
+    assert.equal(signup.status, 200);
+    const pinnedApkOrigin = "android:apk-key-hash:e_Tke-DdtWhWtsARmT-pV-LY68WZNpJVaSxlOLyzJgM";
+    const auth = await createAuthenticator(-7);
+    const begin = await callOfficial({ op: "passkeyRegisterBegin", role: "passenger" }, signup.data.token);
+    assert.equal(begin.status, 200);
+    assert.equal(begin.data.publicKey.rp.id, "app.matiwheels.com");
+    const att = await auth.makeAttestation({
+      challenge: begin.data.publicKey.challenge,
+      rpId: "app.matiwheels.com",
+      origin: pinnedApkOrigin,
+    });
+    const fin = await callOfficial(
+      { op: "passkeyRegisterComplete", role: "passenger", challengeId: begin.data.challengeId, label: "Official APK", credential: att },
+      signup.data.token,
+    );
+    assert.equal(fin.status, 200);
+
+    const ab = await callOfficial({ op: "passkeyAuthBegin", role: "passenger" });
+    assert.equal(ab.status, 200);
+    const asrt = await auth.makeAssertion({
+      challenge: ab.data.publicKey.challenge,
+      rpId: "app.matiwheels.com",
+      origin: pinnedApkOrigin,
+      nextCount: 1,
+    });
+    const ad = await callOfficial({ op: "passkeyAuthComplete", challengeId: ab.data.challengeId, credential: asrt });
+    assert.equal(ad.status, 200);
+    assert.equal(ad.data.role, "passenger");
   } finally {
     db.sqlite.close();
   }

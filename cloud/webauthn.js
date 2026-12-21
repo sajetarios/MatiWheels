@@ -9,6 +9,8 @@ import { normalizePHMobile, parseDeviceLabel } from "./phone.js";
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const OFFICIAL_RP_ID = "app.matiwheels.com";
 const OFFICIAL_ORIGIN = "https://app.matiwheels.com";
+// SHA-256 base64url of the pinned official MatiWheels signing certificate (android/release.sh).
+const OFFICIAL_ANDROID_APK_ORIGIN = "android:apk-key-hash:e_Tke-DdtWhWtsARmT-pV-LY68WZNpJVaSxlOLyzJgM";
 const ALLOWED_TRANSPORTS = new Set(["internal", "hybrid", "usb", "nfc", "ble"]);
 
 const encode = (s) => new TextEncoder().encode(s);
@@ -228,14 +230,20 @@ async function importPasskeyPublicKey(jwk, alg) {
   check(false, "Unsupported passkey algorithm.", 400);
 }
 
-function allowedApkOrigins(env) {
-  if (typeof env?.MW_ANDROID_APK_ORIGINS !== "string") return [];
-  return env.MW_ANDROID_APK_ORIGINS.split(",")
-    .map((s) => s.trim())
-    .filter((s) => /^android:apk-key-hash:[A-Za-z0-9_-]{42,44}$/.test(s));
+function allowedApkOrigins(env, official = false) {
+  const configured =
+    typeof env?.MW_ANDROID_APK_ORIGINS === "string"
+      ? env.MW_ANDROID_APK_ORIGINS.split(",")
+          .map((s) => s.trim())
+          .filter((s) => /^android:apk-key-hash:[A-Za-z0-9_-]{42,44}$/.test(s))
+      : [];
+  if (official && !configured.includes(OFFICIAL_ANDROID_APK_ORIGIN)) {
+    configured.unshift(OFFICIAL_ANDROID_APK_ORIGIN);
+  }
+  return configured;
 }
 
-function parseAndCheckClientData(clientDataB64u, expectedType, expectedChallenge, expectedOrigin, env) {
+function parseAndCheckClientData(clientDataB64u, expectedType, expectedChallenge, expectedOrigin, env, official = false) {
   const raw = b64uDecode(clientDataB64u);
   let parsed;
   try {
@@ -246,7 +254,7 @@ function parseAndCheckClientData(clientDataB64u, expectedType, expectedChallenge
   check(parsed && typeof parsed === "object", "Invalid passkey client data.", 400);
   check(parsed.type === expectedType, "Passkey ceremony type mismatch.", 400);
   check(typeof parsed.challenge === "string" && equal(parsed.challenge, expectedChallenge), "Passkey challenge mismatch.", 401);
-  const permitted = [expectedOrigin, ...allowedApkOrigins(env)];
+  const permitted = [expectedOrigin, ...allowedApkOrigins(env, official)];
   check(typeof parsed.origin === "string" && permitted.includes(parsed.origin), "Passkey origin mismatch.", 403);
   check(parsed.crossOrigin !== true, "Cross-origin passkey ceremony denied.", 403);
   return { raw, parsed };
@@ -302,8 +310,8 @@ export async function beginPasskeyRegistration(pilot, u, requestUrl, official, u
       timeout: CHALLENGE_TTL_MS,
       attestation: "none",
       authenticatorSelection: {
-        residentKey: "preferred",
-        requireResidentKey: false,
+        residentKey: "required",
+        requireResidentKey: true,
         userVerification: "required",
       },
       excludeCredentials: existing.map((row) => ({
@@ -341,7 +349,7 @@ export async function completePasskeyRegistration(pilot, u, q, requestUrl, offic
   const ctx = resolveWebAuthnContext(requestUrl, official);
   check(ch.rp_id === ctx.rpId && ch.origin === ctx.expectedOrigin, "Passkey origin mismatch.", 403);
 
-  parseAndCheckClientData(response.clientDataJSON, "webauthn.create", ch.challenge, ch.origin, pilot.env);
+  parseAndCheckClientData(response.clientDataJSON, "webauthn.create", ch.challenge, ch.origin, pilot.env, official);
 
   const attBytes = b64uDecode(response.attestationObject);
   const { value: attObj } = decodeCbor(attBytes, 0);
@@ -498,6 +506,7 @@ export async function completePasskeyAuth(pilot, q, requestUrl, official, ip) {
     ch.challenge,
     ch.origin,
     pilot.env,
+    official,
   );
 
   const authDataBytes = b64uDecode(response.authenticatorData);

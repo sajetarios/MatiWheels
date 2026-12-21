@@ -88,7 +88,7 @@ for(const id of ['display','mobile','signupEmail','pass','repeat','previous']){
 $('switchAuth').before(Object.assign(document.createElement('span'),{id:'accountPrompt'}))
 const extra=document.createElement('details')
 extra.id='helpLogin'
-extra.innerHTML='<summary>Account help</summary><p>Choose Passenger or Driver to open that profile directly. Auto asks you to choose when both profiles match. To add another profile, create it with the same number, then verify its password when switching.</p>'
+extra.innerHTML='<summary>Account help</summary><p>Choose Passenger or Driver to open that profile directly. Auto asks you to choose when both profiles match. To sign in with Face ID, Touch ID, or Fingerprint, sign in with your password once and turn it on under Profile → Security &amp; Login. To add another profile, create it with the same number, then verify its password when switching.</p>'
 $('auth').after(extra)
 $('linkAccount').style.display='none';extra.append($('install'),document.querySelector('#login>small'))
 function syncAccount(){

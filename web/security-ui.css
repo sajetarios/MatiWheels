@@ -1,17 +1,50 @@
 /* MatiWheels Auth, Recovery, Passkeys & Security UI (Light & Dark Mode)
    Soft commercial palette — no neon glows, high WCAG contrast, mobile-first. */
 
-/* ---------- Forgot Password link & Passkey CTA on Sign-in ---------- */
+/* ---------- Biometric / Face ID CTA & Forgot Password on Sign-in ---------- */
+#passkeyAuthSection {
+  margin: 4px 0 2px;
+}
+#passkeySigninBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 11px 14px;
+  border-radius: 16px;
+  border: 1.5px solid #c2cf9d;
+  background: #f3f7e8;
+  color: #141710;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#passkeySigninBtn:hover:not(:disabled) { background: #e8f1d4; border-color: #9fb859; }
+#passkeySigninBtn:focus-visible { outline: 2px solid #5e7810; outline-offset: 2px; }
+#passkeySigninBtn svg { width: 21px; height: 21px; flex: none; stroke: #2c400a; }
+#passkeySigninBtn span { overflow-wrap: anywhere; }
+
+.mwPasskeyFallbackNote {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  color: #5e665f;
+  text-align: center;
+  line-height: 1.4;
+}
+
 .mwAuthInlineRow {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 4px 0 2px;
+  margin: 2px 0 2px;
 }
 #forgotPasswordBtn {
   width: auto;
   min-height: 44px;
-  padding: 8px 10px;
+  padding: 6px 10px;
   margin: 0;
   background: none;
   border: 0;
@@ -23,6 +56,19 @@
 }
 #forgotPasswordBtn:hover { text-decoration: underline; }
 #forgotPasswordBtn:focus-visible { outline: 2px solid #5e7810; outline-offset: 2px; border-radius: 8px; }
+
+@media (max-height: 780px) {
+  body:not(.intro) main:has(#login:not(.mwCompact).signInView:not([hidden])) header { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: 2px; }
+  #login:not(.mwCompact).signInView #accountTitle { margin-bottom: 6px; }
+  #login:not(.mwCompact) #auth #signinProfile { margin-bottom: 6px; }
+  #login:not(.mwCompact) #auth #signinProfile label { min-height: 52px; }
+  #login:not(.mwCompact).signInView #auth .mwField { margin-bottom: 7px; }
+  #login:not(.mwCompact).signInView #auth .mwField input { height: 46px; }
+  #login:not(.mwCompact) #auth #rememberLabel:not([hidden]) { min-height: 46px; margin-bottom: 6px; }
+  #login:not(.mwCompact).signInView #enter { min-height: 48px; margin-bottom: 5px; }
+  #login:not(.mwCompact) #passkeyAuthSection { margin: 2px 0 0; }
+  #login:not(.mwCompact) #passkeySigninBtn { min-height: 46px; padding: 9px 12px; }
+}
 
 .mwDivider {
   display: flex;
@@ -41,35 +87,6 @@
   flex: 1;
   height: 1px;
   background: #dfe3dc;
-}
-
-#passkeySigninBtn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 50px;
-  margin: 0 0 8px;
-  padding: 12px 16px;
-  border-radius: 16px;
-  border: 1px solid #cdd4c8;
-  background: #f4f6f1;
-  color: #17191c;
-  font-size: 15px;
-  font-weight: 680;
-  cursor: pointer;
-}
-#passkeySigninBtn:hover:not(:disabled) { background: #eaf0e0; border-color: #b5c78f; }
-#passkeySigninBtn:focus-visible { outline: 2px solid #5e7810; outline-offset: 2px; }
-#passkeySigninBtn svg { width: 20px; height: 20px; flex: none; stroke: #2c3d0e; }
-
-.mwPasskeyFallbackNote {
-  margin: 4px 0 10px;
-  font-size: 12px;
-  color: #5e665f;
-  text-align: center;
-  line-height: 1.4;
 }
 
 /* ---------- Password Visibility & Strength Meter ---------- */
@@ -131,8 +148,9 @@
 }
 .mwStrengthMeta strong { font-weight: 700; color: #1f241f; }
 
-/* ---------- Non-blocking Email Reminder Banner in Portal ---------- */
-#emailReminderBanner {
+/* ---------- Non-blocking Email Reminder & Biometric Prompt Banners ---------- */
+#emailReminderBanner,
+#biometricPromptBanner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -145,13 +163,47 @@
   border: 1px solid #485436;
   color: #edf1e8;
 }
-#emailReminderBanner .mwRemCopy { flex: 1 1 200px; min-width: 0; }
-#emailReminderBanner strong { display: block; font-size: 14px; color: #e9f5c2; margin-bottom: 2px; }
-#emailReminderBanner p { margin: 0; font-size: 13px; color: #c7cfc2; line-height: 1.4; }
-#emailReminderBanner .mwRemActions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
-#emailReminderBanner button { width: auto; min-height: 38px; padding: 8px 13px; border-radius: 14px; font-size: 13px; margin: 0; }
-#emailReminderBanner .mwRemPrimary { background: #b5d94c; color: #141710; font-weight: 700; }
-#emailReminderBanner .mwRemDismiss { background: #353932; color: #d1d6ce; font-weight: 600; }
+#biometricPromptBanner .mwBioPromptLead {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 210px;
+  min-width: 0;
+}
+#biometricPromptBanner .mwBioPromptIcon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #343d27;
+  color: #b5d94c;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+#biometricPromptBanner .mwBioPromptIcon svg {
+  width: 22px;
+  height: 22px;
+}
+#biometricPromptBanner .mwStatusBox {
+  flex: 1 0 100%;
+  margin: 2px 0 0;
+}
+#biometricPromptBanner .mwStatusBox.ok { background: #1e3323; border-color: #3a6343; color: #c6f2cd; }
+#biometricPromptBanner .mwStatusBox.err { background: #3b2320; border-color: #6c3b35; color: #ffc1b3; }
+#emailReminderBanner .mwRemCopy,
+#biometricPromptBanner .mwRemCopy { flex: 1 1 200px; min-width: 0; }
+#emailReminderBanner strong,
+#biometricPromptBanner strong { display: block; font-size: 14px; color: #e9f5c2; margin-bottom: 2px; }
+#emailReminderBanner p,
+#biometricPromptBanner p { margin: 0; font-size: 13px; color: #c7cfc2; line-height: 1.4; }
+#emailReminderBanner .mwRemActions,
+#biometricPromptBanner .mwRemActions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+#emailReminderBanner button,
+#biometricPromptBanner button { width: auto; min-height: 38px; padding: 8px 13px; border-radius: 14px; font-size: 13px; margin: 0; }
+#emailReminderBanner .mwRemPrimary,
+#biometricPromptBanner .mwRemPrimary { background: #b5d94c; color: #141710; font-weight: 700; }
+#emailReminderBanner .mwRemDismiss,
+#biometricPromptBanner .mwRemDismiss { background: #353932; color: #d1d6ce; font-weight: 600; }
 
 /* ---------- Recovery & Verification Modal Dialogs ---------- */
 dialog.mwAuthModal {
@@ -597,6 +649,9 @@ dialog.mwAuthModal.mwSecModal .mwSecCard button:not(.primary):not(.mwEyeBtn) {
   #auth #switchAuth {
     color: #f5f6f7;
   }
+  #auth #signinProfile legend {
+    background: transparent;
+  }
   #auth #signinProfile label {
     border-color: #3a3f46;
     background: #272b30;
@@ -655,11 +710,11 @@ dialog.mwAuthModal.mwSecModal .mwSecCard button:not(.primary):not(.mwEyeBtn) {
   .mwDivider { color: #9ea6ac; }
   .mwDivider::before, .mwDivider::after { background: #363b42; }
   #passkeySigninBtn {
-    background: #292e33;
-    border-color: #414850;
+    background: #272e22;
+    border-color: #526330;
     color: #f5f6f7;
   }
-  #passkeySigninBtn:hover:not(:disabled) { background: #31383e; }
+  #passkeySigninBtn:hover:not(:disabled) { background: #303a28; border-color: #728b3d; }
   #passkeySigninBtn svg { stroke: #b5d94c; }
   #helpLogin #install, #helpLogin #install p {
     background: #272b30;
