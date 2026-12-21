@@ -340,6 +340,43 @@ class Pilot {
       owner, op, key, status, json(response), now, now + DAY,
     );
   }
+  // Recovery is opt-in. Never trust a phone number or a prior pilot code alone.
+  async recovery(q, ip) {
+    const {role, password, op} = q;
+    check(["driver","passenger"].includes(role) && typeof q.phone==="string");
+    const number=q.phone.replace(/[ ()-]/g,"").replace(/^\+?63/,"0");
+    check(/^09\d{9}$/.test(number) && typeof password==="string" && password.length>=15 && password.length<=128);
+    await this.throttle(ip);
+    const pepper=this.env.MW_PEPPER, phone=await sign(pepper,"phone:"+number);
+    const bucket=await this.throttleAccount(role,phone);
+    const row=await this.first(`SELECT a.id,a.salt,a.verifier,a.rev,json_extract(a.profile,'$.disabled') disabled,
+      c.digest,c.expires FROM accounts a LEFT JOIN account_recovery c ON c.owner=a.id
+      WHERE a.phone=? AND a.role=?`,phone,role);
+    const reset=op==="resetPassword",salt=reset?id():row?.salt||id();
+    const verifier=await verify(password,salt,pepper);
+    const code=reset?String(q.code||"").trim():id()+id();
+    const digest=await sign(pepper,"recovery:"+role+":"+phone+":"+code);
+    if (!row || row.disabled || !(reset ? /^[a-f0-9]{64}$/.test(code) && row.expires>Date.now() &&
+      equal(digest,row.digest) : equal(verifier,row.verifier))) {
+      await this.recordAuthFailure(bucket);
+      check(false,"Check the account and recovery details.",401);
+    }
+    this.actor=row.id;
+    this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",row.id,row.rev);
+    if(reset){
+      this.guard("SELECT 1 FROM account_recovery WHERE owner=? AND digest=? AND expires>?",row.id,digest,Date.now());
+      this.add("DELETE FROM account_recovery WHERE owner=?",row.id);
+      this.add("UPDATE accounts SET salt=?,verifier=?,rev=rev+1 WHERE id=?",salt,verifier,row.id);
+      this.add("DELETE FROM alert_devices WHERE owner=?",row.id);
+      this.add("DELETE FROM sessions WHERE owner=?",row.id);
+    }else{
+      this.add("INSERT OR REPLACE INTO account_recovery(owner,digest,expires) VALUES(?,?,?)",row.id,digest,Date.now()+365*DAY);
+    }
+    this.clearAuthFailures(bucket);
+    this.audit(op,row.id);
+    await this.commit();
+    return reset?{reset:true}:{code};
+  }
   async auth(q, ip) {
     const { role, password, op, v } = q;
     check(
@@ -2260,6 +2297,8 @@ class Pilot {
         return center(this,q,"admin","admin",digest,owner.expires);
       }
     } else {
+      if (this.env.OFFICIAL_DB && ["createRecovery","resetPassword"].includes(q.op))
+        return this.recovery(q,ip);
       if (q.op === "link")
         check(false, "Legacy accounts remain on the original pilot.");
       if (["signup", "signin"].includes(q.op)) {

@@ -21,7 +21,7 @@ public final class HybridActivity extends Activity {
  private WebView page;
  private NativeUpdate updater;
  boolean updateForeground(){
-  return visible&&!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&trusted()&&!account.isEmpty()
+  return visible&&!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&trusted()
    &&picker==null&&permissionResult==null&&pendingRide.isEmpty()&&LiveService.ride.isEmpty();
  }
  void whenIdle(Runnable action){
@@ -68,6 +68,7 @@ public final class HybridActivity extends Activity {
   });
   root.addView(page);setContentView(root);
   WebSettings settings=page.getSettings();
+  settings.setUserAgentString(settings.getUserAgentString()+" MatiWheels/"+BuildConfig.VERSION_CODE);
   settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
   settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
   settings.setGeolocationEnabled(true);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);

@@ -1820,7 +1820,9 @@ $('saveRoute').onclick=()=>{
  $('feedback').textContent='Saved for this session.'
 }
 
-if(token.length===32){
+if(token.length===32 && document.documentElement.dataset.official){
+ forgetSession();token=''
+}else if(token.length===32){
  setMode('link');$('previous').value=token;token=''
  $('authError').textContent='Set a mobile number and password to keep your previous profile.'
 }
@@ -1908,7 +1910,10 @@ function dispatchPanel(tr,edit){
 // must leave an active trip, a quote, a sign-in or an unfinished form intact.
 if(window.mwAndroid){
  // The host asks again just before handing a verified file to Android.
- window.mwAndroid.canUpdate=()=>!!(token&&t?.approved&&!t.trip&&!t.online&&
+ window.mwAndroid.canUpdate=()=>!token&&!t&&document.documentElement?.dataset.official ?
+  !busy&&!document.hidden&&!document.querySelector('dialog[open],input:focus,#accountRecovery[open]')&&
+  !Array.from($('auth').querySelectorAll('input[required]')).some(input=>input.value) :
+  !!(token&&t?.approved&&!t.trip&&!t.online&&
   !document.hidden&&navigator.onLine!==false&&!syncFailures&&lastAccountRead&&
   Date.now()-lastAccountRead<45000&&!busy&&!callInFlight&&!sharing&&!matchingStarting&&
   !editingApplication&&(!draft||draft===gpsPin)&&!destDraft&&!pickupNoteValue&&

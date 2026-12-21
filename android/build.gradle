@@ -44,6 +44,7 @@ tasks.register('unifiedSources', Sync) {
     filter { line -> line.replace('"https://matiwheels-pilot.pages.dev/api/pilot"', 'BuildConfig.PILOT_API') }
     // Existing private-origin WebView forwards only the tester cookie to the test API.
     filter { line -> line.replace('"https://private-pilot.invalid"', 'BuildConfig.ACCESS_ORIGIN')
+        .replace('ORIGIN + "/api/pilot"', 'BuildConfig.DEBUG ? BuildConfig.PILOT_API : ""')
         .replace('CF_Authorization=', '__Host-mw_device_test=')
         .replace('renewed = true;', 'CookieManager.getInstance().flush(); renewed = true;')
         .replace('/Leaflet-LICENSE.txt', '/test-android')
@@ -74,8 +75,10 @@ android {
     sourceSets.main {
         java.srcDir generated
         res.srcDir '../res'
-        assets.srcDirs = ['../assets','build/mapAssets']
+        assets.srcDirs = ['../assets']
     }
+    sourceSets.debug.assets.srcDir 'build/mapAssets'
+    sourceSets.release.assets.srcDir "../out/android-assets"
     signingConfigs {
         production {
             if(System.getenv('KEY')){
@@ -96,7 +99,7 @@ android {
             manifestPlaceholders = [appLabel: 'MatiWheels TEST']
         }
         release {
-            buildConfigField 'String', 'ACCESS_ORIGIN', '"https://private-pilot.invalid"'
+            buildConfigField 'String', 'ACCESS_ORIGIN', '"https://app.matiwheels.com"'
             signingConfig signingConfigs.production
             buildConfigField 'String', 'PILOT_API', '"https://app.matiwheels.com/api/app"'
             manifestPlaceholders = [appLabel: 'MatiWheels']
@@ -114,7 +117,7 @@ tasks.configureEach {
         ['KEY','MW_SIGN_PASSWORD','MW_SIGN_ALIAS'].each{
             if(!System.getenv(it)) throw new GradleException("Missing "+it)
         }
-        if(!file('../out/pages/mati').exists())throw new GradleException('Run npm run build first')
+        if(!file('../out/android-assets/mati').exists())throw new GradleException('Run android/release.sh')
     }
 }
 dependencies {

@@ -10,6 +10,11 @@ export async function isolate(request, env, official) {
   }
   if (url.origin !== app || env.DB || env.TEST_DB || !env.OFFICIAL_DB ||
       env.MW_PRODUCTION_MODE !== 'true') return deny(403);
+  const agent=request.headers.get('User-Agent')||'';
+  const native=agent.match(/\bMatiWheels\/(\d+)\b/);
+  if ((native && Number(native[1])<59) || (!native && /; wv\)/.test(agent)))
+    return new Response(JSON.stringify({error:'Update MatiWheels at matiwheels.com to continue.'}),
+      {status:426,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
   const origin = request.headers.get('Origin');
   if (origin && origin !== app) return deny(403);
   if (url.pathname.startsWith('/admin') || url.pathname.startsWith('/api/pilot') ||

@@ -29,6 +29,13 @@ if (official) {
       .replaceAll('mwPilot:', 'mwOfficial:')
       .replaceAll('Pilot only · Enter fictional details. Real IDs, photos and uploads are disabled.',
         'Use the secure verification form for driver documents. Paid bookings are unavailable.');
+    body=body.replaceAll('<small>Test pilot</small>','<small>Mati City</small>')
+      .replaceAll('Controlled booking test only · No paid rides.', 'Paid rides are unavailable.')
+    if(file==='auth.js'){
+      body+='\n'+await readFile('cloud/official-login.js','utf8')
+    }
+    if(file==='auth.css')body+='\n#login details{color:#364131;overflow-wrap:anywhere}#login details summary{cursor:pointer;padding:12px 0}#login details a{color:#365802}#accountRecovery form{padding:16px;background:#f3f5ee;border-radius:18px}#accountRecovery label{display:block;margin-bottom:12px}#accountRecovery [hidden]{display:none}#accountRecovery output{display:block;user-select:text;padding:12px 0}'
+    if(file.endsWith('index.html'))body=body.replace('<html ', '<html data-official="true" ')
     if(file==='alert-worker.js') body = body.replace('self.clients.claim()', 'caches.delete("mw-device-v1").then(()=>self.clients.claim())');
     if(body.includes('matiwheels-pilot.pages.dev')) throw Error('Pilot URL in '+file);
     await writeFile(path,body);
@@ -99,6 +106,8 @@ await writeFile(
 /passenger/manifest.webmanifest
   Cache-Control: no-cache
 /join/
+  Cache-Control: no-cache
+/alert-worker.js
   Cache-Control: no-cache
 /release.json
   Cache-Control: no-store

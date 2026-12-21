@@ -924,3 +924,27 @@ test("Official app host keeps driver review and excludes admin and payment callb
   assert.equal(result.status,200);
   assert.equal(result.data.publicReview,true);
 });
+
+test("Official account recovery requires a valid single-use code and revokes sessions",async t=>{
+ const origin="https://app.matiwheels.com";
+ const {env:{DB,MW_MEDIA,MW_ADMIN_KEY,MW_PEPPER}}=await dispatchFixture(t,{d1:4,d2:4});
+ const {default:handler}=await import('../out/official/_worker.js');
+ for(const name of ['identity','recovery']) DB.sqlite.exec(readFileSync('cloud/official-'+name+'.sql','utf8'));
+ const env={OFFICIAL_DB:DB,OFFICIAL_MEDIA:MW_MEDIA,OFFICIAL_PEPPER:MW_PEPPER,OFFICIAL_ADMIN_KEY:MW_ADMIN_KEY,MW_PRODUCTION_MODE:'true'};
+ const base={phone:'09998887761',role:'passenger',password:'synthetic test recovery one'};
+ const post=(op,data={},token='')=>api(env,{...base,op,...data},{handler,path:'/api/app',origin,token});
+ const signup=await post('signup',{name:'Test Member'});
+ assert.equal(signup.status,200);
+ assert.equal((await post('createRecovery',{password:'wrong test passphrase'})).status,401);
+ const initial=await post('createRecovery');
+ assert.match(initial.data.code,/^[a-f0-9]{64}$/);
+ const {data:{code}}=await post('createRecovery');
+ const replacement={password:'synthetic replacement password',code};
+ assert.equal((await post('resetPassword',{...replacement,code:initial.data.code})).status,401);
+ assert.equal((await post('resetPassword',{...replacement,role:'driver'})).status,401);
+ assert.equal((await post('resetPassword',replacement)).status,200);
+ assert.equal((await post('resetPassword',replacement)).status,401);
+ assert.equal((await post('get',{},signup.data.token)).status,401);
+ assert.equal((await post('signin',{role:'auto'})).status,401);
+ assert.equal((await post('signin',{password:replacement.password,role:'auto'})).data.role,'passenger');
+})

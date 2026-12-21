@@ -7,12 +7,12 @@ import java.nio.file.Files;
 final class UpdatePolicyTest {
  static void require(boolean ok){if(!ok)throw new AssertionError();}
  public static void main(String[] args)throws Exception{
-  String good="https://github.com/sajetarios/MatiWheels/releases/latest/download/android.json";
+  String good="https://matiwheels.com/downloads/android.json";
   require(UpdatePolicy.allowed(new URL(good)));
-  require(UpdatePolicy.allowed(new URL("https://release-assets.githubusercontent.com/github-production-release-asset/x")));
-  for(String bad:new String[]{"http://github.com", "https://github.com.example", "https://github.com@other.org","https://other.org@github.com","https://github.com:8123"})
-   require(!UpdatePolicy.allowed(new URL(good.replace("https://github.com",bad))));
-  require(!UpdatePolicy.allowed(new URL(good.replace("sajetarios","other"))));
+  require(!UpdatePolicy.allowed(new URL("https://release-assets.githubusercontent.com/github-production-release-asset/x")));
+  for(String bad:new String[]{"http://matiwheels.com", "https://matiwheels.com.example", "https://matiwheels.com@other.org","https://other.org@matiwheels.com","https://matiwheels.com:8123"})
+   require(!UpdatePolicy.allowed(new URL(good.replace("https://matiwheels.com",bad))));
+  require(!UpdatePolicy.allowed(new URL(good.replace("downloads","other"))));
   String hash="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
   require(UpdatePolicy.valid(58,"0.58",hash,3,57));
   require(!UpdatePolicy.valid(57,"0.57",hash,3,57));

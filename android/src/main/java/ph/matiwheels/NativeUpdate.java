@@ -18,7 +18,7 @@ import org.json.JSONObject;
 
 /** Direct-distribution channel. No package, URL or installer intent comes from JavaScript. */
 final class NativeUpdate {
- private static final String RELEASES="https://github.com/sajetarios/MatiWheels/releases/";
+ private static final String RELEASES="https://matiwheels.com/downloads/";
  private static final ExecutorService IO=Executors.newSingleThreadExecutor();
  private final HybridActivity host;
  private final Handler main=new Handler(Looper.getMainLooper());
@@ -92,7 +92,7 @@ final class NativeUpdate {
  }
  private File download()throws Exception{
   ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-  fetch("latest/download/android.json",bytes,4096);
+  fetch("android.json",bytes,4096);
   JSONObject meta=new JSONObject(bytes.toString("UTF-8"));
   code=meta.getInt("code");version=meta.getString("version");
   String digest=meta.getString("sha256");
@@ -106,7 +106,7 @@ final class NativeUpdate {
    File tmp=new File(host.getCacheDir(),"native-download.apk");
    try{
     try(OutputStream out=new FileOutputStream(tmp)){
-     fetch("download/android-v"+version+"/MatiWheels-v"+version+".apk",out,size);
+     fetch("MatiWheels.apk",out,size);
     }
     if(!UpdatePolicy.matches(tmp,size,digest))throw new IOException();
     verify(tmp);

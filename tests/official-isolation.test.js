@@ -25,3 +25,9 @@ test('verified database only',async()=>{
  assert.equal(result.DB,env.OFFICIAL_DB);
  for(const op of ['request','offerPayment','confirmPayment','finance','buyCredit'])assert.ok(disabled.has(op));
 });
+test('legacy WebViews receive upgrade instructions',async()=>{
+ for(const [agent,status] of [['Android; wv)',426],['MatiWheels/58',426],['MatiWheels/59',undefined],['Safari',undefined]]){
+   const result=await isolate(new Request(url,{headers:{'User-Agent':agent}}),env,true);
+   assert.equal(result.status,status)
+ }
+})
