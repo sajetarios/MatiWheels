@@ -735,7 +735,7 @@ async function updateAvailable(j,count){
   if(car.stationary)driverLabel.textContent+=' · Last confirmed stop, awaiting GPS'
   if(paidPlacement)driverLabel.className='detailAdLabel'
   const driverName=document.createElement('strong');driverName.textContent=car.driver
-  const driverMeta=document.createElement('span');driverMeta.textContent=vehicleLine({...car,driver:null})+' · Pilot approved'+(car.far?' · Over 5 km away. Any extra pickup fee requires your approval.':'')
+  const driverMeta=document.createElement('span');driverMeta.textContent=vehicleLine({...car,driver:null})+' · Approved driver'+(car.far?' · Over 5 km away. Any extra pickup fee requires your approval.':'')
   info.append(driverLabel,driverName,driverMeta)
   if(requestedFavorite)part(info,'small','favoriteHint','No favorite fee. Your driver has 30 seconds to accept. No automatic reassignment.')
   if(paidPlacement)originNote()
@@ -808,7 +808,7 @@ async function groupQuote(){
   }
   part(card,'p','','Subtotal '+money(invoice.gross/100)+' · MatiWheels discount '+invoice.percent+'% (−'+money(invoice.discount/100)+')')
   part(card,'strong','','Group total '+money(invoice.total/100))
-  part(body,'p','','Pay each driver in cash. One invoice will appear in History. All drivers must accept or the entire request is released.'+(t.productionMode?'':' Test only. No money moves.'))
+  part(body,'p','',(t.productionMode?'Pay each driver in cash. ':'No payment is collected. ')+'One invoice appears in History. All drivers must accept the request.')
   const button=add(body,'Book '+invoice.cars.length+' cars · '+money(invoice.total/100),async()=>{
    if(!current()||priceQuote.expires<=Date.now()){status.textContent='Trip changed or quote expired. Check the fare again.';return}
    button.disabled=true

@@ -98,7 +98,7 @@ function syncAccount(){
  const signup=mode==='signup', isDriver=roleChoice()==='driver'
  $('accountTitle').textContent=mode==='link'?'Link your profile':signup?(isDriver?'Become a MatiWheels driver':'Ride with MatiWheels'):'Welcome back'
  $('signupIntro').hidden=!signup
- $('signupIntro').textContent=isDriver?'Join Mati City’s driver community. Register your vehicle type ahead of launch.':'Set up your passenger account now so you’re ready when rides launch in Mati City.'
+ $('signupIntro').textContent=isDriver?'Choose your vehicle type to start your driver application.':'Create a passenger account to explore rides around Mati City.'
  $('driverPrivacy').hidden=!isDriver
  $('launchNote').hidden=!signup
  if(!signup)$('registrationInfo').querySelector('details').open=false
