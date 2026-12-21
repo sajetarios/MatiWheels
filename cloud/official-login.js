@@ -118,6 +118,38 @@
   for (const el of [login, $('newFields')]) observer.observe(el, {attributes:true, attributeFilter:['hidden']})
   document.addEventListener('DOMContentLoaded', () => queueMicrotask(paint), {once:true})
   paint()
+  // A virtual keyboard may pan the page without resizing the layout viewport.
+  const viewport = window.visualViewport
+  let frame
+  function fitKeyboard() {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => {
+      const field = document.activeElement
+      const inset = Math.max(0, window.innerHeight - viewport.height)
+      const typing = field === phone || field === pass
+      const compact = !login.hidden && mode === 'signin' && viewport.scale <= 1.01 &&
+        (typing || (inset > 100 && login.classList.contains('mwKeyboard'))) &&
+        (inset > 100 || viewport.height < 400)
+      login.classList.toggle('mwKeyboard', compact)
+      if (!compact) {
+        login.style.removeProperty('--mw-inset')
+        return
+      }
+      login.style.setProperty('--mw-inset', Math.ceil(inset) + 'px')
+      if (!typing) return
+      const top = field.getBoundingClientRect().top - viewport.offsetTop - 8
+      const bottom = enter.getBoundingClientRect().bottom - viewport.offsetTop + 8
+      // On very short screens prefer the focused input. Keep manual scrolling free.
+      if (top < 0 || bottom > viewport.height)
+        window.scrollBy({top:Math.min(top, bottom - viewport.height), behavior:'instant'})
+    })
+  }
+  if (viewport) {
+    viewport.addEventListener('resize', fitKeyboard)
+    auth.addEventListener('focusin', fitKeyboard)
+    auth.addEventListener('focusout', fitKeyboard)
+  }
+
 
   // Called by the existing sign-in handler only after a verified chooseMode response.
   chooseMode = function chooseVerifiedProfile() {

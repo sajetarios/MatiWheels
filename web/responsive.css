@@ -81,7 +81,7 @@ dialog#mwProfiles {
 }
 html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) {
   width:100%;max-width:440px;display:flex;flex-direction:column;align-items:stretch;
-  min-height:100svh;margin:auto;padding:0 21px
+  min-height:100svh;margin:auto;padding:0 max(21px,env(safe-area-inset-right)) 0 max(21px,env(safe-area-inset-left))
 }
 html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header,
 #mwProfiles .mwTop {
@@ -99,7 +99,7 @@ html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([h
 #mwProfiles .mwTop strong svg,html[data-official] main:has(#login.mwCompact.signInView) > header strong svg{width:44px;height:26px}
 #mwEditNumber,#mwProfiles .mwTop button{position:absolute;left:-10px;width:44px;height:44px;padding:10px;background:none;color:white;border:none}
 #mwEditNumber svg,#mwProfiles button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6}
-html[data-official] body:not(.intro) main #login.mwCompact.signInView{padding:0 0 max(14px,env(safe-area-inset-bottom));border-radius:0;box-shadow:none}
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > #login.mwCompact.signInView{min-height:0;padding:0 0 max(14px,env(safe-area-inset-bottom));border-radius:0;box-shadow:none}
 html[data-official] body main #login.mwCompact.signInView:not([hidden]){display:flex;flex-direction:column;justify-content:flex-start}
 html[data-official] body #login.mwCompact.signInView #auth{margin:0;width:100%}
 #login.mwCompact.signInView #mwIsland{display:block;fill:none;stroke:#828a8b;stroke-width:1;stroke-linecap:round;stroke-linejoin:round;width:94%;max-height:12svh;margin:clamp(22px,7svh,76px) auto clamp(22px,5svh,48px)}
@@ -138,7 +138,7 @@ html[data-official] body #login.mwCompact.signInView #auth{margin:0;width:100%}
 #login.mwCompact.signInView :is(#accountTerms,#helpLogin)[open] :is(p,small,summary,a){color:#e0e5e5;background:none}
 dialog#mwProfiles{width:100%;max-width:none;max-height:none;height:100dvh;border:0;border-radius:0;margin:0;padding:0;overflow:auto}
 #mwProfiles::backdrop{background:#0f1314}
-#mwProfiles .mwChoiceBody{display:flex;flex-direction:column;min-height:100%;max-width:440px;margin:auto;padding:0 21px max(6svh,env(safe-area-inset-bottom))}
+#mwProfiles .mwChoiceBody{display:flex;flex-direction:column;min-height:100%;max-width:440px;margin:auto;padding:0 max(21px,env(safe-area-inset-right)) max(6svh,env(safe-area-inset-bottom)) max(21px,env(safe-area-inset-left))}
 #mwProfiles h2{margin-top:clamp(32px,9svh,92px);font-size:clamp(27px,7.8vw,31px)}
 #mwProfiles fieldset{padding:0;margin:clamp(20px,5svh,54px) 0 24px;border:0;min-width:0}
 #mwProfiles label{display:flex;align-items:center;gap:17px;cursor:pointer;min-height:clamp(76px,10svh,94px);padding:8px 4px;margin:0;color:white;font-weight:650;font-size:18px;text-align:left}
@@ -159,3 +159,38 @@ dialog#mwProfiles{width:100%;max-width:none;max-height:none;height:100dvh;border
 #login.mwCompact.signInView #helpLogin[open] #install p{background:transparent;color:#e0e5e5}
 #login.mwCompact.signInView #auth .mwNumber.hasPrefix:before{display:none}
 #login.mwCompact.signInView #auth .mwNumber.hasPrefix #mobile{padding-left:3px}
+
+/* Short windows and phone landscape. Keep the back action and both profile choices. */
+@media(max-height:540px){
+  html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header,
+  #mwProfiles .mwTop{padding-top:env(safe-area-inset-top)}
+  #login.mwCompact.signInView #auth #mwIsland{display:none}
+  #login.mwCompact.signInView #auth #accountTitle,
+  #login.mwCompact.signInView.mwPassword #auth #accountTitle,
+  #mwProfiles h2{font-size:25px;margin:5px 0 3px}
+  #login.mwCompact.signInView #auth .mwNumber,
+  #login.mwCompact.signInView #auth .mwSecret,
+  #login.mwCompact.signInView #auth #rememberLabel:not([hidden]){margin-bottom:8px}
+  #mwProfiles .mwChoiceBody{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  #mwProfiles fieldset{margin:6px 0}
+  #mwProfiles label{min-height:58px;font-size:16px;padding-block:4px}
+  #mwProfiles small{margin-top:1px}
+  #mwProfiles fieldset+p{margin-bottom:8px}
+}
+@media(max-height:360px){
+  #mwProfiles h2+p{display:none}
+  #mwProfiles fieldset+p{margin-bottom:4px}
+}
+@media(max-width:350px){
+  #mwProfiles .mwConfirm{font-size:15px;padding-inline:30px}
+  #mwProfiles .mwConfirm:after{right:10px}
+}
+
+/* Safari can shrink only the visual viewport. Leave enough scroll range below the form. */
+#login.mwCompact.signInView.mwKeyboard::after{content:"";flex:none;display:block;height:var(--mw-inset)}
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView.mwKeyboard:not([hidden])) > header{padding-top:env(safe-area-inset-top)}
+#login.mwCompact.signInView.mwKeyboard #auth #mwIsland{display:none}
+#login.mwCompact.signInView.mwKeyboard #auth #accountTitle{font-size:24px;margin:3px 0}
+#login.mwCompact.signInView.mwKeyboard #auth #mwHint,
+#login.mwCompact.signInView.mwKeyboard #auth .mwField,
+#login.mwCompact.signInView.mwKeyboard #auth #rememberLabel:not([hidden]){margin-bottom:6px}
