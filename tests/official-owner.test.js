@@ -186,6 +186,28 @@ async function exerciseWorker(assertion, key, other) {
     });
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 2);
     assert.equal((await admin("activity")).status, 200);
+    db.sqlite.exec(readFileSync("cloud/official-owner-passkey.sql","utf8"));
+    const gateway=(q,secret=env.OFFICIAL_ADMIN_KEY,origin="https://app.matiwheels.com")=>worker.fetch(
+      new Request("https://app.matiwheels.com/api/owner/placements",{
+        method:"POST",headers:{"X-MW-Console":"apex","X-MW-Browser":"1",Origin:origin,
+          "Content-Type":"application/json",Cookie:cookie,Authorization:"Bearer "+secret},
+        body:JSON.stringify(q)
+      }),env);
+    assert.equal((await gateway({op:"unlock"})).status,403);
+    assert.equal((await gateway({op:"activity"},token)).status,403);
+    assert.equal((await gateway({op:"ownerPair"},token)).status,403);
+    assert.equal((await gateway({op:"ownerBegin"},token,"https://example.com")).status,403);
+    const {code}=await (await admin("ownerPair")).json();
+    assert.match(code,/^[a-f0-9]{32}$/);
+    const options=await (await gateway({op:"ownerBegin",code})).json();
+    assert.equal(options.rp.id,"matiwheels.com");
+    assert.equal(options.authenticatorSelection.userVerification,"required");
+    assert.equal((await gateway({op:"ownerBegin",code})).status,403);
+    assert.equal((await gateway({op:"ownerRegister",challenge:options.challenge,credential:{}})).status,403);
+    assert.equal(db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,0);
+    const {challenge}=await (await gateway({op:"ownerBegin"})).json();
+    assert.equal((await gateway({op:"unlock",credential:{},challenge})).status,403);
+    assert.equal((await gateway({op:"unlock",credential:{},challenge})).status,403);
     assert.equal((await admin("lock")).status, 200);
     assert.equal((await admin("activity")).status, 403);
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 1);

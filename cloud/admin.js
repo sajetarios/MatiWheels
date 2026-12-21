@@ -1048,6 +1048,13 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       $("#notice").textContent = "Approval was not sent because the refresh failed. Refresh and confirm again.";
   }
 }
+if(location.origin==="https://matiwheels.com"){
+  window.addEventListener("mw-owner-unlock",async event=>{
+    if(busy || !document.documentElement.classList.contains("locked"))return;
+    key="";
+    await run("unlock",event.detail);
+  });
+}
 form.onsubmit = (e) => {
   e.preventDefault();
   key = $("#key").value;
@@ -1826,6 +1833,19 @@ function draw(data, preserveInputs = true) {
   refresh.dataset.routingFocus = "refresh";
   button(actions, "Lock", lock).id = "lock";
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
+  if(location.origin==="https://matiwheels-official-app.pages.dev"){
+    button(sessionActions,"Set up Face ID",async()=>{
+      try {
+        const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json","X-MW-Browser":"1",Authorization:"Bearer "+key},body:JSON.stringify({op:"ownerPair"})});
+        const result=await res.json();
+        if(!res.ok || !/^[a-f0-9]{32}$/.test(result.code))throw Error(result.error || "Setup is unavailable.");
+        const link=el(sessionActions,"a","Continue on this device within 5 minutes");
+        link.href="https://matiwheels.com/admin/#pair="+result.code;
+        link.referrerPolicy="no-referrer";
+        link.focus();
+      }catch(error){$("#notice").textContent=error.message}
+    });
+  }
   button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   refreshSafety=null;
   refreshRecovery=null;

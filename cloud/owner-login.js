@@ -1,0 +1,97 @@
+import {
+  startAuthentication,
+  startRegistration,
+} from "@simplewebauthn/browser";
+
+async function call(op, fields = {}, password = "") {
+  const response = await fetch("/admin/placements", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-MW-Browser": "1",
+      Authorization: "Bearer " + password,
+    },
+    body: JSON.stringify({ op, ...fields }),
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (!response.ok) throw Error("Verification failed");
+  return response.json();
+}
+
+if (location.origin === "https://matiwheels.com") {
+  const form = document.querySelector("#adminLogin"),
+    key = form.querySelector("#key");
+  const label = key.closest("label"),
+    submit = form.querySelector("button"),
+    note = form.querySelector("p");
+  const code = new URLSearchParams(location.hash.slice(1)).get("pair");
+  const enrolling = /^[a-f0-9]{32}$/.test(code || "");
+  if (enrolling) history.replaceState(null, "", location.pathname);
+  const primary = document.createElement("button");
+  primary.type = "button";
+  primary.className = "primary";
+  label.before(primary);
+  const fallback = document.createElement("button");
+  fallback.type = "button";
+  fallback.textContent = "Use admin key";
+  fallback.style.cssText =
+    "background:transparent;border:1px solid #d6dcd2;font-size:15px;min-height:44px";
+  note.before(fallback);
+  key.autocomplete = "current-password";
+  function mode(showKey) {
+    label.style.display = showKey ? "block" : "none";
+    submit.style.display = showKey && !enrolling ? "block" : "none";
+    fallback.style.display = showKey ? "none" : "block";
+    primary.textContent = enrolling ? "Set up Face ID" : "Sign in with Face ID";
+    key.disabled = !showKey;
+    key.required = showKey;
+    if (showKey) key.focus();
+  }
+  mode(enrolling);
+  note.textContent = enrolling
+    ? "Enter your existing admin key, then save the passkey on this device."
+    : "Use a passkey with Face ID or your device screen lock.";
+  fallback.onclick = () => mode(true);
+  if (enrolling) {
+    form.querySelector("h2").textContent = "Set up your passkey";
+    form.addEventListener(
+      "submit",
+      (e) => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        primary.click();
+      },
+      true,
+    );
+  }
+  primary.onclick = async () => {
+    if (enrolling && !key.reportValidity()) return;
+    primary.disabled = true;
+    const message = document.querySelector("#notice");
+    message.textContent = "";
+    try {
+      const optionsJSON = await call("ownerBegin", enrolling ? { code } : {});
+      const challenge = optionsJSON.challenge;
+      if (enrolling) {
+        const credential = await startRegistration({ optionsJSON });
+        await call("ownerRegister", { credential, challenge }, key.value);
+        location.replace("/admin/");
+      } else {
+        const credential = await startAuthentication({ optionsJSON });
+        key.value = "";
+        window.dispatchEvent(
+          new CustomEvent("mw-owner-unlock", {
+            detail: { credential, challenge },
+          }),
+        );
+      }
+    } catch {
+      message.textContent = enrolling
+        ? "Setup did not finish. Start again from the private console."
+        : "Passkey sign-in did not finish. Retry or use your admin key.";
+    } finally {
+      primary.disabled = false;
+    }
+  };
+}
