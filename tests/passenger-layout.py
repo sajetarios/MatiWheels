@@ -165,6 +165,14 @@ def run(engine, name, origin):
         page.goto(url + "?login=1")
         assert page.locator("#mobile").is_visible()
         assert not page.locator("#mwBoot").count()
+        for width,height in [(768,1024),(1024,768),(1440,900)]:
+            page.set_viewport_size({"width": width, "height": height})
+            for view in ("?login=1","?signup=1"):
+                page.goto(url+view)
+                page.locator("#mobile").wait_for(state="visible")
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert page.locator("#login").bounding_box()["x"] >= width * .30
+                assert page.locator("main").bounding_box()["width"] >= width * .90
         page.close()
 
         # First-time iOS/Chromium startup must recover without clearing site data.
@@ -359,10 +367,13 @@ def run(engine, name, origin):
         assert page.locator("#b").input_value() == "1"
 
         for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
-                              (768, 1024), (1024, 768), (844, 390)]:
+                              (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
             assert page.locator("#map").bounding_box()["height"] >= min(500, max(255, height * .44)), (name, width, height, "Map collapsed")
+            if width >= 768 and height >= 550:
+                assert page.locator("main").bounding_box()["width"] >= width * .90
+                assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#form").bounding_box()["x"] + page.locator("#form").bounding_box()["width"] - 1
             # The booking screen must show all ride types together above the action.
             if height >= 667:
                 page.locator("main").evaluate("el => el.scrollTop = 0")
@@ -588,7 +599,7 @@ def run(engine, name, origin):
         reachable(no_map, "#methods button:last-child")
         no_map.close()
         assert not errors, errors
-        print(name + ": home/map isolation, 7 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
+        print(name + ": home/map isolation, 9 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
     finally:
         context.close()
         browser.close()

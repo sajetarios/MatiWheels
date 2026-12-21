@@ -50,7 +50,11 @@ def run(engine, name, index):
             return p
         # Verify the public signup routes separately from the welcome slider.
         p.goto(url + "/join/")
-        assert p.locator("a").count() == 3 and not p.locator("input, form").count()
+        assert not p.locator("input, form").count()
+        assert sorted(p.locator("a").evaluate_all("links => links.map(a => a.getAttribute('href'))")) == sorted([
+            "/?login=1", "/?signup=1", "/driver/?signup=1",
+            "https://matiwheels.com/#install",
+        ])
         assert p.locator('a[href="/?login=1"]').count() == 1
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         path = "/" + role + "/"
@@ -229,7 +233,7 @@ def run(engine, name, index):
         assert d.locator("#walletBalance").inner_text() == d.evaluate("money(t.balance/100)")
         assert d.locator("#walletRate").inner_text() == d.evaluate("t.currentRate+'%'")
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "available"
-        assert d.locator(".mwWalletNotice").get_by_text("Pilot credits only").is_visible()
+        assert d.locator(".mwWalletNotice").get_by_text("Non-cash credits only").is_visible()
         assert d.evaluate("document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1")
         d.get_by_text("Request sponsored placement", exact=False).click()
         d.wait_for_function("() => t.ad?.state==='pending'")
