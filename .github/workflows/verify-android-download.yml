@@ -1,0 +1,44 @@
+name: Verify published Android download
+on:
+  push:
+    branches: [main]
+    paths: ['marketing/android-release.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Compare public APK, updater metadata and download links with the approved pin
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const pin=JSON.parse(readFileSync('marketing/android-release.json','utf8'));
+          const get=async path=>{
+            const res=await fetch('https://matiwheels.com'+path,{redirect:'error',signal:AbortSignal.timeout(35000)});
+            assert.equal(res.status,200,path);
+            if(path.startsWith('/downloads/'))assert.match(res.headers.get('cache-control')||'',/no-store/i);
+            return res;
+          };
+          const site=await (await get('/')).text();
+          assert.ok((site.match(/href="\/downloads\/MatiWheels\.apk"/g)||[]).length>=2);
+          assert.ok(!site.includes('download paused'));
+          const manifest=await (await get('/downloads/android.json')).json();
+          assert.deepEqual(manifest,pin);
+          const res=await get('/downloads/MatiWheels.apk');
+          assert.match(res.headers.get('content-type')||'',/application\/vnd\.android\.package-archive/i);
+          const bytes=Buffer.from(await res.arrayBuffer());
+          assert.equal(bytes.length,pin.size);
+          assert.equal(createHash('sha256').update(bytes).digest('hex'),pin.sha256);
+          console.log('Verified live APK, updater and website links for version',pin.version,pin.sha256);
+          NODE
