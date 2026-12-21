@@ -35,7 +35,7 @@ const approved = (d) =>
 const online = (d) => approved(d) && (d.online === true || d.online === 1);
 const parked = (d, now) => Number.isFinite(d.availableUntil) && d.availableUntil > now && !!d.parkProof;
 const reachable = (d, now = Date.now()) =>
-  online(d) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
+  online(d) && (!d.shiftUntil || d.shiftUntil>now) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
     parked(d, now));
 const MATCH_FRESH = 60000;
 // Heartbeats alone must never refresh a GPS location. Explicit fixed pins
@@ -122,6 +122,7 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
         badge,
         ...performance,
         status: "Online",
+        ...(d.automatic && (d.matchingSource!=="gps" || !(d.matchingAt>Date.now()-60000)) ? {stationary:true} : {}),
         previous: !!r.link,
         preferred: !!r.preferred,
         far: km > 5,

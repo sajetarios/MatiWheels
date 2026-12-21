@@ -32,10 +32,12 @@
     send,
     bind(role,key) {
       if (current === key) return;
+      this.shifts = false;
       current = key;
-      send('bind',role,key).catch(() => { if (current === key) current = ''; });
+      send('bind',role,key).then(r=>{if(current===key)this.shifts=!!r?.shifts}).catch(() => { if (current === key) current = ''; });
     },
     logout(role,key) {
+      this.shifts = false;
       current = '';
       send('logout',role,key).catch(() => {});
     }

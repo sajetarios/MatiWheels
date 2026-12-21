@@ -732,6 +732,7 @@ async function updateAvailable(j,count){
   // if the campaign expires during a refresh, without renewing its placement.
   const paidPlacement=openedFromAd&&requestedDriver===car.ref
   const driverLabel=document.createElement('small');driverLabel.textContent=paidPlacement?'Sponsored · Ad':requestedFavorite?'♥ Your favorite driver':'Available driver'
+  if(car.stationary)driverLabel.textContent+=' · Last confirmed stop, awaiting GPS'
   if(paidPlacement)driverLabel.className='detailAdLabel'
   const driverName=document.createElement('strong');driverName.textContent=car.driver
   const driverMeta=document.createElement('span');driverMeta.textContent=vehicleLine({...car,driver:null})+' · Pilot approved'+(car.far?' · Over 5 km away. Any extra pickup fee requires your approval.':'')

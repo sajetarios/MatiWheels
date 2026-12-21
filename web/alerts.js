@@ -42,8 +42,9 @@
       active.paintStatus();
     },
     verificationSettings(){if(active?.role==="driver")active.openSettings()},
+    ready: key => active?.token===key ? active.registered : undefined,
     refreshNative: () => active?.refresh(),
-    mount(role, token, anchor, open, trip, parking) {
+    mount(role, token, anchor, open, trip) {
       if (!anchor || !token) return;
       if (active?.token === token) {
         if (active.button.nextElementSibling !== anchor)
@@ -56,7 +57,6 @@
         active.lastMessage = trip?.messages?.at(-1)?.at;
         active.trip = trip?.id + ":" + trip?.s;
         active.until = trip?.offerUntil;
-        active.parking = parking;
         return;
       }
       reset();
@@ -81,9 +81,8 @@
         dialog,
         trip: trip?.id + ":" + trip?.s,
         until: trip?.offerUntil,
-        parking,
       });
-      const android = role === 'admin' ? null : window.mwAndroid;
+      const android = role === 'admin' ? null : window.mwAndroid || window.mwIOS;
       const native = op => android.send(op, role, token);
       let items = [],
         data = {},
@@ -325,26 +324,6 @@
               await api("alertFavorites", { enabled: !data.favorites });
               await refresh();
             });
-          if (state.parking) {
-            const parked = state.parking.until > Date.now();
-            const park = action(
-              controls,
-              parked ? "End parked alerts" : "Parked alerts · 30 min",
-              async () => {
-                if (!state.parking)
-                  throw Error("Refresh your driver status first.");
-                if (!parked && !data.registered)
-                  throw Error("Turn on phone notifications first.");
-                if (await state.parking.change(parked)) dialog.close();
-              },
-            );
-            park.className = "mw-parking";
-            make(
-              controls,
-              "p",
-              "Stay at the same location while parked. End alerts before moving.",
-            );
-          }
           if (data.delivery)
             make(
               controls,
@@ -532,6 +511,7 @@
               !!(await (await navigator.serviceWorker?.getRegistration("/"))?.pushManager?.getSubscription());
           }
           if (id !== sequence || active !== state) return;
+          state.registered = !!result.registered;
           data = result;
           items = data.items.filter(
             (a) => a.kind !== "deviceCheck" || a.created + 300000 <= Date.now(),
