@@ -29,18 +29,15 @@ with sync_playwright() as engines:
                 panel=page.locator(".ride-show.ready canvas")
                 panel.wait_for(state="visible",timeout=8000)
                 assert page.locator(".ride-cover video").count()==0
-                assert page.locator('.ride-bar [aria-label="Play slideshow"]').is_visible()
+                assert page.locator(".ride-cover :is(.ride-bar,.hero-note,.platform,button)").count()==0
                 assert page.locator('.ride-cover h1').evaluate("e=>e.scrollWidth<=e.clientWidth+1"), (engine.name,width,"headline")
-                assert page.locator('.ride-bar').evaluate("e=>e.scrollWidth<=e.clientWidth+1"), (engine.name,width,"controls")
+                assert page.locator('.ride-actions').evaluate("e=>e.scrollWidth<=e.clientWidth+1")
                 assert panel.evaluate("e=>e.getBoundingClientRect().height>150")
                 assert page.locator(".ride-copy").evaluate("""el=>{
                     const a=el.getBoundingClientRect(), b=document.querySelector('.ride-show').getBoundingClientRect()
                     return a.right<=b.left+1 || a.bottom<=b.top+1
                 }""")
-                for name in ["Sedan","Red BaoBao","Raider","Our rides"]:
-                    page.locator('.ride-bar [aria-label="Next ride"]').click()
-                    assert page.locator(".ride-bar a span").text_content()==name
-                    assert page.locator(".ride-bar").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                assert page.locator(".ride-actions a").count()==2
                 assert len(page.evaluate("performance.getEntriesByType('resource').filter(e=>e.name.includes('/assets/mw-'))"))==3
                 if page.locator(".menu-toggle").is_visible():
                     page.locator(".menu-toggle").click()
@@ -48,7 +45,8 @@ with sync_playwright() as engines:
                     page.keyboard.press("Escape")
                     assert not page.locator(".navigation").is_visible()
                 page.locator(".ride-actions a[data-android]").click(trial=True,timeout=2500)
-                page.locator(".platform a[href='#install']").click()
+                page.locator(".ride-actions a[href*='signup']").click(trial=True,timeout=2500)
+                page.locator("#install summary").click()
                 assert page.locator("#install").evaluate("el=>el.open")
                 assert page.locator(".motor-image img").evaluate("i=>i.naturalWidth>0")
                 cards=page.locator("#travel-guides .trip-card")
@@ -72,12 +70,8 @@ with sync_playwright() as engines:
             page.set_viewport_size(dict(width=width,height=height))
             page.goto("http://127.0.0.1:8090/")
             page.locator(".ride-show.ready").wait_for()
-            page.wait_for_function("document.querySelector('.ride-bar a span').textContent==='Sedan'",timeout=10000)
-            page.locator('.ride-bar [aria-label="Pause slideshow"]').click()
-            page.locator('.ride-bar [aria-label="Previous ride"]').click()
-            assert page.locator(".ride-bar a span").text_content()=="Our rides"
-            page.locator('.ride-bar [aria-label="Play slideshow"]').click()
-            assert page.locator('.ride-bar [aria-label="Pause slideshow"]').is_visible()
+            initial=page.locator(".ride-show canvas").evaluate("c=>c.toDataURL()")
+            page.wait_for_function("first=>document.querySelector('.ride-show canvas').toDataURL()!==first",arg=initial,polling=500,timeout=10000)
         page.emulate_media(reduced_motion="reduce")
         page.goto("http://127.0.0.1:8090/#fares")
         page.set_viewport_size(dict(width=390, height=844))
