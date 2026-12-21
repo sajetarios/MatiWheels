@@ -229,7 +229,7 @@ def run(engine, name, index):
         assert d.locator("#walletBalance").inner_text() == d.evaluate("money(t.balance/100)")
         assert d.locator("#walletRate").inner_text() == d.evaluate("t.currentRate+'%'")
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "available"
-        assert d.locator(".mwWalletNotice").get_by_text("Pilot credits only").is_visible()
+        assert d.locator(".mwWalletNotice").get_by_text("Non-cash credits only").is_visible()
         assert d.evaluate("document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1")
         d.get_by_text("Request sponsored placement", exact=False).click()
         d.wait_for_function("() => t.ad?.state==='pending'")

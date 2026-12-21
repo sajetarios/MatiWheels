@@ -359,10 +359,13 @@ def run(engine, name, origin):
         assert page.locator("#b").input_value() == "1"
 
         for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
-                              (768, 1024), (1024, 768), (844, 390)]:
+                              (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
             assert page.locator("#map").bounding_box()["height"] >= min(500, max(255, height * .44)), (name, width, height, "Map collapsed")
+            if width >= 768 and height >= 550:
+                assert page.locator("main").bounding_box()["width"] >= width * .90
+                assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#form").bounding_box()["x"] + page.locator("#form").bounding_box()["width"] - 1
             # The booking screen must show all ride types together above the action.
             if height >= 667:
                 page.locator("main").evaluate("el => el.scrollTop = 0")

@@ -1,0 +1,62 @@
+/* Wide welcome, account forms and map workspaces for both roles. */
+@media screen and (min-width:600px){
+  body.intro main,body:not(.intro) main:has(#login:not([hidden])){max-width:100%;width:100%;border-radius:0}
+  body:not(.intro) #login #auth{width:min(100%,560px);margin-inline:auto}
+  body:not(.intro) #login.signInView:before{width:min(100%,620px);margin-inline:auto}
+  body.intro #welcome .showcar img{width:min(100%,740px);margin-inline:auto}
+  body.intro #welcome .start{width:min(100%,480px);margin-inline:auto}
+  body main:has(#app:not([hidden])){max-width:100%;width:100%}
+}
+@media screen and (min-width:768px){
+  body.intro main{max-width:1600px;padding-inline:clamp(32px,6vw,100px)}
+  body.intro #welcome:not([hidden]){
+    display:grid;grid-template-columns:minmax(300px,40%) minmax(0,1fr);
+    align-content:center;gap:clamp(24px,4vw,72px);padding-block:48px
+  }
+  #welcome h1{font-size:clamp(42px,5.6vw,90px)}
+  #welcome .showcar{grid-area:1/2/3/3;min-width:0}
+  #welcome .showcar:before{left:50%;height:auto;width:110%;max-width:74vh}
+  body.intro #welcome .start{margin-left:0}
+  body:not(.intro) main:has(#login:not([hidden])){
+    display:grid;grid-template-columns:minmax(0,1fr) clamp(395px,45vw,640px);
+    align-items:start;min-height:100dvh;background:#f8f9f5
+  }
+  body:not(.intro) main:has(#login:not([hidden]))>header{
+    grid-column:1;grid-row:1;position:sticky;top:0;height:100dvh;align-items:flex-start;
+    padding:clamp(30px,5vw,80px);justify-content:flex-start;
+    background:radial-gradient(circle at 50% 52%,#eaf3bf 0 32%,transparent 32.2%),#f8f9f5
+  }
+  body:not(.intro) main:has(#login:not([hidden]))>header:after{
+    content:"";position:absolute;inset:18% 4% 12%;background:url('/passenger/cityride.webp') center/contain no-repeat
+  }
+  body:not(.intro) main:has(#login:not([hidden]))>#login{
+    grid-area:1/2;min-height:100dvh;border-radius:0;display:flex;flex-direction:column;
+    padding:clamp(25px,4.2vw,68px);box-shadow:-10px 0 40px #17191c08
+  }
+  body:not(.intro) main #login.signInView:before{display:none}
+  body:not(.intro) #login #auth{margin-block:auto}
+  body:not(.intro) main:has(#login:not([hidden]))>:is(#alert,#feedback){grid-column:2;padding-inline:24px;color:#492918}
+}
+@media screen and (min-width:768px) and (min-height:550px){
+  html[data-role] body main:has(#app:not([hidden])){
+    width:100%;max-width:1800px!important;padding-inline:clamp(16px,2vw,40px)!important
+  }
+  html[data-role] body main #app:not([hidden]):has(>#mapStage:not([hidden]) #map:not([hidden]):not(.big)){
+    display:grid;grid-template-columns:clamp(338px,39%,565px) minmax(0,1fr);
+    align-items:start;align-content:start;column-gap:clamp(18px,2vw,36px);padding-inline:0;
+  }
+  html[data-role] body main #app:not([hidden]) :is(#mapStage,#tools){min-width:0}
+  html[data-role] body main #app:not([hidden]):has(>#mapStage:not([hidden]) #map:not([hidden]):not(.big)) > #mapStage{
+    grid-area:1/2/span 48/3;position:sticky;top:10px;margin:0;width:100%;
+    height:calc(100dvh - 192px);min-height:330px;border-radius:23px;align-self:start
+  }
+  html[data-role] body main #app:not([hidden]) #mapStage:not([data-navigation]) #map:not(.big){height:100%}
+  html[data-role] body main #app.mapBooking[data-stage="0"]:not([hidden]) #form{margin-inline:0;padding-inline:8px}
+  html[data-role] body main #app.mapBooking[data-stage="0"]:not([hidden]) #dock{width:min(96vw,1000px)}
+  html[data-role] body main #app.mapBooking[data-stage="0"]:not([hidden]) #go{width:min(90vw,620px)}
+}
+@media screen and (min-width:768px){
+ body:not(.intro) main:has(#login:not([hidden]))>:is(#alert,#feedback):empty{display:none}
+ body:not(.intro) main:has(#login:not([hidden]))>#alert:not(:empty){position:sticky;bottom:12px;margin:10px;background:#fff1e8;border-radius:18px;padding:16px}
+ html[data-role] main:has(#pending:not([hidden])) #pending{max-width:760px;margin:auto}
+}

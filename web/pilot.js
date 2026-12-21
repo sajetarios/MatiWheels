@@ -255,12 +255,12 @@ function paymentPanel(edit,tr){
  const panel=$('pay');panel.replaceChildren();panel.hidden=!edit&&!tr
  const prod=!!t?.productionMode
  if(edit){
-  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Test only')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'Pilot test · No money is collected.')+'</small>'
+  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Unavailable')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'No money is collected.')+'</small>'
   const n=+$('n').value
   if(n>6){
    panel.replaceChildren()
    part(panel,'strong','','Group Ride · '+n+' passengers')
-   part(panel,'p','', 'One pickup, one destination and one invoice. Pay each driver in cash.'+(prod?'':' Test only.'))
+   part(panel,'p','', 'One pickup, one destination and one invoice. '+(prod?'Pay each driver in cash.':'No payment is collected.'))
    const pct=t.groupPercent??5
    part(panel,'small','',pct?'MatiWheels covers '+pct+'% for two or more cars.':'Regular car rates apply.')
    add(panel,'Check cars & total',groupQuote).className='primary'
@@ -301,7 +301,7 @@ function paymentPanel(edit,tr){
   }
  }else if(tr){
   const due=tr.s===5
-  panel.innerHTML='<div class=split><strong>'+methodLabel(tr.method)+'</strong><b>'+(prod?'Verified':'Test only')+'</b></div>'
+  panel.innerHTML='<div class=split><strong>'+methodLabel(tr.method)+'</strong><b>'+(prod?'Verified':'Unavailable')+'</b></div>'
   if(partySummary(tr))add(panel,partySummary(tr))
   if(!due)return
   add(panel,money(tr.fare)+' · Ride '+tr.id.slice(0,8)+(tr.receiptCode?' · Code '+tr.receiptCode:''))
