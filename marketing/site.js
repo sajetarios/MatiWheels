@@ -470,3 +470,102 @@ window.addEventListener('pageshow',resume);
 window.addEventListener('online',()=>{if(visible)refreshRates();});
 setInterval(()=>{if(visible&&!document.hidden)refreshRates();},30000);
 })();
+
+// Vehicle panel, in a 600 x 348 coordinate space.
+function drawRidePanel(ctx, vehicles, index, phase) {
+  const w = ctx.canvas.width / 600;
+  ctx.setTransform(w,0,0,w,0,0);
+  ctx.clearRect(0,0,600,348);
+  function slash(x,y,width,h,color) {
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.moveTo(x,y); ctx.lineTo(x+width,y);
+    ctx.lineTo(x+width-h*.72,y+h); ctx.lineTo(x-h*.72,y+h);
+    ctx.closePath();ctx.fill();
+  }
+  const ease=phase*phase*(3-2*phase);
+  const sweep=Math.sin(ease*Math.PI);
+  slash(289-24*sweep,28,368,277,'#ffffff36');
+  slash(326-40*sweep,8,405,305,'#b9e43e');
+  slash(346-40*sweep,8,4,305,'#182018');
+  slash(357-40*sweep,8,6,305,'#182018');
+  slash(585,8,120,305,'#a1ca2e');
+  slash(165-25*sweep,235,13,93,'#bae744');
+  slash(140-25*sweep,250,6,78,'#bae744');
+  function vehicle(i,x,y,width){
+    const img=vehicles[i];
+
+    const height=width*img.naturalHeight/img.naturalWidth;
+
+    ctx.save();
+
+    ctx.translate(x,y);
+    ctx.scale(1,.09);
+    const shade=ctx.createRadialGradient(0,0,0,0,0,width*.5);
+    shade.addColorStop(0,'#000d');shade.addColorStop(1,'#0000');
+    ctx.fillStyle=shade;ctx.fillRect(-width/2,-width/2,width,width);
+    ctx.scale(1,1/.09);
+    ctx.drawImage(img,-width/2,-height,width,height);
+    ctx.restore();
+  }
+  const edge=865*(1-ease);
+  function reveal(i,boundary,offset){
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(edge,0);ctx.lineTo(edge-251,348);
+    ctx.lineTo(boundary,348);ctx.lineTo(boundary,0);
+    ctx.closePath();ctx.clip();
+    ctx.translate(offset,0);
+    if(i===0){
+      vehicle(0,327,232,452);
+      vehicle(1,143,326,228);
+      vehicle(2,423,340,303);
+    }else{
+      vehicle(i-1,307,316,[548,367,461][i-1]);
+    }
+    ctx.restore();
+  }
+  reveal(index,0,-45*ease);
+  if(phase){
+    reveal((index+1)%4,600,45*(1-ease));
+    slash(edge-4,0,8,348,'#bae744');
+    slash(edge+5,0,2,348,'#fff');
+  }
+}
+(() => {
+  const root=document.querySelector('.ride-show');
+  if(!root)return;
+  const canvas=root.querySelector('canvas');
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  const vehicles=['mw-sedan','mw-red-bao','mw-raider'].map(name=>{
+    if(name==='mw-sedan')return root.querySelector('.ride-still');
+    const img=new Image();img.src='/assets/'+name+'.webp';return img;
+  });
+  const motion=matchMedia('(prefers-reduced-motion: reduce)');
+  let index=0,playing=!motion.matches,timer,frame,visible=true;
+  function display(){
+    drawRidePanel(ctx,vehicles,index,0);
+    clearTimeout(timer);cancelAnimationFrame(frame);
+    if(playing && visible && !document.hidden)timer=setTimeout(advance,3350);
+  }
+  function advance(){
+    const start=performance.now();
+    function tick(now){
+      const phase=Math.max(0,(now-start)/650);
+      if(phase>=1){index=(index+1)%4;display();return;}
+      drawRidePanel(ctx,vehicles,index,phase);
+      frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  Promise.all(vehicles.map(img=>img.decode())).then(()=>{
+    display();
+    root.classList.add('ready');
+    motion.addEventListener('change',()=>{playing=!motion.matches;display();});
+    document.addEventListener('visibilitychange',display);
+    if('IntersectionObserver' in window)new IntersectionObserver(([entry])=>{
+      visible=entry.isIntersecting;display();
+    }).observe(root);
+  }).catch(()=>{}); // Keep the static sedan if a file is unavailable.
+})();
