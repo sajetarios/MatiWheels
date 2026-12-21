@@ -64,8 +64,27 @@ try {
 } finally {await rm(dir,{force:true,recursive:true})}
 await import('./rate-sync.mjs')
 const guides = [...html.matchAll(/class="trip-card" href="(\/[^"]+\/)"[^>]*>\s*<img src="([^"]+)"/g)];
-assert.equal(new Set(guides.map(m=>m[1])).size,5);
+assert.equal(new Set(guides.map(m=>m[1])).size,10);
 for (const [,route,image] of guides) {
   assert((await get(route.slice(1)+"index.html")).includes('class="shore" src="'+image+'"'));
   assert((await get("sitemap.xml")).includes("https://matiwheels.com"+route));
+}
+
+assert.equal(guides.length,10);
+const titles = new Set(), descriptions = new Set(), articles = new Set();
+const routes = new Set(guides.map(m=>m[1]));
+const packageSource = await get("tests/package.py");
+for (const [,route] of guides) {
+  const page = await get(route.slice(1)+"index.html");
+  const title = page.match(/<title>([^<]+)<\/title>/)?.[1];
+  const description = page.match(/<meta name="description" content="([^"]+)">/)?.[1];
+  const article = page.match(/<ol class="route-list">([\s\S]*?)<\/ol>/)?.[1];
+  assert(title && description && article && !titles.has(title) && !descriptions.has(description) && !articles.has(article), "unique guide content and metadata: "+route);
+  titles.add(title); descriptions.add(description); articles.add(article);
+  assert(page.includes('rel="canonical" href="https://matiwheels.com'+route+'"'));
+  assert(page.includes('class="guide-sources"'));
+  assert(page.includes('Paid rides and payments are not yet available'));
+  assert(packageSource.includes('"'+route.slice(1)+'index.html"'));
+  assert(!/<img[^>]+src="https?:/i.test(page), "guide image must be local");
+  for (const m of page.matchAll(/href="(\/[a-z0-9-]+\/)"/g)) assert(routes.has(m[1]),"Unknown route: "+m[1]);
 }
