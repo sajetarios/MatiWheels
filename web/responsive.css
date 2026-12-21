@@ -68,3 +68,89 @@
  #pending .verifyForm .reviewSteps{grid-area:2/1;grid-template-columns:1fr;gap:22px}
  #pending .verifyForm .reviewSheet{grid-area:1/2/3/3;margin-top:16px}
 }
+
+/* Official phone-first access. Other portals and signed-in workspaces keep their layout. */
+#login:not(.signInView) :is(#mwHint,#mwIsland,#mwLegal), #mwEditNumber[hidden]{display:none}
+html[data-official] body:not(.intro):has(#login.signInView:not([hidden])),
+html[data-official] body:not(.intro) main:has(#login.signInView:not([hidden])),
+html[data-official] body:not(.intro) main #login.signInView,
+dialog#mwProfiles {
+  background:#0f1314;color:#fafafa;color-scheme:dark;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+  --acid:#bfe14b;--soft:#a9afb0;
+}
+html[data-official] body:not(.intro) main:has(#login.signInView:not([hidden])) {
+  width:100%;max-width:440px;display:flex;flex-direction:column;align-items:stretch;
+  min-height:100svh;margin:auto;padding:0 21px
+}
+html[data-official] body:not(.intro) main:has(#login.signInView:not([hidden])) > header,
+#mwProfiles .mwTop {
+  display:flex;position:relative;justify-content:center;align-items:center;
+  height:auto;min-height:44px;background:none;width:100%;margin:0;
+  padding:max(18px,5svh,env(safe-area-inset-top)) 0 0;box-sizing:content-box
+}
+html[data-official] body main:has(#login.signInView:not([hidden])) > header::after,
+html[data-official] body:not(.intro) main #login.signInView::before{display:none}
+html[data-official] body:not(.intro) main:has(#login.signInView:not([hidden])) > header strong,
+#mwProfiles .mwTop strong {
+  display:inline-flex;align-items:center;gap:5px;background:none;padding:0;
+  font:bold italic 19px Arial,sans-serif;color:white
+}
+#mwProfiles .mwTop strong svg,html[data-official] main:has(#login.signInView) > header strong svg{width:44px;height:26px}
+#mwEditNumber,#mwProfiles .mwTop button{position:absolute;left:-10px;width:44px;height:44px;padding:10px;background:none;color:white;border:none}
+#mwEditNumber svg,#mwProfiles button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6}
+html[data-official] body:not(.intro) main #login.signInView{padding:0 0 max(14px,env(safe-area-inset-bottom));border-radius:0;box-shadow:none}
+html[data-official] body main #login.signInView:not([hidden]){display:flex;flex-direction:column;justify-content:flex-start}
+html[data-official] body #login.signInView #auth{margin:0;width:100%}
+#login.signInView #mwIsland{display:block;fill:none;stroke:#828a8b;stroke-width:1;stroke-linecap:round;stroke-linejoin:round;width:94%;max-height:12svh;margin:clamp(22px,7svh,76px) auto clamp(22px,5svh,48px)}
+#login.signInView #auth #accountTitle,#mwProfiles h2{font-size:clamp(30px,8.3vw,33px);line-height:1.14;letter-spacing:-1px;font-weight:720;margin:0 0 7px;text-align:left;color:white}
+#login.signInView #mwHint,#mwProfiles p{font-size:15px;font-weight:400;text-align:left;color:var(--soft);line-height:1.42;margin:0}
+#login.signInView #mwHint{margin-bottom:clamp(16px,4.5svh,38px)}
+#login.signInView #auth #signinProfile,#login.signInView:not(.mwPassword) #auth :is(.mwSecret,#rememberLabel,#forgotPasswordRow),
+#login.signInView.mwPassword #auth :is(.mwNumber,#mwIsland),#login.signInView #auth .mwNumber>svg,
+#login.signInView #auth .mwDivider,#login.signInView :is(#accountTerms,#helpLogin):not([open]){display:none}
+#login.signInView.mwPassword #auth #accountTitle{margin-top:clamp(32px,10svh,96px)}
+#login.signInView #auth .mwNumber{display:flex;align-items:center;border-bottom:1px solid #656b6d;margin:0 3px clamp(22px,4.2svh,36px)}
+#login.signInView #auth .mwNumber:focus-within{border-color:var(--acid)}
+#login.signInView #auth .mwNumber label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
+#login.signInView #auth .mwNumber:before{content:"+63";border-right:1px solid #565e60;font-size:17px;font-weight:600;padding:2px 20px 2px 3px}
+#login.signInView #auth .mwNumber #mobile{background:transparent;color:white;font-size:17px;min-width:0;padding:0 0 0 20px;outline:none;box-shadow:none}
+#login.signInView #auth .mwSecret input{color:white;background:#202728}
+#login.signInView #auth .mwSecret :is(label,#reveal),#login.signInView #auth #rememberLabel{background:transparent;color:white;font-size:14px}
+#login.signInView #auth .mwSecret>svg{stroke:#ccc}
+#login.signInView #auth input::placeholder,#login.signInView #trustDuration,#login.signInView .mwPasskeyFallbackNote{color:var(--soft)}
+#login.signInView #auth #enter,#mwProfiles .mwConfirm{
+  position:relative;display:flex;align-items:center;justify-content:center;
+  min-height:48px;padding:11px 39px;border:0;border-radius:12px;
+  background:var(--acid);color:#101410;
+  font-family:inherit;font-size:16px;font-weight:700;line-height:1.25;margin:0 0 10px;width:100%
+}
+#login.signInView #auth #enter:after,#mwProfiles .mwConfirm:after{content:"";position:absolute;right:17px;width:18px;height:18px;background:#101410;clip-path:polygon(0 44%,76% 44%,44% 12%,53% 3%,100% 50%,53% 97%,44% 88%,76% 56%,0 56%)}
+#login.signInView #authError{color:#ffbba9}
+#login.signInView #auth #passkeySigninBtn{background:none;color:white;font-size:15px;border:0;min-height:46px;padding:8px;margin:6px 0}
+#login.signInView #passkeySigninBtn svg{stroke:currentColor;width:23px;height:23px}
+#login.signInView #auth #passkeyAuthSection:not([hidden]){margin-bottom:clamp(12px,7svh,72px)}
+#login.signInView #auth #accountPrompt{font-size:15px;color:#eee}
+#login.signInView #auth :is(#switchAuth,#forgotPasswordBtn),#login.signInView #helpLogin button{color:var(--acid);background:none;font-size:15px;width:auto;min-height:44px}
+#mwLegal{display:flex;justify-content:center;align-items:center;gap:8px;color:#858b8d}
+#mwLegal button{background:none;color:var(--soft);width:auto;padding:8px;min-height:44px;font-size:13px;font-weight:400;margin:0}
+#login.signInView :is(#accountTerms,#helpLogin)[open]{background:#1e2426;border:1px solid #343b3d;color:white;padding:12px}
+#login.signInView :is(#accountTerms,#helpLogin)[open] :is(p,small,summary,a){color:#e0e5e5;background:none}
+dialog#mwProfiles{width:100%;max-width:none;max-height:none;height:100dvh;border:0;border-radius:0;margin:0;padding:0;overflow:auto}
+#mwProfiles::backdrop{background:#0f1314}
+#mwProfiles .mwChoiceBody{display:flex;flex-direction:column;min-height:100%;max-width:440px;margin:auto;padding:0 21px max(6svh,env(safe-area-inset-bottom))}
+#mwProfiles h2{margin-top:clamp(32px,9svh,92px);font-size:clamp(27px,7.8vw,31px)}
+#mwProfiles fieldset{padding:0;margin:clamp(20px,5svh,54px) 0 24px;border:0;min-width:0}
+#mwProfiles label{display:flex;align-items:center;gap:17px;cursor:pointer;min-height:clamp(76px,10svh,94px);padding:8px 4px;margin:0;color:white;font-weight:650;font-size:18px;text-align:left}
+#mwProfiles label+label{border-top:1px solid #3b4243}
+#mwProfiles label svg{width:31px;height:31px;fill:none;stroke:currentColor;stroke-width:1.4}
+#mwProfiles small{display:block;font-weight:400;font-size:14px;margin-top:5px;color:var(--soft)}
+#mwProfiles input[type=radio]{flex:none;appearance:none;margin:0 0 0 auto;width:21px;min-height:21px;height:21px;border:2px solid #757a7a;border-radius:50%;background:none;padding:0}
+#mwProfiles input[type=radio]:checked{background:var(--acid);border-color:var(--acid);box-shadow:inset 0 0 0 3px #0f1314}
+#mwProfiles .mwConfirm{margin:auto 0 0}
+#mwProfiles fieldset+p{margin-bottom:35px;font-size:14px}
+@media(max-height:680px){
+  #login.signInView #mwIsland{margin:14px auto 18px;max-height:10svh}
+  #login.signInView #auth #passkeyAuthSection:not([hidden]){margin-bottom:8px}
+  #login.signInView #mwHint{margin-bottom:14px}
+}
