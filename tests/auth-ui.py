@@ -195,6 +195,13 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     expect(page.locator("#pass")).to_be_hidden()
     expect(page.locator("#signinProfile")).to_be_hidden()
     expect(page.locator("#mwIsland")).to_be_visible()
+    if width == 390:
+        for w, h in [(320,568),(375,667),(430,751),(390,844)]:
+            page.set_viewport_size(dict(width=w,height=h))
+            check_no_overflow(page,w,"compact access")
+            box = page.locator("#enter").bounding_box()
+            assert box["y"]+box["height"] <= h
+            assert page.locator("#accountTitle").evaluate("el=>parseFloat(getComputedStyle(el).fontSize)<=33")
     assert 44 <= page.locator("#enter").bounding_box()["height"] <= 50
     page.locator("#mwLegal button").first.click()
     expect(page.locator("#accountTerms")).to_be_visible()

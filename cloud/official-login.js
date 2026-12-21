@@ -21,6 +21,7 @@
   const brand = document.querySelector('main > header > strong')
   const back = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3l-9 9 9 9"/></svg>'
   const title = $('accountTitle'), enter = $('enter')
+  login.classList.add('mwCompact')
   let passwordStep = false
   const hint = document.createElement('p')
   hint.id = 'mwHint'
@@ -58,7 +59,11 @@
     }
   })
   const localNumber = () => phone.value.trim().replace(/[\s().-]+/g,'').replace(/^(?:(?:\+|00)?63)?0?(9\d{9})$/, '$1')
+  function updatePrefix() {
+    phoneField.classList.toggle('hasPrefix', /^(?:0|\+|63)/.test(phone.value.trim()))
+  }
   function paint() {
+    updatePrefix()
     const sign = mode === 'signin'
     if (!sign || login.hidden) passwordStep = false
     login.classList.toggle('mwPassword', sign && passwordStep)
@@ -103,6 +108,7 @@
     pass.focus()
   }, true)
   phone.addEventListener('input', () => {
+    updatePrefix()
     if (mode === 'signin') $('authError').textContent = ''
   })
   auth.addEventListener('click', e => {
