@@ -26,16 +26,28 @@ with sync_playwright() as engines:
                     page.locator(".phrases summary").nth(1).click()
                     assert page.locator(".phrases details p").nth(1).is_visible()
                 if route != "/": continue
-                assert page.locator(".journey-map").is_visible()
-                assert page.locator(".hero-car").count()==0
-                assert page.locator(".journey-rider").evaluate("el=>getComputedStyle(el).animationName")== "none"
-                assert not page.locator("#journey-pause").is_visible()
+                panel=page.locator(".ride-show.ready canvas")
+                panel.wait_for(state="visible",timeout=8000)
+                assert page.locator(".ride-cover video").count()==0
+                assert page.locator('.ride-bar [aria-label="Play slideshow"]').is_visible()
+                assert page.locator('.ride-cover h1').evaluate("e=>e.scrollWidth<=e.clientWidth+1"), (engine.name,width,"headline")
+                assert page.locator('.ride-bar').evaluate("e=>e.scrollWidth<=e.clientWidth+1"), (engine.name,width,"controls")
+                assert panel.evaluate("e=>e.getBoundingClientRect().height>150")
+                assert page.locator(".ride-copy").evaluate("""el=>{
+                    const a=el.getBoundingClientRect(), b=document.querySelector('.ride-show').getBoundingClientRect()
+                    return a.right<=b.left+1 || a.bottom<=b.top+1
+                }""")
+                for name in ["Sedan","Red BaoBao","Raider","Our rides"]:
+                    page.locator('.ride-bar [aria-label="Next ride"]').click()
+                    assert page.locator(".ride-bar a span").text_content()==name
+                    assert page.locator(".ride-bar").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                assert len(page.evaluate("performance.getEntriesByType('resource').filter(e=>e.name.includes('/assets/mw-'))"))==3
                 if page.locator(".menu-toggle").is_visible():
                     page.locator(".menu-toggle").click()
                     page.locator(".apk-nav").click(trial=True,timeout=2500)
                     page.keyboard.press("Escape")
                     assert not page.locator(".navigation").is_visible()
-                page.locator(".hero-actions a[data-android]").click(trial=True,timeout=2500)
+                page.locator(".ride-actions a[data-android]").click(trial=True,timeout=2500)
                 page.locator(".platform a[href='#install']").click()
                 assert page.locator("#install").evaluate("el=>el.open")
                 assert page.locator(".motor-image img").evaluate("i=>i.naturalWidth>0")
@@ -55,17 +67,17 @@ with sync_playwright() as engines:
                         page.wait_for_url("http://127.0.0.1:8090"+dest)
                         assert page.locator(".shore").count()==1
                         page.go_back()
-        # The new illustrated route is animated by default and can be paused.
         page.emulate_media(reduced_motion="no-preference")
-        page.set_viewport_size(dict(width=390,height=844))
-        page.goto("http://127.0.0.1:8090/")
-        rider = page.locator(".journey-rider")
-        assert rider.evaluate("el=>getComputedStyle(el).animationName") == "journey-drive"
-        assert rider.evaluate("el=>getComputedStyle(el).animationPlayState") == "running"
-        page.locator("#journey-pause").check()
-        assert rider.evaluate("el=>getComputedStyle(el).animationPlayState") == "paused"
-        page.locator("#journey-pause").uncheck()
-        assert rider.evaluate("el=>getComputedStyle(el).animationPlayState") == "running"
+        for width,height in [(390,844),(1366,768)]:
+            page.set_viewport_size(dict(width=width,height=height))
+            page.goto("http://127.0.0.1:8090/")
+            page.locator(".ride-show.ready").wait_for()
+            page.wait_for_function("document.querySelector('.ride-bar a span').textContent==='Sedan'",timeout=10000)
+            page.locator('.ride-bar [aria-label="Pause slideshow"]').click()
+            page.locator('.ride-bar [aria-label="Previous ride"]').click()
+            assert page.locator(".ride-bar a span").text_content()=="Our rides"
+            page.locator('.ride-bar [aria-label="Play slideshow"]').click()
+            assert page.locator('.ride-bar [aria-label="Pause slideshow"]').is_visible()
         page.emulate_media(reduced_motion="reduce")
         page.goto("http://127.0.0.1:8090/#fares")
         page.set_viewport_size(dict(width=390, height=844))
