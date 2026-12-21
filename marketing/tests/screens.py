@@ -29,7 +29,7 @@ with sync_playwright() as engines:
                 panel=page.locator(".ride-show.ready canvas")
                 panel.wait_for(state="visible",timeout=8000)
                 assert page.locator(".ride-cover video").count()==0
-                assert page.locator('[aria-label="Play slideshow"]').is_visible()
+                assert page.locator('.ride-bar [aria-label="Play slideshow"]').is_visible()
                 assert page.locator('.ride-cover h1').evaluate("e=>e.scrollWidth<=e.clientWidth+1"), (engine.name,width,"headline")
                 assert page.locator('.ride-bar').evaluate("e=>e.scrollWidth<=e.clientWidth+1"), (engine.name,width,"controls")
                 assert panel.evaluate("e=>e.getBoundingClientRect().height>150")
@@ -38,7 +38,7 @@ with sync_playwright() as engines:
                     return a.right<=b.left+1 || a.bottom<=b.top+1
                 }""")
                 for name in ["Sedan","Red BaoBao","Raider","Our rides"]:
-                    page.locator('[aria-label="Next ride"]').click()
+                    page.locator('.ride-bar [aria-label="Next ride"]').click()
                     assert page.locator(".ride-bar a span").text_content()==name
                     assert page.locator(".ride-bar").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
                 assert len(page.evaluate("performance.getEntriesByType('resource').filter(e=>e.name.includes('/assets/mw-'))"))==3
@@ -73,11 +73,11 @@ with sync_playwright() as engines:
             page.goto("http://127.0.0.1:8090/")
             page.locator(".ride-show.ready").wait_for()
             page.wait_for_function("document.querySelector('.ride-bar a span').textContent==='Sedan'",timeout=10000)
-            page.locator('[aria-label="Pause slideshow"]').click()
-            page.locator('[aria-label="Previous ride"]').click()
+            page.locator('.ride-bar [aria-label="Pause slideshow"]').click()
+            page.locator('.ride-bar [aria-label="Previous ride"]').click()
             assert page.locator(".ride-bar a span").text_content()=="Our rides"
-            page.locator('[aria-label="Play slideshow"]').click()
-            assert page.locator('[aria-label="Pause slideshow"]').is_visible()
+            page.locator('.ride-bar [aria-label="Play slideshow"]').click()
+            assert page.locator('.ride-bar [aria-label="Pause slideshow"]').is_visible()
         page.emulate_media(reduced_motion="reduce")
         page.goto("http://127.0.0.1:8090/#fares")
         page.set_viewport_size(dict(width=390, height=844))
