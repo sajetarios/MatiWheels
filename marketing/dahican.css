@@ -9,7 +9,11 @@
 .coast h1{color:white;font-size:clamp(40px,5.1vw,66px);line-height:1.03;letter-spacing:-.055em;margin:20px 0;font-weight:850}
 .coast h1 span{color:var(--lime)}
 .coast .lead{color:#e1e3de;font-size:clamp(16px,1.45vw,19px);max-width:42ch;margin-bottom:26px}
-.shore{display:block;width:100%;object-fit:cover;aspect-ratio:1.42;border-radius:26px}
+.beach-photo{margin:0;min-width:0}
+.beach-photo figcaption{margin-top:10px;font-size:12px;color:#c4c8c1;line-height:1.6;text-align:right}
+.beach-photo figcaption a{text-decoration:underline;text-underline-offset:3px}
+.beach-photo figcaption a:hover{color:var(--lime)}
+.shore{display:block;width:100%;height:auto;border-radius:26px}
 .fare-link{display:inline-flex;align-items:center;gap:26px;padding:13px 23px;border-radius:30px;background:var(--lime);font-weight:750;color:#17191c}
 .fare-link span,.next-links span{font-size:21px;line-height:1}
 .fare-link:hover{background:#d0f170}
@@ -44,7 +48,7 @@
 .coast-grid{padding:24px 0 28px}
 .coast h1{font-size:clamp(34px,10.7vw,64px);margin:14px 0}
 .coast .lead{margin-bottom:20px}
-.shore{aspect-ratio:1.75;border-radius:18px}
+.shore{border-radius:18px}
 .journey{padding:42px 0;gap:40px}
 .route-list li{padding-left:48px;padding-bottom:26px}
 .route-list li:before{width:34px;height:34px}
