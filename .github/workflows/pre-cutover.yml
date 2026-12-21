@@ -36,7 +36,8 @@ jobs:
           for(const route of ['/','/driver/','/release.json','/api/locations','/api/app','/admin/']) {
             const probe=await get(route+'?revision='+Date.now());
             const loc=new URL(probe.headers.get('location')||'/',probe.url);
-            console.log('Route',route,probe.status,probe.headers.get('cf-cache-status'),loc.hostname,loc.pathname.startsWith('/cdn-cgi/access/login/')?loc.pathname.split('/')[4]:'');
+            const audience=loc.searchParams.get('kid')||'';
+            console.log('Route',route,audience.startsWith('9fbefe53')?'pilot rule':audience.startsWith('f0fc74d6')?'owner rule':audience?'another rule':'no audience',probe.status,probe.headers.get('cf-cache-status'),loc.hostname,loc.pathname.startsWith('/cdn-cgi/access/login/')?loc.pathname.split('/')[4]:'');
           }
           const metadata=await get('/release.json');
           if(metadata.status!==200){
