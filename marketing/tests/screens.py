@@ -23,7 +23,7 @@ with sync_playwright() as engines:
         page.goto("http://127.0.0.1:8090/#fares")
         page.set_viewport_size(dict(width=390, height=844))
         assert page.locator("#percent").count()==0
-        for n, total in [(1,"26.00"),(4,"104.00"),(5,"130.00"),(6,"204.00"),(7,"323.00"),(10,"355.30"),(24,"775.20")]:
+        for n, total in [(1,"170.00"),(4,"170.00"),(5,"204.00"),(6,"204.00"),(7,"323.00"),(10,"355.30"),(24,"775.20")]:
             page.fill("#people",str(n))
             assert page.inner_text(".sum")=="₱"+total
         page.fill("#people","10")
@@ -37,7 +37,28 @@ with sync_playwright() as engines:
         assert not page.locator(".sum").count()
         page.click("#reset")
         page.click("#math summary")
-        assert "₱204.00" in page.inner_text("#formula")
+        page.fill("#distance","1")
+        assert page.inner_text(".sum")=="₱110.00"
+        assert "₱110.00" in page.inner_text("#formula")
+        page.select_option("#variant","1")
+        assert page.inner_text(".sum")=="₱132.00"
+        page.locator(".mw-options button").nth(1).click()
+        assert page.inner_text(".sum")=="₱20.00"
+        assert "per seat" in page.inner_text("#formula")
+        assert not page.locator("#minutes").is_visible()
+        page.select_option("#variant","1")
+        assert page.inner_text(".sum")=="₱100.00"
+        page.locator(".fare-types button").nth(2).click()
+        assert page.inner_text(".sum")=="₱50.00"
+        assert page.locator("#people").is_disabled() or not page.locator("#people").is_editable()
+        assert page.locator(".mw-options button").nth(2).get_attribute("aria-pressed")=="true"
+        page.fill("#distance","8")
+        assert page.inner_text(".sum")=="₱115.00"
+        page.locator(".fare-types button").nth(0).click()
+        page.click("#reset")
+        page.click('[data-count="10"]')
+        assert page.inner_text(".sum")=="₱355.30"
+        assert not page.locator("#compare").is_visible()
         for i in (1,2,0):
             page.locator(".mw-options button").nth(i).click()
             assert page.locator(".mw-slide").nth(i).is_visible()

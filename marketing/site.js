@@ -43,6 +43,8 @@ if (stage) {
       slide.hidden = i !== current;
       options[i].setAttribute("aria-pressed", String(i === current));
     });
+    document.querySelector(".to-fares").textContent = "Estimate " + ["car","pedicab","motorcycle"][current] + " fare ↓";
+    stage.dispatchEvent(new CustomEvent("ridechange",{detail:current}));
     stage.classList.remove("running");
     void stage.offsetWidth;
     stage.classList.add("running");
@@ -104,8 +106,10 @@ if (stage) {
       update();
     } else if (index === 2 || index === 3) {
       action(index === 2 ? "Estimate group fare ↑" : "Compare fares ↑", () => {
+        if(index === 2) selectRide(0);
         document.querySelector('#people').value = index === 2 ? 10 : 1;
         document.querySelector('#people').dispatchEvent(new Event('input'));
+        if(index===3)document.querySelector('#compare').open=true;
         document.querySelector('#fareHeading').focus({preventScroll:true});
         document.querySelector('#fares').scrollIntoView();
       });
@@ -254,14 +258,46 @@ if(!el('fares'))return;
 const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
 const row=(label,c,cls='')=>'<div class="line '+cls+'"><span>'+label+'</span><b>'+peso(c)+'</b></div>';
 const val=id=>el(id).valueAsNumber;
+const tabs=[...document.querySelectorAll('.fare-types button')];
+const limits=[24,5,1];
+let ride=0;
+let requestedCount=1;
+let carOption="0";
+function changeType(index){
+ ride=index;
+ const max=limits[ride];
+ tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===ride)));
+ el('people').max=max;
+ el('people').value=requestedCount<=max?requestedCount:1;
+ el('people').readOnly=ride===2;
+ el('peopleLabel').textContent=ride===2?'One passenger per motorcycle':'Passengers · 1–'+max;
+ el('timeLabel').hidden=ride!==0;
+ document.querySelectorAll('[data-count]').forEach(b=>b.hidden=+b.dataset.count>max);
+ el('variant').replaceChildren(...(ride===0?['4-seat car','6-seat car']:['Shared pedicab','Exclusive pedicab']).map((label,i)=>new Option(label,String(i))));
+ el('compare').open=false;
+ recalc();
+}
+tabs.forEach((tab,i)=>tab.onclick=()=>{
+ if(ride!==i)document.querySelectorAll('.mw-options button')[i].click();
+});
+stage.addEventListener('ridechange',e=>{if(ride!==e.detail)changeType(e.detail)});
+el('variant').onchange=()=>{
+ if(ride===0)carOption=el('variant').value;
+ recalc();
+};
 function recalc(){
- const n=val('people'), group=n>=7, mins=val('minutes'), meters=Math.round(val('distance')*1000);
+ const n=val('people'), group=ride===0&&n>=7, mins=ride===0?val('minutes'):1, meters=Math.round(val('distance')*1000);
  el('groupInputs').hidden=!group;
+ el('service').hidden=group||ride===2;
+ if(ride===0){
+   el('variant').options[0].disabled=n>4;
+   el('variant').value=n>4?'1':carOption;
+ }
  el('less').disabled=n<=1;
- el('more').disabled=n>=24;
- el('math').hidden=true;
+ el('more').disabled=n>=limits[ride];
+ el('math').hidden=el('compare').hidden=true;
  document.querySelectorAll('[data-count]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.count===n)));
- const fields=['people','distance','minutes',...(group?['small','large']:[])];
+ const fields=['people','distance',...(ride===0?['minutes']:[]),...(group?['small','large']:[])];
  for(const id of fields){
    const input=el(id);
    if(!input.value||!input.validity.valid){
@@ -281,7 +317,7 @@ function recalc(){
    const {cars,gross,discount,total,percent}=plan;
    const each=Math.floor(total/n),extra=total%n;
    const split=extra ? extra+' × '+peso(each+1)+' + '+(n-extra)+' × '+peso(each) : n+' × '+peso(each);
-   html='<small>GROUP ESTIMATE · '+n+' RIDERS</small><div class="sum">'+peso(total)+'</div><div class="per">'+peso(Math.round(total/n))+' per person on average</div>';
+   html='<small>CAR GROUP · '+n+' RIDERS</small><div class="sum">'+peso(total)+'</div><div class="per">'+peso(Math.round(total/n))+' per person on average</div>';
    html+='<h3>'+cars.length+' cars · One invoice</h3>';
    cars.forEach((c,i)=>{
     html+=row('Car '+(i+1)+' · '+c.passengers+' of '+c.size+' seats',c.cents,'carline');
@@ -291,30 +327,66 @@ function recalc(){
    html+='<p class="split">Suggested split<br><b>'+split+'</b></p><p>One invoice shows each driver’s share. All drivers must accept the group request.</p>';
    explanation+='<p>This estimate uses the lowest total for the assumed cars. Ties favor fewer cars, then fewer empty seats. The group discount applies to the combined fare.</p>';
  }else{
-   const opts=[];
-   if(n<=4)opts.push(['4-seat car',prices[4]]);
-   opts.push(['6-seat car',prices[6]]);
-   if(n===1)opts.push(['Motorcycle',matrix.roadQuote(pilotPolicy(1),meters,mins).fareCents]);
-   if(n<=5){
-     const unit=matrix.quote(pilotPolicy(2).fuelCents,meters).fareCents;
-     opts.push(['Shared pedicab × '+n,unit*n],['Exclusive pedicab',unit*5]);
-     explanation+='<p>At the app’s ₱69.50/L fuel setting, the pedicab fare is ₱20 per seat for the first 3 km, then ₱3/km per seat. Exclusive rides cover five seats.</p>';
+   const unit=matrix.quote(pilotPolicy(2).fuelCents,meters).fareCents;
+   const bike=matrix.roadQuote(pilotPolicy(1),meters,1);
+   const second=el('variant').value==='1';
+   let name,total,caption;
+   const alternatives=[];
+   if(ride===0){
+     name=second?'6-seat car':'4-seat car';
+     total=prices[second?6:4];
+     caption='One fare for the whole car';
+     explanation=row('Base fare',base.baseCents)+row(val('distance')+' km × ₱15',base.extraCents)+row(mins+' min × ₱2',base.timeCents);
+     if(second)explanation+=row('6-seat premium · 20%',prices[6]-prices[4]);
+     if(n<=4)alternatives.push([second?'4-seat car':'6-seat car',prices[second?4:6]]);
+   }else if(ride===1){
+     name=second?'Exclusive pedicab':'Shared pedicab';
+     total=unit*(second?5:n);
+     caption=second?'Whole pedicab · 5 seats':peso(unit)+' per passenger';
+     explanation=row('First 3 km per seat',2000)+row('Beyond 3 km · ₱3/km per seat',unit-2000)+row('Fare per seat',unit)+'<p>'+peso(unit)+' × '+(second?'5 reserved seats':n+' occupied seat'+(n===1?'':'s'))+'</p>';
+     alternatives.push([second?'Shared pedicab':'Exclusive pedicab',unit*(second?n:5)]);
+   }else{
+     name='Motorcycle';
+     total=bike.fareCents;
+     caption='Solo ride · Distance only';
+     explanation=row('First 2 km',bike.baseCents)+row('Additional distance',bike.extraCents)+'<p>₱10/km after 2 km through 7 km, then ₱15/km beyond 7 km.</p>';
    }
-   if(n===1)explanation+='<p>Motorcycle fare includes 2 km for ₱50, then ₱10/km through 7 km and ₱15/km beyond.</p>';
-   opts.sort((a,b)=>a[1]-b[1]);
-   html='<small>ESTIMATED TOTALS · '+n+(n===1?' RIDER':' RIDERS')+'</small><div class="sum">'+peso(opts[0][1])+'</div><div class="per">'+(opts.length===1?'Only option shown':'Lowest estimate')+'</div>';
-   opts.forEach(([name,c])=>html+=row(name,c,c===opts[0][1]?'saving':''));
-   html+='<p>For a multi-car estimate, enter 7–24 passengers. Prices assume enough seats are available.</p>';
+   explanation+=row('Total',total,'total');
+   html='<small>'+name.toUpperCase()+' · '+n+(n===1?' RIDER':' RIDERS')+'</small><div class="sum">'+peso(total)+'</div><div class="per">'+caption+'</div>';
+   if(n>1)html+=row('Average per person',Math.round(total/n));
+   if(ride===0)html+='<p>For group rides, enter 7–24 passengers.</p>';
+   if(ride!==1 && n<=5)alternatives.push(['Shared pedicab',unit*n],['Exclusive pedicab',unit*5]);
+   if(ride!==2 && n===1)alternatives.push(['Motorcycle',bike.fareCents]);
+   if(ride!==0 && el('minutes').value && el('minutes').validity.valid){
+     const carFare=matrix.roadQuote(car,meters,val('minutes')).fareCents;
+     if(n<=4)alternatives.push(['4-seat car',carFare]);
+     alternatives.push(['6-seat car',carFare+Math.round(carFare*premium/100)]);
+   }
+   el('alternatives').innerHTML=alternatives.map(([label,c])=>row(label,c)).join('')+
+    (ride!==0?'<p>'+(el('minutes').value && el('minutes').validity.valid?'Car estimates use '+val('minutes')+' min. Select Car to adjust the time.':'Select Car to enter a valid travel time.')+'</p>':'');
+   el('compare').hidden=!alternatives.length;
  }
  el('invoice').innerHTML=html;
  el('formula').innerHTML=explanation;
  el('math').hidden=false;
 }
 document.querySelectorAll('#fares input').forEach(i=>i.addEventListener('input',recalc));
-function setCount(n){el('people').value=Math.min(24,Math.max(1,n));recalc();}
+el('people').addEventListener('input',()=>{
+ if(el('people').value && el('people').validity.valid)requestedCount=val('people');
+});
+function setCount(n){
+ requestedCount=Math.min(limits[ride],Math.max(1,n));
+ el('people').value=requestedCount;
+ recalc();
+}
 el('less').onclick=()=>setCount((val('people')||2)-1);
 el('more').onclick=()=>setCount((val('people')||0)+1);
 document.querySelectorAll('[data-count]').forEach(b=>b.onclick=()=>setCount(+b.dataset.count));
-el('reset').onclick=()=>{document.querySelectorAll('#fares input').forEach(i=>i.value=i.defaultValue);recalc();};
-recalc();
+el('reset').onclick=()=>{
+ document.querySelectorAll('#fares input').forEach(i=>i.value=i.defaultValue);
+ requestedCount=1;
+ carOption="0";
+ changeType(ride);
+};
+changeType(0);
 })();

@@ -17,8 +17,8 @@
   <meta property="og:url" content="https://matiwheels.com/">
   <meta property="og:image" content="https://matiwheels.com/assets/fortuner.webp">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/styles.css?v=fares-20261221">
-  <script src="/site.js?v=fares-20261221" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=vehicle-fares-1">
+  <script src="/site.js?v=vehicle-fares-1" defer></script>
 </head>
 <body itemscope itemtype="https://schema.org/WebSite">
   <meta itemprop="name" content="MatiWheels">
@@ -121,20 +121,24 @@
         <button><img src="/assets/baobao.webp" alt="">Pedicab<span aria-hidden="true">✓</span></button>
         <button><img src="/assets/nmax.webp" alt="">Motorcycle<span aria-hidden="true">✓</span></button>
       </div>
-      <a class="to-fares" href="#fares">Compare fares ↓</a><p class="example-note">Vehicles shown are examples. The make, model and color depend on which driver is available.</p>
+      <a class="to-fares" href="#fares">Estimate car fare ↓</a><p class="example-note">Vehicles shown are examples. The make, model and color depend on which driver is available.</p>
     </div>
   </section>
 <section id="fares" aria-labelledby="fareHeading">
  <div class="container">
   <p class="mw-kicker">Fare estimator · Mati City</p>
-  <h2 id="fareHeading" tabindex="-1">How much for everyone?</h2>
-  <p class="why">Enter the road distance and estimated travel time for 1–24 passengers. Prices use the app’s rates as of 21 December 2026. Check the app for availability and a current quote.</p>
+  <h2 id="fareHeading" tabindex="-1">Estimate your fare</h2>
+  <p class="why">Select your ride and enter the trip details. Prices use the app’s rates as of 21 December 2026. Check the app for availability and a current quote.</p>
+  <div class="fare-types" role="group" aria-label="Fare vehicle">
+    <button aria-pressed="true">Car</button><button aria-pressed="false">Pedicab</button><button aria-pressed="false">Motorcycle</button>
+  </div>
   <div class="calc">
    <div class="inputs">
-    <label for="people">Passengers</label>
-    <div class="counts"><button id="less" aria-label="Remove passenger">−</button><input id="people" type="number" min="1" max="24" value="10" inputmode="numeric"><button id="more" aria-label="Add passenger">+</button></div>
+    <div id="service"><label for="variant">Ride option</label><select id="variant"></select></div>
+    <label for="people" id="peopleLabel">Passengers · 1–24</label>
+    <div class="counts"><button id="less" aria-label="Remove passenger">−</button><input id="people" type="number" min="1" max="24" value="1" inputmode="numeric"><button id="more" aria-label="Add passenger">+</button></div>
     <div class="pair"><label>Road distance (km)<input type="number" min="0.001" max="200" step="0.001" value="5" id="distance" inputmode="decimal"></label>
-    <label>Travel time (min)<input type="number" min="1" max="1440" value="15" id="minutes" inputmode="numeric"></label></div>
+    <label id="timeLabel">Travel time (min)<input type="number" min="1" max="1440" value="15" id="minutes" inputmode="numeric"></label></div>
     <div id="groupInputs">
      <p class="group-info">Groups of 7–24 get a 5% discount on the combined car fare.</p>
      <details><summary>Assumed car availability</summary>
@@ -146,6 +150,7 @@
    </div>
    <div class="bill"><div id="invoice" aria-live="polite" aria-atomic="true"></div>
     <details id="math"><summary>How the fare is calculated</summary><div id="formula"></div></details>
+    <details id="compare"><summary>Compare other fares</summary><div id="alternatives"></div></details>
    </div>
   </div>
  </div>
