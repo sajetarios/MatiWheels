@@ -35,6 +35,20 @@ with sync_playwright() as engines:
                 page.locator(".platform a[href='#install']").click()
                 assert page.locator("#install").evaluate("el=>el.open")
                 assert page.locator(".motor-image img").evaluate("i=>i.naturalWidth>0")
+                cards=page.locator("#travel-guides .trip-card")
+                assert cards.count()==5
+                for link in cards.all():
+                    link.scroll_into_view_if_needed()
+                    link.locator("img").evaluate("img=>img.decode()")
+                    assert link.bounding_box()["height"]>=220
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                if width in (390,1366):
+                    for link in cards.all():
+                        dest=link.get_attribute("href")
+                        link.click()
+                        page.wait_for_url("http://127.0.0.1:8090"+dest)
+                        assert page.locator(".shore").count()==1
+                        page.go_back()
         page.goto("http://127.0.0.1:8090/#fares")
         page.set_viewport_size(dict(width=390, height=844))
         assert page.locator("#percent").count()==0

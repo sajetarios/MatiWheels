@@ -63,3 +63,9 @@ try {
   }
 } finally {await rm(dir,{force:true,recursive:true})}
 await import('./rate-sync.mjs')
+const guides = [...html.matchAll(/class="trip-card" href="(\/[^"]+\/)"[^>]*>\s*<img src="([^"]+)"/g)];
+assert.equal(new Set(guides.map(m=>m[1])).size,5);
+for (const [,route,image] of guides) {
+  assert((await get(route.slice(1)+"index.html")).includes('class="shore" src="'+image+'"'));
+  assert((await get("sitemap.xml")).includes("https://matiwheels.com"+route));
+}
