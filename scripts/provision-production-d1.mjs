@@ -16,11 +16,11 @@ if (!account || !token) {
 const base = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) + "/d1/database";
 async function call(path, method="GET", body) {
   const r = await fetch(base + path, {
-    method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    redirect: "error", method, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     ...(body ? { body: JSON.stringify(body) } : {})
   });
   const j = await r.json();
-  if (!r.ok || !j.success) throw new Error("Cloudflare D1 request failed: HTTP " + r.status + " " + JSON.stringify(j.errors || []));
+  if (!r.ok || !j.success) throw new Error("Cloudflare D1 request failed: HTTP " + r.status);
   return j;
 }
 try {
@@ -28,23 +28,31 @@ try {
   // Cloudflare D1 API supports pagination. Limit the search before creating.
   for (let page=1; page<=100; page++) {
     const reply=await call("?page="+page+"&per_page=50");
-    const records=reply.result || [];
+    const records=reply.result;
+    if (!Array.isArray(records)) throw new Error("Invalid inventory.");
     found=records.find(x=>x.name===name);
-    if (found || records.length<50 || (reply.result_info?.total_pages && page>=reply.result_info.total_pages)) break;
+    if (found || (reply.result_info?.total_pages != null ? page>=reply.result_info.total_pages : records.length<50)) break;
     if (page===100) throw new Error("Too many pages to establish uniqueness; refusing to create a duplicate.");
   }
   if (!found) {
     const created=await call("", "POST", {name});
     found=created.result;
-    console.log("Created a new empty production D1 database.");
+
   } else {
     console.log("Production D1 database already exists. No change made.");
   }
-  if (!found?.uuid || found?.name!==name) throw new Error("Unexpected database response.");
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(found?.uuid) || found?.name!==name) throw new Error("Unexpected database response.");
+  const check = await call("/"+found.uuid+"/query", "POST", {
+    sql: "SELECT COUNT(*) AS objects FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND name <> '_cf_KV'"
+  });
+  const result = check.result?.[0];
+  if (result?.success !== true || result.results?.[0]?.objects !== 0)
+    throw new Error("Cannot certify a blank database. Stop for independent review.");
+  console.log("Verified blank D1 schema. Bindings have not been checked.");
   console.log("Database name: "+found.name);
   console.log("Database UUID: "+found.uuid);
-  console.log("NOT DEPLOYED: The database is not bound to an application and has no application schema.");
+  console.log("NOT DEPLOYED: No bindings or schema changes performed.");
 } catch (error) {
-  console.error(error.message);
+  console.error(error.message.startsWith("Cannot certify") ? error.message : "D1 provisioning or validation failed. Verify inventory before retrying.");
   process.exit(1);
 }
