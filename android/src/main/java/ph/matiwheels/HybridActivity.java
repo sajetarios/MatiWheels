@@ -16,7 +16,7 @@ import java.util.Collections;
 import org.json.JSONObject;
 
 public final class HybridActivity extends Activity {
- private static final String ORIGIN=BuildConfig.PILOT_API.replace("/api/pilot","");
+ private static final String ORIGIN=BuildConfig.PILOT_API.substring(0,BuildConfig.PILOT_API.indexOf("/api/"));
  private static final String FINE="android.permission.ACCESS_FINE_LOCATION",COARSE="android.permission.ACCESS_COARSE_LOCATION",NOTIFY="android.permission.POST_NOTIFICATIONS";
  private WebView page;
  private NativeUpdate updater;

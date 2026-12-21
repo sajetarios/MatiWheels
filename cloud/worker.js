@@ -1,3 +1,4 @@
+import {isolate,disabled as disabledOperations} from './isolation.js';
 import {arm,updateMotion,needsFix,endParking,validBinding,checkedProfile,HOUR} from "./availability.js";
 import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
 import { submitReview, readReview, decideReview } from "./driver-review.js";
@@ -2119,6 +2120,7 @@ class Pilot {
     check(q?.s == null || Number.isSafeInteger(q.s));
     check(q?.stars == null || Number.isSafeInteger(q.stars));
     check(q && typeof q.op === "string" && q.op.length < 32);
+    if (this.env.OFFICIAL_DB) check(!disabledOperations.has(q.op), "Bookings and payments are unavailable.", 403);
     check((path === "/api/pilot/verification") === (q.op === "submitVerification"), "Use the driver verification form.");
     let token =
       request.headers
@@ -2289,7 +2291,7 @@ class Pilot {
          ? "(SELECT json_extract(detail,'$.percent') FROM audit WHERE action='groupDiscount' ORDER BY seq DESC LIMIT 1)" : "NULL"}
        groupPercent FROM settings s LEFT JOIN revenue_config r ON r.id=s.id LEFT JOIN service_area c ON c.id=s.id WHERE s.id=1`,
     );
-    this.enabled = settings.enabled === 1;
+    this.enabled = !this.env.OFFICIAL_DB && settings.enabled === 1;
     this.pass = settings.pass || 0;
     this.rate = settings.rate;
     this.groupPercent=settings.groupPercent??5;
@@ -2389,8 +2391,11 @@ async function handlePaymentWebhook(request, env, headers) {
 
 export default {
   async fetch(request, env, ctx) {
+    const official = typeof __MW_OFFICIAL__ !== 'undefined' && __MW_OFFICIAL__;
+    env = await isolate(request,env,official);
+    if (env instanceof Response) return env;
     const url = new URL(request.url),
-      path = url.pathname;
+      path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
     const appDomain = url.hostname === "app.matiwheels.com";
     // Admin remains on the existing Cloudflare Access protected hostname.
     if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))

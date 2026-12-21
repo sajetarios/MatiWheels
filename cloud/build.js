@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
-import { cp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { readdir, cp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 const release = JSON.parse(await readFile("release.json", "utf8"));
 if (!/^\d+\.\d+$/.test(release.version) || !Number.isSafeInteger(release.androidVersionCode))
@@ -8,9 +8,32 @@ if (!/^\d+\.\d+$/.test(release.version) || !Number.isSafeInteger(release.android
 let revision = "local";
 try { revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch {}
 const devices = process.argv.includes("--device-test");
+const official = process.argv.includes('--official');
+if (official && devices) throw Error('Cannot combine official and test builds');
 const output = devices ? "out/device-test" : "out/pages";
 await rm(output, { force: true, recursive: true });
 await cp("web", output, { recursive: true });
+if (!official && !devices) {
+  for (const page of ['passenger/index.html','driver/index.html','join/index.html']) {
+    const path = output+'/'+page;
+    await writeFile(path,(await readFile(path,'utf8')).replace(/<body[^>]*>/i, '$&<strong role="status">TEST · Fictional data only</strong>'));
+  }
+}
+if (official) {
+  for (const file of await readdir(output, {recursive:true})) {
+    if (!/\.(js|html|webmanifest)$/.test(file)) continue;
+    const path = output+'/'+file;
+    let body = (await readFile(path,'utf8')).replaceAll('/api/pilot','/api/app')
+      .replaceAll('mw-device-v1','mw-official-device-v1')
+      .replaceAll('mw.remember.', 'mw.official.remember.').replaceAll('mw.lastRole','mw.official.lastRole')
+      .replaceAll('mwPilot:', 'mwOfficial:')
+      .replaceAll('Pilot only · Enter fictional details. Real IDs, photos and uploads are disabled.',
+        'Use the secure verification form for driver documents. Paid bookings are unavailable.');
+    if(file==='alert-worker.js') body = body.replace('self.clients.claim()', 'caches.delete("mw-device-v1").then(()=>self.clients.claim())');
+    if(body.includes('matiwheels-pilot.pages.dev')) throw Error('Pilot URL in '+file);
+    await writeFile(path,body);
+  }
+}
 const {buildMap}=await import('./build-map.js')
 await buildMap(output)
 // Load the pinned renderer and CSP worker locally only for eligible active rides.
@@ -55,6 +78,7 @@ for (const role of ["passenger", "driver"]) {
   const file = output + "/" + role + "/manifest.webmanifest";
   const manifest = JSON.parse(await readFile(file, "utf8"));
   manifest.start_url = "/";
+  if (official) { manifest.scope='/'; manifest.id='/'; manifest.name='MatiWheels'; manifest.short_name='MatiWheels'; }
   await writeFile(file, JSON.stringify(manifest) + "\n");
 }
 await writeFile(
@@ -96,7 +120,7 @@ if (start < 0 || end <= start)
   throw Error("Verify v0.14 validation boundaries");
 await build({
   entryPoints: [devices ? "cloud/device-gate.js" : "cloud/worker.js"],
-  define: { __MW_DEVICE_TEST__: JSON.stringify(devices) },
+  define: { __MW_OFFICIAL__: JSON.stringify(official), __MW_DEVICE_TEST__: JSON.stringify(devices) },
   outfile: output + "/_worker.js",
   bundle: true,
   format: "esm",

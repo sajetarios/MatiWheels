@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {isolate,disabled} from '../cloud/isolation.js';
+const url='https://app.matiwheels.com/api/app';
+const env={OFFICIAL_ADMIN_KEY:'a'.repeat(32),OFFICIAL_PEPPER:'b'.repeat(32),OFFICIAL_MEDIA:'c'.repeat(32),
+  MW_PRODUCTION_MODE:'true',OFFICIAL_DB:{prepare:()=>({first:async()=>({environment:'matiwheels-production'})})}};
+for (const [label,path,bindings,official,origin,status] of [
+ ['pilot artifact',url,{},false,null,403],
+ ['pilot hostname','https://matiwheels-pilot.pages.dev/api/app',env,true,null,403],
+ ['unverified project','https://test.pages.dev/api/app',env,true,null,403],
+ ['pilot origin',url,env,true,'https://matiwheels-pilot.pages.dev',403],
+ ['mixed binding',url,{...env,DB:{}},true,null,403],
+ ['test binding',url,{...env,TEST_DB:{}},true,null,403],
+ ['no identity',url,{...env,OFFICIAL_DB:{}},true,null,503],
+ ['wrong identity',url,{...env,OFFICIAL_DB:{prepare:()=>({first:async()=>({environment:'pilot'})})}},true,null,503],
+ ['reused keys',url,{...env,OFFICIAL_MEDIA:env.OFFICIAL_PEPPER},true,null,503],
+ ['legacy endpoint',url.replace('/api/app','/api/pilot'),env,true,null,404],
+ ['payment webhook',new URL('/api/v2/webhooks/payment',url),env,true,null,404]
+]) test(label,async()=>{
+  const response=await isolate(new Request(path,{headers:origin?{Origin:origin}:{}}),bindings,official);
+  assert.equal(response.status,status);
+});
+test('verified database only',async()=>{
+ const result=await isolate(new Request(url),env,true);
+ assert.equal(result.DB,env.OFFICIAL_DB);
+ for(const op of ['request','offerPayment','confirmPayment','finance','buyCredit'])assert.ok(disabled.has(op));
+});

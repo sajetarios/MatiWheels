@@ -98,7 +98,7 @@ android {
         release {
             buildConfigField 'String', 'ACCESS_ORIGIN', '"https://private-pilot.invalid"'
             signingConfig signingConfigs.production
-            buildConfigField 'String', 'PILOT_API', '"https://matiwheels-pilot.pages.dev/api/pilot"'
+            buildConfigField 'String', 'PILOT_API', '"https://app.matiwheels.com/api/app"'
             manifestPlaceholders = [appLabel: 'MatiWheels']
         }
     }
