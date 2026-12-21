@@ -18,6 +18,8 @@ import { carClassPolicy, pilotPolicy, validatePilotPolicy, activeSQL, activeTari
 import { adminLocationsReport, handleAdminLocationOp, publicLocationsDelta, recordNavTelemetry, resolveLocationPoint, submitLocationSuggestion } from "./locations-store.js";
 
 const DAY = 86400000;
+const TRUST_WINDOW = 30 * DAY;
+const TRUST_REFRESH_INTERVAL = 60 * 60 * 1000;
 // Browser clients send a random selector as Bearer. The other half stays
 // in an HttpOnly, host-only cookie. Neither half authenticates on its own.
 function browserCookie(selector, secret, lifetime) {
@@ -378,7 +380,7 @@ class Pilot {
       check(selected, "Check your sign-in details and selected profile.", 401);
       this.actor = selected.id;
       for (const r of usable) this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",r.id,r.rev);
-      return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+DAY,op);
+      return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+(this.trusted ? TRUST_WINDOW : DAY),op);
     }
     const row = await this.first(
       "SELECT id,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE role=? AND phone=?",
@@ -439,9 +441,9 @@ class Pilot {
     const token = id() + id();
     this.add(
       "INSERT INTO sessions VALUES(?,?,?)",
-      await sign(pepper, "session:" + token),
+      await sign(pepper, (this.trusted ? "trusted-session:" : "session:") + token),
       this.actor,
-      Date.now() + DAY,
+      Date.now() + (this.trusted ? TRUST_WINDOW : DAY),
     );
     if(op==="signin")this.signInNotice(this.actor);
     this.audit(op, this.actor);
@@ -456,7 +458,7 @@ class Pilot {
   }
   async issueMode(target,other,expires,op) {
     const token = id()+id();
-    const digest = await sign(this.env.MW_PEPPER,"session:"+token);
+    const digest = await sign(this.env.MW_PEPPER,(this.trusted ? "trusted-session:" : "session:")+token);
     this.add("INSERT INTO sessions VALUES(?,?,?)",digest,target.id,expires);
     if(op==="signin")this.signInNotice(target.id);
     this.audit(op,target.id);
@@ -1105,12 +1107,17 @@ class Pilot {
     }
   }
   async act(token, q, ip) {
-    this.session = await sign(this.env.MW_PEPPER, "session:" + token);
-    const row = await this.first(
-      "SELECT a.id,a.profile,a.rev,a.role,s.expires AS sessionExpiry FROM sessions s JOIN accounts a ON a.id=s.owner WHERE s.digest=? AND s.expires>?",
-      this.session,
-      Date.now(),
-    );
+    // Only a password sign-in with explicit consent issues a trusted digest.
+    // A modified public selector cannot upgrade a legacy or temporary session.
+    const lookup = async prefix => {
+      this.session = await sign(this.env.MW_PEPPER, prefix + token);
+      return this.first(
+        "SELECT a.id,a.profile,a.rev,a.role,s.expires AS sessionExpiry FROM sessions s JOIN accounts a ON a.id=s.owner WHERE s.digest=? AND s.expires>?",
+        this.session, Date.now());
+    };
+    const trustedRow = this.browser?.persistent && await lookup("trusted-session:");
+    this.trusted = !!trustedRow;
+    const row = trustedRow || await lookup("session:");
     check(row, "Sign in again.", 401);
     const u = unpack(row),
       driver = u.role === "driver",
@@ -1120,6 +1127,22 @@ class Pilot {
     check(
       q.role === u.role || (op.startsWith("live") && q.role == null && driver),
     );
+    if (this.trusted && op === "get" && q.renewTrusted === true) {
+      const now = Date.now();
+      const expires = now + TRUST_WINDOW;
+      if (row.sessionExpiry <= expires - TRUST_REFRESH_INTERVAL) {
+        // Never reinsert a revoked session. Keep the same selector for other
+        // open tabs, the Android GPS service, and the current profile proof.
+        this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",u.id,u.rev);
+        this.add("UPDATE sessions SET expires=MAX(expires,?) WHERE digest=? AND owner=? AND expires>?",
+          expires,this.session,u.id,now);
+        this.add("UPDATE alert_devices SET until_ms=MAX(until_ms,?) WHERE session=? AND owner=? AND until_ms>?",
+          expires,this.session,u.id,now);
+        await this.commit();
+        row.sessionExpiry = expires;
+        this.cookies.push(browserCookie(this.browser.selector,token.slice(32),TRUST_WINDOW / 1000));
+      }
+    }
     if (op.startsWith("alert")) {
       check(this.alertsFor(u), "Alerts are not enabled for this account.", 403);
       return center(this,q,u.id,u.role,this.session,row.sessionExpiry);
@@ -2238,9 +2261,12 @@ class Pilot {
       if (q.op === "link")
         check(false, "Legacy accounts remain on the original pilot.");
       if (["signup", "signin"].includes(q.op)) {
+        // Older clients promised 24 hours. Honor that choice until a fresh opt-in.
+        this.trusted = q.op === "signin" && q.browserSession === true &&
+          q.remember === true && q.trustedDays === 30;
         const result = await this.auth(q, ip);
         if (q.browserSession === true && result.token)
-          return this.bindBrowser(result, q.remember === true, DAY);
+          return this.bindBrowser(result, q.remember === true, this.trusted ? TRUST_WINDOW : DAY);
         return result;
       }
       if (/^mw[pt]\.[a-f0-9]{32}$/.test(token)) {
@@ -2248,7 +2274,8 @@ class Pilot {
         const prefix = "__Host-mw-" + selector + "=";
         const secret = (request.headers.get("Cookie") || "").split(";")
           .map(part => part.trim()).find(part => part.startsWith(prefix))?.slice(prefix.length);
-        check(/^[a-f0-9]{32}$/.test(secret || ""), "Sign in again.", 401);
+        if (!secret) throw Response.json({error:"Sign in again.",code:"missing_cookie"},{status:401});
+        check(/^[a-f0-9]{32}$/.test(secret), "Sign in again.", 401);
         this.browser = {selector, persistent: token.startsWith("mwp.")};
         token = selector + secret;
       }
