@@ -6,10 +6,15 @@ The fictional pilot records at `matiwheels-pilot.pages.dev` are NOT production d
 
 This branch adds a non-destructive Cloudflare D1 **provisioning utility** only.
 No production database, application bindings, migrations, or domain cutover are
-claimed until Cloudflare reports actual success. The hosted application backend,
-auth provider, actual database engine, production schema and current Cloudflare
-bindings are not present in this GitHub repository (see `SOURCE-SCOPE.md`).
-Cloudflare D1 is a proposed new database, not an assertion about the existing backend.
+claimed until Cloudflare reports actual success. The application source is on feature/central-pilot. Its cloud/worker.js uses
+env.DB and its nine SQL migrations live in cloud/migrations. Local SQLite
+replay produced 39 tables and 67 indexes including automatic indexes, with
+only one settings row. Recheck the exact release revision before applying.
+The existing deployment workflow preserves pilot dashboard bindings.
+Keep its MW_PRODUCTION_D1_ID scoped to the pilot. Never reuse it for the
+official site. Verify the actual live bindings independently and use a
+separate Pages project. The blank-schema check is for pre-migration use only.
+A successful check cannot establish ownership or rule out other bindings.
 
 ### Create the empty D1 database, when Cloudflare credentials are available
 
@@ -22,7 +27,7 @@ node scripts/provision-production-d1.mjs
 ```
 
 Alternatively, manually run the `Provision isolated MatiWheels production D1`
-GitHub Actions workflow after setting these as repository Actions secrets.
+GitHub Actions workflow after setting these as protected production-infrastructure environment secrets.
 The operation does not delete or import any records, and checks whether a D1
 database named `matiwheels-production` already exists before creating one.
 **Do not add database tokens or user data to the repository.**
