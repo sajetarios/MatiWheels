@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 20
     environment: matiwheels-android-signing
     env:
-      VERIFIED: c72b552b90efb9f407922d5742da4bb43d735cdb
+      VERIFIED: ffb02d8cf9eedd3c2a9a2605d2cca9d33782b855
       EXPECTED: 7bf4e47be0ddb56856b6c011993fa957e2d8ebc599369255692c6538bcb32603
     steps:
       - name: Require reviewed app, successful CI and live release metadata
