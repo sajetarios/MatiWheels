@@ -131,6 +131,7 @@ if (start < 0 || end <= start)
 await build({
   entryPoints: [devices ? "cloud/device-gate.js" : "cloud/worker.js"],
   define: { __MW_OFFICIAL__: JSON.stringify(official), __MW_DEVICE_TEST__: JSON.stringify(devices) },
+  minifySyntax: official,
   outfile: output + "/_worker.js",
   bundle: true,
   format: "esm",
@@ -152,3 +153,6 @@ await build({
 
 // Lazy-loaded by the admin console only. No pilot API client in this bundle.
 await build({entryPoints:["cloud/simulation-ui.js"],outfile:output+"/admin/simulation.js",bundle:true,format:"esm"});
+
+if (official && (await readFile(output+'/_worker.js','utf8')).includes('matiwheels-pilot.pages.dev'))
+  throw Error('Pilot origin in official backend');

@@ -2462,7 +2462,7 @@ export default {
     if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
     if (path === "/api/locations") {
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
-      if (url.hostname.endsWith(".pages.dev") && url.origin !== "https://matiwheels-pilot.pages.dev")
+      if (url.hostname.endsWith(".pages.dev") && url.origin !== (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? null : "https://matiwheels-pilot.pages.dev"))
         return Response.json({ error: "Preview access disabled." }, { status: 403 });
       const data = await publicLocationsDelta(env.DB);
       return Response.json(data, {
@@ -2489,7 +2489,7 @@ export default {
           path !== "/api/v2/webhooks/payment", "Isolated test configuration required.", 403);
         env = { ...env, DB: env.TEST_DB, MW_ROAD_FARES: "true" };
       } else if (!official && url.hostname.endsWith(".pages.dev"))
-        check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
+        check(url.origin === (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? null : "https://matiwheels-pilot.pages.dev"), "Preview access disabled.", 403);
       if (path === "/api/v2/webhooks/payment")
         return await handlePaymentWebhook(request, env, headers);
       const secFetchSite = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
@@ -2502,7 +2502,7 @@ export default {
       // separate device-test build exercise unrestricted delivery.
       if (!__MW_DEVICE_TEST__ && !["localhost","127.0.0.1","example.test"].includes(url.hostname)) pilot.pair={};
       pilot.publicReview = appDomain || url.hostname.endsWith(".pages.dev") || url.hostname==="matiwheels.ph" || url.hostname.endsWith(".matiwheels.ph");
-      pilot.roadFares = appDomain || url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
+      pilot.roadFares = appDomain || url.origin === (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? null : "https://matiwheels-pilot.pages.dev") || env.MW_ROAD_FARES === "true";
       const started=Date.now();
       pilot.sample = ctx?.waitUntil && sampleCapacity();
       let result;

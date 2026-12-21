@@ -530,7 +530,7 @@ export async function drain(env) {
               sub,
               {
                 subject:
-                  env.VAPID_SUBJECT || "https://matiwheels-pilot.pages.dev",
+                  env.VAPID_SUBJECT || (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? "https://matiwheels.com" : "https://matiwheels-pilot.pages.dev"),
                 privateKey: env.VAPID_PRIVATE_KEY,
                 publicKey: env.VAPID_PUBLIC_KEY,
               },
