@@ -5,20 +5,20 @@
 .mwAuthInlineRow {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  margin: -6px 0 12px;
+  justify-content: center;
+  margin: 4px 0 2px;
 }
 #forgotPasswordBtn {
   width: auto;
-  min-height: 40px;
-  padding: 6px 4px;
+  min-height: 44px;
+  padding: 8px 10px;
   margin: 0;
   background: none;
   border: 0;
   color: #3f530d;
   font-size: 14px;
   font-weight: 650;
-  text-align: right;
+  text-align: center;
   cursor: pointer;
 }
 #forgotPasswordBtn:hover { text-decoration: underline; }
