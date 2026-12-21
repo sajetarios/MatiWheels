@@ -17,8 +17,8 @@
   <meta property="og:url" content="https://matiwheels.com/">
   <meta property="og:image" content="https://matiwheels.com/assets/fortuner.webp">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/styles.css?v=vehicle-fares-1">
-  <script src="/site.js?v=vehicle-fares-1" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=fare-sync-1">
+  <script src="/site.js?v=fare-sync-1" defer></script>
 </head>
 <body itemscope itemtype="https://schema.org/WebSite">
   <meta itemprop="name" content="MatiWheels">
@@ -128,7 +128,8 @@
  <div class="container">
   <p class="mw-kicker">Fare estimator · Mati City</p>
   <h2 id="fareHeading" tabindex="-1">Estimate your fare</h2>
-  <p class="why">Select your ride and enter the trip details. Prices use the app’s rates as of 21 December 2026. Check the app for availability and a current quote.</p>
+  <p class="why">Select your ride and enter the trip details. The app confirms availability and your final quote.</p>
+  <p id="rateStatus" role="status">Checking app rates…</p>
   <div class="fare-types" role="group" aria-label="Fare vehicle">
     <button aria-pressed="true">Car</button><button aria-pressed="false">Pedicab</button><button aria-pressed="false">Motorcycle</button>
   </div>
@@ -140,7 +141,7 @@
     <div class="pair"><label>Road distance (km)<input type="number" min="0.001" max="200" step="0.001" value="5" id="distance" inputmode="decimal"></label>
     <label id="timeLabel">Travel time (min)<input type="number" min="1" max="1440" value="15" id="minutes" inputmode="numeric"></label></div>
     <div id="groupInputs">
-     <p class="group-info">Groups of 7–24 get a 5% discount on the combined car fare.</p>
+     <p class="group-info" hidden></p>
      <details><summary>Assumed car availability</summary>
       <div class="pair"><label>4-seaters<input id="small" type="number" min="0" max="6" value="6"></label><label>6-seaters<input id="large" type="number" min="0" max="4" value="4"></label></div>
       <small>These are examples, not live driver counts. Change them to compare car combinations.</small>

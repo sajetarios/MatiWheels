@@ -250,9 +250,8 @@ function carClassPolicy(policy,q) {
   const premiumPercent=20;
   return {...policy,premiumPercent,version:policy.version+"-6seat-"+premiumPercent};
 }
-// Static tariff snapshot, 2026-12-21. Match the app fallback when no
-// approved rates or group discount overrides exist in the active database.
-const groupDiscount=5;
+// No quote is shown until the server confirms the active overrides.
+let rates=null, pending=false, failed=false, lastCheck=0;
 const el=id=>document.getElementById(id);
 if(!el('fares'))return;
 const peso=c=>'₱'+(c/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -271,7 +270,7 @@ function changeType(index){
  el('people').value=requestedCount<=max?requestedCount:1;
  el('people').readOnly=ride===2;
  el('peopleLabel').textContent=ride===2?'One passenger per motorcycle':'Passengers · 1–'+max;
- el('timeLabel').hidden=ride!==0;
+ 
  document.querySelectorAll('[data-count]').forEach(b=>b.hidden=+b.dataset.count>max);
  el('variant').replaceChildren(...(ride===0?['4-seat car','6-seat car']:['Shared pedicab','Exclusive pedicab']).map((label,i)=>new Option(label,String(i))));
  el('compare').open=false;
@@ -285,8 +284,17 @@ el('variant').onchange=()=>{
  if(ride===0)carOption=el('variant').value;
  recalc();
 };
+function roadLines(rule,quote,minutes){
+ const included=rule.includedMeters/1000, threshold=rule.thresholdMeters/1000;
+ const baseLabel=included?'First '+included+' km':'Base fare';
+ const tiers=rule.perKmCents===rule.laterKmCents?peso(rule.perKmCents)+'/km':
+   peso(rule.perKmCents)+'/km through '+threshold+' km, then '+peso(rule.laterKmCents)+'/km';
+ return row(baseLabel,quote.baseCents)+row('Additional distance',quote.extraCents)+
+   '<p>'+tiers+(included?' after the included distance':'')+'.</p>'+
+   (rule.minuteCents?row(minutes+' min × '+peso(rule.minuteCents),quote.timeCents):'');
+}
 function recalc(){
- const n=val('people'), group=ride===0&&n>=7, mins=ride===0?val('minutes'):1, meters=Math.round(val('distance')*1000);
+ const n=val('people'), group=ride===0&&n>=7, mins=val('minutes'), meters=Math.round(val('distance')*1000);
  el('groupInputs').hidden=!group;
  el('service').hidden=group||ride===2;
  if(ride===0){
@@ -297,7 +305,18 @@ function recalc(){
  el('more').disabled=n>=limits[ride];
  el('math').hidden=el('compare').hidden=true;
  document.querySelectorAll('[data-count]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.count===n)));
- const fields=['people','distance',...(ride===0?['minutes']:[]),...(group?['small','large']:[])];
+ const info=document.querySelector('.group-info');
+ info.hidden=!rates||!group;
+ if(!rates){
+   el('invoice').innerHTML=failed?'<p>Unable to confirm app rates. Check the app for a quote.</p><button id="retryRates">Try again</button>':'Checking app rates…';
+   if(failed)el('retryRates').onclick=refreshRates;
+   return;
+ }
+ const {car,motor,fuelCents,groupPercent:groupDiscount}=rates;
+ info.textContent=groupDiscount?'Groups of 7–24 get a '+groupDiscount+'% discount on the combined car fare.':'No group discount currently applies.';
+ const timed=ride===0?car.minuteCents>0:ride===2&&motor.minuteCents>0;
+ el('timeLabel').hidden=!timed;
+ const fields=['people','distance',...(timed?['minutes']:[]),...(group?['small','large']:[])];
  for(const id of fields){
    const input=el(id);
    if(!input.value||!input.validity.valid){
@@ -305,10 +324,12 @@ function recalc(){
      return;
    }
  }
- const car=pilotPolicy(0), base=matrix.roadQuote(car,meters,mins);
+ const validTime=!!el('minutes').value&&el('minutes').validity.valid;
+ const duration=validTime?mins:1;
+ const base=matrix.roadQuote(car,meters,duration);
  const premium=carClassPolicy(car,{n:1,carSeats:6}).premiumPercent;
  const prices={4:base.fareCents,6:base.fareCents+Math.round(base.fareCents*premium/100)};
- let explanation=row('Base fare',base.baseCents)+row(val('distance')+' km × ₱15',base.extraCents)+row(mins+' min × ₱2',base.timeCents)+row('4-seat car',prices[4])+row('6-seat car · 20% more',prices[6]);
+ let explanation=roadLines(car,base,duration)+row('4-seat car',prices[4])+row('6-seat car · '+premium+'% more',prices[6]);
  let html='';
  if(group){
    let plan;
@@ -327,8 +348,8 @@ function recalc(){
    html+='<p class="split">Suggested split<br><b>'+split+'</b></p><p>One invoice shows each driver’s share. All drivers must accept the group request.</p>';
    explanation+='<p>This estimate uses the lowest total for the assumed cars. Ties favor fewer cars, then fewer empty seats. The group discount applies to the combined fare.</p>';
  }else{
-   const unit=matrix.quote(pilotPolicy(2).fuelCents,meters).fareCents;
-   const bike=matrix.roadQuote(pilotPolicy(1),meters,1);
+   const ped=matrix.quote(fuelCents,meters),unit=ped.fareCents;
+   const bike=matrix.roadQuote(motor,meters,duration);
    const second=el('variant').value==='1';
    let name,total,caption;
    const alternatives=[];
@@ -336,34 +357,35 @@ function recalc(){
      name=second?'6-seat car':'4-seat car';
      total=prices[second?6:4];
      caption='One fare for the whole car';
-     explanation=row('Base fare',base.baseCents)+row(val('distance')+' km × ₱15',base.extraCents)+row(mins+' min × ₱2',base.timeCents);
+     explanation=roadLines(car,base,duration);
      if(second)explanation+=row('6-seat premium · 20%',prices[6]-prices[4]);
      if(n<=4)alternatives.push([second?'4-seat car':'6-seat car',prices[second?4:6]]);
    }else if(ride===1){
      name=second?'Exclusive pedicab':'Shared pedicab';
      total=unit*(second?5:n);
      caption=second?'Whole pedicab · 5 seats':peso(unit)+' per passenger';
-     explanation=row('First 3 km per seat',2000)+row('Beyond 3 km · ₱3/km per seat',unit-2000)+row('Fare per seat',unit)+'<p>'+peso(unit)+' × '+(second?'5 reserved seats':n+' occupied seat'+(n===1?'':'s'))+'</p>';
+     explanation=row('First 3 km per seat',ped.baseCents)+row('Beyond 3 km · '+peso(ped.perKmCents)+'/km per seat',ped.extraCents)+row('Fare per seat',unit)+'<p>'+peso(unit)+' × '+(second?'5 reserved seats':n+' occupied seat'+(n===1?'':'s'))+'</p>';
      alternatives.push([second?'Shared pedicab':'Exclusive pedicab',unit*(second?n:5)]);
    }else{
      name='Motorcycle';
      total=bike.fareCents;
-     caption='Solo ride · Distance only';
-     explanation=row('First 2 km',bike.baseCents)+row('Additional distance',bike.extraCents)+'<p>₱10/km after 2 km through 7 km, then ₱15/km beyond 7 km.</p>';
+     caption=motor.minuteCents?'Solo ride · Distance and time':'Solo ride · Distance only';
+     explanation=roadLines(motor,bike,duration);
    }
    explanation+=row('Total',total,'total');
    html='<small>'+name.toUpperCase()+' · '+n+(n===1?' RIDER':' RIDERS')+'</small><div class="sum">'+peso(total)+'</div><div class="per">'+caption+'</div>';
    if(n>1)html+=row('Average per person',Math.round(total/n));
    if(ride===0)html+='<p>For group rides, enter 7–24 passengers.</p>';
    if(ride!==1 && n<=5)alternatives.push(['Shared pedicab',unit*n],['Exclusive pedicab',unit*5]);
-   if(ride!==2 && n===1)alternatives.push(['Motorcycle',bike.fareCents]);
-   if(ride!==0 && el('minutes').value && el('minutes').validity.valid){
-     const carFare=matrix.roadQuote(car,meters,val('minutes')).fareCents;
+   if(ride!==2 && n===1 && (validTime||!motor.minuteCents))alternatives.push(['Motorcycle',bike.fareCents]);
+   if(ride!==0 && (validTime||!car.minuteCents)){
+     const carFare=base.fareCents;
      if(n<=4)alternatives.push(['4-seat car',carFare]);
      alternatives.push(['6-seat car',carFare+Math.round(carFare*premium/100)]);
    }
    el('alternatives').innerHTML=alternatives.map(([label,c])=>row(label,c)).join('')+
-    (ride!==0?'<p>'+(el('minutes').value && el('minutes').validity.valid?'Car estimates use '+val('minutes')+' min. Select Car to adjust the time.':'Select Car to enter a valid travel time.')+'</p>':'');
+    (!timed&&((ride!==0&&car.minuteCents)||(ride!==2&&n===1&&motor.minuteCents))?
+      '<p>'+(validTime?'Time-based fares use '+duration+' min. Select that ride to adjust the time.':'Select a time-based ride to enter a valid travel time.')+'</p>':'');
    el('compare').hidden=!alternatives.length;
  }
  el('invoice').innerHTML=html;
@@ -388,5 +410,61 @@ el('reset').onclick=()=>{
  carOption="0";
  changeType(ride);
 };
+function readRates(data){
+ if(data.schema!==1||!Array.isArray(data.roads)||data.roads.length!==2||
+    !integer(data.groupPercent,0,100)||!matrix.quote(data.fuelCents,3000)||
+    !Number.isSafeInteger(data.checkedAt)) throw Error('Invalid pricing');
+ const [car,motor]=data.roads.map((rule,i)=>{
+   const r=rule===null?pilotPolicy(i):rule;
+   if(r?.model!=='road'||r.vehicle!==i||!matrix.roadQuote(r,1000,1))throw Error('Invalid road tariff');
+   return r;
+ });
+ return {car,motor,groupPercent:data.groupPercent,fuelCents:data.fuelCents};
+}
+async function refreshRates(){
+ if(pending||document.hidden)return;
+ pending=true;
+ const controller=new AbortController();
+ const timeout=setTimeout(()=>controller.abort(),8000);
+ try{
+   const response=await fetch('/api/fare-rates',{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
+   if(!response.ok)throw Error('Unavailable');
+   const data=await response.json();
+   rates=readRates(data);
+   failed=false;
+   lastCheck=Date.now();
+   el('rateStatus').removeAttribute('data-error');
+   el('rateStatus').textContent='App rates checked at '+new Date(data.checkedAt).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit',second:'2-digit'})+' · Manila';
+ }catch{
+   rates=null;
+   failed=true;
+   el('rateStatus').setAttribute('data-error','');
+   el('rateStatus').textContent='Rates unavailable. Estimates paused.';
+ }finally{
+   clearTimeout(timeout);
+   pending=false;
+   recalc();
+ }
+}
 changeType(0);
+let visible=false;
+const resume=()=>{
+ if(!visible||document.hidden)return;
+ if(Date.now()-lastCheck>=30000){
+   rates=null;
+   recalc();
+   refreshRates();
+ }
+};
+if('IntersectionObserver' in window){
+ const observer=new IntersectionObserver(entries=>{
+   visible=entries[entries.length-1].isIntersecting;
+   resume();
+ },{rootMargin:'200px'});
+ observer.observe(el('fares'));
+}else{visible=true;resume();}
+document.addEventListener('visibilitychange',resume);
+window.addEventListener('pageshow',resume);
+window.addEventListener('online',()=>{if(visible)refreshRates();});
+setInterval(()=>{if(visible&&!document.hidden)refreshRates();},30000);
 })();

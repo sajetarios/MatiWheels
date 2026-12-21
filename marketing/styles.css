@@ -513,3 +513,8 @@ h1,h2,h3{overflow-wrap:anywhere}
 #variant:focus-visible{outline:3px solid var(--green)}
 #people:read-only{color:var(--muted)}
 @media(max-width:360px){.fare-types button{padding-inline:6px}}
+#rateStatus{font-size:14px;color:#435719;margin:-12px 0 20px;display:flex;gap:8px;align-items:center}
+#rateStatus:before{content:"";flex:none;width:9px;height:9px;background:#8caa39;border-radius:50%}
+#rateStatus[data-error]{color:#844212}
+#rateStatus[data-error]:before{background:#ca6927}
+#retryRates{font:inherit;color:var(--lime);background:none;border:1px solid;padding:10px 16px;cursor:pointer;border-radius:18px}
