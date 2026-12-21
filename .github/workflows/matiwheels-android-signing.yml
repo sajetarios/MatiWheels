@@ -123,6 +123,19 @@ jobs:
           apk=MatiWheels-v0.59.apk
           jq -n --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" '{code:59,version:"0.59",size:$size,sha256:$sha}' > android.json
           test "$(stat -c %s "$apk")" -le 33554432
+      - name: Fetch reviewed website package tools
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 800078e75b3f6d245ebacfcb80f1addf6ed92a06
+          path: website
+          persist-credentials: false
+      - name: Check APK and prepare matching official site package
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          cd website
+          cp "$RUNNER_TEMP/android.json" marketing/android-release.json
+          python marketing/tests/package.py "$RUNNER_TEMP/MatiWheels-v0.59.apk" "$RUNNER_TEMP/official-site.zip"
       - name: Encrypt the verified APK for private delivery
         run: |
           set -euo pipefail
@@ -156,11 +169,13 @@ jobs:
           CERT
           openssl x509 -in recipient.pem -checkend 86400 -noout
           openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.59.apk -outform DER -out MatiWheels-v0.59.cms recipient.pem
+          openssl cms -encrypt -binary -aes-256-cbc -in official-site.zip -outform DER -out official-site.cms recipient.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: MatiWheels-v059-private
           path: |
             ${{ runner.temp }}/MatiWheels-v0.59.cms
             ${{ runner.temp }}/android.json
+            ${{ runner.temp }}/official-site.cms
           retention-days: 1
           if-no-files-found: error
