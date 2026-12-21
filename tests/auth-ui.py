@@ -41,6 +41,61 @@ def check_no_overflow(page, width, label):
     assert overflow <= 1, f"Horizontal overflow {overflow}px on {label} at width={width}"
 
 
+ACCESS_SIZES = [(320,568), (375,667), (430,751), (568,320), (844,390),
+                (768,1024), (1024,768), (820,1180), (1180,820), (390,844)]
+
+
+def check_access_layout(page, profile=False):
+    button = page.locator("#mwProfiles .mwConfirm" if profile else "#enter")
+    for w, h in ACCESS_SIZES:
+        page.set_viewport_size(dict(width=w, height=h))
+        page.evaluate("""() => {
+            window.scrollTo(0,0)
+            const dialog = document.querySelector('#mwProfiles')
+            if (dialog) dialog.scrollTop = 0
+        }""")
+        check_no_overflow(page, w, "profile" if profile else "login")
+        box = button.bounding_box()
+        assert box["width"] >= min(w - 48, 350), (w,h,box)
+        assert 0 <= box["y"] and box["y"]+box["height"] <= h+1, (w,h,box)
+        assert 44 <= box["height"] <= 50, (w,h,box)
+        if profile:
+            rows = page.locator("#mwProfiles label")
+            assert rows.first.bounding_box()["height"] >= 44
+            assert rows.last.bounding_box()["y"] + rows.last.bounding_box()["height"] <= box["y"]
+        else:
+            assert page.locator("#accountTitle").evaluate("el=>parseFloat(getComputedStyle(el).fontSize)<=33")
+
+
+def check_keyboard(page, selector):
+    field = page.locator(selector)
+    for w, h, visible in [(320,568,280), (375,667,320), (844,390,175), (768,1024,490)]:
+        page.set_viewport_size(dict(width=w, height=h))
+        field.focus()
+        # Simulate WebKit reducing visual height while leaving the layout viewport intact.
+        page.evaluate("""height => {
+            Object.defineProperty(visualViewport, 'height', {configurable:true, value:height})
+            visualViewport.dispatchEvent(new Event('resize'))
+        }""", visible)
+        expect(page.locator("#login.mwKeyboard")).to_have_count(1)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))")
+        box = field.bounding_box()
+        button = page.locator("#enter").bounding_box()
+        bottom = button["y"] + button["height"]
+        assert box["y"] >= 0 and box["y"] + box["height"] <= visible, (w,h,box)
+        if bottom - box["y"] + 16 <= visible:
+            assert bottom <= visible, (w,h,box,button)
+        check_no_overflow(page,w,selector)
+        page.evaluate("""() => {
+            delete visualViewport.height
+            document.activeElement.blur()
+            visualViewport.dispatchEvent(new Event('resize'))
+        }""")
+        expect(page.locator("#login.mwKeyboard")).to_have_count(0)
+    page.set_viewport_size(dict(width=390,height=844))
+    page.evaluate("window.scrollTo(0,0)")
+
+
 def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, width, disable_passkey=False):
     context = browser.new_context(
         viewport={"width": width, "height": 844},
@@ -196,12 +251,8 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     expect(page.locator("#signinProfile")).to_be_hidden()
     expect(page.locator("#mwIsland")).to_be_visible()
     if width == 390:
-        for w, h in [(320,568),(375,667),(430,751),(390,844)]:
-            page.set_viewport_size(dict(width=w,height=h))
-            check_no_overflow(page,w,"compact access")
-            box = page.locator("#enter").bounding_box()
-            assert box["y"]+box["height"] <= h
-            assert page.locator("#accountTitle").evaluate("el=>parseFloat(getComputedStyle(el).fontSize)<=33")
+        check_access_layout(page)
+        check_keyboard(page, "#mobile")
     assert 44 <= page.locator("#enter").bounding_box()["height"] <= 50
     page.locator("#mwLegal button").first.click()
     expect(page.locator("#accountTerms")).to_be_visible()
@@ -212,6 +263,8 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     page.locator("#mobile").fill("+63 917 555 0101")
     page.locator("#enter").click()
     expect(page.locator("#forgotPasswordBtn")).to_be_visible()
+    if width == 390:
+        check_keyboard(page, "#pass")
     expect(page.locator("#mobile")).to_have_value("09175550101")
     page.locator("#mwEditNumber").click()
     expect(page.locator("#pass")).to_be_hidden()
@@ -272,6 +325,8 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     page.locator("#enter").click()
     chooser = page.locator("#mwProfiles")
     expect(chooser).to_be_visible()
+    if width == 390:
+        check_access_layout(page, profile=True)
     chooser.locator("label").last.click()
     expect(chooser.locator(".mwConfirm")).to_have_text("Continue as driver")
     chooser.locator(".mwTop button").click()
