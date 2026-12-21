@@ -247,8 +247,14 @@ def run(engine, name, index):
         a.locator("[data-eligibility-review]").get_by_text("Ready to approve", exact=True).wait_for()
         assert a.locator("[data-eligibility-check='noUnfinishedRide']").get_attribute("data-passed") == "true"
         a.get_by_text("approve", exact=True).wait_for(state="visible")
-        a.get_by_text("approve", exact=True).click()
-        a.locator("aside").filter(has_text="Until").last.wait_for()
+        # WebKit shares the fixture database with Chromium. An older active
+        # placement can already show "Until" before this approval commits.
+        placements = a.locator("aside").filter(has_text="Until")
+        previous_count = placements.count()
+        approve = a.get_by_text("approve", exact=True)
+        approve.click()
+        approve.wait_for(state="hidden")
+        placements.nth(previous_count).wait_for(state="visible")
         d.bring_to_front()
         get(d)
         d.wait_for_function("() => t.ad?.state==='active'")
