@@ -518,3 +518,5 @@ h1,h2,h3{overflow-wrap:anywhere}
 #rateStatus[data-error]{color:#844212}
 #rateStatus[data-error]:before{background:#ca6927}
 #retryRates{font:inherit;color:var(--lime);background:none;border:1px solid;padding:10px 16px;cursor:pointer;border-radius:18px}
+
+.privacy-main.guide-intro{padding-bottom:24px}.privacy-main.guide-content{padding-top:0}.guide-content nav{margin-top:24px}.guide-intro h1,.faq-grid nav{overflow-wrap:anywhere}

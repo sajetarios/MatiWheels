@@ -15,7 +15,7 @@ with sync_playwright() as engines:
         page.route("**/api/fare-rates", serve_rates)
         for width, height in [(320,568),(390,844),(430,932),(844,390),(768,1024),(1024,768),(1041,810),(1366,768),(1920,1080)]:
             page.set_viewport_size(dict(width=width, height=height))
-            for route in ["/","/privacy/","/getting-around-mati-city/","/mati-city-pedicab/","/404.html"]:
+            for route in ["/","/mati-city-fare-calculator/","/mati-to-dahican-beach/","/mati-city-car-motorcycle/","/privacy/","/getting-around-mati-city/","/mati-city-pedicab/","/404.html"]:
                 page.goto("http://127.0.0.1:8090"+route)
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (engine.name, width, route)
                 if route != "/": continue
@@ -97,4 +97,10 @@ with sync_playwright() as engines:
         data.update(defaults)
         page.click("#retryRates")
         assert page.inner_text(".sum")=="₱80.00"
+        page.goto("http://127.0.0.1:8090/mati-city-fare-calculator/")
+        page.locator("#fares").scroll_into_view_if_needed()
+        page.fill("#distance","1")
+        for i,expected in [(0,"₱110.00"),(1,"₱20.00"),(2,"₱50.00"),(0,"₱110.00")]:
+            page.locator(".fare-types button").nth(i).click()
+            page.wait_for_function("v=>document.querySelector('.sum')?.textContent===v",arg=expected,timeout=5000)
         browser.close()
