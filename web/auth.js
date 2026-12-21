@@ -74,6 +74,7 @@ const glyphs={
  pass:'<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>'
 }
 for(const id of ['display','mobile','pass','repeat','previous']){
+ if(id==='previous'&&document.documentElement.dataset.official)continue
  const input=$(id),label=input.labels[0],wrap=document.createElement('div')
  const item=id==='pass'?input.parentElement:input
  wrap.className='mwField'
@@ -96,7 +97,7 @@ function syncAccount(){
  profiles.hidden=create;profiles.disabled=create
  accountForm.querySelector('.loginRole').textContent=create?(roleChoice()==='driver'?'Driver':'Passenger'):'Passenger & Driver'
  const signup=mode==='signup', isDriver=roleChoice()==='driver'
- $('accountTitle').textContent=mode==='link'?'Link your profile':signup?(isDriver?'Become a MatiWheels driver':'Ride with MatiWheels'):'Welcome to MatiWheels.'
+ $('accountTitle').textContent=mode==='link'?'Link your profile':signup?(isDriver?'Become a MatiWheels driver':'Ride with MatiWheels'):document.documentElement.dataset.official?'Welcome to MatiWheels.':'Welcome back'
  $('signupIntro').hidden=!signup
  $('signupIntro').textContent=isDriver?'Join Mati City’s driver community. Register your vehicle type ahead of launch.':'Set up your passenger account now so you’re ready when rides launch in Mati City.'
  $('driverPrivacy').hidden=!isDriver

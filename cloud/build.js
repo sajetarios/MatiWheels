@@ -36,6 +36,8 @@ if (official) {
     }
     if(file==='auth.css')body+='\n#login details{color:#364131;overflow-wrap:anywhere}#login details summary{cursor:pointer;padding:12px 0}#login details a{color:#365802}#accountRecovery form{padding:16px;background:#f3f5ee;border-radius:18px}#accountRecovery label{display:block;margin-bottom:12px}#accountRecovery [hidden]{display:none}#accountRecovery output{display:block;user-select:text;padding:12px 0}'
     if(file.endsWith('index.html'))body=body.replace('<html ', '<html data-official="true" ')
+      .replace(/<label id=oldBox hidden>.*?<\/label>/,'<div id=oldBox hidden><input id=previous type=hidden disabled></div>')
+      .replace('<button type=button id=linkAccount>Link existing profile</button>','<button type=button id=linkAccount hidden disabled></button>')
     if(file==='alert-worker.js') body = body.replace('self.clients.claim()', 'caches.delete("mw-device-v1").then(()=>self.clients.claim())');
     if(body.includes('matiwheels-pilot.pages.dev')) throw Error('Pilot URL in '+file);
     await writeFile(path,body);
