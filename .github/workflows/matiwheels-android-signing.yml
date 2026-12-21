@@ -1,4 +1,4 @@
-name: Sign verified MatiWheels v0.57
+name: Sign verified MatiWheels v0.58
 on:
   push:
     branches: [release/android-v055]
@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: android-release-v057
+  group: android-release-v058
   cancel-in-progress: false
 jobs:
   sign:
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 20
     environment: matiwheels-android-signing
     env:
-      VERIFIED: 8ad56716b1d83a58ba52d9cf09160a8f3f328727
+      VERIFIED: c16307128f8b02c931945833fa593cc9f1b72cca
       EXPECTED: 7bf4e47be0ddb56856b6c011993fa957e2d8ebc599369255692c6538bcb32603
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$VERIFIED"
           curl -fsS --retry 3 "https://matiwheels-pilot.pages.dev/release.json?revision=$VERIFIED" |
-            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.57" and .androidVersionCode==57'
+            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.58" and .androidVersionCode==58'
           npm ci
           npm run build
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
@@ -55,7 +55,7 @@ jobs:
           apk=android/build/outputs/apk/release/MatiWheels-release.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/app.txt"
-          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='57' versionName='0.57'" "$RUNNER_TEMP/app.txt"
+          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='58' versionName='0.58'" "$RUNNER_TEMP/app.txt"
           grep -F "launchable-activity: name='ph.matiwheels.HybridActivity'" "$RUNNER_TEMP/app.txt"
           ! grep -q 'application-debuggable' "$RUNNER_TEMP/app.txt" || exit 1
           grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/app.txt"
@@ -94,14 +94,14 @@ jobs:
           cert=$(keytool -exportcert -keystore release.p12 -alias "$alias_name" -storepass:env MW_SIGN_PASSWORD | sha256sum | cut -d' ' -f1)
           test "$cert" = "$EXPECTED"
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/apksigner" sign --ks release.p12 --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out MatiWheels-v0.57.apk input.apk
+          "$tools/apksigner" sign --ks release.p12 --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out MatiWheels-v0.58.apk input.apk
           unset MW_SIGN_PASSWORD
-          "$tools/apksigner" verify --verbose --print-certs MatiWheels-v0.57.apk > verified.txt
+          "$tools/apksigner" verify --verbose --print-certs MatiWheels-v0.58.apk > verified.txt
           grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED" verified.txt
-          "$tools/zipalign" -c 4 MatiWheels-v0.57.apk
-          sha256sum MatiWheels-v0.57.apk
-          apk=MatiWheels-v0.57.apk
-          jq -n --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" '{code:57,version:"0.57",size:$size,sha256:$sha}' > android.json
+          "$tools/zipalign" -c 4 MatiWheels-v0.58.apk
+          sha256sum MatiWheels-v0.58.apk
+          apk=MatiWheels-v0.58.apk
+          jq -n --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" '{code:58,version:"0.58",size:$size,sha256:$sha}' > android.json
           test "$(stat -c %s "$apk")" -le 33554432
       - name: Encrypt the verified APK for private delivery
         run: |
@@ -109,35 +109,35 @@ jobs:
           cd "$RUNNER_TEMP"
           cat > recipient.pem <<'CERT'
           -----BEGIN CERTIFICATE-----
-          MIIEJTCCAo2gAwIBAgIUUAT6c2xr/aG3CjQ7unN+Gjq3ICswDQYJKoZIhvcNAQEL
-          BQAwIjEgMB4GA1UEAwwXTWF0aVdoZWVscyBBUEsgZGVsaXZlcnkwHhcNMjYxMjIw
-          MjAyMjQwWhcNMjcwMTAxMjAyMjQwWjAiMSAwHgYDVQQDDBdNYXRpV2hlZWxzIEFQ
-          SyBkZWxpdmVyeTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAJapS0bt
-          S/ghNd+HPZmM3WaeYhLF09EDK+6Vlhy2+FvBJz+BYEe4/cErDU6k08MrQ9DKieOh
-          KAL+fFGHt5tcleHM0pvfXP5StNou9toBA5WnPlOPmWdk99suuUj9Ryyl6wBrRNMf
-          5tQ1WDo+EX+FM3itNQQfaIxws11tidwDfaKeHNAi5VZgL2cLj7MTuOo3OsqsHtof
-          M3lWWdbcPLYJE9XSnQC/hkvC0aAm/KI0YV98JPxe2z3dltwsL/0ruGJGFwKL+1lF
-          q/U2cb9iimIJ3WBg5/8BVNeh6/FKCXianbsi6VM4MXX0s/pIjOdUPbS11oasxvij
-          xsn4juViAZTWBBCFAzk/+QMZMHXotyJ6/39JAoXDXPkoKChu2AdwYtOyda5hvNNa
-          hdpdMWU1FKt04j4XrvKTPX4V0CA83Yc2nKeKFBdRktvydMdO6ZFfKKXTPTmVLEby
-          aoi/OvP81rEV1ArbBu4NeyyyQJnI1KlDR6flGOwvM0QG6k5M7QB/nX0XkwIDAQAB
-          o1MwUTAdBgNVHQ4EFgQUoyXyJNWYOxm90S4jsRpPDfDBAPIwHwYDVR0jBBgwFoAU
-          oyXyJNWYOxm90S4jsRpPDfDBAPIwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
-          AQsFAAOCAYEAIcICNfVGvWmvwSM4gVJYXwPWx+ii4LNmBvpLEuyQmhO2CzfU9NRm
-          FI4JKVnzs7zR2XPYCDfrw0uTVDCW2Anr2fxve6WudyQLAcrAp4xOOpqwp+H1CdkA
-          YNViaB1dCdf+dXKhZI6A0yoNy0+qkpHB+JLMSt9o8p7fWX4jzzydU9x9aLvYipqS
-          VshXrrKgXj9IY7/pd1UmdCFkm+5/qJXTAf3TA6xNlR5V9Ve1nCD7DDRyaZCobgHj
-          xVcEkCD4PXuZgIRg8XzptaB4teq4w3vybynM+VCcR80t6CviGPTv2eG/iaaxK/gb
-          kiM8a8wVyqGThEZGYFOCzdTlrTPZamdYuDK2Xj45JO/5JRfiLm+3gWv4Gb8lxFc4
-          OySxKWwcTxYbQzM4aEC4AdzgJevYyLJK235aVWKqbJBHpasLDEXk6DLXXBg4KRgt
-          78ZiJ+OfPYJOJJIrYnmfaaGUq5FnT1zaPVJCaPQVVuTWvpoRG5LsOTGlqO53+h0t
-          EJ6ho3UhRwkI
+          MIIEJTCCAo2gAwIBAgIUINsy1PRTfk7UofbO8hqtJFGfuu0wDQYJKoZIhvcNAQEL
+          BQAwIjEgMB4GA1UEAwwXTWF0aVdoZWVscyBBUEsgZGVsaXZlcnkwHhcNMjYxMjIx
+          MDAzODQzWhcNMjYxMjI4MDAzODQzWjAiMSAwHgYDVQQDDBdNYXRpV2hlZWxzIEFQ
+          SyBkZWxpdmVyeTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAMk2Cc29
+          SX+SoKfW11jAZnobHxs2LYkRL+14yVKdSmYHZUXuXpz1SNsUxuQtvOoCvf9i5Rgp
+          F+I6/PI12e2pmSpdeVz2eQ1CmhR2S1szli4HMC5a6JH5hT0tbvEIDaacGHBv/EdR
+          ISxZRRG+f2LSPwTgg3fYoZr26pSDmoCaGMhXGKC1Of3+UJQEM8rxeRPbVE1unln8
+          26OBJ1dQX1AbKSOIW8GEFyHGuPlZcVEYR/R/PlZlQethxGXjc2aE0Qz641qEUeXI
+          h3NUF8EBLeliaxphzrlXPdvZ+OKxqS+8vta6/FcXVQLvAw3KnthScF+g6yFpSwii
+          Cd0yzZn5JpZhNCdWjTTIkTv35mDg1YJXhwjBIK0s0jje3uUP2TronkhTZzzhfsUL
+          djZ5tkp2352KEKOMpQLQInyItBSYYK2ynr8BCkqi0Kw8gKRLQk2E6R6L3f0FIwb3
+          jyGk4gEmbv03te4oqlyDbngVquoxOuODuUb095QZybN+pjXwMvGUnc7/IwIDAQAB
+          o1MwUTAdBgNVHQ4EFgQU8k9VVve/bjsWSdkaBjwpfIDvQRwwHwYDVR0jBBgwFoAU
+          8k9VVve/bjsWSdkaBjwpfIDvQRwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+          AQsFAAOCAYEAeUWGDJF4Tosvst859Jnyre2sHCOTyUXoElrxXQ7LWpUS9DbZ68B+
+          eQccd+LVJ0v5sd7iDGIqSEZuPDXeE+DDKfjNQUxwngzKImWSEnZecDn+15ogI6Zs
+          SDYQTip/HFHeWojt8MRXyZKrJy5H+/uFca2qZW2XuCw4scqgQt5VcanYadGZAYLO
+          zNm78EIzQVehLHs6O/J8Lyy4EiDiY+SaHlFwHvDhcdZ38gu7hScFilQDIpxZP5L0
+          +rzrN6UdTZDcMTCzavvYBLA/RL1eNTObhdfoUT2OsWfV/y5zSZ1o0COkM6ve8OmR
+          dBa3h5Lwp/wRNJ0IBPC43KoRD6cDWn9f15BmpIflxMsdcBN52co1TOLVpWImJpUQ
+          sVOtwxyC3dRSU7uISBHIT4qAN9UwWg6y/tDHtZ/wLnwFmLeZ3Sdf1mDv3nuZn04e
+          6PHRTIMueMZzFJt/BKtc1kjT2LiYrimPfqR481q/R/0MnANo9rBjjP7J2Ywh/4pl
+          PTlWkhn4xvWL
           -----END CERTIFICATE-----
           CERT
-          openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.57.apk -outform DER -out MatiWheels-v0.57.cms recipient.pem
+          openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.58.apk -outform DER -out MatiWheels-v0.58.cms recipient.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: MatiWheels-v057-private
-          path: ${{ runner.temp }}/MatiWheels-v0.57.cms
+          name: MatiWheels-v058-private
+          path: ${{ runner.temp }}/MatiWheels-v0.58.cms
           retention-days: 1
           if-no-files-found: error
