@@ -22,10 +22,8 @@ with sync_playwright() as engines:
                     assert page.locator(".shore").evaluate("img=>img.naturalWidth>0")
                     href = "#fares" if route == "/mati-city-fare-calculator/" else f"/mati-city-fare-calculator/?guide={route.strip('/')}#fares"
                     assert page.locator(".fare-link").get_attribute("href")==href
-                    if page.locator(".shore").get_attribute("src").endswith("-route.svg"):
-                        assert "Illustrative route" in page.locator("figcaption").inner_text()
-                    else:
-                        assert page.locator(".beach-photo a[rel=license]").count()==1
+                    assert not page.locator(".shore").get_attribute("src").endswith(".svg")
+                    assert page.locator(".beach-photo a[rel=license]").count()==1
                     page.locator(".phrases summary").nth(1).click()
                     assert page.locator(".phrases details p").nth(1).is_visible()
                 if route != "/": continue
@@ -152,13 +150,13 @@ with sync_playwright() as engines:
         for i,expected in [(0,"₱110.00"),(1,"₱20.00"),(2,"₱50.00"),(0,"₱110.00")]:
             page.locator(".fare-types button").nth(i).click()
             page.wait_for_function("v=>document.querySelector('.sum')?.textContent===v",arg=expected,timeout=5000)
-        for slug, (km, minutes, ride) in {"getting-around-mati-city":[2,10,0],"mati-baywalk":[1.8,8,0],"mati-city-car-motorcycle":[6,17,2],"mati-city-pedicab":[1.5,7,1],"mati-to-dahican-beach":[9,25,0],"pujada-island":[12,30,0],"sleeping-dinosaur-mati":[11,22,0],"subangan-museum":[3,10,0],"waniban-island":[19,45,0]}.items():
+        for slug, (km, minutes, ride, fare) in {"getting-around-mati-city":[1.57,3,0,"₱94.55"],"mati-baywalk":[1.73,3,0,"₱96.95"],"mati-city-car-motorcycle":[8.69,13,2,"₱125.35"],"mati-city-pedicab":[1.53,3,1,"₱20.00"],"mati-to-dahican-beach":[12.61,18,0,"₱290.15"],"pujada-island":[20.95,29,0,"₱437.25"],"sleeping-dinosaur-mati":[9.78,10,0,"₱231.70"],"subangan-museum":[7.16,11,0,"₱194.40"],"waniban-island":[27.11,36,0,"₱543.65"]}.items():
             page.goto(f"http://127.0.0.1:8090/mati-city-fare-calculator/?guide={slug}#fares")
             assert page.input_value("#terminalRoute")==slug
             assert float(page.input_value("#distance"))==km
             assert int(page.input_value("#minutes"))==minutes
             assert page.locator(".fare-types button").nth(ride).get_attribute("aria-pressed")=="true"
-            page.wait_for_selector(".sum", timeout=5000)
+            page.wait_for_function("v=>document.querySelector('.sum')?.textContent===v",arg=fare,timeout=5000)
         page.select_option("#terminalRoute","mati-baywalk")
-        assert page.input_value("#distance")=="1.8"
+        assert page.input_value("#distance")=="1.73"
         browser.close()

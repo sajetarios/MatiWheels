@@ -33,16 +33,16 @@
  <div class="container">
   <p class="mw-kicker">Fare estimator · Mati City</p>
   <h2 id="fareHeading" tabindex="-1">Estimate your fare</h2>
-  <label for="terminalRoute">From Mati Terminal to</label> <select id="terminalRoute" style="max-width:100%;padding:10px;border-radius:10px;font:inherit"><option value="getting-around-mati-city" data-km="2" data-min="10" data-ride="0">Mati City Hall</option>
-<option value="mati-baywalk" data-km="1.8" data-min="8" data-ride="0">Mati Park and Baywalk</option>
-<option value="mati-city-car-motorcycle" data-km="6" data-min="17" data-ride="2">Dahican airfield area</option>
-<option value="mati-city-pedicab" data-km="1.5" data-min="7" data-ride="1">Rizal Street</option>
-<option value="mati-to-dahican-beach" data-km="9" data-min="25" data-ride="0">Dahican Beach</option>
-<option value="pujada-island" data-km="12" data-min="30" data-ride="0">Masao • Pujada boat transfer</option>
-<option value="sleeping-dinosaur-mati" data-km="11" data-min="22" data-ride="0">Sleeping Dinosaur viewpoint</option>
-<option value="subangan-museum" data-km="3" data-min="10" data-ride="0">Subangan Museum</option>
-<option value="waniban-island" data-km="19" data-min="45" data-ride="0">Taganilao, Tamisan • Waniban boat transfer</option>
-<option value="custom">Custom destination</option></select><p class="why">One-way road examples only. Distances and times are approximate planning inputs. Check your map and edit both values below. Confirm island departure points first. Boat fares and admission are separate.</p>
+  <label for="terminalRoute">From Mati Terminal to</label> <select id="terminalRoute" style="max-width:100%;padding:10px;border-radius:10px;font:inherit"><option value="getting-around-mati-city" data-km="1.57" data-min="3" data-ride="0">Mati City Hall</option>
+<option value="mati-baywalk" data-km="1.73" data-min="3" data-ride="0">Baywalk fountain</option>
+<option value="mati-city-car-motorcycle" data-km="8.69" data-min="13" data-ride="2">MDAVODA Terminal near Mati Airport</option>
+<option value="mati-city-pedicab" data-km="1.53" data-min="3" data-ride="1">Rizal Street, central Mati</option>
+<option value="mati-to-dahican-beach" data-km="12.61" data-min="18" data-ride="0">Dahican Beach • Surf Resort access</option>
+<option value="pujada-island" data-km="20.95" data-min="29" data-ride="0">Cinco Masao Resort access • Pujada transfer</option>
+<option value="sleeping-dinosaur-mati" data-km="9.78" data-min="10" data-ride="0">Sleeping Dinosaur viewpoint</option>
+<option value="subangan-museum" data-km="7.16" data-min="11" data-ride="0">Subangan Museum</option>
+<option value="waniban-island" data-km="27.11" data-min="36" data-ride="0">Taganilao, Tamisan • Waniban transfer</option>
+<option value="custom">Custom destination</option></select><p class="why">One-way driving routes from Mati Bus Terminal via OSRM and OpenStreetMap. Times exclude traffic. Adjust for your exact stop and vehicle. Confirm island departure points first. Boat fares and admission are separate.</p>
   <p id="rateStatus" role="status">Checking app rates…</p>
   <div class="fare-types" role="group" aria-label="Fare vehicle">
     <button aria-pressed="true">Car</button><button aria-pressed="false">Pedicab</button><button aria-pressed="false">Motorcycle</button>
@@ -52,8 +52,8 @@
     <div id="service"><label for="variant">Ride option</label><select id="variant"></select></div>
     <label for="people" id="peopleLabel">Passengers · 1–24</label>
     <div class="counts"><button id="less" aria-label="Remove passenger">−</button><input id="people" type="number" min="1" max="24" value="1" inputmode="numeric"><button id="more" aria-label="Add passenger">+</button></div>
-    <div class="pair"><label>Road distance (km)<input type="number" min="0.001" max="200" step="0.001" value="2" id="distance" inputmode="decimal"></label>
-    <label id="timeLabel">Travel time (min)<input type="number" min="1" max="1440" value="10" id="minutes" inputmode="numeric"></label></div>
+    <div class="pair"><label>Road distance (km)<input type="number" min="0.001" max="200" step="0.001" value="1.57" id="distance" inputmode="decimal"></label>
+    <label id="timeLabel">Travel time (min)<input type="number" min="1" max="1440" value="3" id="minutes" inputmode="numeric"></label></div>
     <div id="groupInputs">
      <p class="group-info" hidden></p>
      <details><summary>Assumed car availability</summary>
@@ -70,7 +70,7 @@
   </div>
  </div>
 </section><div class="container journey">
-<section aria-labelledby="route"><p class="kicker">Trip guide</p><h2 id="route">Mati City fare calculator: understand your trip budget</h2><ol class="route-list"><li><h3>Use the actual road distance</h3><p>A map’s straight-line distance is not the distance a vehicle drives. Enter the road route and estimated journey time, replacing the sample values.</p></li>
+<section aria-labelledby="route"><p class="kicker">Trip guide</p><h2 id="route">Mati City fare calculator: understand your trip budget</h2><ol class="route-list"><li><h3>Use the actual road distance</h3><p>A map’s straight-line distance is not the distance a vehicle drives. Enter the road route and estimated journey time, adjusting the mapped values if your route changes.</p></li>
 <li><h3>Read the right total</h3><p>Shared pedicab costs are based on seats; exclusive ride estimates are vehicle or group totals. If four passengers split a hypothetical ₱240 total equally, each pays ₱60. This is an example, not a published fare.</p></li>
 <li><h3>Check the rate status</h3><p>The calculator requests current rate data. If the rates cannot be confirmed, estimates pause. Retry after connectivity returns rather than relying on an old quote.</p></li>
 <li><h3>Budget for the whole day</h3><p>Beach admission, boat fares, parking, guide fees and food are separate unless the provider includes them. Estimate each road leg of a return journey.</p></li>
