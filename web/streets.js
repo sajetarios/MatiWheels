@@ -521,7 +521,7 @@ function streets(node,onPin,onNote,options={}){
  tiles.on('tileerror',()=>onNote('Street tiles unavailable. You can still choose a landmark.'))
 
  const stopNames=globalThis.matiLocations?.map(row=>row[0])??['Mati Baywalk','Mati Public Market','City Hall','Bus Terminal','Dahican Beach','DOrSU']
- let pinRing=null,pinAccuracy=0,activePinMode='a'
+ let userDot=null,unbounded=false,pinRing=null,pinAccuracy=0,activePinMode='a'
  function nearestLandmark(p){
   let best=0,bestD=Infinity
   for(let i=0;i<stops.length;i++){const d=mwNavigation.distance(p,stops[i]);if(d<bestD){bestD=d;best=i}}
@@ -532,14 +532,14 @@ function streets(node,onPin,onNote,options={}){
   pinAccuracy=Number.isFinite(acc)&&acc>0?Math.min(500,acc):0
   const near=nearestLandmark(p)
   onNote((pinAccuracy?'GPS ±'+Math.round(pinAccuracy)+' m · ':'')+(near.meters>1000?globalThis.matiArea.name(p)+', Mati City':'Near '+near.name+' (~'+mwNavigation.metric(near.meters)+')'))
-  onPin(rounded(p));return true
+  onPin(passenger?p.slice():rounded(p));return true
  }
  function chooseDest(p){
   if(!inside(p)){onNote('Outside Mati City. Choose a destination inside Mati.');return false}
   const near=nearestLandmark(p)
   onNote('Destination · '+(near.meters>1000?globalThis.matiArea.name(p)+', Mati City':'Near '+near.name+' (~'+mwNavigation.metric(near.meters)+')'))
   activePinMode='a'
-  options.onDestPin?.(rounded(p));return true
+  options.onDestPin?.(p.slice());return true
  }
  function pinMode(mode){activePinMode=mode==='b'?'b':'a'}
  const icon=(text,color)=>tripInfo?L.divIcon({
@@ -547,25 +547,51 @@ function streets(node,onPin,onNote,options={}){
   html:'<div style="background:'+color+'"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true">'+
    (text==='A'?'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/>':'<path d="M6 22V3h14l-4 5 4 5H6"/>')+'</svg></div>'
  }):L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
- function show(a,b,pin,editable,force,destPin=null){
+ function show(a,b,pin,editable,force,destPin=null,location=null){
   edit=editable
-  const start=pin||stops[a],end=b===null?start:(destPin||stops[b]),k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin])
+  const fix=location?.fix
+  const missing=location&&!location.selected
+  const outside=!!fix&&!inside(fix.pos)&&(!location.selected||pin===fix.pos)
+  if(unbounded!==outside){
+   m.setMaxBounds(outside?null:city)
+   unbounded=outside
+  }
+  const start=missing?null:pin||stops[a],end=b===null?start:(destPin||stops[b])
+  const k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin,fix])
+  if(k===last&&!force){
+   if(m.getSize().x!==node.clientWidth||m.getSize().y!==node.clientHeight)m.invalidateSize()
+   return
+  }
+  userDot?.remove();userDot=null
+  pinRing?.remove();pinRing=null
+  if(fix){
+   pinRing=L.circle(fix.pos,{radius:fix.accuracy,color:'#4085cf',weight:1.5,fillOpacity:.13,interactive:false}).addTo(m)
+   userDot=L.circleMarker(fix.pos,{className:'mw-current-position',radius:7,color:'#fff',weight:2,fillColor:'#337ace',fillOpacity:1,interactive:false}).addTo(m)
+  }
+  if(missing||outside){
+   last=k
+   pickup?.remove();dest?.remove();link?.remove()
+   m.invalidateSize()
+   if(fix)m.setView(fix.pos,17,{animate:false})
+   else if(m.getZoom()==null || force)m.setView(city.getCenter(),12,{animate:false})
+   if(inside(end))dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b')}).addTo(m)
+   return
+  }
   if(!inside(start)||!inside(end))return
   // Even a no-op invalidateSize discards Leaflet's exact zoom center
   // and reconstructs it from rounded pixels on the next GPS refresh.
   const size=m.getSize()
   if(size.x!==node.clientWidth||size.y!==node.clientHeight)m.invalidateSize()
   if(force||!last||tripInfo)previewMoved=false
-  if(k===last&&!force)return
   last=k
-  pickup?.remove();dest?.remove();link?.remove();pinRing?.remove();pinRing=null
+  pickup?.remove();dest?.remove();link?.remove()
   link=L.polyline([start,end],{color:'#b5d94c',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
-  if(pin&&edit&&pinAccuracy>0){
+  if(!location&&pin&&edit&&pinAccuracy>0){
    pinRing=L.circle(start,{radius:pinAccuracy,color:'#b5d94c',weight:1.5,fillColor:'#b5d94c',fillOpacity:.14,interactive:false}).addTo(m)
   }
   const destDraggable=edit&&b!==null&&typeof options.onDestPin==='function'
   dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:destDraggable,draggable:destDraggable,opacity:b===null?0:1,zIndexOffset:destDraggable?190:0}).addTo(m)
-  pickup=L.marker(start,{title:'Pickup',icon:icon('A','#b5d94c'),draggable:edit,zIndexOffset:200}).addTo(m)
+  pickup=L.marker(start,{title:'Pickup',icon:location?L.divIcon({className:'mw-dot mw-pickup-anchor',iconSize:[28,28],iconAnchor:[14,40],html:'<div style="background:#b3d79c">A</div>'}):icon('A','#b5d94c'),draggable:edit,zIndexOffset:200}).addTo(m)
   if(tripInfo){
    pickup.getElement()?.classList.add('mw-pickup-pin')
    pickup.bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14],className:'mw-label mw-pickup-label'})
@@ -575,6 +601,7 @@ function streets(node,onPin,onNote,options={}){
   if(destDraggable)dest.on('dragend',()=>{const q=dest.getLatLng();if(!chooseDest([q.lat,q.lng]))dest.setLatLng(end)})
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
+  else if(fix&&pin===fix.pos&&!previewMoved&&force!==true)m.setView(start,17,{animate:false})
   else if(force!==false&&!previewMoved)fitTrip([start,end],{padding:[40,40],maxZoom:17,animate:false})
  }
  m.on('click',e=>{
@@ -1162,7 +1189,7 @@ function streets(node,onPin,onNote,options={}){
    else if(legendOpen){legendOpen=false;updateGuide();panel.querySelector('.mw-traffic-legend-btn')?.focus()}
    else if(details.open){details.open=false;details.querySelector('summary').focus()}
   })
-  if(m.getZoom()==null)m.setView(r.pin||stops[r.a],15,{animate:false})
+  if(m.getZoom()==null)m.setView(r.pin||r.pickupPos||stops[r.a],15,{animate:false})
   syncVector(r)
   routeLayer=L.layerGroup().addTo(m)
   acceptRouting(r.routing)

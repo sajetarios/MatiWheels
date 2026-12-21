@@ -464,6 +464,10 @@ def run(engine, name):
         else:
             route.fulfill(json=PASSENGER)
 
+    ctx.add_init_script("""Object.defineProperty(navigator,'geolocation',{value:{
+         getCurrentPosition(ok){setTimeout(()=>ok({timestamp:Date.now(),
+           coords:{latitude:6.9512637,longitude:126.2110057,accuracy:14}}),0)}
+    }})""")
     ctx.route(ORIGIN + "/api/pilot", api)
     p = ctx.new_page()
     p.on("pageerror", lambda e: errors.append(str(e)))
@@ -590,6 +594,7 @@ def run(engine, name):
     with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "request") as any_booking:
         p.click("#anyDriver")
     assert any_booking.value.post_data_json["target"] is None
+    assert any_booking.value.post_data_json["pin"] == [6.9512637,126.2110057]
     p.reload()
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     # The same driver's earned/organic entry is not falsely labeled an ad.

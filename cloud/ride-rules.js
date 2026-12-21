@@ -79,7 +79,7 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
       (paid ? !waived && (d.serviceCents||0)<fee : d.balance < fee)
     )
       continue;
-    const km = distance(q.pickupPos || q.pin || points[q.a], d.pin || points[d.zone]);
+    const km = distance(q.pin || q.pickupPos || points[q.a], d.pin || points[d.zone]);
     // Favorite requests never silently become an ordinary or distant pickup.
     if (
       q.favorite === true &&
@@ -239,6 +239,8 @@ export function closedRide(t, d, paid, passenger) {
     receipt: paid
       ? {
           passenger,
+          ...(t.pin ? {pickupLabel:"Custom pickup · "+globalThis.matiArea.name(t.pin)} : t.pickupLabel ? {pickupLabel:t.pickupLabel} : {}),
+          ...(t.destPin ? {destLabel:"Custom destination · "+globalThis.matiArea.name(t.destPin)} : t.destLabel ? {destLabel:t.destLabel} : {}),
           driver: d.name,
           vehicle: d.check.vehicle,
         }

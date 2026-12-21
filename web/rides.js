@@ -120,6 +120,13 @@ function installPlaceSearch(){
    const customA=id==='a'&&draft
    const customB=id==='b'&&destDraft
    const button=fields[id]
+   if(id==='a'&&!draft&&pickup.mode!=='manual'&&!t?.trip){
+    button.querySelector('strong').textContent='Current location'
+    button.querySelector('small').textContent=pickupProblem()
+    button.setAttribute('aria-label','Pickup: Current location. '+pickupProblem()+' Search to change.')
+    button.disabled=false
+    continue
+   }
    button.querySelector('strong').textContent=customA?pickupLabel():customB?destLabel():entry?.name||places[+$(id).value]||''
    button.querySelector('small').textContent=customA
     ?[readablePinAddress(draft),draft===gpsPin?'GPS ±'+gpsMeters+' m':'Selected pin'].filter(Boolean).join(' · ')
@@ -174,7 +181,8 @@ function installPlaceSearch(){
   syncFavBtn();renderQuick()
  }
  box.querySelector('.placeSuggestBtn').onclick=()=>{
-  suggestPoint=draft||destDraft||stops[+$('a').value]||[6.95196,126.21626]
+  suggestPoint=draft||destDraft||(pickup.mode==='manual'&&stops[+$('a').value])
+  if(!suggestPoint)return alert('Select a point on the map first.')
   const addr=readablePinAddress(suggestPoint)
   suggestCoords.textContent='Pin: '+suggestPoint[0].toFixed(5)+', '+suggestPoint[1].toFixed(5)+(addr?' · '+addr:'')
   suggestStatus.textContent=''
@@ -400,9 +408,10 @@ function homeDriver(car,state='available'){
 }
 async function bookChoice(car){
  if(!t?.approved){$('rideDetails').close();v=choice;capacity();openPassenger('signin');return}
+ if(pickupProblem()||!navigator.onLine)return alert(pickupProblem()||'Reconnect before booking.')
  if(bookingPending||t.trip)return
  if(busy&&callInFlight?.op!=='get'){alert('Another action is still processing. Please try again.');return}
- if(!draft&&$('a').value===$('b').value)return alert('Choose different stops first.')
+ if(!draft&&!destDraft&&$('a').value===$('b').value)return alert('Choose different stops first.')
  if(+$('n').value>seatLimit[choice])return alert('Select a vehicle with enough seats.')
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
  const favorite=!!car&&favoriteMode, approvedFare=currentFare()
@@ -450,6 +459,7 @@ async function bookChoice(car){
  }
 }
 function openChoice(j,ref,placement=''){
+ if(t?.approved&&pickupProblem()){note(pickupProblem());$('placeFieldA').focus();return}
  if(j===2&&pedicab==='shared'&&draft){
   if($('sheet').open)$('sheet').close()
   $('placeFieldA').click()
@@ -461,6 +471,7 @@ function openChoice(j,ref,placement=''){
  favoriteMode=!!ref&&placement==='favorite';wanted=ref||null;wantedPlacement=ref&&placement==='sponsored'?'sponsored':'';displayRide(j)
 }
 async function suggestions(force=false){
+ if(pickupProblem()||!navigator.onLine)return
  if(!t||t.trip||!t.approved||driver||+$('n').value>6)return
  if(homeSession!==token){resetDiscovery();homeSession=token}
  const el=$('choices'),image=$('rideImage'),no=$('noPic')
@@ -476,7 +487,7 @@ async function suggestions(force=false){
  }
  if(changed||!renderDiscovery.signature)renderDiscovery(null,'loading')
  else $('discoveryStatus').textContent='Updating availability…'
- if(!draft&&$('a').value===$('b').value){
+ if(!draft&&!destDraft&&$('a').value===$('b').value){
   renderDiscovery(null,'invalid');homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')
   image.hidden=true;no.hidden=false;no.textContent='Choose different stops to see available drivers.';homeDriver(null,'invalid');homeList=[];return
  }
@@ -558,8 +569,15 @@ function passengerHome(edit,q,a,b,pin){
  show('hello',edit)
  show('explore',edit)
  show('homeMore',edit)
- if(edit&&$('rideDetails').open&&!fareBusy){wanted=confirmedCar?.ref||wanted;displayRide(choice)}
  show('title',!edit)
+ if(edit&&(pickupProblem()||!navigator.onLine)){
+  resetDiscovery();fareOffer=null
+  $('fareTime').textContent='Check pickup'
+  $('quote').textContent=$('estimate').textContent=''
+  show('feature',false);show('homeMore',false)
+  return
+ }
+ if(edit&&$('rideDetails').open&&!fareBusy){wanted=confirmedCar?.ref||wanted;displayRide(choice)}
  if(!edit){homeSeq++;homeList=[];homePhoto=null;homeRequest='';homeLoadedAt=0;suggestions.route='';$('rideDetails').close();return}
  $('hello').textContent='Hello, '+(t.name||'rider').trim().split(/\s+/)[0]+'!'
  const multi=+$('n').value>6
@@ -624,6 +642,7 @@ function paintFare(){
  if(active){$('rdBook').disabled=bookingPending||!offer||!confirmedCar;$('anyDriver').disabled=bookingPending||!offer}else $('anyDriver').disabled=bookingPending
 }
 $('rdFareCheck').onclick=async()=>{
+ if(pickupProblem()||!navigator.onLine)return alert(pickupProblem()||'Reconnect before booking.')
  if(bookingPending||fareBusy||!fareVersion||!t?.approved)return
  const route=fareRoute(),session=token,version=fareVersion,revision=fareRevision
  fareNotice=null;fareBusy=true;paintFare()
@@ -786,6 +805,7 @@ if(previewIntent){previewIntent=false;displayRide(2)}
 passengerReady=true
 
 async function groupQuote(){
+ if(pickupProblem()||!navigator.onLine)return alert(pickupProblem()||'Reconnect before booking.')
  if(!t?.approved||t.trip||bookingPending)return
  const session=token,request={...selection(),pin:draft?draft.slice():null,method:'Cash'}
  if(request.n<7||request.v!==0)return

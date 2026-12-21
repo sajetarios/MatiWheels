@@ -89,9 +89,9 @@ export function offer(p, t) {
     "offer",
     t.id,
     t.favorite ? "Favorite driver request" : t.direct ? "Direct ride request" : "New ride request",
-    (t.pin ? "Pinned pickup near " + name(t.a) : name(t.a)) +
+    (t.pin ? "Custom pickup" : t.pickupLabel || name(t.a)) +
       " → " +
-      name(t.b) +
+      (t.destPin ? "Custom destination" : t.destLabel || name(t.b)) +
       " · ₱" +
       t.fare +
       " · " +

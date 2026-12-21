@@ -285,7 +285,11 @@ def run(engine, name, origin):
     page.on("dialog", lambda dialog: dialog.accept())
     try:
         page.goto(origin + "/passenger/")
-        page.wait_for_function("$('rideImage').complete && $('rideImage').naturalWidth > 0")
+        page.wait_for_function("fixes.length===1")
+        assert page.locator('#go').is_disabled()
+        assert not any(r["op"]=="preview" for r in requests)
+        assert "Current location" in page.locator('#placeFieldA').inner_text()
+        page.evaluate("$('b').value=2;$('b').dispatchEvent(new Event('change'))")
         assert page.locator("#explore").is_visible()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
@@ -293,23 +297,43 @@ def run(engine, name, origin):
         page.set_viewport_size({"width": 375, "height": 667})
         assert page.locator('#form').count() == 1 and not page.locator('#routeJump').count()
         assert page.evaluate("fixes.length===1 && fixes[0].options.maximumAge===0")
-        fix = "{coords:{latitude:6.95,longitude:126.21,accuracy:15}}"
+        fix = "{timestamp:Date.now(),coords:{latitude:6.95,longitude:126.21,accuracy:15}}"
         page.evaluate("fixes[0].ok("+fix+")")
         assert page.evaluate("draft[0]===6.95 && draft[1]===126.21")
         assert "Current location" in page.locator('#placeFieldA').inner_text()
+        page.wait_for_function("$('rideImage').complete && $('rideImage').naturalWidth > 0")
+        assert any(r.get('pin')==[6.95,126.21] and r.get('b')==2 for r in requests)
+        assert page.locator('.mw-current-position').count()==1
         page.evaluate("paint(true);paint(false)")
         assert page.evaluate("fixes.length===1")
         page.click('#gps')
         page.evaluate("view.choose([6.951,126.22]);fixes[1].ok("+fix+")")
         assert page.evaluate("draft[0]===6.951 && draft[1]===126.22")
+        page.evaluate("window.dispatchEvent(new Event('mwPassengerResume'))")
+        assert page.evaluate("fixes.length===2")
         page.click('#clear')
         page.click('#gps')
         page.evaluate("fixes[2].error();paint(false)")
         assert page.evaluate('draft===null') and "unavailable" in page.locator('#note').inner_text()
         page.click('#gps')
-        page.evaluate("fixes[3].ok({coords:{latitude:6.8667,longitude:126.3251,accuracy:9}})")
+        page.wait_for_function("fixes.length===4")
+        page.evaluate("fixes[3].ok({timestamp:Date.now(),coords:{latitude:6.8667,longitude:126.3251,accuracy:9}})")
         assert page.evaluate("draft[0]===6.8667 && draft[1]===126.3251")
         assert "Bobon" in page.locator('#placeFieldA').inner_text()
+        page.evaluate("t.pausedBarangays=[matiArea.locate(draft)];paint(false)")
+        assert page.locator('#go').is_disabled()
+        assert 'paused' in page.locator('#note').inner_text()
+        page.evaluate("""delete t.pausedBarangays
+          window.dispatchEvent(new Event('pagehide'))
+          window.dispatchEvent(new Event('pageshow'))
+          fixes[4].ok({timestamp:Date.now(),coords:{latitude:7.07,longitude:125.61,accuracy:10}})""")
+        assert "Outside" in page.locator('#note').inner_text()
+        assert page.locator('#go').is_disabled()
+        assert page.evaluate("draft[0]===7.07 && draft[1]===125.61")
+        page.evaluate("refreshPickup()")
+        page.evaluate("fixes[5].error({code:1})")
+        assert page.locator('#go').is_disabled()
+        assert 'settings' in page.locator('#placeFieldA').inner_text()
         assert page.evaluate("view.choose([6.3417,126.1965])")
         assert page.evaluate("draft[0]===6.3417 && draft[1]===126.1965")
         page.click('#clear')
@@ -501,6 +525,8 @@ def run(engine, name, origin):
         page.evaluate("call('get')")
         page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
         assert page.locator("#explore").is_visible()
+        assert page.evaluate("pickup.mode==='finding' && !draft")
+        page.evaluate("fixes.at(-1).ok("+fix+")")
         assert page.locator("#homeMore").is_visible()
         assert page.locator("#mapStage #explore,#mapStage #homeMore").count() == 0
 
@@ -537,6 +563,8 @@ def run(engine, name, origin):
         assert cancellations()[before_cancel:] == [
             {"op": "cancel", "id": "queued-cancel", "s": 2, "role": "passenger"}
         ], cancellations()
+        assert page.evaluate("pickup.mode==='finding' && !draft")
+        page.evaluate("fixes.at(-1).ok("+fix+")")
         assert page.locator("#homeMore").is_visible()
 
         for change in ["trip", "stage", "session"]:
@@ -561,6 +589,8 @@ def run(engine, name, origin):
         page.evaluate("call('get')")
         page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
 
+        page.evaluate("fixes.at(-1).ok("+fix+")")
+        page.wait_for_function("homeRequest === ''")
         # Realistic error/empty/photo states must retain usable booking actions.
         for state in ["no-photo", "empty", "error"]:
             mode["state"] = state
