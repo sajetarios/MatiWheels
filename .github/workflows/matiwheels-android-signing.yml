@@ -1,12 +1,14 @@
-name: Sign verified MatiWheels v0.58
+name: Sign verified MatiWheels v0.59
 on:
   push:
     branches: [release/android-v055]
     paths: [.github/workflows/matiwheels-android-signing.yml]
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 concurrency:
-  group: android-release-v058
+  group: android-release-v059
   cancel-in-progress: false
 jobs:
   sign:
@@ -15,9 +17,21 @@ jobs:
     timeout-minutes: 20
     environment: matiwheels-android-signing
     env:
-      VERIFIED: c16307128f8b02c931945833fa593cc9f1b72cca
+      VERIFIED: c72b552b90efb9f407922d5742da4bb43d735cdb
       EXPECTED: 7bf4e47be0ddb56856b6c011993fa957e2d8ebc599369255692c6538bcb32603
     steps:
+      - name: Require reviewed app, successful CI and live release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/67" |
+            jq -e --arg rev "$VERIFIED" '.merged==true and .head.sha==$rev and .base.ref=="feature/central-pilot"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/central-pilot-verification.yml/runs?head_sha=$VERIFIED&event=pull_request" |
+            jq -e --arg rev "$VERIFIED" '[.workflow_runs[]|select(.head_sha==$rev and .event=="pull_request")]|sort_by(.run_number)|last|.conclusion=="success"'
+          curl -fsS --retry 3 "https://app.matiwheels.com/release.json?revision=$VERIFIED" |
+            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.59" and .androidVersionCode==59'
+          curl -fsS --retry 3 "https://app.matiwheels.com/" | grep -F 'data-official="true"' >/dev/null
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.VERIFIED }}
@@ -29,10 +43,12 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$VERIFIED"
-          curl -fsS --retry 3 "https://matiwheels-pilot.pages.dev/release.json?revision=$VERIFIED" |
-            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.58" and .androidVersionCode==58'
+          curl -fsS --retry 3 "https://app.matiwheels.com/release.json?revision=$VERIFIED" |
+            jq -e --arg rev "$VERIFIED" '.revision==$rev and .version=="0.59" and .androidVersionCode==59'
           npm ci
-          npm run build
+          node cloud/build.js --official
+          mkdir -p out/android-assets
+          cp -r out/official/{mati,maplibre-5.24.2,vector-map.js} out/android-assets/
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 --max-time 180 https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o gradle.zip
@@ -55,7 +71,7 @@ jobs:
           apk=android/build/outputs/apk/release/MatiWheels-release.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/app.txt"
-          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='58' versionName='0.58'" "$RUNNER_TEMP/app.txt"
+          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='59' versionName='0.59'" "$RUNNER_TEMP/app.txt"
           grep -F "launchable-activity: name='ph.matiwheels.HybridActivity'" "$RUNNER_TEMP/app.txt"
           ! grep -q 'application-debuggable' "$RUNNER_TEMP/app.txt" || exit 1
           grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$RUNNER_TEMP/app.txt"
@@ -67,6 +83,10 @@ jobs:
           python - "$apk" <<'PYTHON'
           import sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as package:
+              payload=b"".join(package.read(n) for n in package.namelist() if n.endswith(".dex") or n.startswith("assets/"))
+              assert b"https://app.matiwheels.com/api/app" in payload
+              assert b"https://matiwheels.com/downloads/" in payload
+              assert not any(x in payload for x in (b".pages.dev",b"/api/pilot",b"private-pilot.invalid"))
               matches=[]
               for name in package.namelist():
                   if not name.startswith('res/') or not name.endswith('.xml'): continue
@@ -94,14 +114,14 @@ jobs:
           cert=$(keytool -exportcert -keystore release.p12 -alias "$alias_name" -storepass:env MW_SIGN_PASSWORD | sha256sum | cut -d' ' -f1)
           test "$cert" = "$EXPECTED"
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/apksigner" sign --ks release.p12 --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out MatiWheels-v0.58.apk input.apk
+          "$tools/apksigner" sign --ks release.p12 --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out MatiWheels-v0.59.apk input.apk
           unset MW_SIGN_PASSWORD
-          "$tools/apksigner" verify --verbose --print-certs MatiWheels-v0.58.apk > verified.txt
+          "$tools/apksigner" verify --verbose --print-certs MatiWheels-v0.59.apk > verified.txt
           grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED" verified.txt
-          "$tools/zipalign" -c 4 MatiWheels-v0.58.apk
-          sha256sum MatiWheels-v0.58.apk
-          apk=MatiWheels-v0.58.apk
-          jq -n --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" '{code:58,version:"0.58",size:$size,sha256:$sha}' > android.json
+          "$tools/zipalign" -c 4 MatiWheels-v0.59.apk
+          sha256sum MatiWheels-v0.59.apk
+          apk=MatiWheels-v0.59.apk
+          jq -n --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" '{code:59,version:"0.59",size:$size,sha256:$sha}' > android.json
           test "$(stat -c %s "$apk")" -le 33554432
       - name: Encrypt the verified APK for private delivery
         run: |
@@ -134,10 +154,13 @@ jobs:
           PTlWkhn4xvWL
           -----END CERTIFICATE-----
           CERT
-          openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.58.apk -outform DER -out MatiWheels-v0.58.cms recipient.pem
+          openssl x509 -in recipient.pem -checkend 86400 -noout
+          openssl cms -encrypt -binary -aes-256-cbc -in MatiWheels-v0.59.apk -outform DER -out MatiWheels-v0.59.cms recipient.pem
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: MatiWheels-v058-private
-          path: ${{ runner.temp }}/MatiWheels-v0.58.cms
+          name: MatiWheels-v059-private
+          path: |
+            ${{ runner.temp }}/MatiWheels-v0.59.cms
+            ${{ runner.temp }}/android.json
           retention-days: 1
           if-no-files-found: error
