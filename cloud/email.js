@@ -433,10 +433,12 @@ export async function sendTransactionalEmail(
         html,
         text,
       }),
-      redirect: "error",
+      // Older Workers runtimes reject "error". Never forward a bearer token to a redirect target.
+      redirect: "manual",
       signal: AbortSignal.timeout(10000),
     });
 
+    if (response.status >= 300 && response.status < 400) throw new Error("Unexpected Resend redirect");
     const data = await response.json().catch(() => null);
     if (response.ok && data?.id) {
       await logDelivery(db, { provider: "resend", kind, owner, status: "sent", providerId: String(data.id).slice(0, 64), now });
