@@ -561,7 +561,7 @@ export async function drain(env) {
           state = "queued";
         }
       if (attempts >= 6 && state === "queued") state = "failed";
-      if (dead)
+      if (dead || (state === "failed" && row?.kind === "offer"))
         await db
           .prepare("DELETE FROM alert_devices WHERE device=? AND proof=?")
           .bind(row.device, row.proof)

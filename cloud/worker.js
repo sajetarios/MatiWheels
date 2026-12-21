@@ -1,3 +1,4 @@
+import {arm,updateMotion,needsFix,endParking,validBinding,checkedProfile,HOUR} from "./availability.js";
 import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
 import { submitReview, readReview, decideReview } from "./driver-review.js";
 import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js";
@@ -117,12 +118,7 @@ function matchingFix(value, now = Date.now()) {
       value.accuracy < 0 || value.accuracy > 100 ||
       !Number.isFinite(value.time) || value.time < now - 30000 || value.time > now + 5000) return null;
   return { pos: value.pos.map(x => Math.round(x * 10000) / 10000),
-    accuracy: Math.ceil(value.accuracy), time: value.time };
-}
-function endParking(u) {
-  delete u.availableUntil;
-  delete u.parkProof;
-  delete u.parkPoint;
+    accuracy: Math.ceil(value.accuracy), time: value.time, moving: Number.isFinite(value.speed) && value.speed > 1.5 };
 }
 function clearMatching(u) {
   endParking(u);
@@ -131,9 +127,13 @@ function clearMatching(u) {
   delete u.matchingAt;
   delete u.matchingAccuracy;
   delete u.matchingWrittenAt;
+  delete u.movingUntil;
+  delete u.shiftSession;
+  delete u.shiftUntil;
 }
 function storeMatching(u, fix, now = Date.now()) {
-  if (u.parkPoint && distance(u.parkPoint,fix.pos) > 0.15) endParking(u);
+  const anchor=u.parkPoint || u.pin;
+  updateMotion(u,fix,anchor ? distance(anchor,fix.pos) : 0,now);
   u.matchingSource = "gps";
   u.pin = fix.pos;
   u.matchingAt = fix.time;
@@ -670,6 +670,8 @@ class Pilot {
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
       const car = driver ? u : await this.user(d);
       if (t.s === 1) {
+        if(driver && needsFix(u)) view.confirmLocation=true;
+        if(!driver)delete view.confirmLocation;
         view.offerUntil=t.direct?expires:Math.min(expires,rotate);
         view.canQuote = driver && t.direct && !t.favorite && !t.tariff && t.km > 5 && !t.extra;
         if (driver) {
@@ -743,7 +745,7 @@ class Pilot {
     const fee = feeFor({...price,rate}),
       shared=q.pedicab==="shared",
       rows = await this.all(
-        `SELECT a.id,a.profile,a.rev,a.role,l.link,l.preferred,
+        `SELECT a.id,a.profile,a.rev,a.role,l.link,l.preferred,${validBinding} AS bound,
         EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) busy FROM accounts a
    LEFT JOIN links l ON l.d=a.id AND l.p=?
    WHERE a.role='driver' AND json_extract(a.profile,'$.online')=1
@@ -753,14 +755,14 @@ class Pilot {
        AND ad.until_ms>? AND s.expires>? AND json_extract(a.profile,'$.availableUntil')>?))
    AND (NOT EXISTS (SELECT 1 FROM rides WHERE d=a.id AND stage<6)
      ${shared?"OR EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6 AND json_extract(data,'$.pool') IS NOT NULL)":""})`,
-        u.id, Date.now()-90000, Date.now(), Date.now(), Date.now(),
+        Date.now(),Date.now(),u.id, Date.now()-90000, Date.now(), Date.now(), Date.now(),
       );
     const paid = price.id ? price.monetized : this.enabled;
     // The private pair cannot enter the general pool, even during rotation,
     // direct selection, shared pedicab or group matching.
     const scoped=this.pair ? rows.filter(r=>(u.id===this.pair.passenger)===(r.id===this.pair.driver)) : rows;
     const eligible=shared?await sharedAvailability(this,scoped,q,fee):scoped;
-    const choices=matchDrivers(eligible,q,fee,price,paid)
+    const choices=matchDrivers(eligible.map(checkedProfile),q,fee,price,paid)
       .filter(({d})=>this.serves(d.pin || points[d.zone]));
     if(q.pedicab==="exclusive")return choices.filter(x=>x.card.seats===5);
     return shared?choices.sort((a,b)=>Number(!!b.pool)-Number(!!a.pool)):choices;
@@ -840,7 +842,7 @@ class Pilot {
           ...(resolvedA ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
           ...(resolvedB ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
           ...(pickupNote ? { pickupNote } : {}),
-          rate:this.rate,km:pick.km,
+          rate:this.rate,km:pick.km,confirmLocation:needsFix(pick.d),
           receiptCode:await receiptCodeFor(this.env.MW_PEPPER,tid,fare,"Cash"),
           ...(this.enabled?{monetized:true,waived:pick.waived}:{}),direct:true,expires:now+120000};
         pick.d.lastOfferedAt=now;
@@ -915,6 +917,7 @@ class Pilot {
       direct: !!q.target || q.pedicab==="shared",
       ...(q.favorite === true ? { favorite: true } : {}),
       km: pick.km,
+      confirmLocation: needsFix(pick.d),
       expires: Date.now() + (q.favorite === true ? FAVORITE_POLICY.responseSeconds * 1000 : 600000),
       rotate: Date.now() + 45000,
     };
@@ -1026,6 +1029,7 @@ class Pilot {
           ...(t.monetized ? {waived:candidate.waived} : {}),
           skipped,
           km: candidate.km,
+          confirmLocation: needsFix(candidate.d),
           rotate: Date.now() + 45000,
         });
         notify(this,t.p,"search",t.id,"Finding another driver","Your request is still active.",1,t.expires);
@@ -1095,6 +1099,11 @@ class Pilot {
       this.add("DELETE FROM media WHERE driver=?", u.id);
     }
   }
+  async renewAvailability(u,expiry,now) {
+    const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
+    if (!device) { endParking(u); return; }
+    arm(u,device,expiry,u.pin || points[u.zone],now);
+  }
   async act(token, q, ip) {
     this.session = await sign(this.env.MW_PEPPER, "session:" + token);
     const row = await this.first(
@@ -1132,6 +1141,28 @@ class Pilot {
       return this.bindBrowser(result, this.browser.persistent, row.sessionExpiry - Date.now());
     }
     let t = await this.active(u);
+    if(op==="shiftFix"){
+      const now=Date.now();
+      if(!driver || !online(u) || t || u.shiftSession!==this.session ||
+         !(u.shiftUntil>now) || u.matchingSource!=="gps")return {stop:true};
+      const fix=matchingFix(q.matchingFix,now);
+      if(!fix || !this.serves(fix.pos)){
+        endParking(u);
+        delete u.matchingAt;
+        this.save(u);await this.commit();
+        return {stop:true};
+      }
+      if(fix.time>(u.matchingAt||0) && now-u.matchingWrittenAt>=MATCH_WRITE){
+        storeMatching(u,fix,now);
+        // Without a live push registration never advertise a background device.
+        const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>?",u.id,this.session,now);
+        if(!device)return {stop:true};
+        u.seen=now;
+        arm(u,device,u.shiftUntil,u.pin,now);
+        this.save(u);await this.commit();
+      }
+      return {stop:false};
+    }
     if(!driver && t?.groupId && (q.focus || q.id)){
       const requested=op==="get"?q.focus:q.id;
       if(typeof requested==="string" && requested!==t.id){
@@ -1214,7 +1245,7 @@ class Pilot {
             u.locationCount = q.locationCount;
             changed = true;
           }
-          if (!Number.isFinite(u.seen) || now - u.seen >= 30000) {
+          if (!Number.isFinite(u.seen) || now - u.seen >= 30000 || (u.shiftUntil && u.shiftUntil<=now)) {
             u.seen = now;
             changed = true;
           }
@@ -1225,6 +1256,14 @@ class Pilot {
               now - (u.matchingWrittenAt || 0) >= MATCH_WRITE) {
             storeMatching(u, fix, now);
             changed = true;
+          }
+          if(!t && q.foreground===true && (!u.shiftSession || u.shiftSession===this.session || !(u.shiftUntil>now))
+             && (changed || q.push===true && !u.automatic && !(u.movingUntil>now) && (u.matchingSource!=="gps" || u.matchingAt>now-30000) || !u.shiftUntil || u.shiftUntil<=now+HOUR-30000 || q.push===false && u.automatic)){
+            u.shiftSession=this.session;
+            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry);
+            if(q.push===true)await this.renewAvailability(u,row.sessionExpiry,now);
+            else if(q.push===false)endParking(u);
+            changed=true;
           }
         }
         if (changed) {
@@ -1329,8 +1368,12 @@ class Pilot {
             const followers=await this.all("SELECT l.p,l.link FROM links l JOIN alert_preferences f ON f.owner=l.p WHERE l.d=? AND l.preferred=1 AND (f.muted & 2)=2 ORDER BY l.link LIMIT 12",u.id);
             for(const f of followers)notify(this,f.p,"favorite",f.link,"Favorite driver online","Check current availability before requesting a ride.",null,now+90000,Math.floor(now/DAY));
           }
-          if(!fix && q.fixedShift===true && this.alertsFor(u))await park(false);
           if (fix) storeMatching(u, fix, now);
+          if(q.foreground===true){
+            u.shiftSession=this.session;
+            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry);
+            if(q.push===true)await this.renewAvailability(u,row.sessionExpiry,now);
+          }else if(!fix && q.fixedShift===true && this.alertsFor(u))await park(false);
         } else if (op === "offline") {
           u.online = false;
           clearMatching(u);
@@ -1364,12 +1407,12 @@ class Pilot {
       this.save(u);
     } else if (!driver && op === "previous") {
       const rows = await this.all(
-        "SELECT a.id,a.role,a.rev,a.profile,l.link,l.preferred,EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy FROM links l JOIN accounts a ON l.d=a.id WHERE l.p=?",
-        u.id,
+        `SELECT a.id,a.role,a.rev,a.profile,l.link,l.preferred,${validBinding} AS bound,EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy FROM links l JOIN accounts a ON l.d=a.id WHERE l.p=?`,
+        Date.now(),Date.now(),u.id,
       );
       return {
         drivers: rows.map((r) => {
-          const d = unpack(r),
+          const d = unpack(checkedProfile(r)),
             { color, model } = d.check.vehicle;
           return {
             driver: d.name,
@@ -1577,9 +1620,16 @@ class Pilot {
           this.store(peer); status(this,peer,d);
         }
       }
+      if(driver && op==="accept" && t.s===1 && (t.confirmLocation || needsFix(d))){
+        const fix=matchingFix(q.matchingFix);
+        check(fix && this.serves(fix.pos) && distance(d.parkPoint || d.pin || points[d.zone],fix.pos)<=0.25,
+          "Confirm GPS near your waiting point or decline this request.");
+        storeMatching(d,fix);
+        d.seen=Date.now();
+      }
       const prevStage = t.s;
       const result = transition(t, d, driver, q);
-      if(prevStage===1 && t.s===2 && d.availableUntil){
+      if(prevStage===1 && t.s===2 && (d.availableUntil || d.shiftUntil)){
         endParking(d);
         this.save(d);
       }
