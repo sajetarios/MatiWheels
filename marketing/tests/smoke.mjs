@@ -20,5 +20,6 @@ assert(!/https?:\/\/[^"'\s>]+(?:\.js|\.css)/i.test(html), "no external scripts o
 assert(!/<script(?![^>]+src=)/i.test(html), "no inline scripts");
 assert(!/style="/i.test(html), "CSP does not permit inline styles");
 assert(!/url\(\s*https?:/i.test(css), "no third-party style assets");
-assert(html.includes('mailto:partners@matiwheels.com'), "partnership contact configuration documented");
+assert(!/mailto:/i.test(html + privacy), "avoid unconfigured email addresses");
+assert(html.includes('href="#partners"') && html.includes('id="partners"'));
 console.log("MatiWheels website smoke tests passed");
