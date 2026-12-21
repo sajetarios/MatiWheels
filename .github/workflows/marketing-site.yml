@@ -1,0 +1,25 @@
+name: Marketing website checks
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "marketing/**"
+      - ".github/workflows/marketing-site.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "marketing/**"
+      - ".github/workflows/marketing-site.yml"
+permissions:
+  contents: read
+jobs:
+  static-site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check website, links, safe static assets
+        run: node marketing/tests/smoke.mjs
