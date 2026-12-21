@@ -1,4 +1,4 @@
-name: Pre-cutover isolation
+name: Official release isolation
 on:
   pull_request:
     paths:
@@ -15,11 +15,17 @@ jobs:
         with:
           persist-credentials: false
       - run: node --check scripts/provision-production-d1.mjs
-      - name: Require Cloudflare Access on all restricted hosts before cutover
+      - name: Require Cloudflare Access on pilot, owner and previews
         run: |
           node --input-type=module <<'NODE'
-          for (const host of ['matiwheels-pilot.pages.dev','app.matiwheels.com','matiwheels-official-app.pages.dev','preview.matiwheels-official-app.pages.dev']) {
-            for (const path of ['/','/driver/','/api/locations','/api/pilot','/admin/','/admin/readiness','/api/app','/release.json']) {
+          for (const host of ['matiwheels-pilot.pages.dev','matiwheels-official-app.pages.dev','preview.matiwheels-official-app.pages.dev']) {
+            const owner = host==='matiwheels-official-app.pages.dev';
+            if(owner)for(const path of ['/api/locations','/api/app','/api/pilot']){
+              const res=await fetch('https://'+host+path,{redirect:'manual',signal:AbortSignal.timeout(12000)});
+              console.log(host,path,res.status);
+              if(res.status!==403) process.exitCode=1;
+            }
+            for (const path of owner?['/admin/','/admin/readiness','/admin/placements']:['/','/driver/','/api/locations','/api/pilot','/admin/','/admin/readiness','/api/app','/release.json']) {
               const res=await fetch('https://'+host+path, {redirect:'manual',signal:AbortSignal.timeout(12000)});
               const target=new URL(res.headers.get('location')||'https://invalid.invalid');
               const protectedRoute=[302,303,307].includes(res.status)&&target.origin==='https://fragrant-wind-ab8e.cloudflareaccess.com'&&target.pathname.startsWith('/cdn-cgi/access/login/'+host);
@@ -27,4 +33,47 @@ jobs:
               if(!protectedRoute) process.exitCode=1;
             }
           }
+          NODE
+      - name: Verify official PWA release and separation
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          const get=async path=>fetch('https://app.matiwheels.com'+path,{redirect:'manual',signal:AbortSignal.timeout(12000)});
+          for(const route of ['/','/driver/','/release.json','/api/locations','/api/app','/admin/']) {
+            const probe=await get(route+'?revision='+Date.now());
+            const loc=new URL(probe.headers.get('location')||'/',probe.url);
+            const audience=loc.searchParams.get('kid')||'';
+            console.log('Route',route,audience.startsWith('9fbefe53')?'pilot rule':audience.startsWith('f0fc74d6')?'owner rule':audience?'another rule':'no audience',probe.status,probe.headers.get('cf-cache-status'),loc.hostname,loc.pathname.startsWith('/cdn-cgi/access/login/')?loc.pathname.split('/')[4]:'');
+          }
+          const metadata=await get('/release.json');
+          if(metadata.status!==200){
+            const target = new URL(metadata.headers.get('location')||'/',metadata.url);
+            console.log('Release response',metadata.status,target.hostname,target.pathname.startsWith('/cdn-cgi/access/')?'Access redirect':'other response');
+          }
+          assert.equal(metadata.status,200);
+          const release=await metadata.json();
+          assert.equal(release.revision,'b5b9dc4a21cac832b559d075b6bf61b76f14b1a5');
+          assert.equal(release.androidVersionCode,59);
+          for(const path of ['/','/driver/','/join/']) {
+            const page=await get(path);
+            assert.equal(page.status,200);
+            const html=await page.text();
+            assert.doesNotMatch(html,/matiwheels-pilot\.pages\.dev/);
+            if(path==='/')assert.match(html,/data-official="true"/);
+          }
+          for(const role of ['passenger','driver']){
+            const manifest=await (await get('/'+role+'/manifest.webmanifest')).json();
+            assert.equal(manifest.start_url,'/');
+            assert.equal(manifest.scope,'/');
+          }
+          for(const path of ['/admin/','/admin/readiness']){
+            const response=await get(path);
+            const target=new URL(response.headers.get('Location')||'https://invalid.invalid');
+            assert.ok(response.status===404 || (response.status===302 && target.origin==='https://fragrant-wind-ab8e.cloudflareaccess.com' && target.pathname.startsWith('/cdn-cgi/access/login/app.matiwheels.com')), path);
+          }
+          for(const path of ['/api/pilot','/api/v2/webhooks/payment']){
+            assert.equal((await get(path)).status,404,path);
+          }
+          assert.equal((await get('/api/locations')).status,200);
+          assert.equal((await get('/api/app')).status,405);
           NODE
