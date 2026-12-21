@@ -16,6 +16,9 @@
   // The async controller can arrive after the login has already initialized.
   if (!screen) { finish(); return; }
   const retry = screen.querySelector('a');
+  // Keep a working fallback even when the account scripts never load.
+  document.addEventListener('DOMContentLoaded',()=>{screen.dataset.ready ||= 'resources'}, {once:true});
+  if(document.readyState!=='loading')screen.dataset.ready ||= 'resources';
   const message = screen.querySelector('span');
   retry.href = freshURL();
   retry.addEventListener('click', event => {

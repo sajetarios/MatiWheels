@@ -349,6 +349,31 @@ def pwa_session_reopen(browser):
         assert state["requests"][before:] == []
         ctx.close()
 
+    # A healthy pending verification must not be presented as a failure.
+    ctx = context(saved_by_role["passenger"])
+    page = ctx.new_page()
+    page.add_init_script("""{
+        const send = window.fetch
+        window.restoreAttempts = 0
+        window.fetch = (url, options) => {
+            if (url !== '/api/pilot' || JSON.parse(options.body).op !== 'get') return send(url, options)
+            window.restoreAttempts++
+            return new Promise((resolve,reject) =>
+                options.signal.addEventListener('abort', () => reject(new Error('timed out'))))
+        }
+    }""")
+    page.goto(origin + "/")
+    page.wait_for_function("()=>window.mwAppResourcesReady && busy")
+    assert page.locator("#mwBoot a:visible").count() == 0
+    assert not page.locator("#app").is_visible()
+    page.locator("#mwBoot .mw-signin").wait_for(state="visible",timeout=6500)
+    assert page.evaluate("window.restoreAttempts") == 1
+    assert page.locator("#mwBoot a").first.is_hidden()
+    page.locator("#mwBoot .mw-signin").click()
+    page.locator("#mobile").wait_for(state="visible")
+    assert page.evaluate("portalSessions.read('passenger')") == selectors["passenger"]
+    ctx.close()
+
     # Reconnection preserves the existing credential; a real 401 clears it.
     for role in ("passenger", "driver"):
         state["failure"] = "network"
@@ -359,8 +384,11 @@ def pwa_session_reopen(browser):
         assert page.evaluate("role=>portalSessions.read(role)", role) == selectors[role]
         assert not page.locator("#auth").is_visible()
         assert page.locator("#mwBoot").is_visible()
+        assert page.locator("#mwBoot .mw-signin").is_visible()
+        page.evaluate("window.restoreProbe = 1")
         state["failure"] = "denied"
-        page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.get_by_text("Try again",exact=True).first.click()
+        assert page.evaluate("window.restoreProbe === 1")
         page.wait_for_function("()=>!busy&&syncFailures>=2")
         assert page.evaluate("role=>portalSessions.read(role)", role) == selectors[role]
         assert not page.locator("#app").is_visible()

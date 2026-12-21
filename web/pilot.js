@@ -914,7 +914,40 @@ function syncDelay(state,idle,failures){
  return Math.min(60000,(idle>=60000?30000:10000)*2**Math.min(3,failures))
 }
 let callInFlight=null,cancelPending=null
+// Release the resource watchdog once the portal is wired. Session verification
+// has a separate deadline and must never reload the document or replay a write.
+let restoreTimer,restoreHint
+function restoreStatus(error=''){
+ const screen=$('mwBoot')
+ if(!screen||!token||t)return
+ screen.dataset.ready=error?'recovery':'checking'
+ const retry=screen.querySelector('a')
+ let login=screen.querySelector('.mw-signin')
+ if(!login){
+  login=document.createElement('a')
+  login.className='mw-signin'
+  login.href=location.pathname+'?login=1'
+  login.textContent='Sign in instead'
+  screen.append(login)
+  retry.addEventListener('click',event=>{
+   event.preventDefault()
+   event.stopImmediatePropagation()
+   if(!busy&&token&&!t)refreshSession()
+  },true)
+ }
+ clearTimeout(restoreHint)
+ screen.querySelector('span').textContent=error||'Opening MatiWheels…'
+ retry.hidden=!error
+ retry.textContent='Try again'
+ login.hidden=!error
+ if(!error)restoreHint=setTimeout(()=>{
+  if(!screen.isConnected||t||!token)return
+  screen.querySelector('span').textContent='Checking your saved sign-in is taking longer than usual.'
+  login.hidden=false
+ },4000)
+}
 function completeStartup(){
+ clearTimeout(restoreTimer);clearTimeout(restoreHint)
  window.mwAppResourcesReady=true
  $('mwBoot')?.remove()
  window.mwBootComplete?.()
@@ -966,7 +999,14 @@ async function call(op,extra={}){
  const currentCall={op,done:new Promise(resolve=>{finishCall=resolve})}
  callInFlight=currentCall
  try{
- const send=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:AbortSignal.timeout(12000)})
+ const restoring=op==='get'&&!t&&!!$('mwBoot')
+ const abort=restoring?new AbortController():null
+ if(restoring){
+  clearTimeout(restoreTimer)
+  restoreStatus()
+  restoreTimer=setTimeout(()=>abort.abort(),12000)
+ }
+ const send=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
  let r=await send()
  let data=await r.json()
  // Give the browser cookie jar one chance to finish restoring. Never
@@ -1009,9 +1049,13 @@ async function call(op,extra={}){
  return true
  }catch(e){
   if(op==='get')syncFailures++
-  if(token&&$('mwBoot'))$('mwBoot').querySelector('span').textContent=navigator.onLine===false
-   ?'You are offline. Reconnect to restore your sign-in.'
-   :'Reconnecting to your account… You can retry loading below.'
+  if(op==='get'&&token===requestToken&&token&&!t&&$('mwBoot')){
+   clearTimeout(restoreTimer)
+   const offline=navigator.onLine===false
+   restoreStatus(offline?'You’re offline. We’ll reconnect when you’re back online.':
+    'We couldn’t verify your saved sign-in. Check your connection or sign in again.')
+   if(!offline&&syncFailures===1)restoreTimer=setTimeout(refreshSession,2000)
+  }
   $('alert').textContent=e.message;$('conn').hidden=false;$('conn').textContent='Retrying…'
   if(t?.role==='driver'&&t.online&&op==='get'&&requestToken===token){
     $('alert').dataset.syncError='1'
@@ -1895,10 +1939,8 @@ document.addEventListener('DOMContentLoaded',()=>{
  $('enter').disabled=false
  window.mwAppResourcesReady=true
  window.mwBootComplete?.()
- if(token){
-  if($('mwBoot'))$('mwBoot').querySelector('span').textContent='Restoring your sign-in…'
-  call('get')
- }else completeStartup()
+ if(token)call('get')
+ else completeStartup()
 },{once:true})
 function refreshSession(){if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication))&&!document.hidden)call('get')}
 // Keep booking and live ride latency independent of the previous idle interval.
