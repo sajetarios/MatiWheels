@@ -1097,7 +1097,7 @@ test("Pages Worker and persistent D1", async (t) => {
     async function send(fields, token="", cookie="", expected=200) {
       const res = await mf.dispatchFetch("https://example.test/api/pilot", {
         method:"POST", headers:{"Content-Type":"application/json", Cookie:cookie,
-          Authorization:"Bearer "+token, Origin:"https://example.test"},
+          "User-Agent":"iPhone CriOS Safari", Authorization:"Bearer "+token, Origin:"https://example.test"},
         body:JSON.stringify({role:passenger,...fields})
       });
       assert.equal(res.status, expected);
@@ -1151,7 +1151,16 @@ test("Pages Worker and persistent D1", async (t) => {
     const out = await send({op:"logout",role:driver},next.data.token,next.cookie);
     assert.match(out.cookies[0],/Max-Age=0$/);
     await send({...renew,role:driver},next.data.token,next.cookie,401);
+    const marker = saved.cookies.find(c=>c.startsWith("__Host-mw-notice-")).split(";")[0];
+    await send({op:"get"},tab.data.token,marker,401);
+    const countNotices = async () => (await db.prepare(
+      "SELECT count(*) AS n FROM alerts WHERE kind='security' AND title='New sign-in'").first()).n;
+    const beforeRepeat = await countNotices();
+    const repeated = await send({...login,remember:true,trustedDays:30},"",marker);
+    assert.equal(await countNotices(),beforeRepeat);
+    await send({op:"logout"},repeated.data.token,repeated.cookie);
     const expired = await send({...login,remember:true,trustedDays:30});
+    assert.equal(await countNotices(),beforeRepeat+1);
     await age(expired,Date.now()-1);
     await send(renew,expired.data.token,expired.cookie,401);
     await db.prepare("UPDATE sessions SET expires=0").run();

@@ -1,3 +1,4 @@
+import { recognizeBrowser } from "./signin-notice.js";
 import {isolate,disabled as disabledOperations} from './isolation.js';
 import {arm,updateMotion,needsFix,endParking,validBinding,checkedProfile,HOUR} from "./availability.js";
 import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
@@ -317,6 +318,7 @@ class Pilot {
       "SELECT until_ms,hits FROM attempts WHERE bucket=?",
       bucket,
     );
+    if (existing && existing.until_ms > now && existing.hits >= 3) this.recentFailures = true;
     if (existing && existing.until_ms > now && existing.hits >= 6) {
       check(false, "Too many attempts. Try again later.", 429);
     }
@@ -558,7 +560,7 @@ class Pilot {
       this.actor,
       Date.now() + (this.trusted ? TRUST_WINDOW : DAY),
     );
-    if(op==="signin")this.signInNotice(this.actor);
+    if(op==="signin")await this.signInNotice(this.actor);
     this.audit(op, this.actor);
     await this.commit();
     if (this.recordAuthEvent) {
@@ -581,8 +583,15 @@ class Pilot {
   noTrip(a,b) {
     this.guard("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM rides WHERE stage<6 AND (p IN (?,?) OR d IN (?,?)))",a,b,a,b);
   }
-  signInNotice(owner){
-    notify(this,owner,"security",owner,"New sign-in","If this was not you, review your active sessions.",null,Date.now()+DAY,Math.floor(Date.now()/300000));
+  async signInNotice(owner) {
+    try {
+      if (await recognizeBrowser(this, owner, TRUST_WINDOW)) return;
+    } catch {
+      // A recognition failure must never suppress a security notice.
+    }
+    const device = parseDeviceLabel(this.userAgent);
+    notify(this, owner, "security", owner, "New sign-in",
+      device + ". If this wasn’t you, review your active sessions.", null, Date.now()+DAY, id());
   }
   async onSignupEmail(args) {
     return attachSignupEmail(this, args);
@@ -591,7 +600,7 @@ class Pilot {
     const token = id()+id();
     const digest = await sign(this.env.MW_PEPPER,(this.trusted ? "trusted-session:" : "session:")+token);
     this.add("INSERT INTO sessions VALUES(?,?,?)",digest,target.id,expires);
-    if(op==="signin" || op==="passkeySignin")this.signInNotice(target.id);
+    if(op==="signin" || op==="passkeySignin")await this.signInNotice(target.id);
     this.audit(op,target.id);
     const proof = other ? await sign(this.env.MW_PEPPER,"mode:"+digest+":"+other.id) : undefined;
     await this.commit();
@@ -2294,12 +2303,14 @@ class Pilot {
   }
   bindBrowser(result, persistent, remaining) {
     const selector = result.token.slice(0, 32);
+    if (this.noticeCookie) this.cookies.push(this.noticeCookie);
     this.cookies.push(browserCookie(selector, result.token.slice(32),
       persistent ? Math.max(0, Math.floor(remaining / 1000)) : null));
     return {...result, token: (persistent ? "mwp." : "mwt.") + selector};
   }
   async route(request, path) {
     this.cookies = [];
+    this.noticeCookies = request.headers.get("Cookie") || "";
     check(
       request.method === "POST" &&
         request.headers.get("Content-Type")?.split(";")[0] ===
