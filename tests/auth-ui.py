@@ -145,6 +145,10 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
                 "message": "Your account recovery request has been submitted for MatiWheels Super Admin identity verification.",
             })
         elif op == "signin":
+            if not body.get("choice"):
+                route.fulfill(json={"chooseMode": True})
+                return
+            assert body["choice"] == "passenger"
             route.fulfill(json={
                 "token": "mwp." + "a" * 32,
                 "role": "passenger",
@@ -187,8 +191,31 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     page.locator("#enter").wait_for()
     check_no_overflow(page, width, f"signin-{color_scheme}")
 
-    # Sign-in screen must expose Forgot password and passkey OR fallback note
+    expect(page.locator("#enter")).to_have_text("Continue")
+    expect(page.locator("#pass")).to_be_hidden()
+    expect(page.locator("#signinProfile")).to_be_hidden()
+    expect(page.locator("#mwIsland")).to_be_visible()
+    if width == 390:
+        for w, h in [(320,568),(375,667),(430,751),(390,844)]:
+            page.set_viewport_size(dict(width=w,height=h))
+            check_no_overflow(page,w,"compact access")
+            box = page.locator("#enter").bounding_box()
+            assert box["y"]+box["height"] <= h
+            assert page.locator("#accountTitle").evaluate("el=>parseFloat(getComputedStyle(el).fontSize)<=33")
+    assert 44 <= page.locator("#enter").bounding_box()["height"] <= 50
+    page.locator("#mwLegal button").first.click()
+    expect(page.locator("#accountTerms")).to_be_visible()
+    page.locator("#mwLegal button").first.click()
+    page.locator("#mobile").fill("123")
+    page.locator("#enter").click()
+    expect(page.locator("#authError")).to_contain_text("Philippine")
+    page.locator("#mobile").fill("+63 917 555 0101")
+    page.locator("#enter").click()
     expect(page.locator("#forgotPasswordBtn")).to_be_visible()
+    expect(page.locator("#mobile")).to_have_value("09175550101")
+    page.locator("#mwEditNumber").click()
+    expect(page.locator("#pass")).to_be_hidden()
+    assert not any(a["op"] == "signin" for a in api_calls)
     browser_has_pk = page.evaluate("() => typeof window.PublicKeyCredential === 'function' && !!navigator.credentials")
     if disable_passkey or not browser_has_pk:
         expect(page.locator("#passkeySigninBtn")).to_have_count(0)
@@ -209,6 +236,8 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
 
     # Switch back to Sign in & exercise Forgot Password modal (Email OTP + Admin help tabs)
     page.locator("#switchAuth").click()
+    page.locator("#mobile").fill("9175550101")
+    page.locator("#enter").click()
     page.locator("#forgotPasswordBtn").click()
     modal = page.locator("dialog.mwAuthModal")
     expect(modal).to_be_visible()
@@ -236,9 +265,20 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     expect(modal).to_have_count(0)
 
     # Sign in and verify non-blocking email reminder banner + Profile + Security & Login sheet
+    page.locator("#mwEditNumber").click()
     page.locator("#mobile").fill("09175550101")
+    page.locator("#enter").click()
     page.locator("#pass").fill("new strong matiao sunrise pass 2026")
     page.locator("#enter").click()
+    chooser = page.locator("#mwProfiles")
+    expect(chooser).to_be_visible()
+    chooser.locator("label").last.click()
+    expect(chooser.locator(".mwConfirm")).to_have_text("Continue as driver")
+    chooser.locator(".mwTop button").click()
+    expect(chooser).to_have_count(0)
+    page.locator("#enter").click()
+    chooser.locator("label").first.click()
+    chooser.locator(".mwConfirm").click()
     page.locator("#app:not([hidden])").wait_for()
     expect(page.locator("#emailReminderBanner")).to_be_visible()
     expect(page.locator("#emailReminderBanner")).to_contain_text("Verify your email address")
@@ -305,6 +345,7 @@ def exercise_pending_driver_security_modal(browser, engine, origin):
     context.route(origin + "/api/app", handle_api)
     page.goto(origin + "/driver/")
     page.locator("#mobile").fill("09177777777")
+    page.locator("#enter").click()
     page.locator("#pass").fill("driver pending review passphrase 1")
     page.locator("#enter").click()
     page.locator("#pendingSecurityBtn").wait_for()
