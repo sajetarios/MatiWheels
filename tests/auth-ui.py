@@ -77,19 +77,21 @@ def check_keyboard(page, selector):
             Object.defineProperty(visualViewport, 'height', {configurable:true, value:height})
             visualViewport.dispatchEvent(new Event('resize'))
         }""", visible)
-        page.wait_for_function("""([selector,height]) => {
-            const input = document.querySelector(selector).getBoundingClientRect()
-            const button = document.querySelector('#enter').getBoundingClientRect()
-            return input.top >= 0 && input.bottom <= height &&
-                (button.bottom - input.top + 16 > height || button.bottom <= height)
-        }""", arg=[selector,visible], timeout=3000)
+        expect(page.locator("#login.mwKeyboard")).to_have_count(1)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))")
+        box = field.bounding_box()
+        button = page.locator("#enter").bounding_box()
+        bottom = button["y"] + button["height"]
+        assert box["y"] >= 0 and box["y"] + box["height"] <= visible, (w,h,box)
+        if bottom - box["y"] + 16 <= visible:
+            assert bottom <= visible, (w,h,box,button)
         check_no_overflow(page,w,selector)
         page.evaluate("""() => {
             delete visualViewport.height
             document.activeElement.blur()
             visualViewport.dispatchEvent(new Event('resize'))
         }""")
-        page.wait_for_function("!document.querySelector('.mwKeyboard')")
+        expect(page.locator("#login.mwKeyboard")).to_have_count(0)
     page.set_viewport_size(dict(width=390,height=844))
     page.evaluate("window.scrollTo(0,0)")
 
