@@ -131,7 +131,7 @@ public final class HybridActivity extends Activity {
  private void answer(JavaScriptReplyProxy port,int seq,String error,JSONObject result){
   try{port.postMessage(new JSONObject().put("seq",seq).put("error",error).put("result",result).toString());}catch(Exception ignored){}
  }
- private void stopRide(){pendingRide="";stopService(new Intent(this,LiveService.class));}
+ private void stopRide(){stopService(new Intent(this,ShiftService.class));pendingRide="";stopService(new Intent(this,LiveService.class));}
  private void handle(JSONObject q,JavaScriptReplyProxy port)throws Exception{
   int seq=q.getInt("seq"),epoch=generation;
   String op=q.getString("op"),key=q.getString("key"),role=q.getString("role"),id=q.optString("ride");
@@ -142,12 +142,19 @@ public final class HybridActivity extends Activity {
   if(op.equals("bind")){
    if(!fingerprint.equals(prefs.getString("session",fingerprint)))RidePush.forget(this);
    if((!account.isEmpty()&&!account.equals(key))||(!LiveService.ride.isEmpty()&&!LiveService.owns(key,LiveService.ride)))stopRide();
-   account=key;
+   account=key;result.put("shifts",true);
    CookieManager.getInstance().flush();
   }else if(!key.equals(account)){answer(port,seq,"Sign in again.",result);return;}
   else if(op.equals("logout")){
    generation++;account="";stopRide();RidePush.forget(this);
-  }else if(op.equals("pushOff")){RidePush.forget(this);}
+  }else if(op.equals("pushOff")){stopService(new Intent(this,ShiftService.class));RidePush.forget(this);}
+  else if(role.equals("driver")&&op.equals("shiftOff"))stopService(new Intent(this,ShiftService.class));
+  else if(role.equals("driver")&&op.equals("shiftOn")){
+   if(visible&&granted(FINE)&&alertsAllowed()&&LiveService.ride.isEmpty()&&trusted()&&"/driver/".equals(Uri.parse(page.getUrl()).getPath())){
+    try{startForegroundService(new Intent(this,ShiftService.class).putExtra("key",key));}
+    catch(RuntimeException e){answer(port,seq,"Background GPS unavailable.",null);return;}
+   }
+  }
   else if(op.equals("pushStatus")){
    result.put("enabled",alertsAllowed()&&prefs.contains("secret")&&fingerprint.equals(prefs.getString("session","")));
    result.put("renew",alertsAllowed()&&prefs.getBoolean("renew",false));
