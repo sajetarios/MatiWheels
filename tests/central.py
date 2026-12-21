@@ -774,9 +774,9 @@ def run(engine, name, index):
         review.get_by_text("Legal name · Local Synthetic",exact=True).wait_for()
         approve = review.get_by_text("Approve driver",exact=True)
         assert approve.is_disabled()
-        review.locator('input[type=checkbox]').check()
+        review.get_by_role("checkbox", name="I checked the driver, vehicle numbers, evidence and expiration dates.", exact=True).check()
         assert approve.is_disabled()
-        docs = review.locator("[data-private-review] details")
+        docs = review.locator("[data-private-review] details:has(img)")
         assert docs.count() == 5
         for doc in docs.all():
             doc.locator("summary").click()
