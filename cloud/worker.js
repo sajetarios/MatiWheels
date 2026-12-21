@@ -2391,6 +2391,10 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url),
       path = url.pathname;
+    const appDomain = url.hostname === "app.matiwheels.com";
+    // Admin remains on the existing Cloudflare Access protected hostname.
+    if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))
+      return new Response("Not found", { status: 404 });
     if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
     if (path === "/api/locations") {
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
@@ -2433,8 +2437,8 @@ export default {
       // Fail closed on remote deployments. Only local fixtures and the
       // separate device-test build exercise unrestricted delivery.
       if (!__MW_DEVICE_TEST__ && !["localhost","127.0.0.1","example.test"].includes(url.hostname)) pilot.pair={};
-      pilot.publicReview = url.hostname.endsWith(".pages.dev") || url.hostname==="matiwheels.ph" || url.hostname.endsWith(".matiwheels.ph");
-      pilot.roadFares = url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
+      pilot.publicReview = appDomain || url.hostname.endsWith(".pages.dev") || url.hostname==="matiwheels.ph" || url.hostname.endsWith(".matiwheels.ph");
+      pilot.roadFares = appDomain || url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
       const started=Date.now();
       pilot.sample = ctx?.waitUntil && sampleCapacity();
       let result;
