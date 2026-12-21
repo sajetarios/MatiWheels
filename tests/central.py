@@ -50,7 +50,11 @@ def run(engine, name, index):
             return p
         # Verify the public signup routes separately from the welcome slider.
         p.goto(url + "/join/")
-        assert p.locator("a").count() == 3 and not p.locator("input, form").count()
+        assert not p.locator("input, form").count()
+        assert sorted(p.locator("a").evaluate_all("links => links.map(a => a.getAttribute('href'))")) == sorted([
+            "/?login=1", "/?signup=1", "/driver/?signup=1",
+            "https://matiwheels.com/downloads/MatiWheels-v0.58.apk",
+        ])
         assert p.locator('a[href="/?login=1"]').count() == 1
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         path = "/" + role + "/"
