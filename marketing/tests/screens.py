@@ -16,7 +16,7 @@ with sync_playwright() as engines:
                     page.locator(".apk-nav").click(trial=True,timeout=2500)
                     page.keyboard.press("Escape")
                     assert not page.locator(".navigation").is_visible()
-                page.locator(".hero-actions a[download]").click(trial=True,timeout=2500)
+                page.locator(".hero-actions a[data-android]").click(trial=True,timeout=2500)
                 page.locator(".platform a[href='#install']").click()
                 assert page.locator("#install").evaluate("el=>el.open")
                 assert page.locator(".motor-image img").evaluate("i=>i.naturalWidth>0")
