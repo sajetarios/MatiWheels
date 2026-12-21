@@ -417,7 +417,7 @@ function verificationTools(row,info,d) {
   const review=disclosure(row,"Review application · "+v.model,"driver-application-"+id,"adminRecordDetail");
   el(review,"p","Submitted "+new Date(c.submitted).toLocaleDateString("en-PH")+" · "+v.year+" "+v.make+" "+v.model);
   el(review,"small","Review on a private screen. Check the person, vehicle, identifiers, ownership, applicable permits and valid dates against the originals. Return unclear or incomplete submissions.");
-  const replacements=new Set();
+  const replacements=new Set(), edits=new Set();
   const privateBox=el(review,"div","");
   const open=button(review,"Open private documents",async()=>{
     const session=key;
@@ -431,6 +431,24 @@ function verificationTools(row,info,d) {
       if(!res.ok)throw Error(data.error||"Refresh the list and try again.");
       el(privateBox,"p","Open each photo below before approving. If any details do not match, return the application for corrections.");
       for(const [label,value] of Object.entries(data.fields))el(privateBox,"p",label+" · "+value);
+      if(c.allowReuse){
+        const options=el(privateBox,"details","");
+        el(options,"summary","Request changes to saved details");
+        el(options,"small","Select only the details that need correction. Other saved details and dates stay locked.");
+        for(const field of ["Legal name","Vehicle details",...Object.keys(data.fields).filter(k=>k.endsWith(" expiry"))]){
+          const line=el(options,"label",field==="Vehicle details"?"Vehicle numbers, description and seats":field);
+          line.style.display="block";
+          const input=document.createElement("input");
+          input.type="checkbox";
+          input.checked=edits.has(field);
+          input.onchange=()=>{
+            if(input.checked){edits.add(field);box.checked=false}
+            else edits.delete(field);
+            updateApproval();
+          };
+          line.prepend(input);
+        }
+      }
       const inspected=new Set();
       const count=Object.keys(data.images).length;
       for(const [label,jpeg] of Object.entries(data.images)){
@@ -477,7 +495,7 @@ function verificationTools(row,info,d) {
       const progress=el(privateBox,"small","");
       function updateApproval(){
         progress.textContent=inspected.size+" of "+count+" photos reviewed";
-        approve.disabled=replacements.size>0||!box.checked||inspected.size!==count||!count;
+        approve.disabled=edits.size>0||replacements.size>0||!box.checked||inspected.size!==count||!count;
       }
       box.onchange=updateApproval;
       updateApproval();
@@ -497,8 +515,15 @@ function verificationTools(row,info,d) {
       if(note.trim().length<3||note.trim().length>160){$("#notice").textContent="Give a reason in 3–160 characters.";return}
       if(op==="correction" && c.allowReuse){
         const replace=[...replacements];
-        const message=replace.length?"Replace only: "+replace.join(", "):"Correct details only? No replacement photos selected.";
-        if(confirm(message+" Other photos stay private until the original deadline."))run(op,{id,revision,note:note.trim(),replace});
+        const editFields=[...edits];
+        if(!replace.length&&!editFields.length){
+          $("#notice").textContent="Open the private documents and select a photo or detail to correct.";
+          return;
+        }
+        const message=[replace.length && "Replace only · "+replace.join(", "),
+          editFields.length && "Correct · "+editFields.join(", "),
+          "Other items stay locked until the original deadline unless they expire."].filter(Boolean).join("\n\n");
+        if(confirm(message))run(op,{id,revision,note:note.trim(),replace,editFields});
         return;
       }
       if(confirm(label+" · "+d.name+"? This will remove the private submission."))run(op,{id,revision,note:note.trim()});

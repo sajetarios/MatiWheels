@@ -64,6 +64,57 @@ async function envelope(secret, driver, revision, value, decrypt=false) {
   return btoa(raw);
 }
 import {notify} from "./alerts.js";
+// Keep private fields out of the account profile and ordinary status responses.
+async function correctionRecord(db,u,revision,now){
+  const c=u.check;
+  check(u.role==="driver" && c.privateReview && c.state==="correction" &&
+    revision===c.revision && c.savedRevision && c.deadline>now,"Correction changed or expired. Refresh your application.");
+  const row=await db.first("SELECT sealed FROM driver_reviews WHERE driver=? AND revision=? AND deadline>?",u.id,c.savedRevision,now);
+  check(row?.sealed,"Saved documents unavailable. Refresh and try again.");
+  const prior=await envelope(db.env.MW_MEDIA,u.id,c.savedRevision,row.sealed,true);
+  const {docs,dates}=globalThis.driverRequirements(u.vehicle,{...c,permit:c.hasPermit});
+  const values={name:prior.fields["Legal name"]};
+  // Older details-only requests did not specify individual fields.
+  const editable=c.editFields ?? (c.savedKeys.length===Object.keys(docs).length
+    ? ["Legal name","Vehicle details",...Object.values(dates)] : []);
+  const unlocked=editable.includes("Legal name")?["name"]:[];
+  const expired=[];
+  for(const [key,label] of Object.entries(dates)){
+    const value=prior.fields[label];
+    if(value)values[key]=value;
+    const expiredDate=value && !(endOfDay(value)>now);
+    if(!value || editable.includes(label) || expiredDate)unlocked.push(key);
+    if(expiredDate)expired.push(key.replace(/Until$/,""));
+  }
+  const saved=c.savedKeys.filter(key=>!expired.includes(key));
+  const plan={values,unlocked,expired,saved,vehicleEditable:editable.includes("Vehicle details")};
+  return {plan,prior,docs};
+}
+
+export async function correctionDetails(db,u,q){
+  const {plan}=await correctionRecord(db,u,q.revision,Date.now());
+  return plan;
+}
+
+function mergeCorrection(u,a,{plan,prior,docs}){
+  const c=u.check, v=c.vehicle;
+  const locked={v:u.vehicle,ownership:c.ownership,motorized:c.motorized,permit:c.hasPermit};
+  if(!plan.vehicleEditable)Object.assign(locked,{plate:c.plateNumber,body:c.bodyNumber,
+    make:v.make,model:v.model,color:v.color,year:v.year,seats:v.seats});
+  for(const [key,value] of Object.entries(plan.values)){
+    if(!plan.unlocked.includes(key))locked[key]=value;
+  }
+  for(const [key,value] of Object.entries(locked)){
+    check(!Object.hasOwn(a,key) || a[key]===value,"Saved details are locked. Reopen the correction form.");
+  }
+  const images={...a.images};
+  for(const key of Object.keys(images)){
+    check(Object.hasOwn(docs,key) && !plan.saved.includes(key),"Only upload the requested replacements.");
+  }
+  for(const key of plan.saved)images[key]=prior.images[c.savedLabels[key]];
+  return {...a,...locked,images};
+}
+
 export async function submitReview(db,u,q) {
   const c=u.check, now=Date.now();
   check(u.role==="driver" && q.revision===c.revision && (!u.online || c.expires<=now) && !(u.ad?.state==="pending" || u.ad?.state==="active" && u.ad.ends>now) &&
@@ -73,15 +124,8 @@ export async function submitReview(db,u,q) {
   const a=q.application;
   const resume=c.state==="correction" && c.savedRevision && c.deadline>now;
   if(resume){
-    const row=await db.first("SELECT sealed FROM driver_reviews WHERE driver=? AND revision=? AND deadline>?",u.id,c.savedRevision,now);
-    check(row?.sealed,"Saved documents unavailable. Refresh and try again.");
-    const prior=await envelope(db.env.MW_MEDIA,u.id,c.savedRevision,row.sealed,true);
-    const images={...a?.images};
-    for(const key of c.savedKeys){
-      if(a?.v!==u.vehicle && !["portrait","license","identity"].includes(key))continue;
-      if(!Object.hasOwn(images,key))images[key]=prior.images[c.savedLabels[key]];
-    }
-    q.application={...a,images};
+    check(a && typeof a==="object","Open your application again.");
+    q.application=mergeCorrection(u,a,await correctionRecord(db,u,q.revision,now));
   }
   const {vehicle,plate,body,expires,fields,images}=validateReview(q.application,now);
   const revision=c.revision+1, deadline=resume ? c.deadline : now+30*day;
@@ -139,7 +183,13 @@ export async function decideReview(db,d,q) {
     c.note=text(q.note,"feedback",160,3);
     c.state=q.op==="correction"?"correction":"rejected";
     if(c.state==="correction" && c.allowReuse){
-      const labels=globalThis.driverRequirements(d.vehicle,{...c,permit:c.hasPermit}).docs;
+      const {docs:labels,dates}=globalThis.driverRequirements(d.vehicle,{...c,permit:c.hasPermit});
+      const allowed=["Legal name","Vehicle details",...Object.values(dates)];
+      if(q.editFields!==undefined){
+        check(Array.isArray(q.editFields) && q.editFields.every(label=>allowed.includes(label)) &&
+          (q.editFields.length || q.replace?.length),"Select a field or document to correct.");
+        c.editFields=q.editFields;
+      }
       check(Array.isArray(q.replace) && q.replace.every(label=>Object.values(labels).includes(label)),
         "Select the documents to replace or confirm a details-only correction.");
       const row=await db.first("SELECT sealed FROM driver_reviews WHERE driver=? AND revision=? AND deadline>?",d.id,c.revision,now);
