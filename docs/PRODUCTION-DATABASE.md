@@ -22,6 +22,14 @@ one settings row and zero rows across all other tables. Foreign key check
 returned no violations and quick_check returned ok. Time Travel showed
 seven days. A remote restore drill remains outstanding.
 
+On 2026-12-21 the identity view returned matiwheels-production. The
+production-only scripts/official-recovery.sql from app revision ffb02d8
+was applied after verifying the original baseline. The live result was
+40 tables and 68 indexes, zero recovery records, zero foreign key errors
+and a successful quick check. Do not apply this change to the pilot.
+The current check counts recovery rows along with all other operational
+rows and verifies the recovery columns and owner constraint.
+
 The manual Verify isolated MatiWheels production D1 workflow checks this
 initial state only. It will fail once legitimate data exists. Never delete
 data to make this check pass. Use the protected production-infrastructure
