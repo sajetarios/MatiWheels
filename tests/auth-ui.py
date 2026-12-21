@@ -198,6 +198,7 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
 
     # Switch to Create account -> email field, password strength meter, confirm password visibility toggle
     page.locator("#switchAuth").click()
+    expect(page.locator("#forgotPasswordBtn")).to_be_hidden()
     expect(page.locator("#signupEmail")).to_be_visible()
     expect(page.locator("#signupEmail")).to_have_attribute("required", "")
     page.locator("#pass").fill("short")

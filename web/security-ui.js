@@ -1703,7 +1703,7 @@
     const auth = $('auth');
     if (!auth) return;
 
-    // 1. Add Forgot Password link right below password field in Sign-In view
+    // 1. Keep the primary sign-in action above the fold on short screens.
     const forgotRow = document.createElement('div');
     forgotRow.className = 'mwAuthInlineRow';
     forgotRow.id = 'forgotPasswordRow';
@@ -1713,8 +1713,6 @@
     forgotBtn.textContent = 'Forgot password?';
     forgotBtn.onclick = () => openRecoveryModal('otp');
     forgotRow.append(forgotBtn);
-    const rememberEl = $('rememberLabel') || $('authError');
-    rememberEl?.before(forgotRow);
 
     // 2. Add Passkey sign-in section right below Sign In button
     const passkeyWrap = document.createElement('div');
@@ -1735,7 +1733,7 @@
       note.textContent = 'Passkeys unavailable on this browser — use your mobile number and password.';
       passkeyWrap.append(note);
     }
-    $('enter')?.after(passkeyWrap);
+    $('enter')?.after(forgotRow, passkeyWrap);
 
     // 3. Wrap confirm password (#repeat) with visibility toggle & attach live password strength meter
     if ($('repeat')) wrapPasswordToggle($('repeat'));
