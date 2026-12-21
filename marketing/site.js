@@ -20,3 +20,11 @@ if (menu && nav) {
     if (event.key === "Escape") close();
   });
 }
+document.addEventListener("click", event => {
+  if (nav && menu && !nav.contains(event.target) && !menu.contains(event.target) && nav.classList.contains("is-open")) menu.click();
+});
+function showInstallHelp() {
+  if (location.hash === "#install") document.querySelector("#install").open = true;
+}
+window.addEventListener("hashchange", showInstallHelp);
+showInstallHelp();

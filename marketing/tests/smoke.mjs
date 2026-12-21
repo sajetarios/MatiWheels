@@ -23,3 +23,8 @@ assert(!/url\(\s*https?:/i.test(css), "no third-party style assets");
 assert(!/mailto:/i.test(html + privacy), "avoid unconfigured email addresses");
 assert(html.includes('href="#partners"') && html.includes('id="partners"'));
 console.log("MatiWheels website smoke tests passed");
+assert(!/pilot|testing|ahead of launch|official launch|illustrative service/i.test(html))
+assert(html.match(/download="MatiWheels-v0.58.apk"/g)?.length >= 2)
+assert((await get('_headers')).includes('application/vnd.android.package-archive'))
+assert((await get('assets/motorcycle.svg')).includes('viewBox="0 0 184 96"'))
+assert(css.includes('#b5d94c') && css.includes('#17191c'))

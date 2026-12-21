@@ -1,5 +1,7 @@
 # MatiWheels official website
 
+Release with `python marketing/tests/package.py /path/to/MatiWheels-v0.58.apk /tmp/site.zip` and upload that archive to the existing Cloudflare Pages project matiwheels-site. The signed binary is supplied separately and checked against its SHA-256. Never upload the raw marketing folder without the APK.
+
 Original, Grab-inspired visual direction without Grab assets or claims of affiliation. A static marketing website with native mobile layout, accessible navigation, clear prelaunch wording, SEO metadata, no analytics/tracking scripts, and links into the existing PWA. No application code, session handling, D1 bindings or production Pages deployment is changed by this directory.
 
 ## Two free Cloudflare Pages projects; no change to the live PWA build
