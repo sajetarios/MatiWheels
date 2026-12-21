@@ -241,6 +241,8 @@ def run(engine, name, index):
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "pending"
         assert d.get_by_text("Withdraw sponsorship request").is_visible()
         d.click("#close")
+        # The approval opens a native confirmation dialog. Focus the admin tab first.
+        a.bring_to_front()
         a.get_by_text("Refresh", exact=True).click()
         a.wait_for_timeout(200)
         a.locator("#admin-section").select_option("Sponsored")

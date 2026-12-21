@@ -1,3 +1,4 @@
+import {pinned,issuePair,ownerBegin,ownerFinish} from "./owner-passkey.js";
 import { recognizeBrowser } from "./signin-notice.js";
 import {isolate,disabled as disabledOperations} from './isolation.js';
 import {arm,updateMotion,needsFix,endParking,validBinding,checkedProfile,HOUR} from "./availability.js";
@@ -2411,6 +2412,22 @@ class Pilot {
     if(path==="/api/pilot"&&q.op==="resolveTicket")return resolveTicket(this,q);
     if (path === "/admin/placements") {
       if (this.env.OFFICIAL_DB) {
+        if (this.env.ownerGateway) {
+          this.env.officialOwner=await pinned(this);
+          if(q.op==="ownerBegin" || q.op==="ownerRegister"){
+            await this.throttle(ip);
+            if(q.op==="ownerRegister"){
+              const bucket=await this.throttleAccount("admin","owner-setup");
+              if(!equal(key,token)){
+                await this.recordAuthFailure(bucket);
+                check(false,"Owner verification failed.",403);
+              }
+              this.clearAuthFailures(bucket);
+              return ownerFinish(this,this.env.officialOwner,q);
+            }
+            return ownerBegin(this,this.env.officialOwner,q.code);
+          }
+        }
         const identity=this.env.officialOwner;
         check(identity && request.headers.get("X-MW-Browser")==="1" &&
           request.headers.get("Origin")===new URL(request.url).origin,"Owner sign-in required.",403);
@@ -2422,16 +2439,21 @@ class Pilot {
       }
       if (q.op === "unlock") {
         await this.throttle(ip);
-        const adminBucket = await this.throttleAccount("admin", "console");
+        if (this.env.ownerGateway && q.credential) {
+          await ownerFinish(this,this.env.officialOwner,q);
+        } else {
+        if(this.env.ownerGateway)check(await this.first("SELECT 1 FROM official_owner_key WHERE owner=?",this.env.officialOwner),"Finish owner setup first.",403);
+        const adminBucket = await this.throttleAccount("admin", this.env.ownerGateway?"owner-backup":"console");
         if (!equal(key, token)) {
           await this.recordAuthFailure(adminBucket);
           check(false, "Check your admin key.", 403);
         }
         this.clearAuthFailures(adminBucket);
+        }
         const session = id() + id();
         this.add(
           "INSERT INTO owners VALUES(?,?)",
-          await sign(key, session),
+          await sign(key,this.env.ownerGateway?"apex:"+session:session),
           Date.now() + 900000,
         );
         this.add("DELETE FROM owners WHERE expires<=?", Date.now());
@@ -2458,7 +2480,7 @@ class Pilot {
         check(/^[a-f0-9]{32}$/.test(secret || ""), "Unlock the console again.", 403);
         token = token.slice(4) + secret;
       }
-      const digest = await sign(key, token);
+      const digest = await sign(key,this.env.ownerGateway?"apex:"+token:token);
       // Only a deliberate interaction renews access. Dashboard reads never do.
       if (selector && q.op === "activity") {
         const now = Date.now();
@@ -2492,6 +2514,7 @@ class Pilot {
           digest,
           Date.now(),
         );
+      if(q.op==="ownerPair" && this.env.OFFICIAL_DB && !this.env.ownerGateway)return issuePair(this);
       if(q.op.startsWith("alert")){
 
         return center(this,q,"admin","admin",digest,owner.expires);
@@ -2663,10 +2686,25 @@ export default {
     const official = typeof __MW_OFFICIAL__ !== 'undefined' && __MW_OFFICIAL__;
     env = await isolate(request,env,official);
     if (env instanceof Response) return env;
-    const url = new URL(request.url),
-      path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
+    const url = new URL(request.url);
+    let path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
     const appDomain = url.hostname === "app.matiwheels.com";
-    // Admin remains on the existing Cloudflare Access protected hostname.
+    // Keep /admin on the private origin. The apex proxy can reach only
+    // these static files and the authenticated session handler.
+    if (official && appDomain && path.startsWith('/api/owner/')) {
+      if(request.headers.get('X-MW-Console')!=='apex')return new Response(null,{status:404});
+      const asset = path.slice('/api/owner/'.length);
+      if (request.method === 'GET') {
+        const shared = ['alerts.js','coverage.js','locations.js','sessions.js','tariff-preview.js'];
+        const consoleFiles = ['owner-login.js','admin.js','revenue-ui.js','simulation.js',''];
+        if (!shared.includes(asset) && !consoleFiles.includes(asset)) return new Response(null,{status:404});
+        return env.ASSETS.fetch(new Request(url.origin+(shared.includes(asset)?'/':'/admin/')+asset));
+      }
+      if (asset!=='placements' || request.method!=='POST' ||
+          request.headers.get('Origin')!==url.origin ||
+          request.headers.get('X-MW-Browser')!=='1') return new Response(null,{status:403});
+      env={...env,ownerGateway:true};
+    }
     if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))
       return new Response("Not found", { status: 404 });
     if (official && env.officialOwner && path==="/admin/readiness") {
@@ -2689,6 +2727,7 @@ export default {
         },
       });
     }
+    if (env.ownerGateway) path="/admin/placements";
     if (!["/api/pilot", "/api/pilot/photo", "/api/pilot/verification", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {

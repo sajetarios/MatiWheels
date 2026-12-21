@@ -120,6 +120,9 @@ await writeFile(
   Cache-Control: no-cache
 `,
 );
+if(official) {
+  await build({entryPoints:["cloud/owner-login.js"],outfile:output+"/admin/owner-login.js",bundle:true,format:"iife",minify:true});
+}
 await cp("cloud/admin.js", output + "/admin/admin.js");
 await cp("cloud/revenue-ui.js", output + "/admin/revenue-ui.js");
 // Share the pilot's exact application field validation without shipping DOM code.
