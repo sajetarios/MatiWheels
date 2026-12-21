@@ -10,7 +10,7 @@ function rideTime(h){
  return h.updated?new Date(h.updated).toLocaleString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' PHT':'Time unavailable'
 }
 function rideStops(h){
- return [h.custom?'Custom pickup pin':places[h.a],places[h.b]]
+ return [h.receipt?.pickupLabel||h.pickupLabel||(h.custom?'Custom pickup pin':places[h.a]),h.receipt?.destLabel||h.destLabel||places[h.b]]
 }
 function itinerary(host,h){
  const path=part(host,'div','itinerary')

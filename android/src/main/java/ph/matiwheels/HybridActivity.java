@@ -120,7 +120,8 @@ public final class HybridActivity extends Activity {
   });
   page.setWebChromeClient(new WebChromeClient(){
    public void onGeolocationPermissionsShowPrompt(String origin,GeolocationPermissions.Callback callback){
-    Runnable answer=()->callback.invoke(origin,trusted()&&(ORIGIN.equals(origin)||(ORIGIN+"/").equals(origin))&&(granted(FINE)||granted(COARSE)),false);
+    int requestPage=generation;
+    Runnable answer=()->callback.invoke(origin,requestPage==generation&&visible&&trusted()&&(ORIGIN.equals(origin)||(ORIGIN+"/").equals(origin))&&(granted(FINE)||granted(COARSE)),false);
     if(!trusted()||!(ORIGIN.equals(origin)||(ORIGIN+"/").equals(origin))||granted(COARSE))answer.run();
     else permissions(new String[]{COARSE,FINE},answer);
    }
@@ -230,7 +231,17 @@ public final class HybridActivity extends Activity {
  protected void onNewIntent(Intent i){super.onNewIntent(i);if("ph.matiwheels.OPEN_ALERT".equals(i.getAction())){
   openInbox=true;if(trusted())page.evaluateJavascript("window.mwAlerts?.refreshNative?.()",null);
  }}
- protected void onResume(){super.onResume();visible=true;updater.resume();LiveService.visible=true;if(page!=null)page.onResume();if(afterResume!=null){Runnable next=afterResume;afterResume=null;next.run();}}
+ private boolean stopped;
+ protected void onStop(){stopped=true;super.onStop();}
+ protected void onResume(){
+  super.onResume();visible=true;updater.resume();LiveService.visible=true;
+  if(page!=null)page.onResume();
+  if(afterResume!=null){Runnable next=afterResume;afterResume=null;next.run();}
+  else if(stopped&&trusted()&&permissionResult==null){
+   page.evaluateJavascript("window.dispatchEvent(new Event('mwPassengerResume'))",null);
+  }
+  stopped=false;
+ }
  protected void onPause(){visible=false;updater.pause();LiveService.visible=false;if(page!=null)page.onPause();CookieManager.getInstance().flush();super.onPause();}
  public void onBackPressed(){if(page.canGoBack())page.goBack();else moveTaskToBack(true);}
  protected void onDestroy(){generation++;if(isFinishing())stopRide();if(picker!=null)picker.onReceiveValue(null);if(page!=null){page.destroy();page=null;}super.onDestroy();}

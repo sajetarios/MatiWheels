@@ -262,6 +262,9 @@ def run(engine, name, index):
         assert d.locator("[data-sponsorship]").get_attribute("data-sponsorship") == "active"
         assert not d.get_by_text("Request sponsored placement", exact=False).count()
         d.click("#close")
+        # WebKit timestamps the simulated fix when it is supplied. Driver
+        # registration can take longer than the 30-second freshness limit.
+        ctx.set_geolocation({"latitude": 6.95, "longitude": 126.21, "accuracy": 15})
         p = page("passenger")
         # Verify the GPS default before explicitly choosing the Baywalk route fixture.
         p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
@@ -522,6 +525,8 @@ def run(engine, name, index):
         assert p.evaluate("t.trip.qr.length") == 33
         go(p)
         p.wait_for_function("() => !!t.trip.offered")
+        # Move before settlement. A new booking must use the new fix.
+        ctx.set_geolocation({"latitude": 6.95126, "longitude": 126.21101, "accuracy": 11})
         get(d)
         go(d)
         d.wait_for_function("() => !t.trip")
@@ -564,7 +569,7 @@ def run(engine, name, index):
         a.locator("[data-driver-presence]").filter(has_text="Mika · Offline").wait_for(timeout=25000)
         p.bring_to_front()
         # A fresh booking restores GPS, even after a manually selected pickup.
-        p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
+        p.wait_for_function("() => draft?.[0]===6.95126 && draft?.[1]===126.21101")
         p.click("#go")
         p.wait_for_function("() => document.querySelector('#rideDetails').dataset.availability==='empty'")
         assert not p.locator("#rdVehicleDetails").is_visible()
@@ -582,7 +587,7 @@ def run(engine, name, index):
         p.wait_for_function("() => confirmedCar?.far")
         p.click("#rdBook")
         p.wait_for_function("() => t.trip?.s===1")
-        assert p.evaluate("t.trip.pin[0]===6.95 && t.trip.pin[1]===126.21 && t.trip.fare===70")
+        assert p.evaluate("t.trip.pin[0]===6.95126 && t.trip.pin[1]===126.21101 && t.trip.fare===70")
         get(d)
         d.get_by_text("Propose extra pickup fee").click()
         d.wait_for_function("() => t.trip?.extra===20")

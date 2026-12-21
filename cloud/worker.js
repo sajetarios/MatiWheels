@@ -62,8 +62,8 @@ function quote(q) {
   const fromPos = loc || pickupPos || points[a];
   const toPos = destPin || destPos || points[b];
   check(
-    (integer(a, 0, points.length - 1) || (integer(a, 10000, 999999) && !!pickupPos)) &&
-      (integer(b, 0, points.length - 1) || (integer(b, 10000, 999999) && !!destPos)) &&
+    (integer(a, 0, points.length - 1) || (integer(a, 10000, 999999) && !!(loc || pickupPos))) &&
+      (integer(b, 0, points.length - 1) || (integer(b, 10000, 999999) && !!(destPin || destPos))) &&
       (loc == null || pin(loc)) &&
       (destPin == null || pin(destPin)) &&
       (loc == null && destPin == null ? a !== b : true) &&
@@ -759,6 +759,7 @@ class Pilot {
       out.passkeyCount = 0;
     }
     if (out.mapProvider === "openfreemap" || navigationReady(this.env)) out.previewMap = true;
+    if (!driver && !t && this.paused?.size) out.pausedBarangays=[...this.paused];
     if (!driver && !t) out.tariffVehicles=this.roadFares?[0,1,2]:(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
       const { balance, vehicle, photoTag } = u;
@@ -844,6 +845,7 @@ class Pilot {
           delete view.a;
           delete view.pin;
           delete view.pickupPos;
+          delete view.pickupLabel;
           delete view.pickupNote;
           view.km = Math.round(t.km * 10) / 10;
         } else {
@@ -940,22 +942,23 @@ class Pilot {
       ? q.pickupNote.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 160) : "";
     check(q.pickupNote == null || typeof q.pickupNote === "string", "Enter readable pickup instructions.");
     let resolvedA = null, resolvedB = null;
-    if (Number.isInteger(q.a) && q.a >= 10000) {
+    if (!q.pin && Number.isInteger(q.a) && q.a >= 10000) {
       resolvedA = await resolveLocationPoint(this.db, q.a);
       check(resolvedA, "Selected pickup location is unavailable.");
     }
-    if (Number.isInteger(q.b) && q.b >= 10000) {
+    if (!q.destPin && Number.isInteger(q.b) && q.b >= 10000) {
       resolvedB = await resolveLocationPoint(this.db, q.b);
       check(resolvedB, "Selected destination location is unavailable.");
     }
-    const pickupPos = q.pin || resolvedA?.point || points[q.a];
+    // Only server-resolved place IDs can supply stored coordinates.
+    const pickupPos = q.pin ?? resolvedA?.point ?? points[q.a];
     const destPos = q.destPin || resolvedB?.point || points[q.b];
     if (q.pin != null) check(pin(q.pin), "Pickup location is outside Mati City.");
     if (q.destPin != null) check(pin(q.destPin), "Destination is outside Mati City.");
     const enrichedQ = {
       ...q,
-      ...(resolvedA ? { pickupPos: resolvedA.point } : {}),
-      ...(resolvedB ? { destPos: resolvedB.point } : {}),
+      pickupPos: q.pin ? undefined : resolvedA?.point,
+      destPos: q.destPin ? undefined : resolvedB?.point,
     };
     const group=q.v===0&&integer(q.n,7,24);
     const legacy = quote(group?{...enrichedQ,n:1}:enrichedQ);
@@ -1005,8 +1008,8 @@ class Pilot {
           a:q.a,b:q.b,v:0,n:car.passengers,carSeats:car.size,exclusive:true,
           method:"Cash",pin:q.pin||null,custom:!!q.pin,
           ...(q.destPin ? { destPin: q.destPin } : {}),
-          ...(resolvedA ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
-          ...(resolvedB ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
+          ...(resolvedA && !q.pin ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
+          ...(resolvedB && !q.destPin ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
           ...(pickupNote ? { pickupNote } : {}),
           rate:this.rate,km:pick.km,confirmLocation:needsFix(pick.d),
           receiptCode:await receiptCodeFor(this.env.MW_PEPPER,tid,fare,"Cash"),
@@ -1074,8 +1077,8 @@ class Pilot {
       pin: q.pin || null,
       custom: !!q.pin,
       ...(q.destPin ? { destPin: q.destPin } : {}),
-      ...(resolvedA ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
-      ...(resolvedB ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
+      ...(resolvedA && !q.pin ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
+      ...(resolvedB && !q.destPin ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
       ...(pickupNote ? { pickupNote } : {}),
       ...price,
       rate: this.rate,
