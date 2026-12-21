@@ -7,8 +7,8 @@ import java.security.*;
 final class UpdatePolicy {
  static boolean allowed(URL url){
   return "https".equals(url.getProtocol())&&url.getUserInfo()==null&&url.getPort()==-1&&
-   (("github.com".equals(url.getHost())&&url.getPath().startsWith("/sajetarios/MatiWheels/releases/"))||
-    "release-assets.githubusercontent.com".equals(url.getHost()));
+   url.getQuery()==null&&url.getRef()==null&&"matiwheels.com".equals(url.getHost())&&
+   ("/downloads/android.json".equals(url.getPath())||"/downloads/MatiWheels.apk".equals(url.getPath()));
  }
  static boolean valid(int code,String version,String hash,int size,int installed){
   return code>installed&&version.matches("[0-9]{1,5}\\.[0-9]{1,5}")&&hash.matches("[a-f0-9]{64}")&&size>0&&size<=32*1024*1024;

@@ -360,7 +360,7 @@ async function renew() {
   const session = key, sent = lastActivity = Date.now();
   try {
     const res = await fetch("/admin/placements",{
-      method:"POST",headers:{Authorization:"Bearer "+session,"Content-Type":"application/json"},
+      method:"POST",headers:{"X-MW-Browser":"1",Authorization:"Bearer "+session,"Content-Type":"application/json"},
       body:JSON.stringify({op:"activity"}),signal:AbortSignal.timeout(8000)
     });
     const data = await res.json();
@@ -1595,7 +1595,7 @@ function draw(data, preserveInputs = true) {
       try {
         const res = await fetch("/admin/placements", {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+          headers: { "X-MW-Browser": "1", "Content-Type": "application/json", Authorization: "Bearer " + key },
           body: JSON.stringify({ op: "ledgerExport" }),
           signal: AbortSignal.timeout(12000),
         });

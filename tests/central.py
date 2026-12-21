@@ -53,7 +53,7 @@ def run(engine, name, index):
         assert not p.locator("input, form").count()
         assert sorted(p.locator("a").evaluate_all("links => links.map(a => a.getAttribute('href'))")) == sorted([
             "/?login=1", "/?signup=1", "/driver/?signup=1",
-            "https://matiwheels.com/downloads/MatiWheels-v0.58.apk",
+            "https://matiwheels.com/#install",
         ])
         assert p.locator('a[href="/?login=1"]').count() == 1
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")

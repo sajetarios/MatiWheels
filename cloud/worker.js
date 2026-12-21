@@ -1,3 +1,4 @@
+import {isolate,disabled as disabledOperations} from './isolation.js';
 import {arm,updateMotion,needsFix,endParking,validBinding,checkedProfile,HOUR} from "./availability.js";
 import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
 import { submitReview, readReview, decideReview } from "./driver-review.js";
@@ -338,6 +339,43 @@ class Pilot {
       "INSERT INTO idempotency_keys(owner,op,idem_key,status,response,created_at,expires_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner,op,idem_key) DO NOTHING",
       owner, op, key, status, json(response), now, now + DAY,
     );
+  }
+  // Recovery is opt-in. Never trust a phone number or a prior pilot code alone.
+  async recovery(q, ip) {
+    const {role, password, op} = q;
+    check(["driver","passenger"].includes(role) && typeof q.phone==="string");
+    const number=q.phone.replace(/[ ()-]/g,"").replace(/^\+?63/,"0");
+    check(/^09\d{9}$/.test(number) && typeof password==="string" && password.length>=15 && password.length<=128);
+    await this.throttle(ip);
+    const pepper=this.env.MW_PEPPER, phone=await sign(pepper,"phone:"+number);
+    const bucket=await this.throttleAccount(role,phone);
+    const row=await this.first(`SELECT a.id,a.salt,a.verifier,a.rev,json_extract(a.profile,'$.disabled') disabled,
+      c.digest,c.expires FROM accounts a LEFT JOIN account_recovery c ON c.owner=a.id
+      WHERE a.phone=? AND a.role=?`,phone,role);
+    const reset=op==="resetPassword",salt=reset?id():row?.salt||id();
+    const verifier=await verify(password,salt,pepper);
+    const code=reset?String(q.code||"").trim():id()+id();
+    const digest=await sign(pepper,"recovery:"+role+":"+phone+":"+code);
+    if (!row || row.disabled || !(reset ? /^[a-f0-9]{64}$/.test(code) && row.expires>Date.now() &&
+      equal(digest,row.digest) : equal(verifier,row.verifier))) {
+      await this.recordAuthFailure(bucket);
+      check(false,"Check the account and recovery details.",401);
+    }
+    this.actor=row.id;
+    this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",row.id,row.rev);
+    if(reset){
+      this.guard("SELECT 1 FROM account_recovery WHERE owner=? AND digest=? AND expires>?",row.id,digest,Date.now());
+      this.add("DELETE FROM account_recovery WHERE owner=?",row.id);
+      this.add("UPDATE accounts SET salt=?,verifier=?,rev=rev+1 WHERE id=?",salt,verifier,row.id);
+      this.add("DELETE FROM alert_devices WHERE owner=?",row.id);
+      this.add("DELETE FROM sessions WHERE owner=?",row.id);
+    }else{
+      this.add("INSERT OR REPLACE INTO account_recovery(owner,digest,expires) VALUES(?,?,?)",row.id,digest,Date.now()+365*DAY);
+    }
+    this.clearAuthFailures(bucket);
+    this.audit(op,row.id);
+    await this.commit();
+    return reset?{reset:true}:{code};
   }
   async auth(q, ip) {
     const { role, password, op, v } = q;
@@ -2119,6 +2157,7 @@ class Pilot {
     check(q?.s == null || Number.isSafeInteger(q.s));
     check(q?.stars == null || Number.isSafeInteger(q.stars));
     check(q && typeof q.op === "string" && q.op.length < 32);
+    if (this.env.OFFICIAL_DB) check(!disabledOperations.has(q.op), "Bookings and payments are unavailable.", 403);
     check((path === "/api/pilot/verification") === (q.op === "submitVerification"), "Use the driver verification form.");
     let token =
       request.headers
@@ -2186,6 +2225,16 @@ class Pilot {
     }
     if(path==="/api/pilot"&&q.op==="resolveTicket")return resolveTicket(this,q);
     if (path === "/admin/placements") {
+      if (this.env.OFFICIAL_DB) {
+        const identity=this.env.officialOwner;
+        check(identity && request.headers.get("X-MW-Browser")==="1" &&
+          request.headers.get("Origin")===new URL(request.url).origin,"Owner sign-in required.",403);
+        if (q.op !== "unlock") {
+          check(/^mwa\.[a-f0-9]{32}$/.test(token) && await this.first(
+            "SELECT 1 FROM audit WHERE action='ownerBootstrap' AND target=?",identity),
+            "Owner sign-in required.",403);
+        }
+      }
       if (q.op === "unlock") {
         await this.throttle(ip);
         const adminBucket = await this.throttleAccount("admin", "console");
@@ -2201,6 +2250,11 @@ class Pilot {
           Date.now() + 900000,
         );
         this.add("DELETE FROM owners WHERE expires<=?", Date.now());
+        if(this.env.OFFICIAL_DB) {
+          // Atomic with the session insert. A policy change cannot re-bootstrap a different owner.
+          this.add("INSERT INTO audit(at,actor,action,target,detail) SELECT ?,'admin','ownerBootstrap',?,'{}' WHERE NOT EXISTS (SELECT 1 FROM audit WHERE action='ownerBootstrap')",Date.now(),this.env.officialOwner);
+          this.guard("SELECT 1 FROM audit WHERE action='ownerBootstrap' AND target=?",this.env.officialOwner);
+        }
         this.audit("unlock", "console");
         await this.commit();
         if (request.headers.get("X-MW-Browser") === "1") {
@@ -2258,6 +2312,8 @@ class Pilot {
         return center(this,q,"admin","admin",digest,owner.expires);
       }
     } else {
+      if (this.env.OFFICIAL_DB && ["createRecovery","resetPassword"].includes(q.op))
+        return this.recovery(q,ip);
       if (q.op === "link")
         check(false, "Legacy accounts remain on the original pilot.");
       if (["signup", "signin"].includes(q.op)) {
@@ -2289,7 +2345,7 @@ class Pilot {
          ? "(SELECT json_extract(detail,'$.percent') FROM audit WHERE action='groupDiscount' ORDER BY seq DESC LIMIT 1)" : "NULL"}
        groupPercent FROM settings s LEFT JOIN revenue_config r ON r.id=s.id LEFT JOIN service_area c ON c.id=s.id WHERE s.id=1`,
     );
-    this.enabled = settings.enabled === 1;
+    this.enabled = !this.env.OFFICIAL_DB && settings.enabled === 1;
     this.pass = settings.pass || 0;
     this.rate = settings.rate;
     this.groupPercent=settings.groupPercent??5;
@@ -2389,16 +2445,24 @@ async function handlePaymentWebhook(request, env, headers) {
 
 export default {
   async fetch(request, env, ctx) {
+    const official = typeof __MW_OFFICIAL__ !== 'undefined' && __MW_OFFICIAL__;
+    env = await isolate(request,env,official);
+    if (env instanceof Response) return env;
     const url = new URL(request.url),
-      path = url.pathname;
+      path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
     const appDomain = url.hostname === "app.matiwheels.com";
     // Admin remains on the existing Cloudflare Access protected hostname.
     if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))
       return new Response("Not found", { status: 404 });
+    if (official && env.officialOwner && path==="/admin/readiness") {
+      const status=await env.DB.prepare("SELECT (SELECT count(*) FROM audit WHERE action='ownerBootstrap') owners, (SELECT count(*) FROM account_recovery) recovery, (SELECT coalesce(r.enabled,0) FROM settings s LEFT JOIN revenue_config r ON r.id=s.id WHERE s.id=1) enabled").first();
+      const safe=status && status.enabled===0 && status.owners<=1 && Number.isInteger(status.recovery);
+      return Response.json({ready:!!safe,ownerConfigured:status?.owners===1},{status:safe?200:503,headers:{"Cache-Control":"private, no-store"}});
+    }
     if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
     if (path === "/api/locations") {
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
-      if (url.hostname.endsWith(".pages.dev") && url.origin !== "https://matiwheels-pilot.pages.dev")
+      if (url.hostname.endsWith(".pages.dev") && url.origin !== (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? null : "https://matiwheels-pilot.pages.dev"))
         return Response.json({ error: "Preview access disabled." }, { status: 403 });
       const data = await publicLocationsDelta(env.DB);
       return Response.json(data, {
@@ -2424,8 +2488,8 @@ export default {
           env.TEST_DB && !env.DB && env.MW_PRODUCTION_MODE !== "true" &&
           path !== "/api/v2/webhooks/payment", "Isolated test configuration required.", 403);
         env = { ...env, DB: env.TEST_DB, MW_ROAD_FARES: "true" };
-      } else if (url.hostname.endsWith(".pages.dev"))
-        check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
+      } else if (!official && url.hostname.endsWith(".pages.dev"))
+        check(url.origin === (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? null : "https://matiwheels-pilot.pages.dev"), "Preview access disabled.", 403);
       if (path === "/api/v2/webhooks/payment")
         return await handlePaymentWebhook(request, env, headers);
       const secFetchSite = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
@@ -2438,7 +2502,7 @@ export default {
       // separate device-test build exercise unrestricted delivery.
       if (!__MW_DEVICE_TEST__ && !["localhost","127.0.0.1","example.test"].includes(url.hostname)) pilot.pair={};
       pilot.publicReview = appDomain || url.hostname.endsWith(".pages.dev") || url.hostname==="matiwheels.ph" || url.hostname.endsWith(".matiwheels.ph");
-      pilot.roadFares = appDomain || url.origin === "https://matiwheels-pilot.pages.dev" || env.MW_ROAD_FARES === "true";
+      pilot.roadFares = appDomain || url.origin === (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? null : "https://matiwheels-pilot.pages.dev") || env.MW_ROAD_FARES === "true";
       const started=Date.now();
       pilot.sample = ctx?.waitUntil && sampleCapacity();
       let result;

@@ -117,6 +117,7 @@
           {
             method: "POST",
             headers: {
+              ...(role === "admin" ? {"X-MW-Browser":"1"} : {}),
               Authorization: "Bearer " + token,
               "Content-Type": "application/json",
             },

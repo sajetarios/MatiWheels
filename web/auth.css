@@ -214,3 +214,27 @@ body:not(.intro) #login.signInView::before{
 #auth #registrationInfo summary:focus-visible {outline:2px solid #245b36;outline-offset:2px}
 #auth #registrationInfo details p:last-of-type {margin-bottom:0}
 main:has(#pending:not([hidden])):has(#login[hidden]):has(#app[hidden]) :is(header small,footer){display:none}
+
+/* Shared by both official portals, including the embedded Android view. */
+#login :is(#accountRecovery,#accountTerms){
+  background:#f4f6f1;color:#20251c;border:1px solid #dce2d5;border-radius:16px;
+  text-align:left;padding:0 14px;margin:10px 0;overflow-wrap:anywhere
+}
+#login :is(#accountRecovery,#accountTerms) summary{
+  cursor:pointer;display:flex;justify-content:space-between;gap:12px;
+  min-height:48px;padding:11px 0;color:#20251c;font-size:16px;font-weight:600
+}
+#login :is(#accountRecovery,#accountTerms) summary::-webkit-details-marker{display:none}
+#login :is(#accountRecovery,#accountTerms) summary::after{content:"+";font-size:20px}
+#login :is(#accountRecovery,#accountTerms)[open] summary::after{content:"−"}
+#login :is(#accountRecovery,#accountTerms) p{font-size:15px;line-height:1.45;color:#394332}
+#login #accountTerms a{display:block;color:#285016;text-decoration:underline;padding:10px 0 16px}
+#login #accountRecovery form{display:block;margin:0;padding:0 0 14px}
+#login #accountRecovery label{display:block;text-align:left;font-size:15px;color:#272d22;margin-bottom:12px}
+#login #accountRecovery [hidden]{display:none}
+#login #accountRecovery :is(input,select){
+  display:block;width:100%;min-height:46px;border-radius:10px;padding:10px;
+  margin:5px 0;background:white;color:#17191c;border:1px solid #bcc4b6;font-size:16px
+}
+#login #accountRecovery output{display:block;user-select:text;overflow-wrap:anywhere;color:#182311}
+#login #accountRecovery output:not(:empty){padding:12px 0}

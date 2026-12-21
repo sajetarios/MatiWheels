@@ -1,0 +1,252 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ownerOrigin, ownerIdentity } from "../cloud/official-owner.js";
+import { isolate } from "../cloud/isolation.js";
+test("owner routes require dedicated Access assertion, even with correct bindings", async () => {
+  const env = {
+    MW_PRODUCTION_MODE: "true",
+    OFFICIAL_DB: {
+      prepare() {
+        throw Error("unexpected read");
+      },
+    },
+  };
+  for (const url of [
+    ownerOrigin + "/admin/",
+    ownerOrigin + "/admin/readiness",
+    ownerOrigin + "/api/app",
+    ownerOrigin.replace("https://", "https://preview.") + "/admin/",
+    "https://app.matiwheels.com/admin/placements",
+  ]) {
+    const result = await isolate(
+      new Request(url, {
+        headers: { "Cf-Access-Authenticated-User-Email": "owner@example.test" },
+      }),
+      env,
+      true,
+    );
+    assert.ok([403, 404].includes(result.status));
+  }
+});
+test("verify Access signature, application, validity and subject for the admin origin", async () => {
+  const algorithm = "RSASSA-PKCS1-v1_5";
+  const pair = await crypto.subtle.generateKey(
+    {
+      name: algorithm,
+      hash: "SHA-256",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const encode = (data) =>
+    Buffer.from(JSON.stringify(data)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  let signed;
+  const verify = async (claims = {}, alter = false) => {
+    const body =
+      encode({ alg: "RS256", kid: "test" }) +
+      "." +
+      encode({
+        iss: "https://fragrant-wind-ab8e.cloudflareaccess.com",
+        aud: [
+          "f0fc74d6bea362716e1fab658123c6da0f4e6dbc062b9b4b9251800407da5cf9",
+        ],
+        exp: now + 60,
+        iat: now,
+        type: "app",
+        sub: "owner",
+        email: "owner@example.test",
+        ...claims,
+      });
+    const sig = await crypto.subtle.sign(
+      algorithm,
+      pair.privateKey,
+      Buffer.from(body),
+    );
+    const token =
+      body + "." + Buffer.from(sig).toString("base64url") + (alter ? "AA" : "");
+    signed = token;
+    return ownerIdentity(
+      new Request(ownerOrigin + "/admin/", {
+        headers: { "Cf-Access-Jwt-Assertion": token },
+      }),
+      async () => [{ ...jwk, kid: "test" }],
+    );
+  };
+  const id = await verify();
+  const cookie = new Request(ownerOrigin + "/admin/", {
+    headers: { Cookie: "CF_Authorization=" + signed },
+  });
+  assert.equal(
+    await ownerIdentity(cookie, async () => [{ ...jwk, kid: "test" }]),
+    id,
+  );
+  cookie.headers.set("Cf-Access-Jwt-Assertion", "invalid");
+  assert.equal(
+    await ownerIdentity(cookie, async () => [{ ...jwk, kid: "test" }]),
+    null,
+  );
+  await exerciseWorker(signed, { ...jwk, kid: "test" }, async () => {
+    await verify({ sub: "other" });
+    return signed;
+  });
+  assert.match(id, /^[a-f0-9]{64}$/);
+  assert.notEqual(id, await verify({ sub: "other" }));
+  for (const bad of [
+    { aud: ["other"] },
+    { iss: "other" },
+    { type: "org" },
+    { exp: now },
+    { nbf: now + 3600 },
+    { sub: "" },
+    { email: null },
+  ])
+    assert.equal(await verify(bad), null);
+  assert.equal(await verify({}, true), null);
+});
+import { readFileSync, readdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { timingSafeEqual } from "node:crypto";
+import worker from "../out/official/_worker.js";
+async function exerciseWorker(assertion, key, other) {
+  const db = createDB(
+    readdirSync("cloud/migrations")
+      .filter((name) => name.endsWith(".sql"))
+      .sort(),
+  );
+  for (const file of ["official-identity", "official-recovery"])
+    db.sqlite.exec(readFileSync("cloud/" + file + ".sql", "utf8"));
+  const env = {
+    OFFICIAL_DB: db,
+    MW_PRODUCTION_MODE: "true",
+    OFFICIAL_ADMIN_KEY: "a".repeat(32),
+    OFFICIAL_PEPPER: "b".repeat(32),
+    OFFICIAL_MEDIA: "c".repeat(32),
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ keys: [key] });
+  crypto.subtle.timingSafeEqual ??= timingSafeEqual;
+  try {
+    const ready = async () =>
+      worker.fetch(
+        new Request(ownerOrigin + "/admin/readiness", {
+          headers: { "Cf-Access-Jwt-Assertion": assertion },
+        }),
+        env,
+      );
+    const unlock = async (jwt, secret = env.OFFICIAL_ADMIN_KEY) =>
+      worker.fetch(
+        new Request(ownerOrigin + "/admin/placements", {
+          method: "POST",
+          headers: {
+            Origin: ownerOrigin,
+            "Cf-Access-Jwt-Assertion": jwt,
+            "Content-Type": "application/json",
+            "X-MW-Browser": "1",
+            Authorization: "Bearer " + secret,
+          },
+          body: JSON.stringify({ op: "unlock" }),
+        }),
+        env,
+      );
+    assert.deepEqual(await (await ready()).json(), {
+      ready: true,
+      ownerConfigured: false,
+    });
+    assert.equal((await unlock(assertion, "wrong")).status, 403);
+    assert.equal((await ready()).status, 200);
+    const unlocked = await unlock(assertion);
+    assert.equal(unlocked.status, 200);
+    const cookie = unlocked.headers.get("set-cookie").split(";")[0];
+    const { token } = await unlocked.json();
+    const admin = (op) =>
+      worker.fetch(
+        new Request(ownerOrigin + "/admin/placements", {
+          method: "POST",
+          headers: {
+            "X-MW-Browser": "1",
+            Origin: ownerOrigin,
+            "Cf-Access-Jwt-Assertion": assertion,
+            "Content-Type": "application/json",
+            Cookie: cookie,
+            Authorization: "Bearer " + token,
+          },
+          body: JSON.stringify({ op }),
+        }),
+        env,
+      );
+    assert.equal((await unlock(assertion)).status, 200);
+    assert.ok((await unlock(await other())).status >= 400);
+    assert.deepEqual(await (await ready()).json(), {
+      ready: true,
+      ownerConfigured: true,
+    });
+    assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 2);
+    assert.equal((await admin("activity")).status, 200);
+    assert.equal((await admin("lock")).status, 200);
+    assert.equal((await admin("activity")).status, 403);
+    assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 1);
+  } finally {
+    globalThis.fetch = original;
+    db.sqlite.close();
+  }
+}
+function createDB(
+  migrations = [
+    "0001.sql",
+    "0002-routing.sql",
+    "0003-production-hardening.sql",
+    "0004-revenue.sql",
+    "0005-safety.sql",
+    "0006-driver-reviews.sql",
+    "0007-service-area.sql",
+    "0008-alerts.sql",
+  ],
+) {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const file of migrations)
+    sqlite.exec(readFileSync("cloud/migrations/" + file, "utf8"));
+  const make = (query, args = []) => ({
+    query,
+    args,
+    bind(...values) {
+      return make(query, values);
+    },
+    async first() {
+      return sqlite.prepare(query).get(...args) || null;
+    },
+    async all() {
+      return { results: sqlite.prepare(query).all(...args) };
+    },
+    async run() {
+      return { meta: sqlite.prepare(query).run(...args) };
+    },
+  });
+  return {
+    sqlite,
+    prepare: (q) => make(q),
+    async batch(stmts) {
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const out = [];
+        for (const s of stmts) {
+          const isReturning = /\bRETURNING\b/i.test(s.query);
+          const stmt = sqlite.prepare(s.query);
+          out.push(
+            isReturning
+              ? { results: stmt.all(...s.args) }
+              : { results: [], meta: stmt.run(...s.args) },
+          );
+        }
+        sqlite.exec("COMMIT");
+        return out;
+      } catch (e) {
+        sqlite.exec("ROLLBACK");
+        throw e;
+      }
+    },
+  };
+}

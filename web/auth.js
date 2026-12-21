@@ -15,7 +15,7 @@
  }
  let seenWelcome=false;
  try{seenWelcome=!!sessionStorage.getItem(welcomeKey)}catch{}
- if(!token&&mode==='signin'&&!seenWelcome&&!new URLSearchParams(location.search).has('login')){
+ if(!document.documentElement.dataset.official&&!token&&mode==='signin'&&!seenWelcome&&!new URLSearchParams(location.search).has('login')){
   document.body.classList.add('intro');$('welcome').hidden=false;
   document.querySelector('meta[name="theme-color"]').content='#f4f5f1';
  }
@@ -74,6 +74,7 @@ const glyphs={
  pass:'<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>'
 }
 for(const id of ['display','mobile','pass','repeat','previous']){
+ if(id==='previous'&&document.documentElement.dataset.official)continue
  const input=$(id),label=input.labels[0],wrap=document.createElement('div')
  const item=id==='pass'?input.parentElement:input
  wrap.className='mwField'
@@ -96,15 +97,15 @@ function syncAccount(){
  profiles.hidden=create;profiles.disabled=create
  accountForm.querySelector('.loginRole').textContent=create?(roleChoice()==='driver'?'Driver':'Passenger'):'Passenger & Driver'
  const signup=mode==='signup', isDriver=roleChoice()==='driver'
- $('accountTitle').textContent=mode==='link'?'Link your profile':signup?(isDriver?'Become a MatiWheels driver':'Ride with MatiWheels'):'Welcome back'
+ $('accountTitle').textContent=mode==='link'?'Link your profile':signup?(isDriver?'Become a MatiWheels driver':'Ride with MatiWheels'):document.documentElement.dataset.official?'Welcome to MatiWheels.':'Welcome back'
  $('signupIntro').hidden=!signup
  $('signupIntro').textContent=isDriver?'Choose your vehicle type to start your driver application.':'Create a passenger account to explore rides around Mati City.'
  $('driverPrivacy').hidden=!isDriver
  $('launchNote').hidden=!signup
  if(!signup)$('registrationInfo').querySelector('details').open=false
  $('accountPrompt').textContent=create?'Already have an account?':'New to MatiWheels?'
- $('switchAuth').textContent=create?'Sign in':'Create account'
- $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Create driver account':'Create passenger account'):'Sign in'
+ $('switchAuth').textContent=create?'Sign In':'Create an Account'
+ $('enter').textContent=mode==='link'?'Link profile':create?(roleChoice()==='driver'?'Create driver account':'Create passenger account'):'Sign In'
  const masked=$('pass').type==='password'
  $('reveal').setAttribute('aria-label',masked?'Show password':'Hide password')
  $('reveal').innerHTML=icon('<path d="M2 12Q12 -4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3"/>'+(masked?'':'<path d="M3 3l18 18"/>'))

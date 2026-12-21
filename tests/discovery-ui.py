@@ -8,7 +8,7 @@ from pathlib import Path
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 ORIGIN = ""
 POLICY = {"periodDays": 30, "minimumRating": 4.8, "minimumRatings": 10,
@@ -75,17 +75,17 @@ def trusted_device(browser):
                 assert bottom<=height,layout
         print("Full-width login layout passed",path)
         toggle = page.get_by_role("switch", name="Keep me signed in")
-        assert not toggle.is_checked()
+        expect(toggle).not_to_be_checked()
         row = page.locator("#rememberLabel").bounding_box()
         assert row["height"] >= 44
         page.touchscreen.tap(row["x"]+25,row["y"]+16)
-        assert toggle.is_checked()
+        expect(toggle).to_be_checked()
         assert page.evaluate("getComputedStyle(document.querySelector('.trustTrack'),'::before').transform !== 'none'")
         page.touchscreen.tap(row["x"]+row["width"]-22,row["y"]+24)
-        assert not toggle.is_checked()
+        expect(toggle).not_to_be_checked()
         toggle.focus()
         page.keyboard.press("Space")
-        assert toggle.is_checked()
+        expect(toggle).to_be_checked()
         page.click("#switchAuth")
         assert not toggle.is_visible()
         page.click("#switchAuth")
@@ -367,8 +367,17 @@ def pwa_session_reopen(browser):
         state["failure"] = None
         page.evaluate("window.dispatchEvent(new Event('online'))")
         page.wait_for_function("role=>t?.role===role", arg=role)
+        # A background refresh in the old page must not consume the 401
+        # before reload. Revoke only after the old process is fully closed.
+        restored = ctx.storage_state()
+        ctx.close()
         state["failure"] = "revoked"
-        page.reload()
+        ctx = context(restored)
+        page = ctx.new_page()
+        with page.expect_response(lambda r: r.url == origin + "/api/pilot" and r.status == 401
+                                  and r.request.post_data_json.get("op") == "get"
+                                  and r.request.post_data_json.get("role") == role):
+            page.goto(origin + "/")
         page.wait_for_function("()=>document.querySelector('#authError').textContent.includes('again')")
         assert not page.locator("#app").is_visible()
         assert page.evaluate("role=>portalSessions.read(role)", role) == ""

@@ -60,7 +60,7 @@ function makeEnv(db, extra = {}) {
   };
 }
 
-async function api(env, body, { path = "/api/pilot", token = "", headers = {}, origin = "https://localhost" } = {}) {
+async function api(env, body, { path = "/api/pilot", token = "", headers = {}, origin = "https://localhost", handler = worker } = {}) {
   const req = new Request(origin + path, {
     method: "POST",
     headers: {
@@ -70,7 +70,7 @@ async function api(env, body, { path = "/api/pilot", token = "", headers = {}, o
     },
     body: JSON.stringify(body),
   });
-  const res = await worker.fetch(req, env, {});
+  const res = await handler.fetch(req, env, {});
   return { status: res.status, data: await res.json() };
 }
 
@@ -908,13 +908,101 @@ test("Opt-in production push keeps paired matching and phone tests private",asyn
 test("Official app host keeps driver review and excludes admin and payment callbacks", async t => {
   const origin = "https://app.matiwheels.com";
   const {env} = await dispatchFixture(t,{d1:4,d2:4});
+  const {default:official}=await import('../out/official/_worker.js');
+  assert.equal((await worker.fetch(new Request(origin+'/api/pilot'),env,{})).status,403);
+  const {DB,MW_MEDIA,MW_ADMIN_KEY,MW_PEPPER,...rest}=env;
+  DB.sqlite.exec(readFileSync('cloud/official-identity.sql','utf8'));
+  const bindings={...rest,OFFICIAL_DB:DB,OFFICIAL_MEDIA:MW_MEDIA,OFFICIAL_PEPPER:MW_PEPPER,
+    OFFICIAL_ADMIN_KEY:MW_ADMIN_KEY,MW_PRODUCTION_MODE:'true'};
   for (const path of ["/admin","/admin/","/admin/placements","/api/v2/webhooks/payment"]) {
-    const response = await worker.fetch(new Request(origin+path),env,{});
+    const response = await official.fetch(new Request(origin+path),bindings,{});
     assert.equal(response.status,404);
   }
-  const routes = JSON.parse(readFileSync("out/pages/_routes.json","utf8"));
+  const routes = JSON.parse(readFileSync("out/official/_routes.json","utf8"));
   assert.ok(routes.include.includes("/admin*"));
-  const result = await api(env,{role:"driver",op:"get"},{origin,token:"4".repeat(64)});
+  const result = await api(bindings,{role:"driver",op:"get"},{handler:official,path:"/api/app",origin,token:"4".repeat(64)});
   assert.equal(result.status,200);
   assert.equal(result.data.publicReview,true);
 });
+
+test("Official account recovery requires a valid single-use code and revokes sessions",async t=>{
+ const origin="https://app.matiwheels.com";
+ const {env:{DB,MW_MEDIA,MW_ADMIN_KEY,MW_PEPPER}}=await dispatchFixture(t,{d1:4,d2:4});
+ const {default:handler}=await import('../out/official/_worker.js');
+ for(const name of ['identity','recovery']) DB.sqlite.exec(readFileSync('cloud/official-'+name+'.sql','utf8'));
+ const env={OFFICIAL_DB:DB,OFFICIAL_MEDIA:MW_MEDIA,OFFICIAL_PEPPER:MW_PEPPER,OFFICIAL_ADMIN_KEY:MW_ADMIN_KEY,MW_PRODUCTION_MODE:'true'};
+ const base={phone:'09998887761',role:'passenger',password:'synthetic test recovery one'};
+ const post=(op,data={},token='')=>api(env,{...base,op,...data},{handler,path:'/api/app',origin,token});
+ const signup=await post('signup',{name:'Test Member'});
+ assert.equal(signup.status,200);
+ assert.equal((await post('createRecovery',{password:'wrong test passphrase'})).status,401);
+ const initial=await post('createRecovery');
+ assert.match(initial.data.code,/^[a-f0-9]{64}$/);
+ const {data:{code}}=await post('createRecovery');
+ const replacement={password:'synthetic replacement password',code};
+ assert.equal((await post('resetPassword',{...replacement,code:initial.data.code})).status,401);
+ assert.equal((await post('resetPassword',{...replacement,role:'driver'})).status,401);
+ assert.equal((await post('resetPassword',replacement)).status,200);
+ assert.equal((await post('resetPassword',replacement)).status,401);
+ assert.equal((await post('get',{},signup.data.token)).status,401);
+ assert.equal((await post('signin',{role:'auto'})).status,401);
+ assert.equal((await post('signin',{password:replacement.password,role:'auto'})).data.role,'passenger');
+})
+
+
+test('Separate compiled environments reject each other’s sessions and enforce 30-day renewal and revocation',async t=>{
+ const {default:handler}=await import('../out/official/_worker.js');
+
+  const origin='https://app.matiwheels.com';
+  const DB=createDB(),pilot=createDB();
+  for(const db of [DB,pilot])db.sqlite.exec(readFileSync('cloud/migrations/0009-locations-nav.sql','utf8'));
+  for(const name of ['identity','recovery'])DB.sqlite.exec(readFileSync('cloud/official-'+name+'.sql','utf8'));
+  const env={OFFICIAL_DB:DB,OFFICIAL_MEDIA:'x'.repeat(32),OFFICIAL_PEPPER:'y'.repeat(32),OFFICIAL_ADMIN_KEY:'z'.repeat(32),MW_PRODUCTION_MODE:'true'};
+  const post=(body,token='')=>api(env,body,{path:'/api/app',handler,origin,token});
+  const count=db=>db.sqlite.prepare('select count(*) as n from accounts').get().n;
+  for(const role of ['passenger','driver']){
+   const auth={role,phone:role==='driver'?'09990001112':'09990001111',password:'synthetic local password 12345'};
+   const signup={...auth,op:'signup',name:'Local Test',registration:'launch',v:2};
+   const old=await api(makeEnv(pilot),signup);
+   assert.equal(old.status,200);
+   assert.equal((await post({op:'get',role},old.data.token)).status,401);
+   assert.equal((await post({...auth,role:'auto',op:'signin'})).status,401);
+   const s=await post(signup);assert.equal(s.status,200);
+   assert.equal((await api(makeEnv(pilot),{role,op:'get'},{token:s.data.token})).status,401);
+   const state=await post({role,op:'get'},s.data.token);
+   assert.equal(state.status,200);assert.equal(state.data.role,role);
+   if(role==='driver'){
+    assert(!state.data.approved);
+    assert.notEqual((await post({role,op:'online'},s.data.token)).status,200);
+   }
+   for(const op of ['request','confirmPayment','offerPayment','finance','buyCredit','subscribe'])assert.equal((await post({role,op},s.data.token)).status,403);
+   const login=await post({...auth,op:'signin',role:'auto',remember:true,browserSession:true,trustedDays:30});
+   assert.equal(login.data.role,role);assert.match(login.data.token,/^mwp\./);
+   assert.equal((await post({op:'get',role},login.data.token)).status,401);
+  }
+  assert.equal(count(DB),2);assert.equal(count(pilot),2);
+  const send=async(q,token,cookie)=>{
+   const headers={'Content-Type':'application/json',Origin:origin};
+   if(token) headers.Authorization='Bearer '+token;
+   if(cookie)headers.Cookie=cookie;
+   return handler.fetch(new Request(origin+'/api/app',{method:'POST',headers,body:JSON.stringify(q)}),env,{});
+  };
+  for(const role of ['passenger','driver']){
+   const res=await send({role:'auto',phone:role==='driver'?'09990001112':'09990001111',password:'synthetic local password 12345',op:'signin',remember:true,browserSession:true,trustedDays:30});
+   const {token}=await res.json(), cookie=res.headers.get('set-cookie');
+   assert.equal(res.status,200);
+   assert(cookie.includes('HttpOnly')&&cookie.includes('Secure')&&cookie.includes('Max-Age=2592000'));
+   const pair=cookie.split(';')[0];
+   const prev=Date.now;
+   try{
+    const future=prev()+3*86400000;
+    Date.now=()=>future;
+    const renew=await send({role,op:'get',renewTrusted:true},token,pair);
+    assert.equal(renew.status,200);
+    assert(renew.headers.get('set-cookie')?.includes('Max-Age=2592000'));
+    assert.equal((await send({role,op:'logoutAll'},token,pair)).status,200);
+    assert.equal((await send({role,op:'get',renewTrusted:true},token,pair)).status,401);
+   }finally{Date.now=prev}
+  }
+  DB.sqlite.close();pilot.sqlite.close();
+})

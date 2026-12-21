@@ -16,12 +16,12 @@ import java.util.Collections;
 import org.json.JSONObject;
 
 public final class HybridActivity extends Activity {
- private static final String ORIGIN=BuildConfig.PILOT_API.replace("/api/pilot","");
+ private static final String ORIGIN=BuildConfig.PILOT_API.substring(0,BuildConfig.PILOT_API.indexOf("/api/"));
  private static final String FINE="android.permission.ACCESS_FINE_LOCATION",COARSE="android.permission.ACCESS_COARSE_LOCATION",NOTIFY="android.permission.POST_NOTIFICATIONS";
  private WebView page;
  private NativeUpdate updater;
  boolean updateForeground(){
-  return visible&&!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&trusted()&&!account.isEmpty()
+  return visible&&!isFinishing()&&!isDestroyed()&&hasWindowFocus()&&trusted()
    &&picker==null&&permissionResult==null&&pendingRide.isEmpty()&&LiveService.ride.isEmpty();
  }
  void whenIdle(Runnable action){
@@ -62,12 +62,22 @@ public final class HybridActivity extends Activity {
   updater=new NativeUpdate(this);
   openInbox="ph.matiwheels.OPEN_ALERT".equals(getIntent().getAction());
   page=new WebView(this);
+  // API 26/27 have no separate data directory. Rely on HTTPS origin isolation
+  // for cookies/storage and discard obsolete HTTP resources on native upgrade.
+  if(!BuildConfig.DEBUG){
+   SharedPreferences web=getSharedPreferences("mw-official-web",MODE_PRIVATE);
+   if(web.getInt("code",0)!=BuildConfig.VERSION_CODE){
+    page.clearCache(true);
+    web.edit().putInt("code",BuildConfig.VERSION_CODE).apply();
+   }
+  }
   FrameLayout root=new FrameLayout(this);
   root.setOnApplyWindowInsetsListener((v,i)->{
    v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());return i;
   });
   root.addView(page);setContentView(root);
   WebSettings settings=page.getSettings();
+  settings.setUserAgentString(settings.getUserAgentString()+" MatiWheels/"+BuildConfig.VERSION_CODE);
   settings.setJavaScriptEnabled(true);settings.setDomStorageEnabled(true);
   settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
   settings.setGeolocationEnabled(true);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
