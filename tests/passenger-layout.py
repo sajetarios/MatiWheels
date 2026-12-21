@@ -165,6 +165,14 @@ def run(engine, name, origin):
         page.goto(url + "?login=1")
         assert page.locator("#mobile").is_visible()
         assert not page.locator("#mwBoot").count()
+        for width,height in [(768,1024),(1024,768),(1440,900)]:
+            page.set_viewport_size({"width": width, "height": height})
+            for view in ("?login=1","?signup=1"):
+                page.goto(url+view)
+                page.locator("#mobile").wait_for(state="visible")
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert page.locator("#login").bounding_box()["x"] >= width * .30
+                assert page.locator("main").bounding_box()["width"] >= width * .90
         page.close()
 
         # First-time iOS/Chromium startup must recover without clearing site data.
@@ -591,7 +599,7 @@ def run(engine, name, origin):
         reachable(no_map, "#methods button:last-child")
         no_map.close()
         assert not errors, errors
-        print(name + ": home/map isolation, 7 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
+        print(name + ": home/map isolation, 9 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
     finally:
         context.close()
         browser.close()

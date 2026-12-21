@@ -60,3 +60,11 @@
  body:not(.intro) main:has(#login:not([hidden]))>#alert:not(:empty){position:sticky;bottom:12px;margin:10px;background:#fff1e8;border-radius:18px;padding:16px}
  html[data-role] main:has(#pending:not([hidden])) #pending{max-width:760px;margin:auto}
 }
+@media screen and (min-width:768px){
+ html[data-role] body main:has(#pending:not([hidden])){width:min(94%,1160px);max-width:none}
+ html[data-role] main #pending:not([hidden]):has(.verifyForm){max-width:none;width:100%}
+ #pending .verifyForm{display:grid;grid-template-columns:30% minmax(0,1fr);align-items:start;column-gap:4%;grid-template-rows:auto 1fr}
+ #pending .verifyForm .reviewHead{grid-area:1/1}
+ #pending .verifyForm .reviewSteps{grid-area:2/1;grid-template-columns:1fr;gap:22px}
+ #pending .verifyForm .reviewSheet{grid-area:1/2/3/3;margin-top:16px}
+}
