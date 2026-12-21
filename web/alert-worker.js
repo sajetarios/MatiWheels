@@ -1,5 +1,15 @@
+const MW_SW_VERSION = "0.60";
+const MW_KEEP_CACHES = new Set(["mw-device-v1", "mw-official-device-v1"]);
 self.addEventListener("install", (e) => e.waitUntil(self.skipWaiting()));
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (e) =>
+  e.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => !MW_KEEP_CACHES.has(k)).map((k) => caches.delete(k))))
+      .catch(() => {})
+      .then(() => self.clients.claim()),
+  ),
+);
 self.addEventListener("push", (event) =>
   event.waitUntil(
     (async () => {

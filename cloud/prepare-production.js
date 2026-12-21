@@ -76,7 +76,7 @@ export function assertProjectTarget(project, target, requireNavigation = false) 
     throw new Error("Production D1 binding does not match; refusing deployment.");
   if (production?.env_vars?.TOMTOM_API_KEY?.type !== "secret_text")
     throw new Error("Production TOMTOM_API_KEY must be a Cloudflare secret before deployment.");
-  for (const name of ["ORS_API_KEY", "GEOAPIFY_API_KEY", "PAYMONGO_SECRET_KEY", "PAYMONGO_WEBHOOK_SECRET", "XENDIT_CALLBACK_TOKEN"]) {
+  for (const name of ["ORS_API_KEY", "GEOAPIFY_API_KEY", "PAYMONGO_SECRET_KEY", "PAYMONGO_WEBHOOK_SECRET", "XENDIT_CALLBACK_TOKEN", "RESEND_API_KEY"]) {
     if (production?.env_vars?.[name] && production.env_vars[name].type !== "secret_text")
       throw new Error(`Production ${name} must be a Cloudflare secret before deployment.`);
   }
@@ -108,7 +108,7 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, alerts = null, locationsNav = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, alerts = null, locationsNav = null, authSecurity = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = [
     ...validateRoutingMigration(migration),
@@ -119,6 +119,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
     ...(hardening ? validateHardeningMigration(hardening) : []),
     ...(revenue ? validateRevenueMigration(revenue) : []),
     ...(locationsNav ? validateLocationsNavMigration(locationsNav) : []),
+    ...(authSecurity ? validateAuthSecurityMigration(authSecurity) : []),
   ];
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.account}`;
   async function api(path, body) {
@@ -172,7 +173,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage,alerts,locationsNav].filter(Boolean).join("\n")).digest("hex");
+  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage,alerts,locationsNav,authSecurity].filter(Boolean).join("\n")).digest("hex");
   log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
 }
@@ -184,6 +185,10 @@ const HARDENING_TABLES = new Set([
 const LOCATIONS_NAV_TABLES = new Set([
   "location_overrides", "location_suggestions", "location_revisions", "nav_config", "nav_telemetry",
 ]);
+const AUTH_SECURITY_TABLES = new Set([
+  "account_emails", "email_otps", "email_usage", "email_delivery_log",
+  "passkeys", "webauthn_challenges", "session_meta", "login_activity", "admin_recovery_requests",
+]);
 
 export function validateRevenueMigration(sql) {
   return validateTables(sql, new Set(["revenue_config","revenue_entries","revenue_offers","revenue_orders"]));
@@ -193,6 +198,9 @@ export function validateHardeningMigration(sql) {
 }
 export function validateLocationsNavMigration(sql) {
   return validateTables(sql, LOCATIONS_NAV_TABLES);
+}
+export function validateAuthSecurityMigration(sql) {
+  return validateTables(sql, AUTH_SECURITY_TABLES);
 }
 function validateTables(sql, tables) {
   if (typeof sql !== "string" || !sql.trim() || Buffer.byteLength(sql) > 32768)
@@ -247,7 +255,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const coverage = await readFile(new URL("migrations/0007-service-area.sql", import.meta.url), "utf8");
     const alerts = await readFile(new URL("migrations/0008-alerts.sql", import.meta.url), "utf8");
     const locationsNav = await readFile(new URL("migrations/0009-locations-nav.sql", import.meta.url), "utf8");
-    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, alerts, locationsNav, requireNavigation: major > 0 || minor >= 41 });
+    const authSecurity = await readFile(new URL("migrations/0010-auth-security.sql", import.meta.url), "utf8");
+    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, alerts, locationsNav, authSecurity, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

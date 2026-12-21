@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           browser_status=0
-          for suite in passenger-layout navigation discovery-ui admin-routing admin-usability revenue-ui; do
+          for suite in auth-ui passenger-layout navigation discovery-ui admin-routing admin-usability revenue-ui; do
             python "tests/$suite.py" || browser_status=1
           done
           exit "$browser_status"

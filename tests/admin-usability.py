@@ -23,7 +23,7 @@ fixtures = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixtures)
 
 SECTIONS = [
-    "Overview", "Accounts", "Drivers", "Rides", "Wallet", "Revenue",
+    "Overview", "Accounts", "Account Recovery", "Drivers", "Rides", "Wallet", "Revenue",
     "Sponsored", "Routing & usage", "Fares & tariffs", "Coverage", "Activity", "Simulation", "Safety", "Compliance",
 ]
 WIDTHS = [320, 390, 768, 1280]
@@ -179,6 +179,54 @@ def exercise_width(browser, name, origin, width):
                 measured_at=page.evaluate("Date.now()"))})
         elif op in ("safety", "compliance"):
             route.fulfill(json={"cases": [], "rides": [], "now": 1800000000000})
+        elif op == "recoveryList":
+            route.fulfill(json={
+                "requests": [{
+                    "id": "a" * 32,
+                    "referenceNo": "MWR-20261218-ABCDEF",
+                    "owner": "1".zfill(32),
+                    "accountName": "Person 00 " + HOSTILE,
+                    "role": "driver",
+                    "mobile": "0917 000 0001",
+                    "maskedPhone": "0917 ••• 0001",
+                    "accountDisabled": False,
+                    "accountVerificationStatus": "Verified driver (approved)",
+                    "emailVerified": False,
+                    "maskedEmail": "",
+                    "identityStatus": "unverified",
+                    "identityMethod": "",
+                    "identityEvidenceNote": "",
+                    "status": "pending",
+                    "userReason": "Lost email " + HOSTILE + LONG,
+                    "adminRemarks": "",
+                    "createdAt": fixtures.STAMP,
+                    "updatedAt": fixtures.STAMP,
+                }],
+                "history": [{
+                    "seq": 1,
+                    "at": fixtures.STAMP,
+                    "actor": "1".zfill(32),
+                    "action": "adminRecoveryRequest",
+                    "target": "a" * 32,
+                    "detail": json.dumps({"referenceNo": "MWR-20261218-ABCDEF", "note": HOSTILE}),
+                }],
+                "emailUsage": {
+                    "provider": "Resend (Free tier · $0/mo)",
+                    "configured": False,
+                    "sender": "security@matiwheels.com",
+                    "state": "unconfigured",
+                    "utcDay": "2026-12-18",
+                    "utcMonth": "2026-12",
+                    "providerLimits": {"daily": 100, "monthly": 3000},
+                    "hardLimits": {"daily": 85, "monthly": 2500},
+                    "daily": {"sent": 0, "failed": 0, "quotaBlocked": 0, "limit": 85, "remaining": 85, "percent": 0},
+                    "monthly": {"sent": 0, "failed": 0, "quotaBlocked": 0, "limit": 2500, "remaining": 2500, "percent": 0},
+                    "verifiedEmails": 2,
+                    "pendingEmails": 1,
+                    "recent": [],
+                },
+                "generatedAt": fixtures.STAMP,
+            })
         elif op == "finance":
             assert body["action"] == "report", "Layout checks must not change financial data"
             route.fulfill(json=finance_report())
@@ -192,8 +240,8 @@ def exercise_width(browser, name, origin, width):
     page.get_by_role("button", name="Unlock", exact=True).click()
     page.locator("main nav").wait_for(state="attached")
     fixtures.idle(page)
-    expect(page.locator("#admin-section option")).to_have_count(14)
-    expect(page.locator("[data-admin-tab]")).to_have_count(14)
+    expect(page.locator("#admin-section option")).to_have_count(15)
+    expect(page.locator("[data-admin-tab]")).to_have_count(15)
     if width <= 700:
         expect(page.locator("#admin-section")).to_be_visible()
         expect(page.locator(".adminNav")).not_to_be_visible()
@@ -431,7 +479,7 @@ def exercise_width(browser, name, origin, width):
     assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
     content = page.locator("body").inner_text()
     assert all(secret not in content for secret in [fixtures.UNLOCK, fixtures.SESSION, fixtures.HIDDEN_PROVIDER_KEY])
-    assert not any(r["op"] not in ["unlock", "list", "routingUsage", "finance", "safety", "compliance"] for r in requests)
+    assert not any(r["op"] not in ["unlock", "list", "routingUsage", "finance", "safety", "compliance", "recoveryList"] for r in requests)
     context.close()
     print(name, width, "Super Admin usability PASS", flush=True)
 

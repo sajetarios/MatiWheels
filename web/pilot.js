@@ -530,6 +530,8 @@ function verificationPanel(){
  if(c.state==='registered'||c.privateReview||t.publicReview||c.requested){
   editingApplication=false
   driverReviewPanel(box,c,t.vehicle)
+  const secBtn=add(box,t.emailStatus==='verified'?'Security & Login · Email verified':'Security & Login · Verify your email',()=>openSecuritySettings())
+  secBtn.id='pendingSecurityBtn'
   return
  }
  if(c.state==='pending'){
@@ -538,7 +540,9 @@ function verificationPanel(){
   add(box,'Super Admin approval is required before you can go online.')
   add(box,cardName(c.vehicle)+' · '+c.vehicle.number)
   for(const d of c.documents)add(box,d.label+' · '+d.code)
-  add(box,'Check status',()=>call('get'));modeControl(box);return
+  add(box,'Check status',()=>call('get'))
+  add(box,t.emailStatus==='verified'?'Security & Login · Email verified':'Security & Login · Verify your email',()=>openSecuritySettings()).id='pendingSecurityBtn'
+  modeControl(box);return
  }
  editingApplication=true
  startEnrollment(box,c,t.vehicle,async payload=>{
@@ -714,6 +718,7 @@ function paint(force){
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
  if(!t.approved){clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
+ window.mwSecurity?.syncEmailReminderBanner?.(t,()=>openSecuritySettings())
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
  banner.replaceChildren();banner.hidden=!vehicle
  if(vehicle){
@@ -935,6 +940,13 @@ async function call(op,extra={}){
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
    t=data;paint();refreshLive()
  }
+ if(op==='get'&&window.mwSecurity?.openPostSignupVerifyModal){
+   let stashed=null
+   try{const raw=sessionStorage.getItem('mwPendingEmailVerify');if(raw){sessionStorage.removeItem('mwPendingEmailVerify');stashed=JSON.parse(raw)}}catch{}
+   if(stashed?.required&&t?.emailStatus!=='verified'){
+     window.mwSecurity.openPostSignupVerifyModal(stashed,token,appRole,()=>call('get'))
+   }
+ }
  syncMatchingWatch()
  syncShift()
  return true
@@ -1034,11 +1046,12 @@ function modeControl(body){
 }
 function setMode(next){
  const create=next!=='signin',link=next==='link',isDriver=roleChoice()==='driver'
- if(mode!==next){$('pass').value=$('repeat').value=$('previous').value='';$('pass').type='password';$('reveal').textContent='Show'}
+ if(mode!==next){$('pass').value=$('repeat').value=$('previous').value=$('signupEmail').value='';$('pass').type='password';$('reveal').textContent='Show'}
  mode=next
- show('registrationInfo',next==='signup');show('roleBox',create);show('displayBox',create);show('carBox',create&&isDriver)
+ show('registrationInfo',next==='signup');show('roleBox',create);show('displayBox',create);show('carBox',create&&isDriver);show('emailBox',next==='signup')
  show('newFields',create);show('approval',create&&isDriver);show('oldBox',link);show('linkAccount',!link)
  $('display').required=create;$('previous').required=link;$('repeat').required=create
+ $('signupEmail').required=next==='signup'&&typeof document!=='undefined'&&!!document.documentElement?.dataset?.official
  $('pass').autocomplete=create?'new-password':'current-password'
  $('pass').placeholder=create?'At least 15 characters':'Enter your password'
  $('enter').textContent=link?'Link profile':create?isDriver?'Create driver account':'Create passenger account':'Sign in'
@@ -1067,6 +1080,8 @@ $('auth').onsubmit=async event=>{
  const preferred=$('signinProfile')?.querySelector('input:checked')?.value
  if(mode==='signin'&&['passenger','driver'].includes(preferred))payload.choice=preferred
  if(mode!=='signin')Object.assign(payload,{name:$('display').value,v:$('carChoice').selectedIndex})
+ const signupEmail=$('signupEmail')?.value?.trim()
+ if(mode==='signup'&&signupEmail)payload.email=signupEmail
  if(mode==='signup'&&payload.role==='driver')payload.registration='launch'
  if(mode==='link')payload.previous=$('previous').value.trim().toLowerCase()
  try{
@@ -1079,10 +1094,17 @@ $('auth').onsubmit=async event=>{
   }
   if(!r.ok||!data?.token)throw Error(data?.error||'Sign-in unavailable. Try again.')
   if(payload.choice&&data.role!==payload.choice)throw Error('Please check the selected profile and sign in again.')
+  const emailVerifyInfo=data.emailVerification
+  if(emailVerifyInfo?.required){try{sessionStorage.setItem('mwPendingEmailVerify',JSON.stringify(emailVerifyInfo))}catch{}}
   if(openMode({...data,role:data.role||appRole}))return
   $('pass').value=$('repeat').value=$('previous').value=$('mobile').value=$('display').value=''
+  if($('signupEmail'))$('signupEmail').value=''
   setMode('signin');busy=false;await call('get')
   if(t)window.scrollTo(0,0)
+  if(emailVerifyInfo?.required&&window.mwSecurity?.openPostSignupVerifyModal){
+    try{sessionStorage.removeItem('mwPendingEmailVerify')}catch{}
+    window.mwSecurity.openPostSignupVerifyModal(emailVerifyInfo,token,appRole,()=>call('get'))
+  }
  }catch(e){$('authError').textContent=e.message}
  finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
 }

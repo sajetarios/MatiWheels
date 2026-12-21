@@ -82,6 +82,9 @@ public final class HybridActivity extends Activity {
   settings.setAllowFileAccess(false);settings.setAllowContentAccess(false);
   settings.setGeolocationEnabled(true);settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
   CookieManager.getInstance().setAcceptThirdPartyCookies(page,false);
+  if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)){
+   try{WebSettingsCompat.setWebAuthenticationSupport(settings,WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP);}catch(RuntimeException ignored){}
+  }
   if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)){
    new AlertDialog.Builder(this).setMessage("Update Android System WebView or Chrome to open MatiWheels.").setCancelable(false).setPositiveButton("Close",(d,w)->finish()).show();return;
   }

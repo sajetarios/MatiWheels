@@ -1,0 +1,735 @@
+/* MatiWheels Auth, Recovery, Passkeys & Security UI (Light & Dark Mode)
+   Soft commercial palette — no neon glows, high WCAG contrast, mobile-first. */
+
+/* ---------- Forgot Password link & Passkey CTA on Sign-in ---------- */
+.mwAuthInlineRow {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: -6px 0 12px;
+}
+#forgotPasswordBtn {
+  width: auto;
+  min-height: 40px;
+  padding: 6px 4px;
+  margin: 0;
+  background: none;
+  border: 0;
+  color: #3f530d;
+  font-size: 14px;
+  font-weight: 650;
+  text-align: right;
+  cursor: pointer;
+}
+#forgotPasswordBtn:hover { text-decoration: underline; }
+#forgotPasswordBtn:focus-visible { outline: 2px solid #5e7810; outline-offset: 2px; border-radius: 8px; }
+
+.mwDivider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 10px;
+  color: #656c66;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.mwDivider::before,
+.mwDivider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: #dfe3dc;
+}
+
+#passkeySigninBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  margin: 0 0 8px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  border: 1px solid #cdd4c8;
+  background: #f4f6f1;
+  color: #17191c;
+  font-size: 15px;
+  font-weight: 680;
+  cursor: pointer;
+}
+#passkeySigninBtn:hover:not(:disabled) { background: #eaf0e0; border-color: #b5c78f; }
+#passkeySigninBtn:focus-visible { outline: 2px solid #5e7810; outline-offset: 2px; }
+#passkeySigninBtn svg { width: 20px; height: 20px; flex: none; stroke: #2c3d0e; }
+
+.mwPasskeyFallbackNote {
+  margin: 4px 0 10px;
+  font-size: 12px;
+  color: #5e665f;
+  text-align: center;
+  line-height: 1.4;
+}
+
+/* ---------- Password Visibility & Strength Meter ---------- */
+.mwPassWrap {
+  position: relative;
+  display: block;
+}
+.mwPassWrap input {
+  padding-right: 52px !important;
+}
+.mwEyeBtn {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 44px !important;
+  height: 44px;
+  min-height: 44px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  display: grid;
+  place-items: center;
+  background: transparent !important;
+  border: 0 !important;
+  color: #414740 !important;
+  border-radius: 12px !important;
+}
+.mwEyeBtn svg { width: 20px; height: 20px; pointer-events: none; }
+.mwEyeBtn:focus-visible { outline: 2px solid #5e7810; outline-offset: 1px; }
+
+.mwStrength {
+  margin: -6px 0 14px;
+  text-align: left;
+}
+.mwStrengthBars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.mwStrengthBars i {
+  display: block;
+  height: 5px;
+  border-radius: 6px;
+  background: #dde1db;
+  transition: background 0.16s ease;
+}
+.mwStrength[data-score="1"] .mwStrengthBars i:nth-child(1) { background: #c24b33; }
+.mwStrength[data-score="2"] .mwStrengthBars i:nth-child(-n+2) { background: #c58c24; }
+.mwStrength[data-score="3"] .mwStrengthBars i:nth-child(-n+3) { background: #6b9a2b; }
+.mwStrength[data-score="4"] .mwStrengthBars i { background: #3f7c26; }
+.mwStrengthMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #4f5650;
+}
+.mwStrengthMeta strong { font-weight: 700; color: #1f241f; }
+
+/* ---------- Non-blocking Email Reminder Banner in Portal ---------- */
+#emailReminderBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: #292e25;
+  border: 1px solid #485436;
+  color: #edf1e8;
+}
+#emailReminderBanner .mwRemCopy { flex: 1 1 200px; min-width: 0; }
+#emailReminderBanner strong { display: block; font-size: 14px; color: #e9f5c2; margin-bottom: 2px; }
+#emailReminderBanner p { margin: 0; font-size: 13px; color: #c7cfc2; line-height: 1.4; }
+#emailReminderBanner .mwRemActions { display: flex; gap: 6px; align-items: center; flex-shrink: 0; }
+#emailReminderBanner button { width: auto; min-height: 38px; padding: 8px 13px; border-radius: 14px; font-size: 13px; margin: 0; }
+#emailReminderBanner .mwRemPrimary { background: #b5d94c; color: #141710; font-weight: 700; }
+#emailReminderBanner .mwRemDismiss { background: #353932; color: #d1d6ce; font-weight: 600; }
+
+/* ---------- Recovery & Verification Modal Dialogs ---------- */
+dialog.mwAuthModal {
+  width: min(94vw, 460px);
+  max-width: 100%;
+  max-height: 92dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #d9dfd5;
+  border-radius: 26px;
+  background: #ffffff;
+  color: #17191c;
+  overflow: hidden;
+  box-shadow: 0 24px 64px #00000038;
+}
+dialog.mwAuthModal::backdrop {
+  background: #101412a8;
+  backdrop-filter: blur(4px);
+}
+.mwModalShell {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+}
+.mwModalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid #e6eae2;
+  background: #ffffff;
+  flex: none;
+}
+.mwModalBrand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mwModalBrand svg { width: 32px; height: 20px; flex: none; background: #17191c; border-radius: 10px; padding: 2px 4px; }
+.mwModalHeader h2 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #17191c;
+}
+.mwModalClose {
+  width: 38px !important;
+  height: 38px;
+  min-height: 38px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 50% !important;
+  background: #eff1ec !important;
+  color: #202420 !important;
+  font-size: 20px !important;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mwModalBody {
+  padding: 18px 18px max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  text-align: left;
+  scroll-padding-bottom: 96px;
+}
+.mwModalBody p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #464e47;
+}
+.mwModalTabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin: 0 0 16px;
+  background: #eff2eb;
+  border-radius: 14px;
+}
+.mwModalTabs button {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #3d453e;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.mwModalTabs button[aria-selected="true"] {
+  background: #ffffff;
+  color: #17191c;
+  box-shadow: 0 1px 4px #00000014;
+}
+
+.mwStepPills {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+.mwStepPills span {
+  flex: 1;
+  height: 4px;
+  border-radius: 4px;
+  background: #e1e6dd;
+}
+.mwStepPills span.active { background: #8ea928; }
+.mwStepPills span.done { background: #486b1a; }
+
+.mwModalBody label {
+  display: block;
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #262c27;
+}
+.mwModalBody input,
+.mwModalBody select,
+.mwModalBody textarea {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin: 6px 0 0;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid #cfd5cb;
+  background: #f7f8f5;
+  color: #17191c;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 450;
+}
+.mwModalBody textarea { min-height: 82px; resize: vertical; }
+.mwModalBody input:focus,
+.mwModalBody select:focus,
+.mwModalBody textarea:focus {
+  outline: 2px solid #7f9a1c;
+  outline-offset: 1px;
+  background: #ffffff;
+}
+.mwOtpInput {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  font-size: 24px !important;
+  font-weight: 750 !important;
+  letter-spacing: 0.35em;
+  text-align: center;
+}
+.mwRoleSegment {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 6px 0 14px;
+}
+.mwRoleSegment button {
+  min-height: 46px;
+  margin: 0;
+  border-radius: 13px;
+  border: 1px solid #cfd5cb;
+  background: #f6f8f4;
+  color: #202521;
+  font-size: 14px;
+  font-weight: 650;
+}
+.mwRoleSegment button[aria-pressed="true"] {
+  background: #b5d94c;
+  border-color: #9dc234;
+  color: #141710;
+}
+
+.mwModalBody .mwPrimaryBtn {
+  width: 100%;
+  min-height: 50px;
+  margin: 8px 0 6px;
+  padding: 13px 16px;
+  border-radius: 15px;
+  border: 0;
+  background: #17191c;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+}
+.mwModalBody .mwAccentBtn {
+  width: 100%;
+  min-height: 50px;
+  margin: 8px 0 6px;
+  padding: 13px 16px;
+  border-radius: 15px;
+  border: 0;
+  background: #b5d94c;
+  color: #141710;
+  font-size: 15px;
+  font-weight: 750;
+}
+.mwModalBody .mwSecondaryBtn {
+  width: 100%;
+  min-height: 44px;
+  margin: 6px 0;
+  padding: 10px 14px;
+  border-radius: 13px;
+  border: 1px solid #cfd5cb;
+  background: #f4f6f1;
+  color: #202621;
+  font-size: 14px;
+  font-weight: 650;
+}
+.mwModalBody .mwTextLinkBtn {
+  width: auto;
+  min-height: 40px;
+  padding: 6px 2px;
+  margin: 4px 0;
+  background: none;
+  border: 0;
+  color: #3f530d;
+  font-size: 14px;
+  font-weight: 650;
+}
+.mwRowBetween {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mwStatusBox {
+  margin: 10px 0;
+  padding: 11px 13px;
+  border-radius: 13px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mwStatusBox:empty { display: none; }
+.mwStatusBox.info { background: #eef4dc; border: 1px solid #cfe0a2; color: #2a390e; }
+.mwStatusBox.ok { background: #e6f4e8; border: 1px solid #b5dab9; color: #174122; }
+.mwStatusBox.err { background: #fdeee9; border: 1px solid #f0c0b3; color: #8c2414; }
+.mwCodeDisplay {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  word-break: break-all;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f2f4ee;
+  border: 1px solid #cfd6c9;
+  color: #17191c;
+  user-select: all;
+  margin: 8px 0;
+}
+
+/* ---------- Profile Email Badge & Security & Login Sheet (Dark Portal Surface) ---------- */
+.mwEmailBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.mwEmailBadge.verified { background: #293b23; color: #c7f09a; border: 1px solid #446437; }
+.mwEmailBadge.unverified { background: #3f331e; color: #ffd791; border: 1px solid #6b532b; }
+.mwEmailBadge.missing { background: #303237; color: #cfd3d8; border: 1px solid #454952; }
+
+#sheet[data-page="security"] #body,
+dialog.mwAuthModal.mwSecModal .mwModalBody {
+  display: grid;
+  gap: 12px;
+}
+dialog.mwAuthModal.mwSecModal {
+  background: #17191c;
+  border-color: #35393e;
+  color: #f5f6f7;
+}
+dialog.mwAuthModal.mwSecModal .mwModalHeader {
+  background: #17191c;
+  border-bottom-color: #303439;
+}
+dialog.mwAuthModal.mwSecModal .mwModalHeader h2 {
+  color: #f5f6f7;
+}
+dialog.mwAuthModal.mwSecModal .mwModalClose {
+  background: #2b2f35 !important;
+  color: #f5f6f7 !important;
+}
+dialog.mwAuthModal.mwSecModal .mwSecCard button.primary {
+  background: #b5d94c;
+  color: #141710;
+  border: 0;
+  border-radius: 14px;
+  min-height: 46px;
+  width: 100%;
+  font-weight: 700;
+  margin-top: 8px;
+}
+dialog.mwAuthModal.mwSecModal .mwSecCard button:not(.primary):not(.mwEyeBtn) {
+  background: #30343a;
+  color: #f1f3f5;
+  border: 0;
+  border-radius: 14px;
+  min-height: 44px;
+  width: 100%;
+  font-weight: 600;
+  margin-top: 8px;
+}
+.mwSecCard {
+  background: #24272b;
+  border: 1px solid #35393e;
+  border-radius: 20px;
+  padding: 16px;
+  margin: 0;
+}
+.mwSecCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.mwSecCard h3 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  color: #f5f6f7;
+}
+.mwSecCard p {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #bfc5c9;
+}
+.mwSecRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid #35393e;
+}
+.mwSecRow:first-of-type { border-top: 0; padding-top: 4px; }
+.mwSecRow > div { min-width: 0; flex: 1; }
+.mwSecRow strong { display: block; font-size: 14px; color: #f5f6f7; overflow-wrap: anywhere; }
+.mwSecRow small { display: block; font-size: 12px; color: #aeb4b8; margin-top: 2px; }
+.mwSecRow button {
+  width: auto !important;
+  min-height: 36px !important;
+  padding: 7px 12px !important;
+  margin: 0 !important;
+  border-radius: 12px !important;
+  font-size: 12px !important;
+  background: #33373d !important;
+  color: #f1f3f5 !important;
+  flex: none;
+}
+.mwSecRow button.danger { background: #3e2829 !important; color: #ffb4a2 !important; }
+.mwSecCard label {
+  display: block;
+  margin: 8px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e4e7ea;
+}
+.mwSecCard input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  margin: 5px 0 0;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid #41464d;
+  background: #17191c;
+  color: #f5f6f7;
+  font-size: 16px;
+}
+.mwSecCard input:not([type="checkbox"]):focus { outline: 2px solid #b5d94c; outline-offset: 1px; }
+.mwSecCard .mwEyeBtn { color: #c7cdd1 !important; }
+.mwSecCard .mwStrengthMeta { color: #b9c0c5; }
+.mwSecCard .mwStrengthMeta strong { color: #f5f6f7; }
+.mwSecCard .mwStrengthBars i { background: #3a3e44; }
+.mwSecCard .mwStatusBox.info { background: #26311d; border-color: #465a31; color: #d9eeae; }
+.mwSecCard .mwStatusBox.ok { background: #1e3323; border-color: #3a6343; color: #c6f2cd; }
+.mwSecCard .mwStatusBox.err { background: #3b2320; border-color: #6c3b35; color: #ffc1b3; }
+.mwSecCard .mwCodeDisplay { background: #15181b; border-color: #42484e; color: #e9f5c2; }
+.mwSecToggle {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+.mwSecToggle input[type="checkbox"] {
+  appearance: auto;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  margin: 0;
+  accent-color: #b5d94c;
+  flex: none;
+}
+.mwSecPill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #303b26;
+  color: #c7ea84;
+}
+.mwSecPill.muted { background: #31353b; color: #c4c9ce; }
+.mwSecBtnRow {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.mwSecBtnRow button { flex: 1 1 130px; margin: 0 !important; }
+
+/* ---------- Dark Mode Support for Auth & Recovery Screens ---------- */
+@media (prefers-color-scheme: dark) {
+  body:not(.intro):has(#login:not([hidden])),
+  body:not(.intro):has(#login.signInView:not([hidden])) {
+    background: #17191c;
+    color: #f5f6f7;
+  }
+  body:not(.intro) #login {
+    background: #1f2226;
+    color: #f5f6f7;
+  }
+  #login.signInView #accountTitle,
+  #login #accountTitle,
+  #auth #signinProfile legend,
+  #auth #rememberLabel:not([hidden]),
+  #login.signInView #accountPrompt,
+  #auth #switchAuth {
+    color: #f5f6f7;
+  }
+  #auth #signinProfile label {
+    border-color: #3a3f46;
+    background: #272b30;
+    color: #eceff1;
+  }
+  #auth #signinProfile label:has(:checked) {
+    background: #b5d94c;
+    border-color: transparent;
+    color: #141710;
+  }
+  #login.signInView #auth .mwField label,
+  #auth .mwField label,
+  #auth #carBox,
+  #auth #roleBox {
+    color: #e2e6e9;
+    background: #1f2226;
+  }
+  #login.signInView #auth .mwField input,
+  #auth .mwField input,
+  #auth select {
+    background: #292d33;
+    border-color: #3f454d;
+    color: #f5f6f7;
+  }
+  #login.signInView .mwField > svg,
+  .mwField > svg {
+    stroke: #b5bdc2;
+  }
+  #auth .mwField #reveal,
+  .mwEyeBtn {
+    color: #d6dce0 !important;
+  }
+  #login.signInView #auth input::placeholder,
+  #auth input::placeholder {
+    color: #9ba3aa;
+  }
+  #trustDuration,
+  #accountPrompt,
+  #helpLogin,
+  #auth #signupIntro,
+  #auth #launchNote,
+  #login #newFields small,
+  .mwPasskeyFallbackNote,
+  .mwStrengthMeta {
+    color: #b4bcc2;
+  }
+  .mwStrengthMeta strong { color: #f5f6f7; }
+  .mwStrengthBars i { background: #3a3f46; }
+  .trustTrack { background: #3c424a; }
+  #login.signInView #enter {
+    background: #b5d94c;
+    color: #141710;
+  }
+  #login.signInView #enter::after { background: #141710; }
+  #forgotPasswordBtn { color: #c7ea77; }
+  .mwDivider { color: #9ea6ac; }
+  .mwDivider::before, .mwDivider::after { background: #363b42; }
+  #passkeySigninBtn {
+    background: #292e33;
+    border-color: #414850;
+    color: #f5f6f7;
+  }
+  #passkeySigninBtn:hover:not(:disabled) { background: #31383e; }
+  #passkeySigninBtn svg { stroke: #b5d94c; }
+  #helpLogin #install, #helpLogin #install p {
+    background: #272b30;
+    color: #d0d6db;
+  }
+  #login :is(#accountRecovery, #accountTerms) {
+    background: #262a2f;
+    border-color: #3a4047;
+    color: #eef1f3;
+  }
+  #login :is(#accountRecovery, #accountTerms) summary { color: #f5f6f7; }
+  #login :is(#accountRecovery, #accountTerms) p { color: #c2c8cc; }
+  #login #accountTerms a { color: #b5d94c; }
+  #auth #registrationInfo,
+  #auth #registrationInfo details,
+  #auth #registrationInfo summary {
+    background: #252c23;
+    color: #e3ebde;
+  }
+  #auth #registrationInfo p { color: #c4cfc0; }
+  #auth #registrationInfo strong svg { color: #b5d94c; }
+  #authError { color: #ffb4a0; }
+
+  dialog.mwAuthModal {
+    background: #1f2226;
+    border-color: #393f46;
+    color: #f5f6f7;
+  }
+  .mwModalHeader { background: #1f2226; border-bottom-color: #343940; }
+  .mwModalHeader h2 { color: #f5f6f7; }
+  .mwModalClose { background: #30353b !important; color: #f5f6f7 !important; }
+  .mwModalBody p { color: #bfc6cb; }
+  .mwModalTabs { background: #2a2f35; }
+  .mwModalTabs button { color: #bcc4ca; }
+  .mwModalTabs button[aria-selected="true"] { background: #3a4149; color: #f5f6f7; }
+  .mwModalBody label { color: #e4e8eb; }
+  .mwModalBody input,
+  .mwModalBody select,
+  .mwModalBody textarea {
+    background: #2a2f35;
+    border-color: #424952;
+    color: #f5f6f7;
+  }
+  .mwModalBody input:focus,
+  .mwModalBody select:focus,
+  .mwModalBody textarea:focus {
+    background: #1a1d21;
+    outline-color: #b5d94c;
+  }
+  .mwRoleSegment button {
+    background: #2a2f35;
+    border-color: #424952;
+    color: #eef1f3;
+  }
+  .mwRoleSegment button[aria-pressed="true"] {
+    background: #b5d94c;
+    border-color: #b5d94c;
+    color: #141710;
+  }
+  .mwModalBody .mwPrimaryBtn { background: #b5d94c; color: #141710; }
+  .mwModalBody .mwSecondaryBtn { background: #2d3238; border-color: #454c54; color: #eef1f3; }
+  .mwModalBody .mwTextLinkBtn { color: #c7ea77; }
+  .mwStepPills span { background: #393f46; }
+  .mwStepPills span.active { background: #b5d94c; }
+  .mwStepPills span.done { background: #7da124; }
+  .mwStatusBox.info { background: #26311d; border-color: #465a31; color: #d9eeae; }
+  .mwStatusBox.ok { background: #1e3323; border-color: #3a6343; color: #c6f2cd; }
+  .mwStatusBox.err { background: #3b2320; border-color: #6c3b35; color: #ffc1b3; }
+  .mwCodeDisplay { background: #15181b; border-color: #42484e; color: #e9f5c2; }
+  dialog.modePicker { background: #22262a; color: #f5f6f7; }
+  dialog.modePicker input { background: #17191c; border-color: #454c54; color: #f5f6f7; }
+  dialog.modePicker button:last-child { color: #cfd5da; }
+}

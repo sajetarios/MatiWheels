@@ -70,12 +70,14 @@ $('authError').before(remember)
 $('repeat').placeholder='Repeat your password'
 const glyphs={
  mobile:'<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/>',
+ signupEmail:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/>',
  display:'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2Z"/>',
  pass:'<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>'
 }
-for(const id of ['display','mobile','pass','repeat','previous']){
+for(const id of ['display','mobile','signupEmail','pass','repeat','previous']){
  if(id==='previous'&&document.documentElement.dataset.official)continue
- const input=$(id),label=input.labels[0],wrap=document.createElement('div')
+ const input=$(id);if(!input)continue
+ const label=input.labels[0],wrap=document.createElement('div')
  const item=id==='pass'?input.parentElement:input
  wrap.className='mwField'
  label.before(wrap);wrap.append(label,item)

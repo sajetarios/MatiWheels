@@ -20,6 +20,25 @@ function itinerary(host,h){
  part(stop,'strong','',name)
  })
 }
+function openSecuritySettings(){
+ if(!window.mwSecurity?.renderSecuritySheet)return
+ const opts={
+  authToken:token,
+  role:appRole,
+  onStateChanged:()=>call('get'),
+  onSignOutAll:async()=>{
+   if(!confirm('Revoke all active sessions on every device for this account?'))return
+   await call('logoutAll')
+   logout()
+  }
+ }
+ if($('app')?.hidden && window.mwSecurity.openSecurityModal){
+  window.mwSecurity.openSecurityModal(opts)
+  return
+ }
+ const body=sheet('Security & Login')
+ window.mwSecurity.renderSecuritySheet(body,opts)
+}
 function profilePage(body){
  $('sheet').dataset.page='profile'
  const hero=part(body,'div','identity')
@@ -28,7 +47,13 @@ function profilePage(body){
  const copy=part(hero,'div','')
  part(copy,'small','eyebrow',driver?'Driver':'Passenger')
  part(copy,'h3','',name)
- part(copy,'small','','Mati City · Davao Oriental')
+ part(copy,'small','','Mati City · Davao Oriental'+(t.maskedMobile?' · '+t.maskedMobile:''))
+ const eStatus=t.emailStatus||'missing'
+ const eBadge=part(copy,'span','mwEmailBadge '+eStatus,
+  eStatus==='verified'?'Verified email'+(t.maskedEmail?' · '+t.maskedEmail:''):
+  eStatus==='unverified'?'Email pending verification':
+  'Add recovery email')
+ eBadge.dataset.emailStatus=eStatus
  modeControl(body)
  if(driver&&!t.trip&&t.approved){
   const toggle=add(body,t.favoriteRequests===false?'Allow favorite requests':'Pause favorite requests',()=>accountAction('favoriteRequests',{enabled:t.favoriteRequests===false}))
@@ -48,6 +73,11 @@ function profilePage(body){
  const action=add(links,title,()=>$('dock').children[i].click())
  action.innerHTML=symbols[key]+'<span>'+title+'</span>›'
  }
+ const shieldSvg='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2 4 5.5v6c0 5 3.4 9.2 8 10.5 4.6-1.3 8-5.5 8-10.5v-6L12 2Z"/><path d="m9 12 2 2 4-4"/></svg>'
+ const secBtn=add(links,'Security & Login',openSecuritySettings)
+ secBtn.id='openSecuritySettings'
+ const secSub=eStatus==='verified'?(t.passkeyCount?`${t.passkeyCount} passkey${t.passkeyCount===1?'':'s'} · Email verified`:'Email verified · Password & passkeys'):'Verify email · Password & passkeys'
+ secBtn.innerHTML=shieldSvg+'<span>Security &amp; Login<small style="display:block;font-size:12px;font-weight:400;margin-top:2px">'+secSub+'</small></span>›'
  add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
  add(body,'Sign out of all portals',()=>portalSessions.endAll(appRole,token,logout)).className='exit'
  add(body,'Sign out all devices',async()=>{

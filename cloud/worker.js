@@ -17,6 +17,24 @@ import { discoveryPolicy, recordCompletedRating, sponsoredSelection } from "./di
 import { requestRoute, selectAlternativeRoute, routingSnapshot, routingUsage, requestFareDistance, routeProgressForFix, routingConfig } from "./routing.js";
 import { carClassPolicy, pilotPolicy, validatePilotPolicy, activeSQL, activeTariff, tariffReport, validateDraft, priceFor, makeFareOffer, verifyFareOffer, feeFor } from "./tariff.js";
 import { adminLocationsReport, handleAdminLocationOp, publicLocationsDelta, recordNavTelemetry, resolveLocationPoint, submitLocationSuggestion } from "./locations-store.js";
+import { normalizePHMobile, maskPHMobile, evaluatePasswordStrength, parseDeviceLabel } from "./phone.js";
+import { emailMonitoringReport } from "./email.js";
+import {
+  beginPasskeyRegistration, completePasskeyRegistration,
+  beginPasskeyAuth, completePasskeyAuth,
+  listPasskeys, renamePasskey, revokePasskey,
+} from "./webauthn.js";
+import {
+  recordLoginActivity, recordSessionMeta, getEmailSummaryForState,
+  sendAccountSecurityEmail, attachSignupEmail,
+  handleEmailSendOtp, handleEmailVerifyOtp, handleEmailChangeRequest, handleEmailChangeConfirm,
+  handleForgotPasswordRequest, handleForgotPasswordReset, handleChangePassword,
+  handleSecuritySummary, handleRevokeSession, handleSecurityPrefs,
+  handleAuthenticatedCreateRecovery,
+  handleAdminRecoverySubmit, handleAdminRecoveryList, handleAdminRecoveryVerify,
+  handleAdminRecoveryApprove, handleAdminRecoveryReject,
+  handleAdminRecoverySendEmailOtp, handleAdminRecoveryComplete,
+} from "./auth-recovery.js";
 
 const DAY = 86400000;
 const TRUST_WINDOW = 30 * DAY;
@@ -344,12 +362,16 @@ class Pilot {
   async recovery(q, ip) {
     const {role, password, op} = q;
     check(["driver","passenger"].includes(role) && typeof q.phone==="string");
-    const number=q.phone.replace(/[ ()-]/g,"").replace(/^\+?63/,"0");
-    check(/^09\d{9}$/.test(number) && typeof password==="string" && password.length>=15 && password.length<=128);
+    const number=normalizePHMobile(q.phone);
+    check(number && typeof password==="string" && password.length>=15 && password.length<=128);
+    if (op === "resetPassword") {
+      const strength = evaluatePasswordStrength(password, { phone: number });
+      check(strength.valid, strength.error, 400);
+    }
     await this.throttle(ip);
     const pepper=this.env.MW_PEPPER, phone=await sign(pepper,"phone:"+number);
     const bucket=await this.throttleAccount(role,phone);
-    const row=await this.first(`SELECT a.id,a.salt,a.verifier,a.rev,json_extract(a.profile,'$.disabled') disabled,
+    const row=await this.first(`SELECT a.id,a.salt,a.verifier,a.rev,a.profile,json_extract(a.profile,'$.disabled') disabled,
       c.digest,c.expires FROM accounts a LEFT JOIN account_recovery c ON c.owner=a.id
       WHERE a.phone=? AND a.role=?`,phone,role);
     const reset=op==="resetPassword",salt=reset?id():row?.salt||id();
@@ -375,14 +397,65 @@ class Pilot {
     this.clearAuthFailures(bucket);
     this.audit(op,row.id);
     await this.commit();
+    if (reset) {
+      const profile = JSON.parse(row.profile || "{}");
+      await this.recordAuthEvent(row.id, "password_reset_code", { method: "recovery_code", ip, clearMeta: true });
+      await sendAccountSecurityEmail(this, {
+        owner: row.id, role, name: profile.name || "", event: "password_changed",
+        deviceLabel: parseDeviceLabel(this.userAgent), critical: true,
+      });
+    } else {
+      await this.recordAuthEvent(row.id, "recovery_code_created", { method: "password", ip });
+    }
     return reset?{reset:true}:{code};
+  }
+  validateNewPassword(password, number, email) {
+    const res = evaluatePasswordStrength(password, { phone: number, email });
+    check(res.valid, res.error, 400);
+  }
+  async recordAuthEvent(owner, event, { method = "", ip = "", digest = null, trusted = false, clearMeta = false } = {}) {
+    try {
+      const now = Date.now();
+      const stmts = [];
+      if (clearMeta) stmts.push(this.sql("DELETE FROM session_meta WHERE owner=?", owner));
+      if (digest) {
+        stmts.push(this.sql(
+          "INSERT OR REPLACE INTO session_meta(digest,owner,method,device_label,trusted,created_at,last_seen_at) VALUES(?,?,?,?,?,?,?)",
+          digest, owner, method, parseDeviceLabel(this.userAgent), trusted ? 1 : 0, now, now,
+        ));
+      }
+      const ipHash = (await sign(this.env.MW_PEPPER, "activity-ip:" + (ip || "local"))).slice(0, 16);
+      stmts.push(this.sql(
+        "INSERT INTO login_activity(id,owner,event,method,device_label,ip_hash,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
+        id(), owner, event, method, parseDeviceLabel(this.userAgent), ipHash, "success", now,
+      ));
+      await this.db.batch(stmts);
+    } catch {
+      // Safe fallback for minimal test schemas without 0010-auth-security.sql.
+    }
+  }
+  async persistMaskedPhoneIfMissing(owner, number) {
+    try {
+      if (!number) return;
+      const masked = maskPHMobile(number);
+      await this.sql(
+        "UPDATE accounts SET profile=json_set(profile,'$.maskedPhone',?) WHERE id=? AND json_extract(profile,'$.maskedPhone') IS NULL",
+        masked, owner,
+      ).run();
+    } catch {}
   }
   async auth(q, ip) {
     const { role, password, op, v } = q;
     check(
       typeof q.phone === "string" && (["driver", "passenger"].includes(role) || (op === "signin" && role === "auto")),
     );
-    const number = q.phone.replace(/[ ()-]/g, "").replace(/^\+?63/, "0");
+    let cleaned = q.phone.trim().replace(/[\s().-]+/g, "");
+    if (cleaned.startsWith("+")) cleaned = cleaned.slice(1);
+    if (cleaned.startsWith("0063")) cleaned = "0" + cleaned.slice(4);
+    else if (cleaned.startsWith("6309") && cleaned.length === 13) cleaned = cleaned.slice(2);
+    else if (cleaned.startsWith("639") && cleaned.length === 12) cleaned = "0" + cleaned.slice(2);
+    else if (cleaned.startsWith("9") && cleaned.length === 10) cleaned = "0" + cleaned;
+    const number = cleaned;
     check(/^09\d{9}$/.test(number), "Use a Philippine mobile number.");
     check(
       typeof password === "string" &&
@@ -390,6 +463,7 @@ class Pilot {
         password.length <= 128,
       "Use 15–128 characters.",
     );
+    if (op === "signup") this.validateNewPassword?.(password, number, q.email);
     await this.throttle(ip);
     const pepper = this.env.MW_PEPPER,
       phone = await sign(pepper, "phone:" + number);
@@ -418,7 +492,7 @@ class Pilot {
       check(selected, "Check your sign-in details and selected profile.", 401);
       this.actor = selected.id;
       for (const r of usable) this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",r.id,r.rev);
-      return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+(this.trusted ? TRUST_WINDOW : DAY),op);
+      return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+(this.trusted ? TRUST_WINDOW : DAY),op,{ip,number});
     }
     const row = await this.first(
       "SELECT id,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE role=? AND phone=?",
@@ -435,7 +509,7 @@ class Pilot {
           /^[\p{L}\p{M}0-9 .,’'-]{2,28}$/u.test(q.name.trim()),
         "Check account details or sign in.",
       );
-      const u = { name: q.name.trim() };
+      const u = { name: q.name.trim(), maskedPhone: number.slice(0, 4) + " ••• ••" + number.slice(9) };
       const launchDriver = role === "driver" && (q.registration === "launch" || this.publicReview);
       if (role === "driver") {
         check(integer(v, 0, 2));
@@ -477,16 +551,32 @@ class Pilot {
       );
     }
     const token = id() + id();
+    const digest = await sign(pepper, (this.trusted ? "trusted-session:" : "session:") + token);
     this.add(
       "INSERT INTO sessions VALUES(?,?,?)",
-      await sign(pepper, (this.trusted ? "trusted-session:" : "session:") + token),
+      digest,
       this.actor,
       Date.now() + (this.trusted ? TRUST_WINDOW : DAY),
     );
     if(op==="signin")this.signInNotice(this.actor);
     this.audit(op, this.actor);
     await this.commit();
-    return { token, role };
+    if (this.recordAuthEvent) {
+      await this.recordAuthEvent(this.actor, op === "signup" ? "signup" : "signin_password", {
+        method: op === "signup" ? "signup" : "password", ip, digest, trusted: !!this.trusted,
+      });
+    }
+    if (op === "signin" && this.persistMaskedPhoneIfMissing) {
+      await this.persistMaskedPhoneIfMissing(this.actor, number);
+    }
+    const out = { token, role };
+    if (op === "signup" && typeof q.email === "string" && q.email.trim() && this.onSignupEmail) {
+      out.emailVerification = await this.onSignupEmail({
+        owner: this.actor, role, name: q.name.trim(), maskedMobile: number.slice(0, 4) + " ••• ••" + number.slice(9),
+        rawEmail: q.email, ip,
+      });
+    }
+    return out;
   }
   noTrip(a,b) {
     this.guard("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM rides WHERE stage<6 AND (p IN (?,?) OR d IN (?,?)))",a,b,a,b);
@@ -494,14 +584,23 @@ class Pilot {
   signInNotice(owner){
     notify(this,owner,"security",owner,"New sign-in","If this was not you, review your active sessions.",null,Date.now()+DAY,Math.floor(Date.now()/300000));
   }
-  async issueMode(target,other,expires,op) {
+  async onSignupEmail(args) {
+    return attachSignupEmail(this, args);
+  }
+  async issueMode(target,other,expires,op,meta = {}) {
     const token = id()+id();
     const digest = await sign(this.env.MW_PEPPER,(this.trusted ? "trusted-session:" : "session:")+token);
     this.add("INSERT INTO sessions VALUES(?,?,?)",digest,target.id,expires);
-    if(op==="signin")this.signInNotice(target.id);
+    if(op==="signin" || op==="passkeySignin")this.signInNotice(target.id);
     this.audit(op,target.id);
     const proof = other ? await sign(this.env.MW_PEPPER,"mode:"+digest+":"+other.id) : undefined;
     await this.commit();
+    await this.recordAuthEvent(
+      target.id,
+      op === "passkeySignin" ? "signin_passkey" : op === "switchMode" ? "switch_mode" : "signin_password",
+      { method: op === "passkeySignin" ? "passkey" : op === "switchMode" ? "switchMode" : "password", ip: meta.ip || "", digest, trusted: !!this.trusted },
+    );
+    if (meta.number) await this.persistMaskedPhoneIfMissing(target.id, meta.number);
     return {token,role:target.role,proof};
   }
   async switchMode(u,q,ip,expires) {
@@ -636,7 +735,29 @@ class Pilot {
       mapArchive: this.env.MATI_MAPS ? "r2" : "local",
       trafficOverlay: navigationReady(this.env),
       productionMode: this.env.MW_PRODUCTION_MODE === "true",
+      maskedMobile: u.maskedPhone || "",
     };
+    try {
+      const sec = await this.first(
+        "SELECT e.verified,e.masked_email,e.pending_masked_email,(SELECT count(*) FROM passkeys p WHERE p.owner=? AND p.revoked_at IS NULL) AS passkeys FROM account_emails e WHERE e.owner=?",
+        u.id, u.id,
+      );
+      if (sec) {
+        out.emailStatus = sec.verified ? "verified" : "unverified";
+        out.maskedEmail = sec.masked_email || "";
+        if (sec.pending_masked_email) out.pendingMaskedEmail = sec.pending_masked_email;
+        out.passkeyCount = sec.passkeys || 0;
+      } else {
+        out.emailStatus = "missing";
+        out.maskedEmail = "";
+        const pk = await this.first("SELECT count(*) AS n FROM passkeys WHERE owner=? AND revoked_at IS NULL", u.id);
+        out.passkeyCount = pk?.n || 0;
+      }
+    } catch {
+      out.emailStatus = "missing";
+      out.maskedEmail = "";
+      out.passkeyCount = 0;
+    }
     if (out.mapProvider === "openfreemap" || navigationReady(this.env)) out.previewMap = true;
     if (!driver && !t) out.tariffVehicles=this.roadFares?[0,1,2]:(await this.all("SELECT DISTINCT json_extract(detail,'$.vehicle') AS vehicle FROM audit WHERE action='tariffApprove' AND json_extract(detail,'$.effectiveAt')<=?",Date.now())).map(row=>row.vehicle).sort();
     if (driver) {
@@ -1177,9 +1298,40 @@ class Pilot {
         this.add("UPDATE alert_devices SET until_ms=MAX(until_ms,?) WHERE session=? AND owner=? AND until_ms>?",
           expires,this.session,u.id,now);
         await this.commit();
+        try { await this.sql("UPDATE session_meta SET last_seen_at=? WHERE digest=?", now, this.session).run(); } catch {}
         row.sessionExpiry = expires;
         this.cookies.push(browserCookie(this.browser.selector,token.slice(32),TRUST_WINDOW / 1000));
       }
+    }
+    if (op === "securitySummary") return handleSecuritySummary(this, u);
+    if (op === "emailSendOtp") return handleEmailSendOtp(this, u, q, ip);
+    if (op === "emailVerifyOtp") return handleEmailVerifyOtp(this, u, q, ip, this.userAgent);
+    if (op === "emailChangeRequest") return handleEmailChangeRequest(this, u, q, ip);
+    if (op === "emailChangeConfirm") return handleEmailChangeConfirm(this, u, q, ip, this.userAgent);
+    if (op === "changePassword") return handleChangePassword(this, u, q, ip, this.userAgent);
+    if (op === "revokeSession") return handleRevokeSession(this, u, q, ip, this.userAgent);
+    if (op === "securityPrefs") return handleSecurityPrefs(this, u, q);
+    if (op === "createRecoveryAuth") return handleAuthenticatedCreateRecovery(this, u, q, ip, this.userAgent);
+    if (op === "passkeyList") return { passkeys: await listPasskeys(this, u.id) };
+    if (op === "passkeyRegisterBegin") return beginPasskeyRegistration(this, u, this.requestUrl, this.official, this.userAgent);
+    if (op === "passkeyRegisterComplete") {
+      const added = await completePasskeyRegistration(this, u, q, this.requestUrl, this.official, this.userAgent);
+      await this.recordAuthEvent(u.id, "passkey_added", { method: "webauthn", ip });
+      await sendAccountSecurityEmail(this, {
+        owner: u.id, role: u.role, name: u.name, event: "passkey_added",
+        deviceLabel: parseDeviceLabel(this.userAgent), detailText: added.label, critical: false,
+      });
+      return added;
+    }
+    if (op === "passkeyRename") return renamePasskey(this, u.id, q.passkeyId, q.label);
+    if (op === "passkeyRevoke") {
+      const revoked = await revokePasskey(this, u.id, q.passkeyId);
+      await this.recordAuthEvent(u.id, "passkey_revoked", { method: "webauthn", ip });
+      await sendAccountSecurityEmail(this, {
+        owner: u.id, role: u.role, name: u.name, event: "passkey_revoked",
+        deviceLabel: parseDeviceLabel(this.userAgent), detailText: revoked.label, critical: true,
+      });
+      return revoked;
     }
     if (op.startsWith("alert")) {
       check(this.alertsFor(u), "Alerts are not enabled for this account.", 403);
@@ -1352,12 +1504,24 @@ class Pilot {
           this.store(t);
         }
       }
+      const endedDigest = this.session;
       this.add(op==="logoutAll"?"DELETE FROM alert_devices WHERE owner=?":"DELETE FROM alert_devices WHERE session=?",op==="logoutAll"?u.id:this.session);
       if (op === "logoutAll") this.add("DELETE FROM sessions WHERE owner=?", u.id);
       else this.add("DELETE FROM sessions WHERE digest=?", this.session);
       this.session = null;
       this.audit(op, u.id);
       await this.commit();
+      try {
+        if (op === "logoutAll") {
+          await this.recordAuthEvent(u.id, "sessions_revoked", { method: "logout_all", ip, clearMeta: true });
+          await sendAccountSecurityEmail(this, {
+            owner: u.id, role: u.role, name: u.name, event: "sessions_revoked",
+            deviceLabel: parseDeviceLabel(this.userAgent), critical: false,
+          });
+        } else if (endedDigest) {
+          await this.sql("DELETE FROM session_meta WHERE digest=?", endedDigest).run();
+        }
+      } catch {}
       return {};
     }
     if (driver && ["submitCheck", "saveApplication"].includes(op)) {
@@ -1858,6 +2022,8 @@ class Pilot {
       rideActivity,
       generatedAt,
       routingUsage: await this.usage(),
+      emailUsage: await emailMonitoringReport(this.db, this.env, generatedAt),
+      recoveryPending: await this.first("SELECT count(*) AS n FROM admin_recovery_requests WHERE status='pending'").then((r) => r?.n || 0).catch(() => 0),
       ...(await adminLocationsReport(this.db)),
     };
   }
@@ -1869,6 +2035,11 @@ class Pilot {
     }
     if(op==="safetyCount")return {count:await pending(this)};
     if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);
+    if (op === "recoveryList") return handleAdminRecoveryList(this);
+    if (op === "recoveryVerify") return handleAdminRecoveryVerify(this, q);
+    if (op === "recoveryApprove") return handleAdminRecoveryApprove(this, q);
+    if (op === "recoveryReject") return handleAdminRecoveryReject(this, q);
+    if (op === "emailStatus") return { emailUsage: await emailMonitoringReport(this.db, this.env) };
     if (op === "finance") return finance(this,q);
     if (op === "routingUsage") return { routingUsage: await this.usage() };
     if (["saveLocation", "toggleLocation", "verifyLocation", "reviewSuggestion", "exportLocations", "importLocations", "saveNavConfig", "restoreRevision"].includes(op)) {
@@ -2312,8 +2483,38 @@ class Pilot {
         return center(this,q,"admin","admin",digest,owner.expires);
       }
     } else {
-      if (this.env.OFFICIAL_DB && ["createRecovery","resetPassword"].includes(q.op))
-        return this.recovery(q,ip);
+      if (["createRecovery","resetPassword"].includes(q.op)) {
+        if (this.env.OFFICIAL_DB) return this.recovery(q, ip);
+        // Allow optional backup recovery codes in non-official environments when account_recovery exists.
+        const hasTable = await this.first("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_recovery'").catch(() => null);
+        if (hasTable) return this.recovery(q, ip);
+      }
+      if (q.op === "forgotPasswordRequest") return handleForgotPasswordRequest(this, q, ip);
+      if (q.op === "forgotPasswordReset") return handleForgotPasswordReset(this, q, ip, this.userAgent);
+      if (q.op === "adminRecoverySubmit") return handleAdminRecoverySubmit(this, q, ip, this.userAgent);
+      if (q.op === "adminRecoverySendEmailOtp") return handleAdminRecoverySendEmailOtp(this, q, ip);
+      if (q.op === "adminRecoveryComplete") return handleAdminRecoveryComplete(this, q, ip, this.userAgent);
+      if (q.op === "passkeyAuthBegin") return beginPasskeyAuth(this, q, this.requestUrl, this.official, ip);
+      if (q.op === "passkeyAuthComplete") {
+        this.trusted = q.browserSession === true && q.remember === true && q.trustedDays === 30;
+        const { account } = await completePasskeyAuth(this, q, this.requestUrl, this.official, ip);
+        this.actor = account.id;
+        const other = await this.first(
+          "SELECT id,role,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE phone=? AND role<>?",
+          account.phone, account.role,
+        );
+        const expires = Date.now() + (this.trusted ? TRUST_WINDOW : DAY);
+        const result = await this.issueMode(
+          account,
+          other && !other.disabled ? other : null,
+          expires,
+          "passkeySignin",
+          { ip },
+        );
+        if (q.browserSession === true && result.token)
+          return this.bindBrowser(result, q.remember === true, this.trusted ? TRUST_WINDOW : DAY);
+        return result;
+      }
       if (q.op === "link")
         check(false, "Legacy accounts remain on the original pilot.");
       if (["signup", "signin"].includes(q.op)) {
@@ -2498,6 +2699,9 @@ export default {
       check(!origin || origin === url.origin, "Origin denied.", 403);
       const pilot = new Pilot(env);
       pilot.ctx=ctx;
+      pilot.requestUrl=request.url;
+      pilot.userAgent=request.headers.get("User-Agent") || "";
+      pilot.official=official;
       // Fail closed on remote deployments. Only local fixtures and the
       // separate device-test build exercise unrestricted delivery.
       if (!__MW_DEVICE_TEST__ && !["localhost","127.0.0.1","example.test"].includes(url.hostname)) pilot.pair={};

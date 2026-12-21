@@ -111,9 +111,11 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 <label id=carBox>Driver vehicle<select id=carChoice><option>Car</option><option>Motorcycle</option><option selected>Pedicab</option></select></label>
 <label for=mobile>Mobile number</label>
 <input type=tel id=mobile name=username inputmode=tel placeholder="09XX XXX XXXX" autocomplete=username required maxlength=30>
+<label id=emailBox hidden>Email address<input type=email id=signupEmail inputmode=email autocomplete=email placeholder="you@example.com" maxlength=254></label>
 <label for=pass>Password</label>
 <div class=passrow><input type=password id=pass minlength=15 autocomplete=current-password placeholder="Enter your password" required maxlength=128><button id=reveal type=button>Show</button></div>
 <div id=newFields hidden><small>Try a few unrelated words together (15–128 characters).</small>
+<div id=passStrength hidden aria-live=polite></div>
 <label>Confirm password<input type=password id=repeat minlength=15 autocomplete=new-password maxlength=128></label>
 <label id=oldBox hidden>Previous access code<input type=password id=previous autocapitalize=none spellcheck=false autocomplete=off maxlength=40><small>Use once to keep your rides, approval and wallet. Existing profile details stay unchanged.</small></label>
 </div>
@@ -122,6 +124,7 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 <p>Registration is free. No ID or payment details are needed to sign up.</p>
 <details><summary>View privacy details</summary>
 <p>We use your mobile number to sign you in. We don’t verify it by SMS yet.</p>
+<p>Your verified email address is kept private and used only for password recovery and account security alerts.</p>
 <p>People on your trip may see your display name. Choose a name you’re comfortable sharing.</p>
 <p id=driverPrivacy hidden>MatiWheels administrators can see your driver name and vehicle type.</p>
 </details>
@@ -151,4 +154,4 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 <div id=stage></div></div><div id=selectionActions></div><button id=go></button><button id=cancel hidden>Cancel request</button></div>
 <button id=saveRoute>♡ Save route</button><div class=dock id=dock></div><dialog aria-labelledby=heading id=sheet><div class=split><h2 id=heading></h2><button id=close>Done</button></div><div id=body></div></dialog><details id=historyBlock><summary>Trip history <b id=total></b></summary><div id=history></div></details></div>
 <footer>Fares and journey times are estimates. Paid trips are unavailable.</footer></main>
-<link rel="stylesheet" href="/journey.css?v=20"><link rel="stylesheet" href="/auth.css?v=18"><link rel="stylesheet" href="/responsive.css?v=1"><script src="/leaf.js"></script><script src="/vector-map.js?v=41"></script><script src="/locations.js?v=1"></script><script src="/coverage.js?v=52"></script><script src="/streets.js?v=6"></script><script src="/journey.js?v=19"></script><script src="/android.js?v=2"></script><script src="/sessions.js?v=1"></script><script src="/verification-fields.js?v=1"></script><script src="/driver-review.js?v=2"></script><script src="/pilot.js?v=21"></script><script src="/auth.js?v=18"></script></html>
+<link rel="stylesheet" href="/journey.css?v=20"><link rel="stylesheet" href="/auth.css?v=18"><link rel="stylesheet" href="/security-ui.css?v=1"><link rel="stylesheet" href="/responsive.css?v=1"><script src="/leaf.js"></script><script src="/vector-map.js?v=41"></script><script src="/locations.js?v=1"></script><script src="/coverage.js?v=52"></script><script src="/streets.js?v=6"></script><script src="/journey.js?v=19"></script><script src="/android.js?v=2"></script><script src="/sessions.js?v=1"></script><script src="/verification-fields.js?v=1"></script><script src="/driver-review.js?v=2"></script><script src="/pilot.js?v=21"></script><script src="/auth.js?v=18"></script><script src="/security-ui.js?v=1"></script></html>

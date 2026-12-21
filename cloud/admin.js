@@ -128,8 +128,416 @@ function mountSafety(host,history){
  request()
 }
 
+let refreshRecovery = null;
+async function adminRequest(op, fields = {}) {
+  const session = key;
+  if (!session) throw Error("Admin console is locked.");
+  const res = await fetch("/admin/placements", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + session,
+      "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
+    },
+    body: JSON.stringify({ op, ...fields }),
+    signal: AbortSignal.timeout(12000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (key !== session) throw Error("Session changed.");
+  if (res.status === 403 && op !== "recoveryApprove") closeConsole();
+  if (!res.ok) throw Error(data.error || "Request failed. Refresh and try again.");
+  return data;
+}
+
+function renderEmailQuotaPanel(host, eu) {
+  const panel = el(host, "section", "", "overviewPanel recEmailPanel");
+  const top = el(panel, "div", "", "overviewHeading");
+  el(top, "h3", "Email OTP & security delivery");
+  if (!eu) {
+    el(panel, "p", "Email monitoring data is unavailable. Refresh to check current status.", "overviewNote");
+    return panel;
+  }
+  const stateLabels = {
+    healthy: ["Healthy", "ok"],
+    warning: ["Approaching free cap", "warn"],
+    critical: ["Near free cap", "warn"],
+    quota_paused: ["Quota paused", "off"],
+    unconfigured: ["API secret not set", "warn"],
+    migration_pending: ["Migration pending", "warn"],
+  };
+  const [badgeLabel, badgeTone] = stateLabels[eu.state] || ["Status unknown", ""];
+  el(top, "span", badgeLabel, "locBadge " + badgeTone);
+  el(
+    panel,
+    "p",
+    `${eu.provider || "Resend (Free tier · $0/mo)"} · Sender: ${eu.sender || "security@matiwheels.com"} · Verified user emails: ${eu.verifiedEmails || 0} (${eu.pendingEmails || 0} pending)`,
+    "overviewNote",
+  );
+  const grid = el(panel, "div", "", "recQuotaGrid");
+  for (const [label, bucket, providerCap, period] of [
+    ["Daily free quota (UTC)", eu.daily, eu.providerLimits?.daily || 100, eu.utcDay || "today"],
+    ["Monthly free quota (UTC)", eu.monthly, eu.providerLimits?.monthly || 3000, eu.utcMonth || "this month"],
+  ]) {
+    const card = el(grid, "div", "", "recQuotaCard");
+    el(card, "small", `${label} · ${period}`);
+    const used = bucket?.sent ?? 0;
+    const limit = bucket?.limit ?? 1;
+    const remaining = bucket?.remaining ?? 0;
+    el(card, "b", `${used} / ${limit} sent`);
+    const bar = el(card, "progress", "");
+    bar.max = Math.max(1, limit);
+    bar.value = Math.max(0, Math.min(used, bar.max));
+    bar.setAttribute("aria-label", label);
+    el(card, "small", `${remaining} remaining before hard cap (provider free ceiling: ${providerCap})`);
+    if ((bucket?.failed || 0) > 0 || (bucket?.quotaBlocked || 0) > 0) {
+      el(card, "small", `Failed: ${bucket.failed || 0} · Quota-blocked: ${bucket.quotaBlocked || 0}`, "adminWarning");
+    }
+  }
+  el(
+    panel,
+    "small",
+    "Strict zero-cost policy: paid SMS OTP, paid upgrades, and automatic overages are disabled. Sending stops automatically below Resend's free quota.",
+    "adminHelp",
+  );
+  const recent = Array.isArray(eu.recent) ? eu.recent : [];
+  const logBox = disclosure(panel, `Recent email deliveries (${recent.length})`, "rec-email-log", "adminRecordDetail");
+  if (!recent.length) {
+    el(logBox, "p", "No email delivery events recorded yet.", "adminHelp");
+  } else {
+    const wrap = el(logBox, "div", "", "recentScroll");
+    const body = overviewTable(wrap, ["Time (PHT)", "Kind", "Status", "Detail"]);
+    for (const item of recent) {
+      const tr = body.insertRow();
+      el(tr, "td", item.created_at ? placementTime(item.created_at) : "—");
+      el(tr, "td", readableKey(item.kind || "email"));
+      el(tr, "td", item.status || "—");
+      el(tr, "td", item.error_code ? item.error_code : item.provider_id ? String(item.provider_id).slice(0, 14) : "—");
+    }
+  }
+  return panel;
+}
+
+function mountAccountRecovery(host) {
+  el(host, "h2", "Account recovery");
+  el(
+    host,
+    "p",
+    "Assist passengers and drivers who lost both their password and verified email. Identity verification and Super Admin reauthentication are mandatory before issuing a short-lived single-use recovery token. Passwords, OTP codes, and passkey private keys are never viewable.",
+    "overviewNote",
+  );
+  const sync = el(host, "p", "Loading account recovery queue…", "adminSync");
+  sync.setAttribute("role", "status");
+  const tokenBanner = el(host, "div", "", "recTokenBanner");
+  tokenBanner.hidden = true;
+  const bodyHost = el(host, "div", "", "recWorkspace");
+
+  let filterStatus = "all";
+  let searchQuery = "";
+  let currentReport = null;
+  let loading = false;
+
+  function showIssuedToken(issued) {
+    tokenBanner.replaceChildren();
+    if (!issued) {
+      tokenBanner.hidden = true;
+      return;
+    }
+    tokenBanner.hidden = false;
+    el(tokenBanner, "strong", `One-time recovery token issued for ${issued.referenceNo}`);
+    el(
+      tokenBanner,
+      "p",
+      `Deliver this token only through your verified channel with the account holder. Valid until ${placementTime(issued.expiresAt)} (single use). All prior account sessions have been revoked. This token will not be shown again once dismissed.`,
+    );
+    const codeBox = el(tokenBanner, "div", issued.recoveryToken, "recTokenCode");
+    codeBox.setAttribute("tabindex", "0");
+    const acts = el(tokenBanner, "div", "", "adminActions");
+    button(acts, "Copy token", () => {
+      navigator.clipboard?.writeText(issued.recoveryToken).then(
+        () => { $("#notice").textContent = "Recovery token copied to clipboard."; },
+        () => { $("#notice").textContent = "Select and copy the token manually."; },
+      );
+    }, true);
+    button(acts, "Dismiss token", () => {
+      tokenBanner.replaceChildren();
+      tokenBanner.hidden = true;
+    });
+  }
+
+  function renderReport(data) {
+    currentReport = data;
+    bodyHost.replaceChildren();
+    renderEmailQuotaPanel(bodyHost, data.emailUsage);
+
+    const requests = Array.isArray(data.requests) ? data.requests : [];
+    const counts = requests.reduce((acc, r) => {
+      acc[r.status] = (acc[r.status] || 0) + 1;
+      return acc;
+    }, {});
+    const summaryBar = el(bodyHost, "div", "", "locStats");
+    for (const [lbl, val] of [
+      ["Pending", counts.pending || 0],
+      ["Approved", counts.approved || 0],
+      ["Completed", counts.completed || 0],
+      ["Rejected", counts.rejected || 0],
+    ]) {
+      const box = el(summaryBar, "article", "");
+      el(box, "small", lbl);
+      el(box, "b", String(val));
+    }
+
+    const tools = el(bodyHost, "div", "", "adminListTools");
+    const qInput = el(tools, "input", "");
+    Object.assign(qInput, {
+      type: "search",
+      placeholder: "Search reference, mobile, or account name",
+      value: searchQuery,
+      id: "search-account-recovery",
+    });
+    qInput.setAttribute("aria-label", "Search account recovery requests");
+    const statusSel = el(tools, "select", "");
+    statusSel.setAttribute("aria-label", "Filter recovery status");
+    for (const [val, lbl] of [
+      ["all", "All statuses"],
+      ["pending", "Pending"],
+      ["approved", "Approved"],
+      ["completed", "Completed"],
+      ["rejected", "Rejected"],
+      ["expired", "Expired"],
+    ]) {
+      el(statusSel, "option", lbl).value = val;
+    }
+    statusSel.value = filterStatus;
+
+    const listCount = el(bodyHost, "p", "", "adminListCount");
+    listCount.setAttribute("role", "status");
+    const listWrap = el(bodyHost, "div", "", "adminList");
+
+    function renderList() {
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = requests.filter((r) => {
+        if (filterStatus !== "all" && r.status !== filterStatus) return false;
+        if (q && !`${r.referenceNo} ${r.mobile} ${r.maskedPhone} ${r.accountName} ${r.role} ${r.status} ${r.identityStatus}`.toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      });
+      listCount.textContent = filtered.length
+        ? `Showing ${filtered.length} of ${requests.length} recovery request${requests.length === 1 ? "" : "s"}`
+        : "No matching recovery requests.";
+      listWrap.replaceChildren();
+      if (!filtered.length) {
+        el(listWrap, "p", requests.length ? "No recovery requests match this filter." : "No account recovery requests have been submitted.", "overviewEmpty");
+        return;
+      }
+
+      const statusTone = { pending: "warn", approved: "ok", completed: "ok", rejected: "off", expired: "off" };
+      const idTone = { verified: "ok", in_review: "warn", unverified: "warn", failed: "off" };
+
+      for (const r of filtered) {
+        const card = el(listWrap, "article", "", "adminRecord recCard");
+        card.dataset.adminRecord = r.id;
+        const head = el(card, "div", "", "recCardHead");
+        el(head, "b", `${r.referenceNo} · ${r.accountName}`);
+        const badges = el(head, "div", "", "recBadges");
+        el(badges, "span", r.role === "driver" ? "Driver" : "Passenger", "locBadge");
+        el(badges, "span", r.status.toUpperCase(), "locBadge " + (statusTone[r.status] || ""));
+        el(badges, "span", "Identity: " + readableKey(r.identityStatus), "locBadge " + (idTone[r.identityStatus] || ""));
+
+        const meta = el(card, "dl", "", "recMetaGrid");
+        const pairs = [
+          ["Registered mobile", r.mobile || r.maskedPhone],
+          ["Account verification", r.accountVerificationStatus + (r.accountDisabled ? " · DISABLED" : "")],
+          ["Requested", placementTime(r.createdAt)],
+          ["Email on file", r.emailVerified ? `Verified (${r.maskedEmail})` : r.maskedEmail ? `Unverified (${r.maskedEmail})` : "None"],
+          ["User note", r.userReason || "—"],
+          ...(r.identityMethod ? [["Identity check", `${r.identityMethod} — ${r.identityEvidenceNote || ""}`]] : []),
+          ...(r.adminRemarks ? [["Admin remarks", r.adminRemarks]] : []),
+          ...(r.status === "approved" && r.tokenExpiresAt ? [["Token expires", placementTime(r.tokenExpiresAt)]] : []),
+          ...(r.completedAt ? [["Completed", placementTime(r.completedAt)]] : []),
+        ];
+        for (const [k, v] of pairs) {
+          const item = el(meta, "div", "");
+          el(item, "dt", k);
+          el(item, "dd", v);
+        }
+
+        if (r.status === "pending") {
+          const verifyBox = disclosure(card, "1. Record identity verification", "rec-verify-" + r.id, "adminRecordDetail");
+          const vForm = el(verifyBox, "form", "", "locForm");
+          const stLbl = el(vForm, "label", "Identity verification status");
+          const stSel = el(stLbl, "select", "");
+          for (const [val, txt] of [["in_review", "In review"], ["verified", "Verified"], ["failed", "Failed"]]) {
+            el(stSel, "option", txt).value = val;
+          }
+          stSel.value = r.identityStatus === "unverified" ? "verified" : r.identityStatus;
+          const mLbl = el(vForm, "label", "Verification method");
+          const mInp = el(mLbl, "input", "");
+          mInp.type = "text";
+          mInp.maxLength = 80;
+          mInp.required = true;
+          mInp.placeholder = "e.g. Government ID & Driver License match";
+          mInp.value = r.identityMethod || "";
+          const nLbl = el(vForm, "label", "Verification evidence notes (min 8 chars, no passwords/OTPs)", "locFormFull");
+          const nInp = el(nLbl, "textarea", "");
+          nInp.maxLength = 240;
+          nInp.required = true;
+          nInp.placeholder = "Summarize identity checks completed (do not store raw ID numbers)";
+          nInp.value = r.identityEvidenceNote || "";
+          const vActs = el(vForm, "div", "", "adminActions locFormFull");
+          const vBtn = button(vActs, "Save identity check", async () => {
+            vBtn.disabled = true;
+            try {
+              const updated = await adminRequest("recoveryVerify", {
+                id: r.id,
+                identityStatus: stSel.value,
+                identityMethod: mInp.value.trim(),
+                note: nInp.value.trim(),
+              });
+              $("#notice").textContent = `Identity status updated for ${r.referenceNo}.`;
+              if (host.isConnected) renderReport(updated);
+            } catch (err) {
+              $("#notice").textContent = err.message;
+            } finally {
+              vBtn.disabled = false;
+            }
+          }, true);
+
+          const approveBox = disclosure(card, "2. Approve & issue one-time recovery token", "rec-approve-" + r.id, "adminRecordDetail");
+          if (r.identityStatus !== "verified") {
+            el(approveBox, "p", "Identity verification must be saved as Verified before approval is allowed.", "adminWarning");
+          }
+          const aForm = el(approveBox, "form", "", "locForm");
+          const remLbl = el(aForm, "label", "Administrator remarks (min 6 chars)", "locFormFull");
+          const remInp = el(remLbl, "input", "");
+          remInp.type = "text";
+          remInp.maxLength = 240;
+          remInp.placeholder = "e.g. Identity verified via video call and license match";
+          const keyLbl = el(aForm, "label", "Re-enter Super Admin key to authorize", "locFormFull");
+          const keyInp = el(keyLbl, "input", "");
+          keyInp.type = "password";
+          keyInp.autocomplete = "off";
+          keyInp.placeholder = "Super Admin key (additional authentication)";
+          const aActs = el(aForm, "div", "", "adminActions locFormFull");
+          const aBtn = button(aActs, "Approve & revoke sessions", async () => {
+            if (r.identityStatus !== "verified") {
+              $("#notice").textContent = "Complete identity verification as Verified first.";
+              return;
+            }
+            if (remInp.value.trim().length < 6) {
+              $("#notice").textContent = "Enter administrator remarks (at least 6 characters).";
+              return;
+            }
+            if (!keyInp.value) {
+              $("#notice").textContent = "Re-enter the Super Admin key to confirm recovery approval.";
+              return;
+            }
+            if (!confirm(`Approve account recovery ${r.referenceNo} for ${r.accountName}? All active sessions will be revoked immediately and a 30-minute single-use token will be issued.`)) {
+              return;
+            }
+            aBtn.disabled = true;
+            try {
+              const updated = await adminRequest("recoveryApprove", {
+                id: r.id,
+                remarks: remInp.value.trim(),
+                adminKeyConfirm: keyInp.value,
+              });
+              keyInp.value = "";
+              $("#notice").textContent = `Recovery ${r.referenceNo} approved and sessions revoked.`;
+              if (host.isConnected) {
+                if (updated.issuedToken) showIssuedToken(updated.issuedToken);
+                renderReport(updated);
+              }
+            } catch (err) {
+              $("#notice").textContent = err.message;
+            } finally {
+              aBtn.disabled = false;
+            }
+          }, true);
+          aBtn.disabled = r.identityStatus !== "verified";
+        }
+
+        if (r.status === "pending" || r.status === "approved") {
+          const rejectBox = disclosure(card, "Reject request", "rec-reject-" + r.id, "adminRecordDetail");
+          const rejForm = el(rejectBox, "form", "", "locForm");
+          const rejLbl = el(rejForm, "label", "Rejection reason (min 6 chars)", "locFormFull");
+          const rejInp = el(rejLbl, "input", "");
+          rejInp.type = "text";
+          rejInp.maxLength = 240;
+          rejInp.placeholder = "e.g. Identity verification could not be confirmed";
+          const rejActs = el(rejForm, "div", "", "adminActions locFormFull");
+          const rejBtn = button(rejActs, "Reject recovery request", async () => {
+            if (rejInp.value.trim().length < 6) {
+              $("#notice").textContent = "Enter a rejection reason (at least 6 characters).";
+              return;
+            }
+            if (!confirm(`Reject account recovery ${r.referenceNo}?`)) return;
+            rejBtn.disabled = true;
+            try {
+              const updated = await adminRequest("recoveryReject", {
+                id: r.id,
+                remarks: rejInp.value.trim(),
+              });
+              $("#notice").textContent = `Recovery ${r.referenceNo} rejected.`;
+              if (host.isConnected) renderReport(updated);
+            } catch (err) {
+              $("#notice").textContent = err.message;
+            } finally {
+              rejBtn.disabled = false;
+            }
+          });
+        }
+      }
+    }
+
+    qInput.oninput = () => { searchQuery = qInput.value; renderList(); };
+    statusSel.onchange = () => { filterStatus = statusSel.value; renderList(); };
+    renderList();
+
+    const history = Array.isArray(data.history) ? data.history : [];
+    const auditBox = disclosure(bodyHost, `Recovery activity & audit history (${history.length})`, "rec-audit-history");
+    if (!history.length) {
+      el(auditBox, "p", "No recovery audit events recorded yet.", "adminHelp");
+    } else {
+      for (const h of history) {
+        const row = el(auditBox, "div", "", "recAuditRow");
+        el(row, "strong", (actionNames[h.action] || readableKey(h.action)) + " · " + String(h.target || "").slice(0, 12));
+        el(row, "small", placementTime(h.at) + " · Actor: " + String(h.actor || "system").slice(0, 14));
+        if (h.detail && h.detail !== "{}") {
+          try {
+            const parsed = typeof h.detail === "string" ? JSON.parse(h.detail) : h.detail;
+            const summary = Object.entries(parsed).map(([k, v]) => `${readableKey(k)}: ${String(v)}`).join(" · ");
+            if (summary) el(row, "small", summary);
+          } catch {}
+        }
+      }
+    }
+  }
+
+  async function load() {
+    if (!host.isConnected || loading) return;
+    loading = true;
+    try {
+      const data = await adminRequest("recoveryList");
+      if (!host.isConnected) return;
+      if (latestData && data.emailUsage) latestData.emailUsage = data.emailUsage;
+      sync.textContent = "Updated " + placementTime(data.generatedAt || Date.now());
+      renderReport(data);
+    } catch (err) {
+      if (host.isConnected) {
+        sync.textContent = err.message || "Could not load recovery queue. Use Refresh to retry.";
+      }
+    } finally {
+      loading = false;
+    }
+  }
+
+  refreshRecovery = load;
+  load();
+}
+
 const adminSections = [
-  ["Operations", [["Overview", "Overview"], ["Accounts", "Accounts"], ["Drivers", "Drivers"], ["Rides", "Live rides"]]],
+  ["Operations", [["Overview", "Overview"], ["Accounts", "Accounts"], ["Account Recovery", "Account recovery"], ["Drivers", "Drivers"], ["Rides", "Live rides"]]],
   ["Safety", [["Safety", "Safety & SOS"], ["Compliance", "Compliance"]]],
   ["Money & pricing", [["Wallet", "Test credits"], ["Revenue", "Revenue"], ["Sponsored", "Driver advertising"], ["Fares & tariffs", "Fares & tariffs"]]],
   ["System", [["Coverage", "Service area"], ["Routing & usage", "Service status"], ["Activity", "Activity log"], ["Simulation", "Ride simulator"]]],
@@ -222,6 +630,14 @@ const actionNames = {
   importLocations: "Imported locations dataset", saveNavConfig: "Updated routing & navigation policy",
   restoreLocations: "Restored location database revision", restoreNavConfig: "Restored navigation policy revision",
   restoreCoverage: "Restored service area revision",
+  emailVerify: "Verified email address", emailChange: "Changed verified email address",
+  forgotPasswordReset: "Reset password via email OTP", changePassword: "Changed account password",
+  passkeyAdd: "Enrolled a passkey", passkeyRevoke: "Revoked a passkey",
+  revokeSession: "Ended a device session", securityPrefs: "Updated security notification preferences",
+  createRecovery: "Generated backup recovery code", resetPassword: "Reset password via recovery code",
+  adminRecoveryRequest: "Submitted account recovery request", adminRecoveryIdentity: "Updated recovery identity verification",
+  adminRecoveryApprove: "Approved account recovery & issued token", adminRecoveryReject: "Rejected account recovery request",
+  adminRecoveryComplete: "Completed Super Admin-assisted recovery",
 };
 function readableKey(value) {
   return String(value ?? "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]/g, " ");
@@ -385,7 +801,7 @@ function refreshVisible() {
   updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
-  if (tab==="Coverage" || tab==="Safety" || tab==="Compliance" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
+  if (tab==="Coverage" || tab==="Safety" || tab==="Compliance" || tab==="Account Recovery" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts", "Rides", "Wallet", "Activity"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
@@ -720,13 +1136,14 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
   for (const [label, count, target] of [
     ["Driver applications", data.drivers.filter(d => d.check.state === "pending").length, "Drivers"],
     ["Sponsorship requests", data.drivers.filter(d => d.ad?.state === "pending").length, "Sponsored"],
+    ["Account recovery", data.recoveryPending || 0, "Account Recovery"],
   ]) {
     const row = queueBody.insertRow();
     el(row, "th", label).scope = "row";
     const cell = el(row, "td", "");
     el(cell, "span", count, "queueCount" + (count ? " needsReview" : ""));
     const action = button(el(row, "td", ""), count ? "Review" : "Open", () => selectTab(target));
-    action.id = "queue-" + target.toLowerCase();
+    action.id = "queue-" + target.toLowerCase().replace(/\s+/g, "-");
     action.setAttribute("aria-label", action.textContent + " " + label.toLowerCase());
   }
 
@@ -1398,6 +1815,7 @@ function draw(data, preserveInputs = true) {
   const actions = el(toolbar, "div", "", "adminActions");
   const refresh = button(actions, "Refresh", () => {
     if(tab==="Safety" || tab==="Compliance")return refreshSafety?.();
+    if(tab==="Account Recovery")return refreshRecovery?.();
     if (tab === "Revenue") {
       if (main.querySelector(".revPanel[aria-busy=true]")) return;
       return revenueView?.refresh();
@@ -1410,6 +1828,7 @@ function draw(data, preserveInputs = true) {
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
   button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   refreshSafety=null;
+  refreshRecovery=null;
   if(tab!=="Safety"){
     const notice=button(main,"",()=>selectTab("Safety"));
     notice.className="safetyNotice";
@@ -1419,6 +1838,10 @@ function draw(data, preserveInputs = true) {
   }
   if(tab==="Safety" || tab==="Compliance"){
     mountSafety(el(main,"section","","overviewPanel"),tab==="Compliance");
+    return;
+  }
+  if(tab==="Account Recovery"){
+    mountAccountRecovery(el(main,"section","","overviewPanel"));
     return;
   }
   if (tab === "Revenue") {
@@ -1457,7 +1880,7 @@ function draw(data, preserveInputs = true) {
   for (const [label, value, context] of [
     ["Online drivers", data.drivers.filter((d) => d.online).length, data.drivers.length + " driver accounts"],
     ["Active rides", data.active, "Open requests and trips"],
-    ["Needs review", data.drivers.filter(d => d.check.state === "pending").length + data.drivers.filter(d => d.ad?.state === "pending").length, "Driver and ad requests"],
+    ["Needs review", data.drivers.filter(d => d.check.state === "pending").length + data.drivers.filter(d => d.ad?.state === "pending").length + (data.recoveryPending || 0), "Driver, ad and recovery requests"],
     ["Settled rides", data.totals[0], "All time"],
   ]) {
     const item = el(stats, "div", "");
@@ -2232,6 +2655,11 @@ function drawRouting(usage, countsOpen = false, budgetOpen = false) {
       });
       if (tab === "Routing & usage") $("#notice").textContent = "Routing and navigation policy saved live.";
     }, true);
+  }
+
+  if (latestData?.emailUsage) {
+    const emailBox = routingDisclosure(host, "Email OTP & security delivery (Resend free quota)", "email-quota-status", "routingNotes");
+    renderEmailQuotaPanel(emailBox, latestData.emailUsage);
   }
 
   const help = routingDisclosure(host, "How usage limits work", "routing-help", "routingHelp");
