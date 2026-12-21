@@ -2225,6 +2225,16 @@ class Pilot {
     }
     if(path==="/api/pilot"&&q.op==="resolveTicket")return resolveTicket(this,q);
     if (path === "/admin/placements") {
+      if (this.env.OFFICIAL_DB) {
+        const identity=this.env.officialOwner;
+        check(identity && request.headers.get("X-MW-Browser")==="1" &&
+          request.headers.get("Origin")===new URL(request.url).origin,"Owner sign-in required.",403);
+        if (q.op !== "unlock") {
+          check(/^mwa\.[a-f0-9]{32}$/.test(token) && await this.first(
+            "SELECT 1 FROM audit WHERE action='ownerBootstrap' AND target=?",identity),
+            "Owner sign-in required.",403);
+        }
+      }
       if (q.op === "unlock") {
         await this.throttle(ip);
         const adminBucket = await this.throttleAccount("admin", "console");
@@ -2240,6 +2250,11 @@ class Pilot {
           Date.now() + 900000,
         );
         this.add("DELETE FROM owners WHERE expires<=?", Date.now());
+        if(this.env.OFFICIAL_DB) {
+          // Atomic with the session insert. A policy change cannot re-bootstrap a different owner.
+          this.add("INSERT INTO audit(at,actor,action,target,detail) SELECT ?,'admin','ownerBootstrap',?,'{}' WHERE NOT EXISTS (SELECT 1 FROM audit WHERE action='ownerBootstrap')",Date.now(),this.env.officialOwner);
+          this.guard("SELECT 1 FROM audit WHERE action='ownerBootstrap' AND target=?",this.env.officialOwner);
+        }
         this.audit("unlock", "console");
         await this.commit();
         if (request.headers.get("X-MW-Browser") === "1") {
@@ -2439,6 +2454,11 @@ export default {
     // Admin remains on the existing Cloudflare Access protected hostname.
     if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))
       return new Response("Not found", { status: 404 });
+    if (official && env.officialOwner && path==="/admin/readiness") {
+      const status=await env.DB.prepare("SELECT (SELECT count(*) FROM audit WHERE action='ownerBootstrap') owners, (SELECT count(*) FROM account_recovery) recovery, (SELECT coalesce(r.enabled,0) FROM settings s LEFT JOIN revenue_config r ON r.id=s.id WHERE s.id=1) enabled").first();
+      const safe=status && status.enabled===0 && status.owners<=1 && Number.isInteger(status.recovery);
+      return Response.json({ready:!!safe,ownerConfigured:status?.owners===1},{status:safe?200:503,headers:{"Cache-Control":"private, no-store"}});
+    }
     if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
     if (path === "/api/locations") {
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
@@ -2468,7 +2488,7 @@ export default {
           env.TEST_DB && !env.DB && env.MW_PRODUCTION_MODE !== "true" &&
           path !== "/api/v2/webhooks/payment", "Isolated test configuration required.", 403);
         env = { ...env, DB: env.TEST_DB, MW_ROAD_FARES: "true" };
-      } else if (url.hostname.endsWith(".pages.dev"))
+      } else if (!official && url.hostname.endsWith(".pages.dev"))
         check(url.origin === "https://matiwheels-pilot.pages.dev", "Preview access disabled.", 403);
       if (path === "/api/v2/webhooks/payment")
         return await handlePaymentWebhook(request, env, headers);

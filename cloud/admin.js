@@ -1595,7 +1595,7 @@ function draw(data, preserveInputs = true) {
       try {
         const res = await fetch("/admin/placements", {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+          headers: { "X-MW-Browser": "1", "Content-Type": "application/json", Authorization: "Bearer " + key },
           body: JSON.stringify({ op: "ledgerExport" }),
           signal: AbortSignal.timeout(12000),
         });
