@@ -542,16 +542,10 @@ function drawRidePanel(ctx, vehicles, index, phase) {
     if(name==='mw-sedan')return root.querySelector('.ride-still');
     const img=new Image();img.src='/assets/'+name+'.webp';return img;
   });
-  const names=['Our rides','Sedan','Red BaoBao','Raider'];
-  const [back,toggle,next]=root.querySelectorAll('button');
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
   let index=0,playing=!motion.matches,timer,frame,visible=true;
   function display(){
     drawRidePanel(ctx,vehicles,index,0);
-    root.querySelector('b').textContent='0'+(index+1);
-    root.querySelector('span').textContent=names[index];
-    toggle.textContent=playing?'Ⅱ':'▶';
-    toggle.setAttribute('aria-label',playing?'Pause slideshow':'Play slideshow');
     clearTimeout(timer);cancelAnimationFrame(frame);
     if(playing && visible && !document.hidden)timer=setTimeout(advance,3350);
   }
@@ -568,14 +562,10 @@ function drawRidePanel(ctx, vehicles, index, phase) {
   Promise.all(vehicles.map(img=>img.decode())).then(()=>{
     display();
     root.classList.add('ready');
-    toggle.parentElement.hidden=false;
-    back.onclick=()=>{index=(index+3)%4;display();};
-    next.onclick=()=>{index=(index+1)%4;display();};
-    toggle.onclick=()=>{playing=!playing;display();};
     motion.addEventListener('change',()=>{playing=!motion.matches;display();});
     document.addEventListener('visibilitychange',display);
     if('IntersectionObserver' in window)new IntersectionObserver(([entry])=>{
       visible=entry.isIntersecting;display();
     }).observe(root);
-  }).catch(()=>{}); // Keep the static sedan and ride link if a file is unavailable.
+  }).catch(()=>{}); // Keep the static sedan if a file is unavailable.
 })();
