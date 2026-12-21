@@ -39,7 +39,9 @@ with sync_playwright() as engines:
                 assert cards.count()==5
                 for link in cards.all():
                     link.scroll_into_view_if_needed()
-                    link.locator("img").evaluate("img=>img.decode()")
+                    photo = link.locator("img")
+                    page.wait_for_function("img => img.complete && img.naturalWidth > 0", arg=photo.element_handle(),timeout=6000)
+                    photo.evaluate("img=>img.decode()")
                     assert link.bounding_box()["height"]>=220
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 if width in (390,1366):
