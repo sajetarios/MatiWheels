@@ -1,36 +1,32 @@
-# MatiWheels official production database — provisioning boundary
+# Official D1 pre-launch record
 
-The fictional pilot records at `matiwheels-pilot.pages.dev` are NOT production data.
+Cloudflare D1 matiwheels-production was created on 2026-12-21 in the
+MatiWheels account with an Asia Pacific placement hint. Its UUID is
+90795bf4-afd4-4bfb-b9a1-730f14c92f23. The initial application object count
+was zero. The SQL in cloud/migrations on feature/central-pilot was applied
+through the D1 console in order, without Wrangler migration history.
+Do not replay these files. Reconcile migration history before using Wrangler.
 
-## Scope of this change
+- 0001.sql at Git blob 4ab7ab5f017c14e3440bf8ef690b966327359073
+- 0002-routing.sql at Git blob 310adb2b9d1681a8ce19247c166d4e58a323e3d8
+- 0003-production-hardening.sql at Git blob c6416e0492e9cfa4fc3c374f0ac9c186d44a4b8c
+- 0004-revenue.sql at Git blob e74b25c8ee81825d39316b2f40eb11f566944a20
+- 0005-safety.sql at Git blob 33c398a396574685ae47850dc7d68a88a0fe001e
+- 0006-driver-reviews.sql at Git blob 3a0f9dd276e6c9bff3c5a5a0948539e743a3b61f
+- 0007-service-area.sql at Git blob 83e72f57e8881f7781aa6db372ce1dcea7b3cfab
+- 0008-alerts.sql at Git blob 8d5ad37e5b3c7f81306233d93a4feb6cd7c022c9
+- 0009-locations-nav.sql at Git blob 5b099cf8f2f77e976541c9cd04c0b2516ce71aef
 
-This branch adds a non-destructive Cloudflare D1 **provisioning utility** only.
-No production database, application bindings, migrations, or domain cutover are
-claimed until Cloudflare reports actual success. The application source is on feature/central-pilot. Its cloud/worker.js uses
-env.DB and its nine SQL migrations live in cloud/migrations. Local SQLite
-replay produced 39 tables and 67 indexes including automatic indexes, with
-only one settings row. Recheck the exact release revision before applying.
-The existing deployment workflow preserves pilot dashboard bindings.
-Keep its MW_PRODUCTION_D1_ID scoped to the pilot. Never reuse it for the
-official site. Verify the actual live bindings independently and use a
-separate Pages project. The blank-schema check is for pre-migration use only.
-A successful check cannot establish ownership or rule out other bindings.
+The live result was 39 tables, 67 indexes including automatic indexes,
+one settings row and zero rows across all other tables. Foreign key check
+returned no violations and quick_check returned ok. Time Travel showed
+seven days. A remote restore drill remains outstanding.
 
-### Create the empty D1 database, when Cloudflare credentials are available
-
-Using a Cloudflare API token scoped to D1 edit in the intended account:
-
-```bash
-export CLOUDFLARE_ACCOUNT_ID="your-account-id"
-export CLOUDFLARE_API_TOKEN="set-outside-git"
-node scripts/provision-production-d1.mjs
-```
-
-Alternatively, manually run the `Provision isolated MatiWheels production D1`
-GitHub Actions workflow after setting these as protected production-infrastructure environment secrets.
-The operation does not delete or import any records, and checks whether a D1
-database named `matiwheels-production` already exists before creating one.
-**Do not add database tokens or user data to the repository.**
+The manual Verify isolated MatiWheels production D1 workflow checks this
+initial state only. It will fail once legitimate data exists. Never delete
+data to make this check pass. Use the protected production-infrastructure
+environment for Cloudflare credentials. Never reuse the pilot deployment
+workflow or change its DB binding to the official database.
 
 ### Mandatory gates before any official site or PWA/APK cutover
 
@@ -38,9 +34,7 @@ database named `matiwheels-production` already exists before creating one.
    identity provider, DB technology, buckets, and old domain bindings. Confirm
    D1 is compatible with the actual backend; if not, use that backend's supported
    database engine instead.
-2. Apply actual application schema/migrations to the new production database
-   only. Do not seed production with demo users, vehicles, rides, documents or
-   transactions.
+2. Verify the migration baseline above against the release revision.
 3. Provision separate production auth/project secrets and uploads storage. Pilot
    and production must have no shared writable database or storage credentials.
 4. Create the official Super Admin with an audited one-time bootstrap;
