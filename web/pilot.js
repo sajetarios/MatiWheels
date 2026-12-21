@@ -258,6 +258,11 @@ async function goOnlineGPS(){
 document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMatchingWatch();if(t?.role==='driver'&&!t.trip&&!t.online)$('go').disabled=false}else syncMatchingWatch()})
 window.addEventListener('pagehide',stopMatchingWatch)
 const note=s=>$('note').textContent=s
+// A late tile error must not replace a blocking pickup or coverage message.
+function mapNotice(message){
+ const problem=pickupActive()?pickupProblem():''
+ note(problem||message)
+}
 for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
 $('b').value=1
 const seatLimit=[6,1,5]
@@ -796,7 +801,7 @@ function paint(force){
    })
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{stamp++;manualPickup(p);if(driver)manualMatching=true;paint(false)},note,{passenger:!driver,onDestPin:p=>{stamp++;destDraft=p;paint(false)},mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+ if(!view&&window.L)view=streets($('map'),p=>{stamp++;manualPickup(p);if(driver)manualMatching=true;paint(false)},mapNotice,{passenger:!driver,onDestPin:p=>{stamp++;destDraft=p;paint(false)},mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
   if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
