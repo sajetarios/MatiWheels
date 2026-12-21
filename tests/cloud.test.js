@@ -1109,22 +1109,51 @@ test("Pages Worker and persistent D1", async (t) => {
     const tab = await send(login);
     assert.match(tab.data.token,/^mwt\.[a-f0-9]{32}$/);
     assert.doesNotMatch(tab.cookies[0],/Max-Age/);
-    const saved = await send({...login,remember:true});
+    const legacy = await send({...login,remember:true});
+    assert.match(legacy.cookies[0],/Max-Age=86400$/);
+    const renew = {op:"get",renewTrusted:true};
+    for (const original of [tab,legacy]) {
+      const result = await send(renew,original.data.token.replace("mwt.","mwp."),original.cookie);
+      assert.equal(result.cookies.length,0);
+    }
+    const saved = await send({...login,remember:true,trustedDays:30});
     assert.match(saved.data.token,/^mwp\.[a-f0-9]{32}$/);
-    assert.match(saved.cookies[0],/^__Host-mw-.*; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400$/);
+    assert.match(saved.cookies[0],/^__Host-mw-.*; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000$/);
     assert.ok(!JSON.stringify(saved.data).includes(saved.cookie.split("=")[1]));
     await send({op:"get"},saved.data.token,"",401);
     await send({op:"get"},saved.data.token,tab.cookie,401);
     await send({op:"get"},"",saved.cookie,401);
+    const sessionKey = entry => createHmac("sha256",bindings.MW_PEPPER)
+      .update("trusted-session:"+entry.data.token.slice(4)+entry.cookie.split("=")[1]).digest("hex");
+    const expiry = async entry => (await db.prepare("SELECT expires FROM sessions WHERE digest=?")
+      .bind(sessionKey(entry)).first()).expires;
+    const age = (entry,until) => db.prepare("UPDATE sessions SET expires=? WHERE digest=?")
+      .bind(until,sessionKey(entry)).run();
+    assert.ok(await expiry(saved) > Date.now()+29*DAY);
+    const short = Date.now()+600000;
+    await age(saved,short);
     await send({op:"get"},saved.data.token,saved.cookie);
+    assert.equal(await expiry(saved),short);
+    const refreshed = await send(renew,saved.data.token,saved.cookie);
+    assert.match(refreshed.cookies[0],/Max-Age=2592000$/);
+    assert.equal(refreshed.cookie,saved.cookie);
+    assert.ok(await expiry(saved) > Date.now()+29*DAY);
+    assert.equal((await send(renew,saved.data.token,saved.cookie)).cookies.length,0);
     const next = await send({op:"switchMode",proof:saved.data.proof},saved.data.token,saved.cookie);
     assert.match(next.cookies[0],/Max-Age=0$/);
     assert.equal(next.data.role,driver);
     assert.notEqual(next.data.token,saved.data.token);
     await send({op:"get"},saved.data.token,saved.cookie,401);
+    assert.ok(await expiry(next) > Date.now()+29*DAY);
+    await age(next,short);
+    const driverRefresh = await send({...renew,role:driver},next.data.token,next.cookie);
+    assert.match(driverRefresh.cookies[0],/Max-Age=2592000$/);
     const out = await send({op:"logout",role:driver},next.data.token,next.cookie);
     assert.match(out.cookies[0],/Max-Age=0$/);
-    await send({op:"get",role:driver},next.data.token,next.cookie,401);
+    await send({...renew,role:driver},next.data.token,next.cookie,401);
+    const expired = await send({...login,remember:true,trustedDays:30});
+    await age(expired,Date.now()-1);
+    await send(renew,expired.data.token,expired.cookie,401);
     await db.prepare("UPDATE sessions SET expires=0").run();
     await send({op:"get"},tab.data.token,tab.cookie,401);
   });
