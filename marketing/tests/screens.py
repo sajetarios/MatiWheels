@@ -18,9 +18,11 @@ with sync_playwright() as engines:
             for route in ["/","/mati-city-fare-calculator/","/mati-to-dahican-beach/","/mati-city-car-motorcycle/","/privacy/","/getting-around-mati-city/","/mati-city-pedicab/","/404.html"]:
                 page.goto("http://127.0.0.1:8090"+route)
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (engine.name, width, route)
-                if route == "/mati-to-dahican-beach/":
+                if route not in ("/","/privacy/","/404.html"):
                     assert page.locator(".shore").evaluate("img=>img.naturalWidth>0")
-                    assert page.locator(".fare-link").get_attribute("href")=="/mati-city-fare-calculator/"
+                    href = "#fares" if route == "/mati-city-fare-calculator/" else "/mati-city-fare-calculator/"
+                    assert page.locator(".fare-link").get_attribute("href")==href
+                    assert page.locator(".beach-photo a[rel=license]").count()==1
                     page.locator(".phrases summary").nth(1).click()
                     assert page.locator(".phrases details p").nth(1).is_visible()
                 if route != "/": continue
