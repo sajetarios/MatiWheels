@@ -89,15 +89,22 @@ main{padding:16px 15px calc(106px + env(safe-area-inset-bottom))}#bar{border-rad
 #pending .enroll button{width:auto;margin:0}
  /* Keep partially initialized account controls out of view and keyboard focus. */
  #mwBoot~main{display:none!important}
- #mwBoot{position:fixed;inset:0;display:grid;align-content:center;justify-items:center;gap:14px;background:#f8f9f5;color:#121412;font:16px system-ui;text-align:center;padding:24px}
- #mwBoot strong{font-size:24px;font-style:italic;letter-spacing:-1px;background:#17191c;color:white;border-radius:32px;padding:8px 24px}
- #mwBoot a{background:#b5d94c;color:#111;padding:12px 24px;border-radius:24px;font-weight:700;text-decoration:none}
+ #mwBoot{position:fixed;inset:0;display:grid;align-content:center;justify-items:center;gap:10px;background:#17191c;color:#d1d7d3;font:14px system-ui;text-align:center;padding:24px}
+ #mwBoot strong{font-size:22px;font-style:italic;letter-spacing:-1px;background:#17191c;color:white;border-radius:32px;padding:8px 24px}
+ #mwBoot a{background:#c0dcae;color:#172216;padding:12px 22px;border-radius:24px;font-weight:600;text-decoration:none}
+ #mwBoot a[hidden]{display:none!important}
+ #mwBoot a.mw-signin{background:transparent;color:#d1d7d3;text-decoration:underline}
+ #mwBoot:not([data-ready]) a{animation:mwBootDelay 8s step-end}
+ #mwBoot:not([data-ready]) strong,#mwBoot:not([data-ready]) span,#mwBoot[data-ready=checking] strong,#mwBoot[data-ready=checking] span{animation:mwBootAppear .15s ease .45s backwards}
+ @keyframes mwBootAppear{from{opacity:0}to{opacity:1}}
+ @media(prefers-reduced-motion:reduce){#mwBoot strong,#mwBoot span{animation:none!important}}
+ @keyframes mwBootDelay{from{visibility:hidden}to{visibility:visible}}
  </style>
 <link rel="stylesheet" href="/driver-review.css?v=2">
 <body>
 <div id="mwBoot" role="status">
 <strong>MatiWheels</strong>
-<span>Starting MatiWheels… If the app does not open, retry below.</span>
+<span>Opening MatiWheels…</span>
 <noscript>Enable JavaScript to continue.</noscript>
 <a href="">Retry loading</a>
 </div>
