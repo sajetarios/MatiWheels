@@ -277,9 +277,11 @@ function changeType(index){
  recalc();
 }
 tabs.forEach((tab,i)=>tab.onclick=()=>{
- if(ride!==i)document.querySelectorAll('.mw-options button')[i].click();
+ if(ride===i)return;
+ if(stage)document.querySelectorAll('.mw-options button')[i].click();
+ else changeType(i);
 });
-stage.addEventListener('ridechange',e=>{if(ride!==e.detail)changeType(e.detail)});
+stage?.addEventListener('ridechange',e=>{if(ride!==e.detail)changeType(e.detail)});
 el('variant').onchange=()=>{
  if(ride===0)carOption=el('variant').value;
  recalc();
