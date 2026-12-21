@@ -1,7 +1,7 @@
 ;(() => {
   const help = document.createElement('details')
   help.id = 'accountRecovery'
-  help.innerHTML = `<summary>Forgot password or need a recovery code?</summary>
+  help.innerHTML = `<summary>Password and recovery codes</summary>
     <form method="post">
       <label>Action<select name="op"><option value="resetPassword">Reset my password</option><option value="createRecovery">Create a recovery code</option></select></label>
       <label>Account<select name="role"><option value="passenger">Passenger</option><option value="driver">Driver</option></select></label>
@@ -13,6 +13,7 @@
     </form>`
   $('auth').after(help)
   const terms=document.createElement('details')
+  terms.id='accountTerms'
   terms.innerHTML=`<summary>Privacy Policy and Terms of Service</summary>
   <p>Use your own details. Protect your password and recovery code. Driver access requires identity, vehicle and document approval. Paid rides and payments are unavailable.</p>
   <p>We use your number for account access and driver documents for verification. A trusted device stays signed in for 30 days, renewed with use. Sign out on shared devices.</p>

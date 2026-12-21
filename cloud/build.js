@@ -34,7 +34,6 @@ if (official) {
     if(file==='auth.js'){
       body+='\n'+await readFile('cloud/official-login.js','utf8')
     }
-    if(file==='auth.css')body+='\n#login details{color:#364131;overflow-wrap:anywhere}#login details summary{cursor:pointer;padding:12px 0}#login details a{color:#365802}#accountRecovery form{padding:16px;background:#f3f5ee;border-radius:18px}#accountRecovery label{display:block;margin-bottom:12px}#accountRecovery [hidden]{display:none}#accountRecovery output{display:block;user-select:text;padding:12px 0}'
     if(file.endsWith('index.html'))body=body.replace('<html ', '<html data-official="true" ')
       .replace(/<label id=oldBox hidden>.*?<\/label>/,'<div id=oldBox hidden><input id=previous type=hidden disabled></div>')
       .replace('<button type=button id=linkAccount>Link existing profile</button>','<button type=button id=linkAccount hidden disabled></button>')
