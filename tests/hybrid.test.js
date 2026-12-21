@@ -92,3 +92,19 @@ test('Android installer needs a recent successful idle session, including after 
   }
  }
 });
+
+test('driver shift tracking only activates on a capable signed-in host',async()=>{
+ const {api,sent,reply}=host('driver');
+ api.bind('driver',key);
+ assert.ok(!api.shifts);
+ reply(sent[0],{shifts:true});
+ await Promise.resolve();
+ assert.equal(api.shifts,true);
+ const start=api.send('shiftOn','driver',key);
+ assert.equal(sent[1].op,'shiftOn');
+ reply(sent[1],{});
+ await start;
+ api.logout('driver',key);
+ reply(sent[2],{});
+ assert.equal(api.shifts,false);
+});
