@@ -177,8 +177,8 @@ let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGenerati
 function matchingSampleFrom(p){
  const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
  const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
- if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<0||accuracy>100||!Number.isFinite(time)||Date.now()-time>30000||time-Date.now()>5000)return null
- return {pos:rounded(pos),accuracy:Math.ceil(accuracy),time,speed:p.coords.speed}
+ if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<=0||accuracy>50||!Number.isFinite(time)||Date.now()-time>20000||time-Date.now()>2000)return null
+ return {pos:pos.map(x=>Math.round(x*1e5)/1e5),accuracy:Math.ceil(accuracy),time,speed:p.coords.speed}
 }
 function stopMatchingWatch(){
  matchingRelease?.();matchingRelease=null
@@ -230,7 +230,7 @@ function syncMatchingWatch(){
 }
 function matchingFields(){
  syncMatchingWatch()
- return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=30000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
+ return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=20000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
 }
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
@@ -241,7 +241,7 @@ async function selectedMatching(){
 async function goOnlineGPS(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
  if(manualMatching)return selectedMatching()
- if(!confirm('Go online using GPS? With notifications enabled, you can receive requests at your last stop for up to one hour away. Native apps can update your location in the background. Go offline before leaving if GPS is paused.'))return
+ if(!confirm('Go online using GPS? TomTom may use your location to estimate pickup time. With notifications enabled, you can receive requests at your last stop for up to one hour away. Native apps can update your location in the background. Go offline before leaving if GPS is paused.'))return
  const g=++matchingGeneration,session=token
  matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
  const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
@@ -249,7 +249,7 @@ async function goOnlineGPS(){
   if(!valid())return
   matchingStarting=false;$('go').disabled=false
   if(fix){manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,matchingFix:fix});return}
-  note('No accurate current GPS. Retry or explicitly use a fixed matching location.')
+  note('GPS needs a reading within 50 m. Enable precise location and retry, or choose a fixed pickup point.')
   await selectedMatching()
  }
  if(!navigator.geolocation?.getCurrentPosition||document.hidden){await done(null);return}
@@ -1033,9 +1033,23 @@ async function call(op,extra={}){
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
  if(recovered||JSON.stringify(t)!==JSON.stringify(data)){
+   const ended=!driver&&op==='get'&&t?.trip?.s===1&&!data.trip&&(t.trip.search||t.trip.favorite)?t.trip:null
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
    t=data;paint();refreshLive()
+   if(ended){
+    $('feedback').replaceChildren()
+    const prompt=ended.favorite?'Your favorite driver did not accept. Review this trip and find another driver?':'Search ended. Review the fare and continue searching?'
+    const again=add($('feedback'),prompt,()=>{
+     if(token!==requestToken||t?.trip)return
+     $('a').value=ended.a;$('b').value=ended.b;v=ended.v
+     capacity();$('n').value=ended.n
+     manualPickup(ended.pin||null);destDraft=ended.destPin||null
+     pickupNoteValue=ended.pickupNote||'';$('pickupNote').value=pickupNoteValue
+     paint(true);openChoice(v)
+    })
+    again.type='button'
+   }
  }
  if(op==='get'&&window.mwSecurity?.openPostSignupVerifyModal){
    let stashed=null
@@ -1806,6 +1820,12 @@ function tripActions(s,tr){
   }})
  }
  box.dataset.offer=offer
+ if(s===1&&!driver&&tr.search){
+  const {elapsed,radius,waiting}=tr.search
+  const status=add(box,(waiting?'Looking for available drivers':'Waiting for a driver to accept')+' · Within '+radius+' km · '+elapsed+' of 120 seconds')
+  status.setAttribute('role','status')
+  $('cancel').textContent='Cancel search'
+ }
  if(s===1&&tr.direct){
   $('title').textContent=tr.extra?(driver?'Awaiting approval':'Review pickup charge'):(driver?'Direct request':'Waiting for '+(tr.partner||'your driver'))
   if(tr.pendingCar)add(box,'Requested '+tr.partner+' · '+cardName(tr.pendingCar))
