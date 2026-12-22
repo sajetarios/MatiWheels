@@ -118,8 +118,11 @@ test("verify Access signature, application, validity and subject for the admin o
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { timingSafeEqual } from "node:crypto";
-import worker from "../out/official/_worker.js";
-import adminWorker from "../out/admin/_worker.js";
+import officialWorker from "../out/official/_worker.js";
+import standalone from "../out/admin/_worker.js";
+const shared = process.env.MW_TEST_HOSTED_ADMIN === "1";
+const worker = shared ? (await import("../out/hosted-admin/_worker.js")).default : officialWorker;
+const adminWorker = shared ? worker : standalone;
 async function exerciseWorker(assertion, key, signAdmin, other) {
   const db = createDB(
     readdirSync("cloud/migrations")
@@ -239,7 +242,7 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
       );
     for (const url of [
       ownerOrigin,
-      "https://app.matiwheels.com",
+      ...(shared ? [] : ["https://app.matiwheels.com"]),
       "https://preview.pages.dev",
       "https://matiwheels.com",
     ])
@@ -259,6 +262,18 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
       { MW_PRODUCTION_MODE: "false" },
     ])
       assert.equal((await get(origin, jwt, { ...cfg, ...bad })).status, 403);
+    if (shared) {
+      const app = "https://app.matiwheels.com";
+      const publicCfg = {...cfg, ASSETS:{fetch:()=>new Response("public fixture")}};
+      assert.equal(await (await get(app, "", publicCfg)).text(), "public fixture");
+      assert.equal((await get(app+"/admin/admin.js", jwt, publicCfg)).status, 404);
+      assert.equal((await get(origin+"/passenger/index.html")).status,404);
+      assert.equal((await get(origin+"/admin/admin.js", "")).status,403);
+      assert.match(await (await get(origin+"/admin/admin.js")).text(),/admin-section/);
+      const recovery = readFileSync("out/official/admin/index.html","utf8");
+      for (const [,path] of recovery.matchAll(/src="(\/static\/[^"]+)"/g))
+        assert.equal(await (await get(ownerOrigin+path,assertion,publicCfg)).text(), "public fixture");
+    }
     const page = await get();
     assert.equal(page.status, 200);
     assert.match(page.headers.get("Cache-Control"), /no-store/);
