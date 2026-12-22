@@ -483,7 +483,7 @@ def run(engine, name):
                 held_previous.append((route, result))
             else:
                 route.fulfill(json=result)
-        elif body["op"] == "request":
+        elif body["op"] in ("request","requestTestRide"):
             if mode.get("reject_booking"):
                 route.fulfill(status=409, json={"error": "Driver unavailable. Select again."})
             else:
@@ -652,6 +652,17 @@ def run(engine, name):
     assert favorite_booking.value.post_data_json["favorite"] is True
     assert favorite_booking.value.post_data_json["priceQuote"]["version"] == "approved-1"
     mode["tariff"] = False
+    PASSENGER["controlledBooking"] = True
+    p.reload()
+    p.locator("#sponsoredDrivers .featuredDriver").wait_for()
+    p.locator('#monthlyDrivers [data-driver-ref="paid-test"] button').click()
+    p.wait_for_function("confirmedCar?.ref === 'paid-test'")
+    assert "No payment" in p.locator("#rdPay").text_content()
+    assert p.locator("#methods button").count() == 0
+    with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "requestTestRide") as controlled:
+        p.click("#anyDriver")
+    assert controlled.value.post_data_json["method"] == "Test"
+    del PASSENGER["controlledBooking"]
     p.reload()
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     # A reopened previous-driver sheet cannot receive the prior passenger's history.

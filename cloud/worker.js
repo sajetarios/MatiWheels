@@ -194,6 +194,7 @@ const sponsorshipMessages = {
 class Pilot {
   constructor(env) {
     this.env = env;
+    this.controlled = !!env.OFFICIAL_DB;
     this.db = env.DB;
     this.jobs = [];
     this.actor = "admin";
@@ -747,6 +748,7 @@ class Pilot {
       mapArchive: this.env.MATI_MAPS ? "r2" : "local",
       trafficOverlay: navigationReady(this.env),
       productionMode: this.env.MW_PRODUCTION_MODE === "true",
+      controlledBooking: this.controlled,
       maskedMobile: u.maskedPhone || "",
     };
     try {
@@ -854,7 +856,7 @@ class Pilot {
         if(driver && needsFix(u)) view.confirmLocation=true;
         if(!driver)delete view.confirmLocation;
         view.offerUntil=t.direct?expires:Math.min(expires,rotate);
-        view.canQuote = driver && t.direct && !t.favorite && !t.tariff && t.km > 5 && !t.extra;
+        view.canQuote = !this.controlled && driver && t.direct && !t.favorite && !t.tariff && t.km > 5 && !t.extra;
         if (driver) {
           delete view.a;
           delete view.pin;
@@ -882,7 +884,7 @@ class Pilot {
         view.live = { ...position, remaining };
         if (!driver) view.gpsState = "live";
       }
-      if (t.s === 5) {
+      if (!this.controlled && t.s === 5) {
         const production = this.env.MW_PRODUCTION_MODE === "true";
         if (t.receiptCode) view.receiptCode = t.receiptCode;
         if (t.paymentRef) view.paymentRef = t.paymentRef;
@@ -950,7 +952,10 @@ class Pilot {
     // The private pair cannot enter the general pool, even during rotation,
     // direct selection, shared pedicab or group matching.
     const scoped=this.pair ? rows.filter(r=>(u.id===this.pair.passenger)===(r.id===this.pair.driver)) : rows;
-    const eligible=shared?await sharedAvailability(this,scoped,q,fee):scoped;
+    // Older official schemas enforce one active ride per driver. Never
+    // migrate indexes in response to a booking.
+    const single=shared && this.controlled && await this.first("SELECT 1 FROM sqlite_master WHERE type='index' AND name='driver_active'");
+    const eligible=shared?await sharedAvailability(this,single?scoped.filter(r=>!r.busy):scoped,q,fee):scoped;
     const choices=matchDrivers(eligible.map(checkedProfile),q,fee,price,paid,range)
       .filter(({d})=>this.serves(d.pin || points[d.zone]));
     if(q.pedicab==="exclusive")return choices.filter(x=>x.card.seats===5);
@@ -988,7 +993,7 @@ class Pilot {
   async resumeSearch(t){
     const start=t.pin||t.pickupPos||points[t.a],end=t.destPin||t.destPos||points[t.b];
     this.removeSearch(t);
-    if(!this.serves(start)||!this.serves(end)||!!t.monetized!==!!this.enabled)return;
+    if(!!t.testRide!==this.controlled||!this.serves(start)||!this.serves(end)||!!t.monetized!==!!this.enabled)return;
     this.guardArea();
     t.search.limit=Math.min(t.search.limit,limitFor(start,this.env));
     const choices=await this.choices({id:t.p},t,t,t.rate,radius(t.search));
@@ -1039,7 +1044,10 @@ class Pilot {
     check(pin(destPos), "Destination is outside Mati City.");
     check(this.serves(pickupPos),"Pickups are paused in this barangay. Choose another pickup.");
     check(this.serves(destPos),"Drop-offs are paused in this barangay. Choose another destination.");
-    if(q.op==="request")this.guardArea();
+    if(q.op==="request"){
+      this.guardArea();
+      if(this.controlled)check(q.method==="Test" && !this.enabled && this.roadFares,"Test booking unavailable.",403);
+    }
     if(group)check(!q.target&&!q.favorite&&!q.carSeats&&["fareQuote","request"].includes(q.op),"Check the Group Ride fare first.");
     if(q.pedicab==="shared")check(!q.pin,"Choose a named pickup for a shared pedicab.");
     check(!q.groupPlan||group);
@@ -1068,10 +1076,11 @@ class Pilot {
       await verifyFareOffer(this.env.MW_PEPPER,this.session,q,policy,this.settingRev,this.rate) : legacy;
     check(reading || policy || q.priceQuote==null,"Fare rules changed. Check the fare again.");
     if(group){
-      check(policy&&q.method==="Cash"&&typeof q.groupPlan==="string","Use cash for each car on one invoice.");
+      check(policy&&q.method===(this.controlled?"Test":"Cash")&&typeof q.groupPlan==="string","Use cash for each car on one invoice.");
       const {invoice,legs}=await planGroup(this,u,q,policy,q.priceQuote);
       check(JSON.stringify(invoice)===q.groupPlan,"Available cars changed. Review the new price before booking.");
-      await prepareDispatch(this);
+      if(this.controlled)check(await this.first("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='protect_assignment_0'"),"Multiple cars are unavailable. Book one vehicle at a time.");
+      else await prepareDispatch(this);
       const groupId=id(),now=Date.now();
       this.guardFare(q,policy,saved);
       for(const [carIndex,{car,pick,price:standard}] of legs.entries()){
@@ -1079,13 +1088,13 @@ class Pilot {
         const data={...standard,groupId,carIndex,carCount:legs.length,groupPercent:invoice.percent,
           fullCents:standard.tariff.fareCents,discountCents:car.subsidy,fare,
           a:q.a,b:q.b,v:0,n:car.passengers,carSeats:car.size,exclusive:true,
-          method:"Cash",pin:q.pin||null,custom:!!q.pin,
+          method:q.method,...(this.controlled?{testRide:true}:{}),pin:q.pin||null,custom:!!q.pin,
           ...(q.destPin ? { destPin: q.destPin } : {}),
           ...(resolvedA && !q.pin ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
           ...(resolvedB && !q.destPin ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
           ...(pickupNote ? { pickupNote } : {}),
-          rate:this.rate,km:pick.km,confirmLocation:needsFix(pick.d),
-          receiptCode:await receiptCodeFor(this.env.MW_PEPPER,tid,fare,"Cash"),
+          rate:this.rate,km:pick.km,confirmLocation:this.controlled||needsFix(pick.d),
+          receiptCode:this.controlled?undefined:await receiptCodeFor(this.env.MW_PEPPER,tid,fare,"Cash"),
           ...(this.enabled?{monetized:true,waived:pick.waived}:{}),direct:true,expires:now+120000};
         pick.d.lastOfferedAt=now;
         this.save(pick.d);
@@ -1129,17 +1138,17 @@ class Pilot {
       if (cached) return cached;
     }
     check(
-      (pick || search) && PAY_METHODS.includes(q.method),
+      (pick || search) && (this.controlled?q.method==="Test":PAY_METHODS.includes(q.method)),
       q.favorite === true ? "Your favorite driver is unavailable. Choose another driver or find a nearby ride." : "Driver unavailable. Select again.",
     );
     if(q.pedicab==="shared"){
-      await prepareDispatch(this);
+      if(!this.controlled)await prepareDispatch(this);
       this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage BETWEEN 3 AND 5)",pick.d.id);
       if(pick.pool)this.guard("SELECT 1 FROM rides WHERE d=? AND stage<3 AND json_extract(data,'$.pool')=?",pick.d.id,pick.pool);
     }
     const { a, b, v, n, method } = q,
       tid = id();
-    const receiptCode = await receiptCodeFor(this.env.MW_PEPPER, tid, price.fare, method);
+    const receiptCode = this.controlled ? undefined : await receiptCodeFor(this.env.MW_PEPPER, tid, price.fare, method);
     const data = {
       a,
       b,
@@ -1149,6 +1158,7 @@ class Pilot {
       ...(v === 2 ? {payMode:q.payMode ?? "group",pedicab:q.pedicab} : {}),
       ...(q.pedicab==="shared"?{pool:poolId(pick)}:{}),
       method,
+      ...(this.controlled?{testRide:true}:{}),
       receiptCode,
       pin: q.pin || null,
       custom: !!q.pin,
@@ -1163,7 +1173,7 @@ class Pilot {
       ...(q.favorite === true ? { favorite: true } : {}),
       km: pick?.km,
       ...(search?{search}:{}),
-      confirmLocation: pick && (needsFix(pick.d)||!!search),
+      confirmLocation: pick && (this.controlled||needsFix(pick.d)||!!search),
       expires: search ? search.started+120000 : Date.now() + (q.favorite === true ? FAVORITE_POLICY.responseSeconds * 1000 : 600000),
       rotate: Date.now() + 20000,
     };
@@ -1204,9 +1214,11 @@ class Pilot {
     }
     return resultState;
   }
-  close(t, d, paid, passenger) {
+  close(t, d, paid, passenger, deferDriverSave=false) {
+    check(!!t.testRide===this.controlled && (!this.controlled || (t.method==="Test" && !t.monetized)), "Ride mode mismatch.",403);
     const now = Date.now();
     const closed = closedRide(t, d, paid, passenger);
+    if(this.controlled)closed.testRide=true;
     if (paid) {
       const commissionCents = t.monetized && t.waived ? 0 : feeFor(t);
       if(t.monetized){
@@ -1215,9 +1227,9 @@ class Pilot {
         if(t.waived) closed.rate=0;
         serviceFee(this,d,t,commissionCents);
       }else{
-        if(t.discountCents)this.money(d,t.discountCents,"Group Ride discount credit","group-"+t.id);
-        this.money(d, -commissionCents, "Ride commission", t.id);
-        this.save(d);
+        if(!this.controlled&&t.discountCents)this.money(d,t.discountCents,"Group Ride discount credit","group-"+t.id);
+        this.money(d, -commissionCents, this.controlled?"Test ride commission":"Ride commission", this.controlled?"test-ride-"+t.id:t.id);
+        if(!deferDriverSave)this.save(d);
       }
       this.add(
         "INSERT INTO links(p,d,link) VALUES(?,?,?) ON CONFLICT(p,d) DO NOTHING",
@@ -1247,7 +1259,13 @@ class Pilot {
           tariffVersion: t.tariff?.version || null,
         },
       };
-      this.add(
+      if(this.controlled){
+        closed.receipt.testRide=true;
+        closed.receipt.amountPaidCents=0;
+        delete closed.receipt.settledAt;
+        closed.receipt.completedAt=now;
+        this.audit("testRideCompleted",t.id,{testCreditsUsed:commissionCents});
+      }else this.add(
         `INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at)
          VALUES(?,?,?,'manual',?,?,'settled',?,?,?)
          ON CONFLICT(ride) DO UPDATE SET status='settled',amount_cents=excluded.amount_cents,updated_at=excluded.updated_at,
@@ -1256,7 +1274,7 @@ class Pilot {
         json({ paymentRef: t.paymentRef || null, settledAt: now }),
         now, now,
       );
-    } else {
+    } else if(!this.controlled) {
       this.add(
         "UPDATE payment_intents SET status='cancelled',updated_at=? WHERE ride=? AND status IN ('pending','offered')",
         now, t.id,
@@ -1289,7 +1307,7 @@ class Pilot {
           ...(t.monetized ? {waived:candidate.waived} : {}),
           skipped,
           km: candidate.km,
-          confirmLocation: needsFix(candidate.d)||!!t.search,
+          confirmLocation: this.controlled||needsFix(candidate.d)||!!t.search,
           rotate: Date.now() + 20000,
         });
         notify(this,t.p,"search",t.id,"Finding another driver","Your request is still active.",1,t.expires);
@@ -1455,6 +1473,16 @@ class Pilot {
       if (!this.browser) return result;
       this.cookies.push(browserCookie(this.browser.selector, "", 0));
       return this.bindBrowser(result, this.browser.persistent, row.sessionExpiry - Date.now());
+    }
+    // Grant missing welcome credits for previously approved drivers once.
+    // Account revision and unique wallet event protect concurrent logins.
+    if(this.controlled && driver && ["get","online"].includes(op) && approved(u) && !u.welcomeTestCreditAt){
+      if(u.balance===0 && !await this.first("SELECT 1 FROM wallet WHERE driver=? LIMIT 1",u.id))
+        this.money(u,50000,"Welcome test credits","welcome-test-"+u.id);
+      u.welcomeTestCreditAt=Date.now();
+      this.save(u);
+      await this.commit();
+      u.rev++;
     }
     let t = await this.active(u);
     if(!driver&&!t&&(op==="get"||op==="cancel")){
@@ -1796,10 +1824,12 @@ class Pilot {
       check(r && !r.stars && integer(q.stars, 1, 5));
       const d = await this.user(r.d);
       const ratedAt = Date.now();
-      d.votes++;
-      d.sum += q.stars;
-      recordCompletedRating(d, q.stars, ratedAt);
-      this.save(d);
+      if(!r.testRide){
+        d.votes++;
+        d.sum += q.stars;
+        recordCompletedRating(d, q.stars, ratedAt);
+        this.save(d);
+      }
       this.guard("SELECT 1 FROM rides WHERE id=? AND rev=?", r.id, r.rev);
       this.add(
         "UPDATE rides SET data=json_set(data,'$.stars',?,'$.ratedAt',?),rev=rev+1 WHERE id=?",
@@ -1934,6 +1964,13 @@ class Pilot {
         check(PAYMENT_REF_RE.test(ref), "Enter a valid 4–24 character payment reference.");
         q.paymentRef = ref;
       }
+      if(this.controlled && ["accept","advance"].includes(op)){
+        check(t.testRide && t.method==="Test" && !t.monetized && driver,"Only test rides are available.",403);
+        if(op==="accept"||t.s<=3){
+          check(approved(d)&&d.balance>=feeFor(t),"Driver approval or test credits unavailable.",403);
+          this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",d.id,d.rev);
+        }
+      }
       if(t.groupId && op==="advance"){
         this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE p=? AND stage=1)",t.p);
         check(!(await this.members(t)).some(r=>r.s===1),"Wait for all drivers to accept.");
@@ -1956,6 +1993,10 @@ class Pilot {
         for(const peer of peers){
           if(peer.id===t.id)continue;
           transition(peer,d,true,q);
+          if(this.controlled && peer.s===5){
+            this.close(peer,d,true,(await this.user(peer.p)).name,true);
+            continue;
+          }
           if(peer.s===5){
             this.add("INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at) VALUES(?,?,?,'manual',?,?,'pending','{}',?,?)",
              id(),peer.id,peer.method,Math.round(peer.fare*100),peer.receiptCode,Date.now(),Date.now());
@@ -1978,14 +2019,15 @@ class Pilot {
         endParking(d);
         this.save(d);
       }
-      if(t.s!==prevStage)status(this,t,d);
+      const finishTest=this.controlled && op==="advance" && prevStage===4 && t.s===5;
+      if(t.s!==prevStage&&!finishTest)status(this,t,d);
       if (op === "approvePickup") {
         t.receiptCode = await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
       }
       if (op === "offerPayment" && q.paymentRef) {
         t.paymentRef = q.paymentRef;
       }
-      if (result === "settle") this.close(t, d, true, (await this.user(t.p)).name);
+      if (finishTest || result === "settle") this.close(t, d, true, (await this.user(t.p)).name);
       else if (result === "cancel") await this.cancelAssignment(t);
       else if (result === "skip") await this.rotate(t, d);
       else {
@@ -2071,7 +2113,7 @@ class Pilot {
       },
     );
     const totals = await this.first(
-      "SELECT count(*) AS n, coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE json_extract(data,'$.fare') END),0) AS gross,coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate'))) END),0) AS fees FROM rides WHERE stage=6",
+      "SELECT count(*) AS n, coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE json_extract(data,'$.fare') END),0) AS gross,coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate'))) END),0) AS fees FROM rides WHERE stage=6 AND coalesce(json_extract(data,'$.testRide'),0)=0",
     );
     const generatedAt = Date.now();
     const today = Math.floor((generatedAt + PHT_OFFSET) / DAY);
@@ -2080,7 +2122,7 @@ class Pilot {
       `SELECT CAST((stamp + ?) / ? AS INTEGER) AS day,
               sum(stage=6) AS settled, sum(stage=7) AS cancelled
        FROM rides
-       WHERE stage>=6 AND stamp>=? AND stamp<=?
+       WHERE stage>=6 AND coalesce(json_extract(data,'$.testRide'),0)=0 AND stamp>=? AND stamp<=?
        GROUP BY day`,
       PHT_OFFSET, DAY, firstDay * DAY - PHT_OFFSET, generatedAt,
     );
@@ -2450,7 +2492,19 @@ class Pilot {
     check(q?.s == null || Number.isSafeInteger(q.s));
     check(q?.stars == null || Number.isSafeInteger(q.stars));
     check(q && typeof q.op === "string" && q.op.length < 32);
-    if (this.env.OFFICIAL_DB) check(!disabledOperations.has(q.op), "Bookings and payments are unavailable.", 403);
+    // Keep legacy clients and payment operations fail-closed. Only an
+    // explicit test request can reach the official dispatch path.
+    if (this.controlled) {
+      check(!disabledOperations.has(q.op) && !["proposePickup","roadside"].includes(q.op)
+        && q.paymentRef == null, "Only test rides are available. No payments are accepted.", 403);
+    }
+    if (q.op === "requestTestRide") {
+      check(this.controlled && path==="/api/pilot" && q.role==="passenger" &&
+        q.method==="Test" && q.monetized==null && q.payment==null && q.provider==null &&
+        q.payMode!=="each", "Choose a test ride without payment.", 403);
+      q.op="request";
+      if(q.target==null)q.progressive=true;
+    }
     check((path === "/api/pilot/verification") === (q.op === "submitVerification"), "Use the driver verification form.");
     let token =
       request.headers
@@ -2484,7 +2538,7 @@ class Pilot {
         pilot.paused=new Set(JSON.parse(area?.paused || "[]"));
         pilot.actor="dispatch";
         const config=await pilot.first("SELECT enabled FROM revenue_config WHERE id=1");
-        pilot.enabled=config?.enabled===1;
+        pilot.enabled=!pilot.controlled && config?.enabled===1;
         try{
           await pilot.rotate(trip(row),await pilot.user(row.d));
           await pilot.commit();
