@@ -626,6 +626,17 @@ async function suggestions(force=false){
   if(image.hidden)image.removeAttribute('src')
   if(!image.hidden){image.src='data:image/jpeg;base64,'+homePhoto.jpeg;image.alt=c.model+' exterior'}
   no.hidden=!image.hidden;no.textContent=c?'No vehicle photo yet':'Check another ride type or request a nearby driver.'
+  if(!c&&v===0&&+$('n').value<=4){
+   const seats=selection(0).carSeats, alternative=seats===4?6:4
+   no.textContent='No nearby '+seats+'-seater available.'
+   const switchClass=add(el,alternative===6?'Check 6-seaters · +20%':'Check 4-seaters',()=>{
+    if(requestToken!==token||t?.trip||route!==JSON.stringify({...selection(),pin:draft}))return
+    carSeats=alternative
+    fareOffer=null
+    paint(true)
+   })
+   switchClass.type='button'
+  }
   for(const other of homeList.slice(1))add(el,other.model+' · '+other.color+'\n'+vehicleLine(other),()=>openChoice(v,other.ref))
   renderDiscovery(data)
  }catch(e){
@@ -634,7 +645,13 @@ async function suggestions(force=false){
   renderDiscovery(null,'error')
  }finally{if(seq===homeSeq){homeLoadedAt=Date.now();homeRequest='';$('refreshDiscovery').disabled=false;$('driverDiscovery').setAttribute('aria-busy','false')}}
 }
-setInterval(()=>{if(!document.hidden&&!busy&&!$('rideDetails').open&&(Date.now()-lastInteraction<60000||Date.now()-homeLoadedAt>=60000))suggestions()},20000)
+setInterval(()=>{
+ if(document.hidden||busy||$('rideDetails').open||!t?.approved||t.trip)return
+ const age=Date.now()-homeLoadedAt
+ const empty=$('feature').dataset.state==='empty'&&Date.now()-lastInteraction<60000
+ if(empty&&age>=9000)suggestions(true)
+ else if(age>=19000&&(Date.now()-lastInteraction<60000||age>=60000))suggestions()
+},10000)
 async function previousDrivers(){
  const seq=++previousSeq,requestToken=token
  const box=sheet('Your drivers')
@@ -1025,8 +1042,8 @@ async function groupQuote(){
  $('form').after($('pickupNoteBox'))
  $('pickupNoteBox').hidden=true
  drivers.onclick=()=>{
-  if($('feature').dataset.state==='error')suggestions(true)
-  const target=$('feature').dataset.state==='empty'?$('homeMore'):$('feature')
+  suggestions(true)
+  const target=$('feature')
   target.scrollIntoView({block:'start'})
  }
  const status=document.createElement('div')

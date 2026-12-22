@@ -38,6 +38,7 @@ const launchRole=portalSessions.launchRole(appRole)
 const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
 if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
+ releaseWaitLock(true)
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
  portalSessions.remove(appRole,token)
@@ -738,6 +739,77 @@ function editExterior(){
  }
 }
 
+// Keep an explicitly online driver reachable while waiting on this screen.
+// A screen lock never substitutes for a recent check-in or a verified push device.
+let waitLock=null, waitLockPending=false, waitAwake=false, waitGeneration=0
+function waitingHere(){
+ return !!(token&&t?.role==='driver'&&t.approved&&t.online&&!t.trip&&!document.hidden)
+}
+function releaseWaitLock(reset=false){
+ if(reset)waitAwake=false
+ waitGeneration++
+ const old=waitLock
+ waitLock=null
+ old?.release().catch(()=>{})
+}
+async function syncWaitLock(){
+ if(!waitingHere()){releaseWaitLock(!t?.online||!!t?.trip||!token);return}
+ if(!waitAwake||!navigator.wakeLock||waitLock||waitLockPending)return
+ const generation=waitGeneration,session=token
+ waitLockPending=true
+ try{
+  const lock=await navigator.wakeLock.request('screen')
+  if(session!==token||generation!==waitGeneration||!waitingHere()||!waitAwake){await lock.release();return}
+  waitLock=lock
+  lock.addEventListener('release',()=>{
+   if(waitLock!==lock)return
+   waitLock=null
+   if(!document.hidden)waitAwake=false
+   paintAwake()
+  },{once:true})
+ }catch{if(generation===waitGeneration)waitAwake=false}
+ finally{waitLockPending=false;paintAwake()}
+}
+function paintAwake(){
+ const b=$('waitAwake')
+ if(!b)return
+ b.textContent=waitLock?'Screen stays on · Turn off':'Keep screen awake'
+ b.setAttribute('aria-pressed',String(!!waitLock))
+}
+function waitingControls(host){
+ const bg=t.availableUntil>Date.now()
+ const text=part(host,'p','',bg?'Background alerts active. Go offline before leaving your stop.':
+  'Keep this screen open. Without background alerts, switching apps or locking your phone pauses ride offers after check-ins stop.')
+ text.style.cssText='font-size:14px;line-height:1.45;margin:10px 0'
+ const actions=part(host,'div','')
+ actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px'
+ if(!bg&&t.alertsAvailable&&window.mwAlerts?.verificationSettings)
+  add(actions,'Set up ride alerts',()=>window.mwAlerts.verificationSettings())
+ if(navigator.wakeLock){
+  const control=add(actions,'Keep screen awake',async()=>{
+   if(!waitingHere())return
+   if(waitLock||waitAwake){releaseWaitLock(true);paintAwake();return}
+   waitAwake=true
+   await syncWaitLock()
+   if(!waitLock&&control.isConnected&&waitingHere())control.textContent='Screen lock unavailable · Retry'
+  })
+  control.id='waitAwake'
+  paintAwake()
+ }
+ for(const b of actions.children){b.type='button';b.style.cssText='flex:1 1 130px;min-height:44px;font-size:14px;padding:10px;white-space:normal'}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(appRole!=='driver')return
+ if(document.hidden)releaseWaitLock()
+ else if(waitingHere()){
+  syncWaitLock()
+  if(Date.now()-lastAccountRead>30000){
+   $('alert').dataset.syncError='1'
+   showReconnecting()
+  }
+ }
+})
+window.addEventListener('pagehide',()=>releaseWaitLock())
 function showReconnecting(){
  $('conn').textContent='Reconnecting…'
  $('alert').textContent=''
@@ -829,8 +901,8 @@ function paint(force){
  const waiting=driver&&!s&&t.online
  if(waiting&&!t.coveragePaused){
    const ready=t.availableUntil>Date.now()
-   const live=t.matchingSource==='gps'&&t.matchingAt>Date.now()-60000
-   $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady?'Online · Fixed location':'Location update required'
+   const live=t.matchingReady&&t.matchingSource==='gps'&&t.matchingAt>Date.now()-30000
+   $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady&&t.matchingSource!=='gps'?'Online · Fixed location':'Matching paused · Check location'
  }
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
@@ -969,6 +1041,7 @@ function completeStartup(){
  window.mwBootComplete?.()
 }
 function expirePortalSession(){
+ releaseWaitLock(true)
  window.mwAlerts?.reset()
  clearSafety()
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
@@ -1078,6 +1151,7 @@ async function call(op,extra={}){
  }
  syncMatchingWatch()
  syncShift()
+ if(driver)syncWaitLock()
  return true
  }catch(e){
   if(op==='get')syncFailures++
@@ -1915,9 +1989,10 @@ function renderExtras(s,edit,tr){
  $('card').innerHTML=driver?'<section><div class=split><div><small>Today’s test earnings</small><div class=amount>'+money(fees(today)-costs(today))+'</div><small>'+today.length+' settled · last 10 rides</small></div><img class=vehicle alt="" src="'+artwork[t.vehicle]+'"></div><hr><div class=split><strong></strong><b>'+vehicles[t.vehicle]+'</b></div></section>':tr?'<section class=split><img style="width:32%" alt="" src="'+artwork[tr.v]+'"><div><strong></strong><small>'+vehicles[tr.v]+' · '+steps[s]+'</small></div></section>':''
  if(driver){
   const balance=part($('card').querySelector('section'),'div','shift')
-  part(balance,'span','',s?'●  On assignment':t.online?'●  Online':'○  Offline')
+  part(balance,'span','',s?'●  On assignment':!t.online?'○  Offline':t.matchingReady===false?'○  Matching paused':t.availableUntil>Date.now()?'●  Online':'●  Online · App open')
   part(balance,'span','',(t.controlledBooking?'Test credits  ':t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
  }
+ if(driver&&t.online&&!s)waitingControls($('card').querySelector('section'))
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
   const box=$('card').querySelector('section')
@@ -2012,7 +2087,7 @@ document.addEventListener('visibilitychange',()=>{
  lastInteraction=Date.now()
  if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
  refreshSession()
- if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
+ if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions(true)
 })
 window.addEventListener('online',refreshSession)
 window.addEventListener('pageshow',event=>{
