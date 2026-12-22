@@ -295,6 +295,20 @@ def run(engine, name, origin):
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
+        # A standalone iPhone must paint the map above and the dock below the scroller.
+        page.set_viewport_size({"width": 430, "height": 932})
+        page.wait_for_function("""() => {
+            const panel = document.getElementById('rideScroll')
+            const map = document.getElementById('mapStage')
+            if (!panel || !map || panel.contains(map)) return false
+            const r = panel.getBoundingClientRect()
+            return map.contains(document.elementFromPoint(innerWidth/2, r.top/2)) &&
+                ['form','go','dock','rideGrip'].every(id => {
+                    const el = document.getElementById(id), rect = el.getBoundingClientRect()
+                    return !panel.contains(el) && el.contains(document.elementFromPoint(
+                        rect.left+rect.width/2, rect.top+rect.height/2))
+                })
+        }""")
         page.set_viewport_size({"width": 375, "height": 667})
         assert page.locator('#form').count() == 1 and not page.locator('#routeJump').count()
         assert page.evaluate("fixes.length===1 && fixes[0].options.maximumAge===0")
@@ -433,7 +447,7 @@ def run(engine, name, origin):
             }"""), (name,width,height,'Ride settings')
             assert page.evaluate("""() => {
                 const box = id => document.getElementById(id).getBoundingClientRect()
-                const map=box('mapStage'), grip=box('rideGrip'), panel=document.querySelector('main').getBoundingClientRect()
+                const map=box('mapStage'), grip=box('rideGrip'), panel=box('rideScroll')
                 return Math.abs(map.x)<2 && Math.abs(map.y)<2 && Math.abs(map.width-innerWidth)<2 &&
                     Math.abs(map.height-innerHeight)<2 && grip.top>0 && grip.bottom<=panel.top+2 &&
                     panel.bottom<=box('go').top && box('go').bottom<=box('dock').top
@@ -441,7 +455,7 @@ def run(engine, name, origin):
             reachable(page, '#fit')
             # The booking screen must show all ride types together above the action.
             if height >= 568:
-                page.locator("main").evaluate("el => el.scrollTop = 0")
+                page.locator("#rideScroll").evaluate("el => el.scrollTop = 0")
                 page.wait_for_function("""() => {
                     const bike = document.querySelector('#cars button:nth-child(2) img')
                     return bike && bike.complete && bike.naturalWidth > 0
@@ -453,7 +467,7 @@ def run(engine, name, origin):
                         count: rows.length, aligned: rows.every(r => Math.abs(r.left - rows[0].left) < 1 && rows.every(b => b===r || b.bottom<=r.top || r.bottom<=b.top)),
                         visible: rows.every(r => r.top >= 0 && r.height >= 44) && rows.every(r => r.bottom <= box("#go").top - 7),
                         separate: box('#go').bottom <= box('#dock').top,
-                        headers: document.querySelectorAll('main > header .mwMark, #rideMenu').length,
+                        headers: document.querySelectorAll('#rideScroll > header .mwMark, #rideMenu').length,
                         bike: document.querySelector('#cars button:nth-child(2) img').src.startsWith('data:image/svg+xml'),
                         bottom: rows[0].bottom, action: box('#go').top
                     }
@@ -486,7 +500,7 @@ def run(engine, name, origin):
         grip.click()
         assert abs(grip.bounding_box()["y"] - before) < 2
         page.click("#expand")
-        page.wait_for_function("document.querySelector('main').scrollTop <= 1")
+        page.wait_for_function("document.querySelector('#rideScroll').scrollTop <= 1")
         assert page.evaluate("""() => {
             const rect = id => document.getElementById(id).getBoundingClientRect()
             return $('map').classList.contains('big') && Math.abs(rect('map').bottom-rect('mapStage').bottom)<3 &&
@@ -496,9 +510,9 @@ def run(engine, name, origin):
         assert not page.evaluate("$('map').classList.contains('big')")
         # Home must reset the scroll container used by the booking screen.
         page.locator("#homeMore").evaluate("e => e.scrollIntoView({block:'start', behavior:'instant'})")
-        page.wait_for_function("document.querySelector('main').scrollTop > 0")
+        page.wait_for_function("document.querySelector('#rideScroll').scrollTop > 0")
         page.locator('#dock [aria-label="Home"]').click()
-        page.wait_for_function("document.querySelector('main').scrollTop <= 1")
+        page.wait_for_function("document.querySelector('#rideScroll').scrollTop <= 1")
         assert page.evaluate("scrollY <= 1")
 
         assert page.locator("#homeMore").is_hidden()
