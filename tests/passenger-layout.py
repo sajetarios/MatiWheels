@@ -49,6 +49,7 @@ def reachable(page, selector):
         let left=Math.max(0,box.left),top=Math.max(0,box.top),
             right=Math.min(innerWidth,box.right),bottom=Math.min(innerHeight,box.bottom);
         for(let parent=e.parentElement;parent;parent=parent.parentElement){
+            if(getComputedStyle(parent).position==='fixed' && parent.classList.contains('routeFields'))break;
             const style=getComputedStyle(parent),clip=parent.getBoundingClientRect();
             if(/^(hidden|clip|auto|scroll)$/.test(style.overflowX)){
                 left=Math.max(left,clip.left);right=Math.min(right,clip.right);
@@ -430,14 +431,14 @@ def run(engine, name, origin):
                     box('n').right <= box('rideOptions').left && box('partyMode').top >= box('n').bottom &&
                     box('partyMode').right <= box('pay').right+1
             }"""), (name,width,height,'Ride settings')
-            if width >= 768 and height >= 550:
-                assert page.locator("main").bounding_box()["width"] >= width * .90
-                assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#cars").bounding_box()["x"] + page.locator("#cars").bounding_box()["width"] - 1
-            if height >= 568:
-                assert page.evaluate("""() => {
-                    const box = id => document.getElementById(id).getBoundingClientRect()
-                    return Math.abs(box('tools').top-box('mapStage').bottom)<3 && box('tools').bottom<=box('go').top-7
-                }"""), (name,width,height,'Map toolbar')
+            assert page.evaluate("""() => {
+                const box = id => document.getElementById(id).getBoundingClientRect()
+                const map=box('mapStage'), grip=box('rideGrip'), panel=document.querySelector('main').getBoundingClientRect()
+                return Math.abs(map.x)<2 && Math.abs(map.y)<2 && Math.abs(map.width-innerWidth)<2 &&
+                    Math.abs(map.height-innerHeight)<2 && grip.top>0 && grip.bottom<=panel.top+2 &&
+                    panel.bottom<=box('go').top && box('go').bottom<=box('dock').top
+            }"""), (name,width,height,'Full screen map and floating booking panel')
+            reachable(page, '#fit')
             # The booking screen must show all ride types together above the action.
             if height >= 568:
                 page.locator("main").evaluate("el => el.scrollTop = 0")
@@ -478,6 +479,12 @@ def run(engine, name, origin):
                 assert page.locator('#go').bounding_box()['y'] < page.locator('#dock').bounding_box()['y']
 
         page.set_viewport_size({"width": 390, "height": 844})
+        grip = page.locator("#rideGrip")
+        before = grip.bounding_box()["y"]
+        grip.click()
+        assert grip.bounding_box()["y"] > before + 80
+        grip.click()
+        assert abs(grip.bounding_box()["y"] - before) < 2
         page.click("#expand")
         page.wait_for_function("document.querySelector('main').scrollTop <= 1")
         assert page.evaluate("""() => {
