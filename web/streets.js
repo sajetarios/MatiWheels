@@ -401,6 +401,19 @@ function streets(node,onPin,onNote,options={}){
   color:'#497f69',weight:1,fillColor:'#cfdfeb',fillOpacity:1,fillRule:'evenodd',smoothFactor:.4}).addTo(m)
  // Only a long trip may expand the overview beyond the local zoom floor.
  function fitTrip(points,options){
+  const handle=passenger&&document.getElementById('rideGrip')
+  if(handle?.offsetHeight&&node.clientHeight){
+   const panel=handle.getBoundingClientRect()
+   const side=getComputedStyle(handle).getPropertyValue('--mapLeft')
+   const topCard=stage.parentElement.querySelector('.routeFields')
+   const pill=document.getElementById('routePill')
+   const upper=Math.max(topCard?.getBoundingClientRect().bottom||0,pill?.getBoundingClientRect().bottom||0)
+   const top=side?40:Math.max(upper+26,options.paddingTopLeft?.[1]||32)
+   const bottom=side?60:Math.max(38,node.clientHeight-panel.top+(document.getElementById('bookingRoad')?.offsetHeight?66:30))
+   const available=node.clientHeight-top-bottom
+   if(available<20)return
+   options={...options,padding:[0,0],paddingTopLeft:[side?panel.right+36:48,top],paddingBottomRight:[46,bottom]}
+  }
   m.setMinZoom(8)
   m.fitBounds(points,options)
   m.setMinZoom(Math.min(12,m.getZoom()))
@@ -1712,7 +1725,13 @@ function streets(node,onPin,onNote,options={}){
  resizeObserver.observe(node);resizeObserver.observe(stage)
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
- return {bookingRoad,guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
+ function fitPassengerSheet(){
+  if(!passenger||following||manualView||previewMoved||!pickup?.getElement()||!dest?.getElement())return
+  const points=[pickup.getLatLng(),dest.getLatLng(),...(bookingPath||[])]
+  if(tripInfo&&car?.getElement())points.push(car.getLatLng())
+  fitTrip(points,{padding:[42,42],maxZoom:17,animate:false})
+ }
+ return {fitPassengerSheet,bookingRoad,guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
   for(const event of ['touchstart','click','dblclick'])node.removeEventListener(event,previewGesture,true)
   cancelAnimationFrame(resizeRaf);preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}
