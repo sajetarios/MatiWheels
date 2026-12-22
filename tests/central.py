@@ -221,6 +221,8 @@ def run(engine, name, index):
         d.wait_for_function("() => !!t.photoTag")
         if d.locator("#driverOptions:not([open])").count():
             d.locator("#driverOptions > summary").click()
+        if d.locator("#driverFixedLocation:not([open])").count():
+            d.locator("#driverFixedLocation > summary").click()
         d.select_option("#zone", "0")
         d.locator("#manualOnline").click()
         d.wait_for_function("() => t.online")
@@ -610,6 +612,8 @@ def run(engine, name, index):
         p.click("#rdBack")
         if d.locator("#driverOptions:not([open])").count():
             d.locator("#driverOptions > summary").click()
+        if d.locator("#driverFixedLocation:not([open])").count():
+            d.locator("#driverFixedLocation > summary").click()
         d.select_option("#zone", "4")
         d.locator("#manualOnline").click()
         d.wait_for_function("() => t.online")
