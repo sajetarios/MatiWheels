@@ -91,7 +91,9 @@ def hybrid_notifications(browser, origin):
             if path == "/api/pilot":
                 op = route.request.post_data_json["op"]
                 if op == "alerts":
-                    return route.fulfill(json={"items": [], "registered": False})
+                    return route.fulfill(json={"items": [{"event": "sample", "kind": "ride",
+                        "created": 1700000000000, "title": "Test notification", "body": "Sample ride update"}],
+                        "registered": False})
                 return route.fulfill(json={"role": role, "approved": True, "alertsAvailable": True,
                     "name": "Test", "register": False, "history": [], "vehicle": 0,
                     "online": False, "balance": 5000, "currentRate": 12})
@@ -108,7 +110,27 @@ def hybrid_notifications(browser, origin):
             page.goto(origin + ("/driver/" if role == "driver" else "/"))
             page.wait_for_function("bridgeCalls.some(([op])=>op==='pushStatus')")
             assert page.evaluate("bridgeCalls[0]") == ["bind",role]
-            page.locator(".mw-bell").evaluate("button => button.click()")
+            bell = page.locator(".mw-bell")
+            if role == "passenger":
+                bell.locator("span").wait_for(state="visible")
+                assert bell.locator("span").inner_text() == "1"
+                for width, height in [(320,568),(375,667),(390,682),(430,932),(768,1024),
+                                      (1024,768),(1366,768),(1600,900),(844,390),(390,844)]:
+                    page.set_viewport_size({"width": width, "height": height})
+                    assert bell.evaluate("""el => {
+                        const button = el.getBoundingClientRect()
+                        const header = el.parentElement
+                        const brand = header.querySelector('strong').getBoundingClientRect()
+                        const city = header.querySelector('small').getBoundingClientRect()
+                        return button.width >= 44 && button.height >= 44 &&
+                            Math.abs(button.right - header.getBoundingClientRect().right) < 1 &&
+                            Math.max(brand.right, city.right) < button.left &&
+                            el.querySelector('span').getBoundingClientRect().right <= innerWidth
+                    }"""), (role, width, "Passenger notification alignment")
+                bell.scroll_into_view_if_needed()
+                bell.click()
+            else:
+                bell.evaluate("button => button.click()")
             page.locator('[aria-label="Notification settings"]').click()
             page.get_by_role("switch", name="Phone notifications").click()
             page.wait_for_function("bridgeCalls.some(([op])=>op==='pushOn')")
@@ -230,14 +252,11 @@ def run(engine, name, origin):
     # Fail closed for all non-local resources, including OSM tiles.
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
     mode = {"state": "available", "long": False, "hold_get": False}
-    account = {**PASSENGER, "alertsAvailable": True}
+    account = {**PASSENGER}
     errors, requests, held_gets = [], [], []
 
     def api(route):
         body = route.request.post_data_json
-        if body["op"] == "alerts":
-            return route.fulfill(json={"items": [{"event": "sample", "kind": "ride",
-                "created": 1700000000000, "title": "Test notification", "body": "Sample ride update"}]})
         requests.append(body)
         if body["op"] == "get" and mode["hold_get"]:
             mode["hold_get"] = False
@@ -298,14 +317,6 @@ def run(engine, name, origin):
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
-        bell = page.locator("#rideScroll > header .mw-bell")
-        bell.locator("span").wait_for(state="visible")
-        assert bell.locator("span").inner_text() == "1"
-        bell.click()
-        page.locator("dialog.mw-inbox[open]").wait_for()
-        page.keyboard.press("Escape")
-        page.locator("dialog.mw-inbox[open]").wait_for(state="hidden")
-        page.locator("#rideScroll").evaluate("el => el.scrollTop = 0")
         # A standalone iPhone must paint the map above and the dock below the scroller.
         page.set_viewport_size({"width": 430, "height": 932})
         page.wait_for_function("""() => {
@@ -448,16 +459,6 @@ def run(engine, name, origin):
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
-            assert bell.evaluate("""el => {
-                const button = el.getBoundingClientRect()
-                const header = el.parentElement
-                const brand = header.querySelector('strong').getBoundingClientRect()
-                const city = header.querySelector('small').getBoundingClientRect()
-                return button.width >= 44 && button.height >= 44 &&
-                    Math.abs(button.right - header.getBoundingClientRect().right) < 1 &&
-                    Math.max(brand.right, city.right) < button.left &&
-                    el.querySelector('span').getBoundingClientRect().right <= innerWidth
-            }"""), (name, width, "Passenger notification alignment")
             assert page.locator("#map").bounding_box()["height"] >= (min(500, max(255, height * .44)) if width >= 768 else max(145,min(height*.43-46,height-477))), (name, width, height, "Map collapsed")
             assert page.evaluate("""() => {
                 const box = id => document.getElementById(id).getBoundingClientRect()
