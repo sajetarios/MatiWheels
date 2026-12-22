@@ -134,6 +134,12 @@ export async function decideReview(db,d,q) {
     check(c.validUntil>now,"Documents expired. Return for corrections.");
     c.state="approved";
     c.expires=c.validUntil;
+    // Saved with the account revision and review in the same D1 batch.
+    // Keep this flag outside check, which is replaced on resubmission.
+    if (db.env.OFFICIAL_DB && !db.enabled && !d.welcomeTestCreditAt) {
+      db.money(d, 50000, "Welcome test credits", "welcome-test-" + d.id);
+      d.welcomeTestCreditAt = now;
+    }
     db.add("UPDATE driver_reviews SET sealed=NULL,deadline=? WHERE driver=?",c.expires,d.id);
   }else{
     c.note=text(q.note,"feedback",160,3);

@@ -194,3 +194,12 @@ html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView.mwKeyb
 #login.mwCompact.signInView.mwKeyboard #auth #mwHint,
 #login.mwCompact.signInView.mwKeyboard #auth .mwField,
 #login.mwCompact.signInView.mwKeyboard #auth #rememberLabel:not([hidden]){margin-bottom:6px}
+
+#login.driverSignup #accountTerms:not([open]),
+#login.driverSignup #auth .loginRole {display:none}
+#auth #driverStart:not([hidden]) {margin:14px 0;padding:14px;border:1px solid #89ae463d;border-radius:16px;background:#96bf3010;text-align:left}
+#auth #driverStart strong {font-size:17px}
+#auth #driverStart p {font-size:15px;line-height:1.45;margin:6px 0 10px}
+#auth #driverStart label {display:flex;gap:10px;align-items:flex-start;margin:0;line-height:1.5;font-size:15px;cursor:pointer}
+#auth #driverConsent {width:21px;height:21px;min-height:0;flex:none;margin:2px 0;padding:0;accent-color:#8ab53c;appearance:auto}
+#auth #driverStart a {color:inherit;text-decoration:underline;font-weight:600}
