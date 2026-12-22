@@ -52,3 +52,21 @@ test('session and device expiry cap the window and offline clears it',()=>{
  assert.equal(d.parkProof,undefined);
  assert.equal(d.availableUntil,undefined);
 });
+
+test('six-seat fixed driver reappears on check-in or a verified background channel',()=>{
+ const d=driver()
+ d.check.vehicle.seats=6
+ Object.assign(d,{matchingSource:'manual',seen:now-206000,shiftUntil:now+3394000,locationCount:points.length})
+ const select=(bound=0,carSeats=6)=>matchDrivers([checkedProfile({profile:JSON.stringify(d),bound})],
+   {a:0,b:1,v:0,n:1,carSeats},0,{tariffPending:true})
+ assert.equal(select().length,0)
+ d.seen=now
+ assert.equal(select()[0].card.seats,6)
+ assert.equal(select(0,4).length,0)
+ d.seen=now-206000
+ assert.ok(arm(d,device,d.shiftUntil,point,now))
+ assert.equal(select(1).length,1)
+ assert.equal(select(0).length,0)
+ d.online=false
+ assert.equal(select(1).length,0)
+})
