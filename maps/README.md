@@ -32,3 +32,11 @@ To cover all 26 barangays of Mati City—including Bobon, coastal barangays and 
 - Full OSM element IDs, verified barangays, coordinates and alternate names (`alt_name`, `old_name`, `short_name`, `official_name`) are recorded under `osm26Barangays` in `maps/location-search-sources.json`.
 - Super Admin location additions, coordinate edits, verification updates and deactivations are stored in Cloudflare D1 (`location_overrides`) and synced to Passenger and Driver clients via `/api/locations` without application redeployment.
 
+
+### Citywide place search, 23 December 2026
+
+The search sheet covers all 26 barangays by default. Type a name, a barangay, or a latitude and longitude separated by a comma. Coordinates use the existing Mati boundaries and manual pin flow. A position inside a barangay does not guarantee vehicle access.
+
+The catalog now has 700 stable IDs and 699 selectable places. IDs 685–699 come from the OpenFreeMap 20261220_080001_pt snapshot. See [the source records](mati-places-20261220.json) for tile paths, feature IDs and coordinates. The feature IDs belong to vector tiles. They are not OSM object identifiers. Street and settlement pins are representative. Confirm a safe entrance or meeting point. Coverage is not an exhaustive directory of properties.
+
+OpenFreeMap · OpenMapTiles · © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).

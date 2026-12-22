@@ -26,7 +26,6 @@ function installPlaceSearch(){
  <div class="placeTabs" role="group" aria-label="Choose pickup or destination"><button type="button">Pickup</button><button type="button">Destination</button></div>
  <input type="search" aria-label="Search Mati locations" placeholder="Place, street, barangay or landmark" autocomplete="off">
  <div class="placeToolbar">
-  <select class="placeBarangay" aria-label="Filter by barangay"></select>
   <button type="button" class="placePinBtn">Set on map</button>
   <button type="button" class="placeFavBtn" aria-label="Save place to favorites">☆ Save</button>
  </div>
@@ -82,10 +81,10 @@ function installPlaceSearch(){
 
  const input=box.querySelector('input'),status=box.querySelector('[role=status]'),results=box.querySelector('.placeResults')
  const tabs=[...box.querySelectorAll('.placeTabs button')],filters=box.querySelector('.placeFilters'),fields={}
- const brgySelect=box.querySelector('.placeBarangay'),pinBtn=box.querySelector('.placePinBtn'),favBtn=box.querySelector('.placeFavBtn')
- let field,category='all',barangay='all'
+ const pinBtn=box.querySelector('.placePinBtn'),favBtn=box.querySelector('.placeFavBtn')
+ let field,category='all'
 
- function populateBarangays(){
+ function indexPlaceAliases(){
   // Add passenger search aliases on initial load and after catalog updates.
   for(const entry of index.entries){
    const aliases=[]
@@ -103,14 +102,8 @@ function installPlaceSearch(){
     }
    }
   }
-  const prev=brgySelect.value||'all'
-  brgySelect.replaceChildren(new Option('All 26 barangays','all'))
-  for(const b of index.barangays()){
-   brgySelect.add(new Option(b.name+' ('+b.count+')',String(b.id)))
-  }
-  brgySelect.value=[...brgySelect.options].some(o=>o.value===prev)?prev:'all'
  }
- populateBarangays()
+ indexPlaceAliases()
 
  const origin=()=>field==='b'?(draft||stops[+$('a').value]||globalThis.matiLocations[+$('a').value]?.slice(1,3)):(gpsPin||draft||null)
  function activePlaceId(){return field?+$(field).value:null}
@@ -197,7 +190,7 @@ function installPlaceSearch(){
  globalThis.refreshPlaceFields=refresh
  globalThis.mwOnLocationsUpdated=overrides=>{
   index=globalThis.mwLocationIndex||globalThis.matiPlaceSearch.create(globalThis.matiLocations||[],{overrides})
-  populateBarangays()
+  indexPlaceAliases()
   if(box.open)render()
   refresh()
  }
@@ -207,7 +200,6 @@ function installPlaceSearch(){
   button.onclick=()=>{category=option.id;render()}
   filters.append(button)
  }
- brgySelect.onchange=()=>{barangay=brgySelect.value;render()}
  pinBtn.onclick=()=>{
   if(t?.trip||driver||!field)return
   const target=field
@@ -242,9 +234,9 @@ function installPlaceSearch(){
   address:'Don Mariano Marcos Avenue, Sainz'
  }]})
  function render(){
-  const from=origin(),query=input.value.trim(),options={category,barangay,origin:from}
+  const from=origin(),query=input.value.trim(),options={category,origin:from}
   const search=index.search(query,options)
-  const browse=!query&&category==='all'&&barangay==='all'
+  const browse=!query&&category==='all'
   const ordered=[],seen=new Set()
   function group(title,entries){
    let first=true
@@ -274,6 +266,29 @@ function installPlaceSearch(){
   syncFavBtn()
   box.querySelector('.missingPlace')?.remove()
   results.replaceChildren();box.scrollTop=0
+  const coordinates=input.value.trim().match(/^([+-]?\d{1,2}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)$/)
+  if(coordinates){
+   const point=coordinates.slice(1).map(Number)
+   const area=globalThis.matiArea?.name(point)
+   if(!area){status.textContent='This pin is outside Mati City. Check latitude and longitude.';return}
+   const button=document.createElement('button')
+   button.type='button'
+   const title=document.createElement('strong'),detail=document.createElement('small')
+   title.textContent='Use pin in '+area
+   detail.textContent=point.map(n=>n.toFixed(6)).join(', ')
+   button.append(title,detail)
+   button.onclick=()=>{
+    if(t?.trip||driver||!field)return
+    const target=field
+    if(target==='a')manualPickup(point)
+    else destDraft=point
+    stamp++;box.open=false;paint(false);refresh()
+    $('mapStage')?.scrollIntoView({block:'start'})
+   }
+   results.append(button)
+   status.textContent='Check the pin and road access on the map before booking.'
+   return
+  }
   let offset=0
   function more(){
    for(const item of matches.slice(offset,offset+20)){
@@ -296,7 +311,7 @@ function installPlaceSearch(){
     const {entry}=item
     button.dataset.placeId=entry.id
     title.textContent=entry.name
-    detail.textContent=[entry.category,entry.addressHint||entry.area||entry.barangay||entry.detail].filter(Boolean).join(' · ')
+    detail.textContent=[entry.category,entry.barangay,entry.addressHint||entry.detail||(entry.area!==entry.barangay?entry.area:"")].filter(Boolean).join(' · ')
     const distance=index.distanceText(entry,from)
     if(distance){
      const badge=document.createElement('span')
@@ -307,7 +322,7 @@ function installPlaceSearch(){
     button.onclick=()=>selectEntry(entry)
    }
    offset=Math.min(offset+20,matches.length)
-   status.textContent=matches.length?(search.similar&&!matches[0]?.hint?'Similar names · ':'')+offset+' of '+matches.length+(matches.length===1?' place':' places'):'No matches. Try another name or set a pin.'
+   status.textContent=matches.length?(search.similar&&!matches[0]?.hint?'Similar names · ':browse?'All 26 barangays · ':'')+offset+' of '+matches.length+(matches.length===1?' place':' places'):'No match. Paste latitude, longitude or set a pin on the map.'
    if(query&&offset===matches.length){
     const manual=document.createElement('button')
     manual.type='button';manual.className='missingPlace'
@@ -327,9 +342,9 @@ function installPlaceSearch(){
  }
  function openField(id){
   if(t?.trip||driver)return
-  input.placeholder=id==='a'?'Search pickup: place, street or barangay':'Where to? Place, street, barangay or landmark'
+  input.placeholder=id==='a'?'Pickup in Mati, place or coordinates':'Where to? Place, street or coordinates'
   pinBtn.textContent=id==='a'?'Set pickup on map':'Set destination on map'
-  field=id;category='all';barangay='all';brgySelect.value='all'
+  field=id;category='all'
   for(const key of ['a','b'])fields[key].setAttribute('aria-expanded',String(id===key))
   tabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===(id==='a'?0:1))))
   box.open=true;input.value='';render()
@@ -999,11 +1014,6 @@ async function groupQuote(){
  const summary=search.querySelector('summary')
  summary.textContent='Where to?'
  const tabs=search.querySelectorAll('.placeTabs button')
- const filter=button('rideFilters','Barangay')
- search.querySelector('.placeToolbar').append(filter)
- filter.onclick=()=>{
-  filter.setAttribute('aria-expanded',String(search.classList.toggle('filtering')))
- }
  function searchLabels(){
   for(const [i,id] of ['A','B'].entries()){
    const name=$('placeField'+id).querySelector('strong').textContent
@@ -1015,8 +1025,6 @@ async function groupQuote(){
   if(search.open){
    search.scrollTop=0;searchLabels()
   }else{
-   search.classList.remove('filtering')
-   filter.setAttribute('aria-expanded','false')
    main.scrollTop=0
   }
  })
