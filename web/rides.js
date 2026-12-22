@@ -908,7 +908,19 @@ async function groupQuote(){
  <path d="M41 56l37 12-6 8-36-10z" fill="#c2cbd0" stroke="#35393d" stroke-width="2"/>
  </g></svg>`).replaceAll("'","%27")
  const drivers=button('rideOptions','Drivers')
+ const count=part(routeOptions,'label','rideCount')
+ const lineIcon=path=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`
+ count.innerHTML=lineIcon('M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2')
+ count.append($('n'))
+ $('n').setAttribute('aria-label','Number of passengers')
+ drivers.insertAdjacentHTML('afterbegin',lineIcon('M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 11h20M12 11v11M6 11l6 5 6-5'))
  routeOptions.append(drivers)
+ const pay=$('pay'), payHome=document.createComment('Trip payment')
+ pay.before(payHome)
+ const tools=$('tools')
+ tools.addEventListener('click',e=>{
+  if(!t?.trip&&e.target.closest('#expand,#fit,#gps'))main.scrollTop=0
+ })
  $('explore').append($('saveRoute'))
  // Use the original editable endpoints as the sole route summary.
  $('form').after($('pickupNoteBox'))
@@ -999,6 +1011,14 @@ async function groupQuote(){
  $('tripControls').prepend(progress)
  function bookingView(){
   const tr=t?.trip
+  // Reuse the live payment controls and return them to the trip when booked.
+  if(!tr&&step===2){
+   if(pay.parentElement!==routeOptions)routeOptions.append(pay)
+   pay.classList.toggle('testOnly',!!t?.controlledBooking&&+$('n').value<=6)
+  }else if(pay.parentElement===routeOptions){
+   pay.classList.remove('testOnly')
+   payHome.after(pay)
+  }
   progress.hidden=!tr
   heading.hidden=summaryLine.hidden=!!tr
   if(tr){
