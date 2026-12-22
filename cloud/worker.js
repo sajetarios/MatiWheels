@@ -1088,7 +1088,7 @@ export class Pilot {
     if (q.op === "fareQuote") {
       check(policy,"No approved tariff is active for this vehicle.");
       check(q.consent===true,"Confirm road-distance calculation first.");
-      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:pickupPos,to:destPos,vehicle:q.v,destId:q.b});
+      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:pickupPos,to:destPos,vehicle:q.v,destId:q.b,includePath:q.includePath===true&&!group});
       if(group){
         const {invoice}=await planGroup(this,u,q,policy,road);
         const groupPlan=JSON.stringify(invoice);
@@ -1096,7 +1096,7 @@ export class Pilot {
         return {invoice,groupPlan,priceQuote};
       }
       const offer=await makeFareOffer(this.env.MW_PEPPER,this.session,q,policy,this.settingRev,road.meters,road.minutes);
-      return {...priceFor(policy,road.meters,q.pedicab==="exclusive"?5:q.n,this.rate,road.minutes),priceQuote:offer};
+      return {...priceFor(policy,road.meters,q.pedicab==="exclusive"?5:q.n,this.rate,road.minutes),priceQuote:offer,roadPath:road.roadPath};
     }
     const reading=q.op==="preview"||q.op==="discover";
     const price=policy ? reading ? {...legacy,feeCents:0,tariffPending:true} :
