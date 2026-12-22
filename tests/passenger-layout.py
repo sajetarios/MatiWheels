@@ -290,7 +290,7 @@ def run(engine, name, origin):
         assert not any(r["op"]=="preview" for r in requests)
         assert "Current location" in page.locator('#placeFieldA').inner_text()
         page.evaluate("$('b').value=2;$('b').dispatchEvent(new Event('change'))")
-        assert page.locator("#explore").is_visible()
+        assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
@@ -390,14 +390,27 @@ def run(engine, name, origin):
         assert page.locator("#a").input_value() == "0"
         assert page.locator("#b").input_value() == "1"
 
-        for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
+        # At city scale, separate badge artwork without changing the two selected stops.
+        page.evaluate('''() => {
+            for(let i=0;i<8;i++)document.querySelector('.leaflet-control-zoom-out').click()
+        }''')
+        assert page.evaluate('''() => {
+            const [a,b]=Array.from(document.querySelectorAll('#map .mw-dot div'),el=>el.getBoundingClientRect())
+            return a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top
+        }''')
+        assert page.locator("#a").input_value()=="0" and page.locator("#b").input_value()=="1"
+        page.click('#fit')
+        assert page.locator('.bookingHeading h2').inner_text() == 'Confirm route'
+        page.click('#go')
+        assert page.locator('.bookingHeading h2').inner_text() == 'Choose a ride'
+        for width, height in [(320, 568), (375, 667), (390, 682), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
-            assert page.locator("#map").bounding_box()["height"] >= min(500, max(255, height * .44)), (name, width, height, "Map collapsed")
+            assert page.locator("#map").bounding_box()["height"] >= (min(500, max(255, height * .44)) if width >= 768 else max(145,min(height*.43,height-431))), (name, width, height, "Map collapsed")
             if width >= 768 and height >= 550:
                 assert page.locator("main").bounding_box()["width"] >= width * .90
-                assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#form").bounding_box()["x"] + page.locator("#form").bounding_box()["width"] - 1
+                assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#cars").bounding_box()["x"] + page.locator("#cars").bounding_box()["width"] - 1
             # The booking screen must show all ride types together above the action.
             if height >= 667:
                 page.locator("main").evaluate("el => el.scrollTop = 0")
@@ -409,8 +422,8 @@ def run(engine, name, origin):
                     const box = selector => document.querySelector(selector).getBoundingClientRect()
                     const rows = Array.from(document.querySelectorAll('#cars button'), b => b.getBoundingClientRect())
                     return {
-                        count: rows.length, aligned: rows.every(r => Math.abs(r.top - rows[0].top) < 1),
-                        visible: rows.every(r => r.top >= 0 && r.bottom <= box('#go').top && r.height >= 44),
+                        count: rows.length, aligned: rows.every(r => Math.abs(r.left - rows[0].left) < 1 && rows.every(b => b===r || b.bottom<=r.top || r.bottom<=b.top)),
+                        visible: rows.every(r => r.top >= 0 && r.height >= 44) && rows.every(r => r.bottom <= box("#go").top - 7),
                         separate: box('#go').bottom <= box('#dock').top,
                         headers: document.querySelectorAll('main > header .mwMark, #rideMenu').length,
                         bike: document.querySelector('#cars button:nth-child(2) img').src.startsWith('data:image/svg+xml'),
@@ -419,15 +432,21 @@ def run(engine, name, origin):
                 }""")
                 assert layout["count"] == 3 and layout["headers"] == 1, (name, width, layout)
                 assert all(layout[k] for k in ["aligned","visible","separate","bike"]), (name, width, layout)
-            for selector in ["#placeFieldB", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
+            for ride in range(3):
+                reachable(page, "#cars button:nth-child("+str(ride+1)+")")
+            for selector in ["#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
                 reachable(page, selector)
             for button in page.locator("#dock button").all():
                 box = button.bounding_box()
                 assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (name, box)
+            assert page.locator("#form").is_hidden() and page.locator("#ridebox").is_hidden()
+            page.click("#bookingBack")
+            reachable(page, "#placeFieldB")
             page.locator("#placeFieldB").click()
             assert page.locator('#form #placeSearch[open] input').is_visible()
             page.locator('#placeSearch summary').click()
             assert not search.is_visible()
+            page.click('#app[data-booking="1"] #go')
             if height > 500:
                 assert page.locator('#go').bounding_box()['y'] < page.locator('#dock').bounding_box()['y']
 
@@ -439,6 +458,12 @@ def run(engine, name, origin):
         page.wait_for_function("document.querySelector('main').scrollTop <= 1")
         assert page.evaluate("scrollY <= 1")
 
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         # All three payment controls remain clickable above the persistent dock.
         for label in ["GCash QR", "Maya QR", "Cash"]:
             choice = page.locator("#methods").get_by_role("button", name=label, exact=True)
@@ -524,9 +549,15 @@ def run(engine, name, origin):
         page.wait_for_function("!busy")
         page.evaluate("call('get')")
         page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
-        assert page.locator("#explore").is_visible()
+        assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.evaluate("pickup.mode==='finding' && !draft")
         page.evaluate("fixes.at(-1).ok("+fix+")")
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         assert page.locator("#homeMore").is_visible()
         assert page.locator("#mapStage #explore,#mapStage #homeMore").count() == 0
 
@@ -555,6 +586,11 @@ def run(engine, name, origin):
         hold_refresh()
         before_cancel = len(cancellations())
         page.locator("#cancel").click()
+        page.get_by_text("Keep my ride",exact=True).click()
+        assert len(cancellations()) == before_cancel
+        page.locator("#cancel").click()
+        page.get_by_text("Waiting too long",exact=True).click()
+        page.get_by_text("Confirm cancellation",exact=True).click()
         # A second tap while waiting must not create a second mutation.
         page.locator("#cancel").evaluate("button => button.click()")
         assert len(cancellations()) == before_cancel
@@ -565,6 +601,12 @@ def run(engine, name, origin):
         ], cancellations()
         assert page.evaluate("pickup.mode==='finding' && !draft")
         page.evaluate("fixes.at(-1).ok("+fix+")")
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         assert page.locator("#homeMore").is_visible()
 
         for change in ["trip", "stage", "session"]:
@@ -572,6 +614,7 @@ def run(engine, name, origin):
             hold_refresh()
             before_cancel = len(cancellations())
             page.locator("#cancel").click()
+            page.get_by_text("Confirm cancellation",exact=True).click()
             if change == "trip":
                 account["trip"] = {**account["trip"], "id": "replacement-trip"}
             elif change == "stage":
@@ -591,15 +634,26 @@ def run(engine, name, origin):
 
         page.evaluate("fixes.at(-1).ok("+fix+")")
         page.wait_for_function("homeRequest === ''")
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         # Realistic error/empty/photo states must retain usable booking actions.
         for state in ["no-photo", "empty", "error"]:
             mode["state"] = state
             page.evaluate("suggestions(true)")
             page.wait_for_function("homeRequest === ''")
+            if state == "empty":
+                assert page.locator("#feature").is_hidden()
+                assert "No nearby drivers" in page.locator("#rideAvailability").inner_text()
+                page.locator("#go").click(trial=True)
+                continue
             assert page.locator("#noPic").is_visible(), state
             assert page.locator("#feature").bounding_box()["height"] >= 100, state
             reachable(page, "#rideJump")
-            reachable(page, "#form")
+            reachable(page, "#bookingBack")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), state
 
         mode.update(state="available", long=True)
@@ -629,7 +683,7 @@ def run(engine, name, origin):
         reachable(no_map, "#methods button:last-child")
         no_map.close()
         assert not errors, errors
-        print(name + ": home/map isolation, 9 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
+        print(name + ": home/map isolation, 10 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
     finally:
         context.close()
         browser.close()

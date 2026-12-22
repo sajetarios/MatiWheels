@@ -3,6 +3,7 @@
 const issuer = "https://fragrant-wind-ab8e.cloudflareaccess.com";
 const audience =
   "f0fc74d6bea362716e1fab658123c6da0f4e6dbc062b9b4b9251800407da5cf9";
+export const adminOrigin = "https://admin.matiwheels.com";
 export const ownerOrigin = "https://matiwheels-official-app.pages.dev";
 const bytes = (part) =>
   Uint8Array.from(atob(part.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
@@ -21,7 +22,19 @@ async function keys() {
   cached = { keys, until: Date.now() + 300000 };
   return keys;
 }
-export async function ownerIdentity(request, getKeys = keys, diagnostic = {}) {
+export async function ownerIdentity(
+  request,
+  getKeys = keys,
+  diagnostic = {},
+  adminAudience,
+) {
+  const dedicated = new URL(request.url).origin === adminOrigin;
+  if (
+    dedicated &&
+    (!/^[a-f0-9]{64}$/.test(adminAudience || "") || adminAudience === audience)
+  )
+    return null;
+  const expected = dedicated ? adminAudience : audience;
   try {
     diagnostic.stage = "Access assertion";
     // Pages can forward the Access cookie instead of the assertion header.
@@ -37,7 +50,7 @@ export async function ownerIdentity(request, getKeys = keys, diagnostic = {}) {
     if (
       !token ||
       token.length > 16384 ||
-      new URL(request.url).origin !== ownerOrigin
+      (!dedicated && new URL(request.url).origin !== ownerOrigin)
     )
       return null;
     diagnostic.stage = "Token format";
@@ -66,7 +79,7 @@ export async function ownerIdentity(request, getKeys = keys, diagnostic = {}) {
     diagnostic.stage =
       iss !== issuer
         ? "Issuer"
-        : !Array.isArray(aud) || !aud.includes(audience)
+        : !Array.isArray(aud) || !aud.includes(expected)
           ? "Audience"
           : type !== "app"
             ? "Application type"
@@ -74,11 +87,12 @@ export async function ownerIdentity(request, getKeys = keys, diagnostic = {}) {
     if (
       iss !== issuer ||
       !Array.isArray(aud) ||
-      !aud.includes(audience) ||
+      !aud.includes(expected) ||
       type !== "app" ||
       !Number.isSafeInteger(exp) ||
       exp <= now ||
       !Number.isSafeInteger(iat) ||
+      iat >= exp ||
       iat > now + 30 ||
       (nbf !== undefined && (!Number.isSafeInteger(nbf) || nbf > now)) ||
       typeof email !== "string" ||
