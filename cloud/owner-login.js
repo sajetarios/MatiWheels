@@ -15,15 +15,15 @@ async function call(op, fields = {}, password = "") {
     cache: "no-store",
     redirect: "error",
   });
-  if (!response.ok) throw Error("Verification failed");
+  if (!response.ok) {
+    const error = Error("Verification failed");
+    error.status = response.status;
+    throw error;
+  }
   return response.json();
 }
 
-if (
-  ["https://matiwheels.com", "https://admin.matiwheels.com"].includes(
-    location.origin,
-  )
-) {
+if (location.origin === "https://admin.matiwheels.com") {
   const form = document.querySelector("#adminLogin"),
     key = form.querySelector("#key");
   const label = key.closest("label"),
@@ -92,8 +92,11 @@ if (
           }),
         );
       }
-    } catch {
-      message.textContent = enrolling
+    } catch (error) {
+      if (enrolling) key.value = "";
+      message.textContent = error.status === 429
+        ? "Too many attempts. Wait a minute before trying again."
+        : enrolling
         ? "Setup did not finish. Start again from the private console."
         : "Passkey sign-in did not finish. Retry or use your admin key.";
     } finally {

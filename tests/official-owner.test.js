@@ -217,43 +217,9 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
         }),
         env,
       );
-    assert.equal((await gateway({ op: "unlock" })).status, 403);
-    assert.equal((await gateway({ op: "activity" }, token)).status, 403);
-    assert.equal((await gateway({ op: "ownerPair" }, token)).status, 403);
-    assert.equal(
-      (await gateway({ op: "ownerBegin" }, token, "https://example.com"))
-        .status,
-      403,
-    );
-    const { code } = await (await admin("ownerPair")).json();
-    assert.match(code, /^[a-f0-9]{32}$/);
-    const options = await (await gateway({ op: "ownerBegin", code })).json();
-    assert.equal(options.rp.id, "matiwheels.com");
-    assert.equal(options.authenticatorSelection.userVerification, "required");
-    assert.equal((await gateway({ op: "ownerBegin", code })).status, 403);
-    assert.equal(
-      (
-        await gateway({
-          op: "ownerRegister",
-          challenge: options.challenge,
-          credential: {},
-        })
-      ).status,
-      403,
-    );
-    assert.equal(
-      db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,
-      0,
-    );
-    const { challenge } = await (await gateway({ op: "ownerBegin" })).json();
-    assert.equal(
-      (await gateway({ op: "unlock", credential: {}, challenge })).status,
-      403,
-    );
-    assert.equal(
-      (await gateway({ op: "unlock", credential: {}, challenge })).status,
-      403,
-    );
+    // A stale compatibility variable and a client-supplied marker cannot reopen the gateway.
+    for (const op of ["unlock", "ownerPair", "ownerBegin", "activity", "list"])
+      assert.equal((await gateway({ op })).status, 404);
     // Separate admin event handler, same official database. Only synthetic identities.
     const origin = "https://admin.matiwheels.com";
     const aud = "9".repeat(64);
@@ -336,6 +302,26 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
         403,
       );
     assert.equal((await act({ op: "unlock" })).status, 403);
+    const { code } = await (await admin("ownerPair")).json();
+    assert.match(code, /^[a-f0-9]{32}$/);
+    const options = await (await act({ op: "ownerBegin", code })).json();
+    assert.equal(options.rp.id, "matiwheels.com");
+    assert.equal(options.authenticatorSelection.userVerification, "required");
+    assert.equal((await act({ op: "ownerBegin", code })).status, 403);
+    assert.equal(
+      (
+        await act({
+          op: "ownerRegister",
+          challenge: options.challenge,
+          credential: {},
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,
+      0,
+    );
     const begin = await (await act({ op: "ownerBegin" })).json();
     assert.equal(begin.rpId, "matiwheels.com");
     for (let i = 0; i < 2; i++)
@@ -360,6 +346,10 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
         0,
         Date.now(),
       );
+    const enrolled = await (await act({ op: "ownerBegin" })).json();
+    assert.equal(enrolled.rpId, "matiwheels.com");
+    assert.equal(enrolled.userVerification, "required");
+    assert.deepEqual(enrolled.allowCredentials.map(c => c.id), ["fixture"]);
     const login = await act({ op: "unlock" });
     assert.equal(login.status, 200);
     const set = login.headers.get("Set-Cookie");
@@ -392,9 +382,11 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
         .run(recent.digest, Date.now()).changes,
       1,
     );
+    // A separate client exercises the account limit independently of the IP limit.
+    const client = {"CF-Connecting-IP":"192.0.2.35"};
     for (let i = 0; i < 6; i++)
-      assert.equal((await act({ op: "unlock" }, "wrong")).status, 403);
-    assert.equal((await act({ op: "unlock" })).status, 429);
+      assert.equal((await act({ op: "unlock" }, "wrong", "", client)).status, 403);
+    assert.equal((await act({ op: "unlock" }, env.OFFICIAL_ADMIN_KEY, "", client)).status, 429);
     delete env.MW_APEX_COMPAT;
     assert.equal((await gateway({ op: "ownerBegin" })).status, 404);
     assert.equal((await gateway({ op: "unlock" })).status, 404);

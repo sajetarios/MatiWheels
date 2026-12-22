@@ -7,11 +7,10 @@ import {
 import { check, id, sign } from "./security.js";
 
 import { adminOrigin } from "./official-owner.js";
-const rpID = "matiwheels.com",
-  expectedOrigin = "https://matiwheels.com";
+const rpID = "matiwheels.com";
 const verification = {
   expectedRPID: rpID,
-  expectedOrigin,
+  expectedOrigin: adminOrigin,
   requireUserVerification: true,
 };
 const encode = (bytes) => btoa(String.fromCharCode(...bytes));
@@ -97,7 +96,12 @@ export async function ownerBegin(p, owner, code) {
     await issue(p, owner, "register", options.challenge);
     return options;
   }
+  const enrolled = await p.first(
+    "SELECT credential FROM official_owner_key WHERE slot=1 AND owner=?",
+    owner,
+  );
   const options = await generateAuthenticationOptions({
+    ...(enrolled ? { allowCredentials: [{ id: enrolled.credential }] } : {}),
     rpID,
     userVerification: "required",
   });
@@ -110,7 +114,6 @@ export async function ownerFinish(p, owner, q) {
   const response = q.credential;
   const opts = {
     ...verification,
-    expectedOrigin: p.env.dedicatedAdmin ? adminOrigin : expectedOrigin,
     expectedChallenge: q.challenge,
     response,
   };

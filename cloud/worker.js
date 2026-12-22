@@ -2311,7 +2311,7 @@ export class Pilot {
   }
   ownerSession(token) {
     if (this.env.dedicatedAdmin) return "admin:" + this.env.officialOwner + ":" + token;
-    return this.env.ownerGateway ? "apex:" + token : token;
+    return token;
   }
   async route(request, path) {
     this.cookies = [];
@@ -2418,7 +2418,7 @@ export class Pilot {
       if (this.env.OFFICIAL_DB) {
         if (this.env.ownerGateway) {
           const identity = await pinned(this);
-          if (this.env.dedicatedAdmin) check(identity === this.env.officialOwner,"Owner sign-in required.",403);
+          check(this.env.dedicatedAdmin && identity === this.env.officialOwner,"Owner sign-in required.",403);
           this.env.officialOwner=identity;
           if(q.op==="ownerBegin" || q.op==="ownerRegister"){
             await this.throttle(ip);
@@ -2695,25 +2695,9 @@ export default {
     const url = new URL(request.url);
     let path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
     const appDomain = url.hostname === "app.matiwheels.com";
-    // Default closed. Legacy compatibility must be explicitly enabled during staging.
-    if (official && appDomain && env.MW_APEX_COMPAT !== 'true' && path.startsWith('/api/owner'))
-      return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
-    // Keep /admin on the private origin. The apex proxy can reach only
-    // these static files and the authenticated session handler.
-    if (official && appDomain && path.startsWith('/api/owner/')) {
-      if(request.headers.get('X-MW-Console')!=='apex')return new Response(null,{status:404});
-      const asset = path.slice('/api/owner/'.length);
-      if (request.method === 'GET') {
-        const shared = ['alerts.js','coverage.js','locations.js','sessions.js','tariff-preview.js'];
-        const consoleFiles = ['owner-login.js','admin.js','revenue-ui.js','simulation.js',''];
-        if (!shared.includes(asset) && !consoleFiles.includes(asset)) return new Response(null,{status:404});
-        return env.ASSETS.fetch(new Request(url.origin+(shared.includes(asset)?'/':'/admin/')+asset));
-      }
-      if (asset!=='placements' || request.method!=='POST' ||
-          request.headers.get('Origin')!==url.origin ||
-          request.headers.get('X-MW-Browser')!=='1') return new Response(null,{status:403});
-      env={...env,ownerGateway:true};
-    }
+    // Only the dedicated admin entry and the protected recovery origin handle owner operations.
+    if (official && appDomain && path.startsWith('/api/owner'))
+      return new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}});
     if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))
       return new Response("Not found", { status: 404 });
     if (official && env.officialOwner && path==="/admin/readiness") {
@@ -2736,7 +2720,6 @@ export default {
         },
       });
     }
-    if (env.ownerGateway) path="/admin/placements";
     if (!["/api/pilot", "/api/pilot/photo", "/api/pilot/verification", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {
