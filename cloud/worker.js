@@ -42,6 +42,7 @@ import {
 
 const DAY = 86400000;
 const TRUST_WINDOW = 30 * DAY;
+const NOTICE_WINDOW = 30 * DAY;
 const TRUST_REFRESH_INTERVAL = 60 * 60 * 1000;
 // Browser clients send a random selector as Bearer. The other half stays
 // in an HttpOnly, host-only cookie. Neither half authenticates on its own.
@@ -609,14 +610,16 @@ export class Pilot {
     check(false, "Sign-in paused after repeated attempts. Use your passkey or recover your account. You can retry after the security pause.", 403);
   }
   async signInNotice(owner) {
+    let known = false;
     try {
-      if (await recognizeBrowser(this, owner, TRUST_WINDOW)) return;
+      if (this.browserSignIn) known = await recognizeBrowser(this, owner, NOTICE_WINDOW);
     } catch {
       // A recognition failure must never suppress a security notice.
     }
     const device = parseDeviceLabel(this.userAgent);
     if (this.trusted && this.noticeCookie && device !== "Unknown device")
       this.pendingTrustNotice = { owner, deviceLabel: device, event: "trusted_device" };
+    if (known) return;
     notify(this, owner, "security", owner, "New sign-in",
       device + ". If this wasn’t you, review your active sessions.", null, Date.now()+DAY, id());
   }
@@ -2745,6 +2748,7 @@ export class Pilot {
       if (q.op === "adminRecoverySendEmailOtp") return handleAdminRecoverySendEmailOtp(this, q, ip);
       if (q.op === "adminRecoveryComplete") return handleAdminRecoveryComplete(this, q, ip, this.userAgent);
       if (q.op === "passkeyAuthBegin") return beginPasskeyAuth(this, q, this.requestUrl, this.official, ip);
+      this.browserSignIn = q.browserSession === true;
       if (q.op === "passkeyAuthComplete") {
         this.trusted = q.browserSession === true && q.remember === true && q.trustedDays === 30;
         const { account } = await completePasskeyAuth(this, q, this.requestUrl, this.official, ip);

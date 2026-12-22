@@ -1110,3 +1110,44 @@ test("email dashboard thresholds and optional notice reserve protect recovery co
   }
   assert.equal((await send("otp_password_reset")).sent,false);
 });
+
+for (const role of ["passenger", "driver"]) {
+  for (const ua of ["iPhone CriOS Safari", "iPhone AppleWebKit Mobile Safari", "Android Chrome MatiWheels/60"]) {
+    test(role + " " + ua + " remembers the browser after logout without remembering access", async t => {
+      const { api, sentEmails, db } = makeHarness();
+      t.after(() => db.sqlite.close());
+      const creds = {role,phone:"09185552222",password:"coastal sunrise at dahican test 74"};
+      const signup = await api({...creds, op:"signup", name:"Test Rider", v:0, email:role+"@example.test"});
+      assert.equal((await api({op:"emailVerifyOtp",role,code:extractOtp(sentEmails[0])},{token:signup.data.token})).status,200);
+      sentEmails.length = 0;
+      const login = {...creds, op:"signin", role:"auto", browserSession:true, remember:false};
+      const count = sql => db.sqlite.prepare("SELECT COUNT(*) n FROM " + sql).get().n;
+      const notices = () => count("alerts WHERE kind='security' AND title='New sign-in'");
+      let marker = "";
+      for (let i=1;i<=3;i++) {
+        const res = await api(login,{ua,cookie:marker});
+        assert.equal(res.status,200);
+        assert.match(res.data.token,/^mwt\./);
+        if (i === 1) marker = res.setCookie.match(/__Host-mw-notice-[^;]+/)[0];
+        else assert.doesNotMatch(res.setCookie,/mw-notice/);
+        const session = res.setCookie.match(/__Host-mw-[a-f0-9]{32}=[^;]+/)[0];
+        const auth = {ua,token:res.data.token,cookie:marker+"; "+session};
+        assert.equal(notices(),1);
+        assert.equal(count("login_activity WHERE event='signin_password'"),i);
+        assert.equal((await api({op:"get",role},{...auth,cookie:marker})).status,401);
+        assert.equal((await api({op:"logout",role},auth)).status,200);
+        assert.equal((await api({op:"get",role},auth)).status,401);
+      }
+      assert.equal(sentEmails.length,0);
+      const saved = await api({...login,remember:true,trustedDays:30},{ua,cookie:marker});
+      assert.equal(saved.status,200);
+      assert.equal(notices(),1);
+      assert.deepEqual(sentEmails.map(m=>m.kind),["notice_trusted_device"]);
+      assert.equal((await api(login,{ua})).status,200);
+      assert.equal(notices(),2);
+      assert.equal((await api({op:"logoutAll",role},{token:signup.data.token})).status,200);
+      assert.equal((await api(login,{ua,cookie:marker})).status,200);
+      assert.equal(notices(),3);
+    });
+  }
+}
