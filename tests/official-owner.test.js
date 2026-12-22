@@ -335,10 +335,24 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
     assert.equal((await pre({credential:null})).status,403);
     assert.equal((await pre({challenge:"invalid"})).status,403);
     assert.equal((await pre({}, {}, "incorrect")).status,403);
-    const early = await pre();
+    const sessionCall = (proof, extra = {}, op = "unlock", cookie = "") =>
+      adminWorker.fetch(new Request(origin + "/session", {
+        method: "POST",
+        headers: { Origin: origin, "X-MW-Browser": "1", "Content-Type": "application/json",
+          "Cf-Access-Jwt-Assertion": jwt, "CF-Connecting-IP": "192.0.2.60", Cookie: cookie, ...extra },
+        body: JSON.stringify({op, sessionProof: proof}),
+      }), cfg);
+    for (const extra of [{ Origin: "https://matiwheels.com" }, { Authorization: "Bearer unexpected" },
+      {"Cf-Access-Jwt-Assertion": ""}, {"Sec-Fetch-Site":"cross-site"}])
+      assert.equal((await sessionCall(env.OFFICIAL_ADMIN_KEY, extra)).status,403);
+    assert.equal((await sessionCall("wrong")).status,403);
+    assert.equal((await sessionCall(env.OFFICIAL_ADMIN_KEY, {}, "approve")).status,403);
+    const early = await sessionCall(env.OFFICIAL_ADMIN_KEY);
     assert.equal(early.status,200);
     const earlyCookie = early.headers.get("Set-Cookie").split(";")[0];
     const earlyToken = (await early.json()).token;
+    assert.equal((await sessionCall(earlyToken, {}, "list")).status,403);
+    assert.equal((await sessionCall(earlyToken, {}, "list", earlyCookie)).status,200);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,200);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie,{"Cf-Access-Jwt-Assertion":""})).status,403);
     assert.equal((await act({op:"ownerPair"},earlyToken,"")).status,403);

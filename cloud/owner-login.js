@@ -4,14 +4,15 @@ import {
 } from "@simplewebauthn/browser";
 
 async function call(op, fields = {}, password = "") {
-  const response = await fetch("/admin/placements", {
+  const response = await fetch("/session", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "X-MW-Browser": "1",
-      Authorization: "Bearer " + password,
+
     },
-    body: JSON.stringify({ op, ...fields }),
+    credentials: "same-origin",
+    body: JSON.stringify({ op, ...fields, sessionProof: password }),
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(12000),

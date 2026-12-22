@@ -7,7 +7,7 @@ import { pinned } from "./owner-passkey.js";
 const policy = {
   "Cache-Control": "private, no-store",
   "X-Robots-Tag": "noindex, nofollow",
-  "Referrer-Policy": "no-referrer",
+  "Referrer-Policy": "same-origin",
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
   "Cross-Origin-Resource-Policy": "same-origin",
@@ -42,7 +42,9 @@ async function handle(request, env, ctx) {
     (h.has("Origin") && h.get("Origin") !== adminOrigin)
   )
     return deny(403);
-  const action = url.pathname === "/admin/placements";
+  const session = url.pathname === "/session";
+  const action = session || url.pathname === "/admin/placements";
+  if (session && h.has("Authorization")) return deny(403);
   if (!action && !assets.has(url.pathname) && url.pathname !== "/robots.txt")
     return deny(404);
   if (
@@ -69,6 +71,7 @@ async function handle(request, env, ctx) {
     ...bindings,
     ownerGateway: true,
     dedicatedAdmin: true,
+    dedicatedSession: session,
   });
   if ((await pinned(p)) !== owner) return deny(403);
   if (!action) {
@@ -112,7 +115,7 @@ async function handle(request, env, ctx) {
   p.official = p.publicReview = p.roadFares = true;
   p.requestUrl = request.url;
   p.userAgent = h.get("User-Agent") || "";
-  const result = await p.route(request, url.pathname);
+  const result = await p.route(request, "/admin/placements");
   if (result instanceof Response) return deny(503);
   const response = Response.json(result, { headers: policy });
   for (const value of p.cookies) response.headers.append("Set-Cookie", value);
