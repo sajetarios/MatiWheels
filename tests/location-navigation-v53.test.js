@@ -290,7 +290,7 @@ test("End-to-end Worker + D1: 26-barangay booking, destPin, pickupNote, suggesti
 
   const exportedJson = await admin("exportLocations", { format: "json" });
   assert.equal(exportedJson.format, "json");
-  assert.equal(exportedJson.count, 686);
+  assert.equal(exportedJson.count, matiLocations.length + 1);
   const exportedCsv = await admin("exportLocations", { format: "csv" });
   assert.equal(exportedCsv.format, "csv");
   assert.ok(exportedCsv.csv.includes("Bobon Coastal Viewpoint Pier"));
