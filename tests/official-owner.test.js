@@ -89,10 +89,18 @@ test("verify Access signature, application, validity and subject for the admin o
     await ownerIdentity(cookie, async () => [{ ...jwk, kid: "test" }]),
     null,
   );
-  await exerciseWorker(signed, { ...jwk, kid: "test" }, async () => {
-    await verify({ sub: "other" });
-    return signed;
-  });
+  await exerciseWorker(
+    signed,
+    { ...jwk, kid: "test" },
+    async (claims) => {
+      await verify(claims);
+      return signed;
+    },
+    async () => {
+      await verify({ sub: "other" });
+      return signed;
+    },
+  );
   assert.match(id, /^[a-f0-9]{64}$/);
   assert.notEqual(id, await verify({ sub: "other" }));
   for (const bad of [
@@ -110,8 +118,12 @@ test("verify Access signature, application, validity and subject for the admin o
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { timingSafeEqual } from "node:crypto";
-import worker from "../out/official/_worker.js";
-async function exerciseWorker(assertion, key, other) {
+import officialWorker from "../out/official/_worker.js";
+import standalone from "../out/admin/_worker.js";
+const shared = process.env.MW_TEST_HOSTED_ADMIN === "1";
+const worker = shared ? (await import("../out/hosted-admin/_worker.js")).default : officialWorker;
+const adminWorker = shared ? worker : standalone;
+async function exerciseWorker(assertion, key, signAdmin, other) {
   const db = createDB(
     readdirSync("cloud/migrations")
       .filter((name) => name.endsWith(".sql"))
@@ -186,28 +198,270 @@ async function exerciseWorker(assertion, key, other) {
     });
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 2);
     assert.equal((await admin("activity")).status, 200);
-    db.sqlite.exec(readFileSync("cloud/official-owner-passkey.sql","utf8"));
-    const gateway=(q,secret=env.OFFICIAL_ADMIN_KEY,origin="https://app.matiwheels.com")=>worker.fetch(
-      new Request("https://app.matiwheels.com/api/owner/placements",{
-        method:"POST",headers:{"X-MW-Console":"apex","X-MW-Browser":"1",Origin:origin,
-          "Content-Type":"application/json",Cookie:cookie,Authorization:"Bearer "+secret},
-        body:JSON.stringify(q)
-      }),env);
-    assert.equal((await gateway({op:"unlock"})).status,403);
-    assert.equal((await gateway({op:"activity"},token)).status,403);
-    assert.equal((await gateway({op:"ownerPair"},token)).status,403);
-    assert.equal((await gateway({op:"ownerBegin"},token,"https://example.com")).status,403);
-    const {code}=await (await admin("ownerPair")).json();
-    assert.match(code,/^[a-f0-9]{32}$/);
-    const options=await (await gateway({op:"ownerBegin",code})).json();
-    assert.equal(options.rp.id,"matiwheels.com");
-    assert.equal(options.authenticatorSelection.userVerification,"required");
-    assert.equal((await gateway({op:"ownerBegin",code})).status,403);
-    assert.equal((await gateway({op:"ownerRegister",challenge:options.challenge,credential:{}})).status,403);
+    db.sqlite.exec(readFileSync("cloud/official-owner-passkey.sql", "utf8"));
+    env.MW_APEX_COMPAT = "true";
+    const gateway = (
+      q,
+      secret = env.OFFICIAL_ADMIN_KEY,
+      origin = "https://app.matiwheels.com",
+    ) =>
+      worker.fetch(
+        new Request("https://app.matiwheels.com/api/owner/placements", {
+          method: "POST",
+          headers: {
+            "X-MW-Console": "apex",
+            "X-MW-Browser": "1",
+            Origin: origin,
+            "Content-Type": "application/json",
+            Cookie: cookie,
+            Authorization: "Bearer " + secret,
+          },
+          body: JSON.stringify(q),
+        }),
+        env,
+      );
+    // A stale compatibility variable and a client-supplied marker cannot reopen the gateway.
+    for (const op of ["unlock", "ownerPair", "ownerBegin", "activity", "list"])
+      assert.equal((await gateway({ op })).status, 404);
+    // Separate admin event handler, same official database. Only synthetic identities.
+    const origin = "https://admin.matiwheels.com";
+    const aud = "9".repeat(64);
+    const jwt = await signAdmin({ aud: [aud] });
+    const cfg = {
+      ...env,
+      ADMIN_ACCESS_AUD: aud,
+      ASSETS: {
+        fetch: () =>
+          new Response('<form id="adminLogin">', { headers: { "Content-Type": "text/html" } }),
+      },
+    };
+    const get = (url = origin, assertion = jwt, bindings = cfg) =>
+      adminWorker.fetch(
+        new Request(url, { headers: { "Cf-Access-Jwt-Assertion": assertion } }),
+        bindings,
+      );
+    for (const url of [
+      ownerOrigin,
+      ...(shared ? [] : ["https://app.matiwheels.com"]),
+      "https://preview.pages.dev",
+      "https://matiwheels.com",
+    ])
+      assert.equal((await get(url)).status, 403);
+    for (const bad of [
+      assertion,
+      "",
+      jwt + "x",
+      await signAdmin({ aud: [aud], sub: "another" }),
+      await signAdmin({ aud: [aud], exp: 1 }),
+    ])
+      assert.equal((await get(origin, bad)).status, 403);
+    for (const bad of [
+      { DB: db },
+      { TEST_DB: db },
+      { ADMIN_ACCESS_AUD: "" },
+      { MW_PRODUCTION_MODE: "false" },
+    ])
+      assert.equal((await get(origin, jwt, { ...cfg, ...bad })).status, 403);
+    if (shared) {
+      const app = "https://app.matiwheels.com";
+      const publicCfg = {...cfg, ASSETS:{fetch:()=>new Response("public fixture")}};
+      assert.equal(await (await get(app, "", publicCfg)).text(), "public fixture");
+      assert.equal((await get(app+"/admin/admin.js", jwt, publicCfg)).status, 404);
+      assert.equal((await get(origin+"/passenger/index.html")).status,404);
+      assert.equal((await get(origin+"/admin/admin.js", "")).status,403);
+      assert.match(await (await get(origin+"/admin/admin.js")).text(),/admin-section/);
+      const recovery = readFileSync("out/official/admin/index.html","utf8");
+      for (const [,path] of recovery.matchAll(/src="(\/static\/[^"]+)"/g))
+        assert.equal(await (await get(ownerOrigin+path,assertion,publicCfg)).text(), "public fixture");
+    }
+    const page = await get();
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /data-passkey="none"/);
+    if (shared) {
+      const nonce = page.headers.get("Content-Security-Policy").match(/'nonce-([a-f0-9]+)'/)[1];
+      assert.equal(html.includes("MW_REQUEST_NONCE"), false);
+      assert.equal(html.includes("<script src="), false);
+      assert.equal(html.split('<script nonce="' + nonce + '">').length - 1, 7);
+      assert.equal((await get()).headers.get("Content-Security-Policy").includes(nonce), false);
+    }
+    assert.match(page.headers.get("Cache-Control"), /no-store/);
+    assert.match(
+      page.headers.get("Content-Security-Policy"),
+      /frame-ancestors 'none'/,
+    );
+    assert.equal(page.headers.get("X-Robots-Tag"), "noindex, nofollow");
+    const act = (q, auth = env.OFFICIAL_ADMIN_KEY, c = "", headers = {}) =>
+      adminWorker.fetch(
+        new Request(origin + "/admin/placements", {
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "X-MW-Browser": "1",
+            "Content-Type": "application/json",
+            "Cf-Access-Jwt-Assertion": jwt,
+            Authorization: "Bearer " + auth,
+            Cookie: c,
+            "CF-Connecting-IP": "192.0.2.17",
+            ...headers,
+          },
+          body: JSON.stringify(q),
+        }),
+        cfg,
+      );
+    for (const headers of [
+      { Origin: "https://matiwheels.com" },
+      { "Sec-Fetch-Site": "same-site" },
+      { "X-MW-Browser": "0" },
+      { "Cf-Access-Jwt-Assertion": "", "X-MW-Console": "apex" },
+    ])
+      assert.equal(
+        (await act({ op: "ownerBegin" }, "", "", headers)).status,
+        403,
+      );
+    assert.equal((await act({ op: "activity" }, token, cookie)).status, 403);
+    for (const prefix of ["mwp.", "mwt."])
+      assert.equal(
+        (await act({ op: "list" }, prefix + "a".repeat(32))).status,
+        403,
+      );
+    // No passkey yet. The correct key alone must not grant access.
+    const pre = (fields = {}, headers = {}, secret = env.OFFICIAL_ADMIN_KEY) =>
+      act({op:"unlock", ...fields}, secret, "", {"CF-Connecting-IP":"192.0.2.60", ...headers});
+    for (const invalid of ["", assertion, jwt+"x", await signAdmin({aud:[aud],sub:"other"}),
+      await signAdmin({aud:[aud],exp:1})])
+      assert.equal((await pre({}, {"Cf-Access-Jwt-Assertion":invalid,"X-MW-Console":"apex"})).status,403);
+    assert.equal((await pre({}, {Origin:"https://matiwheels.com"})).status,403);
+    assert.equal((await pre({credential:null})).status,403);
+    assert.equal((await pre({challenge:"invalid"})).status,403);
+    assert.equal((await pre({}, {}, "incorrect")).status,403);
+    const sessionCall = (proof, extra = {}, op = "unlock", cookie = "") =>
+      adminWorker.fetch(new Request(origin + "/session", {
+        method: "POST",
+        headers: { Origin: origin, "X-MW-Browser": "1", "Content-Type": "application/json",
+          "Cf-Access-Jwt-Assertion": jwt, "CF-Connecting-IP": "192.0.2.60", Cookie: cookie, ...extra },
+        body: JSON.stringify({op, sessionProof: proof}),
+      }), cfg);
+    for (const extra of [{ Origin: "https://matiwheels.com" }, { Authorization: "Bearer unexpected" },
+      {"Cf-Access-Jwt-Assertion": ""}, {"Sec-Fetch-Site":"cross-site"}])
+      assert.equal((await sessionCall(env.OFFICIAL_ADMIN_KEY, extra)).status,403);
+    assert.equal((await sessionCall("wrong")).status,403);
+    assert.equal((await sessionCall(env.OFFICIAL_ADMIN_KEY, {}, "approve")).status,403);
+    const early = await sessionCall(env.OFFICIAL_ADMIN_KEY);
+    assert.equal(early.status,200);
+    const earlyCookie = early.headers.get("Set-Cookie").split(";")[0];
+    const earlyToken = (await early.json()).token;
+    assert.equal((await sessionCall(earlyToken, {}, "list")).status,403);
+    assert.equal((await sessionCall(earlyToken, {}, "list", earlyCookie)).status,200);
+    assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,200);
+    assert.equal((await act({op:"activity"},earlyToken,earlyCookie,{"Cf-Access-Jwt-Assertion":""})).status,403);
+    assert.equal((await act({op:"ownerPair"},earlyToken,"")).status,403);
+    assert.equal((await act({op:"ownerPair"},earlyToken,earlyCookie)).status,200);
+    assert.equal((await act({op:"lock"},earlyToken,earlyCookie)).status,200);
+    assert.equal((await act({op:"ownerPair"},earlyToken,earlyCookie)).status,403);
+    assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,403);
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,0);
-    const {challenge}=await (await gateway({op:"ownerBegin"})).json();
-    assert.equal((await gateway({op:"unlock",credential:{},challenge})).status,403);
-    assert.equal((await gateway({op:"unlock",credential:{},challenge})).status,403);
+    assert.equal(db.sqlite.prepare("SELECT count(*) n FROM audit WHERE action='ownerBackupVerified'").get().n,1);
+    const { code } = await (await admin("ownerPair")).json();
+    assert.match(code, /^[a-f0-9]{32}$/);
+    const options = await (await act({ op: "ownerBegin", code })).json();
+    assert.equal(options.rp.id, "matiwheels.com");
+    assert.equal(options.authenticatorSelection.userVerification, "required");
+    assert.equal((await act({ op: "ownerBegin", code })).status, 403);
+    assert.equal(
+      (
+        await act({
+          op: "ownerRegister",
+          challenge: options.challenge,
+          credential: {},
+        })
+      ).status,
+      403,
+    );
+    assert.equal(
+      db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,
+      0,
+    );
+    const begin = await (await act({ op: "ownerBegin" })).json();
+    assert.equal(begin.rpId, "matiwheels.com");
+    for (let i = 0; i < 2; i++)
+      assert.equal(
+        (
+          await act({
+            op: "unlock",
+            credential: {},
+            challenge: begin.challenge,
+          })
+        ).status,
+        403,
+      );
+    db.sqlite
+      .prepare("INSERT INTO official_owner_key VALUES(1,?,?,?,?,?)")
+      .run(
+        db.sqlite
+          .prepare("SELECT target FROM audit WHERE action='ownerBootstrap'")
+          .get().target,
+        "fixture",
+        "AA==",
+        0,
+        Date.now(),
+      );
+    assert.match(await (await get()).text(), /data-passkey="ready"/);
+    const enrolled = await (await act({ op: "ownerBegin" })).json();
+    assert.equal(enrolled.rpId, "matiwheels.com");
+    assert.equal(enrolled.userVerification, "required");
+    assert.deepEqual(enrolled.allowCredentials.map(c => c.id), ["fixture"]);
+    const login = await act({ op: "unlock" });
+    assert.equal(login.status, 200);
+    const set = login.headers.get("Set-Cookie");
+    assert.match(
+      set,
+      /^__Host-mw-admin-.*; Path=\/; HttpOnly; Secure; SameSite=Strict$/,
+    );
+    const session = (await login.json()).token;
+    const authorized = (op) => act({ op }, session, set.split(";")[0]);
+    assert.equal((await authorized("activity")).status, 200);
+    assert.equal((await act({ op: "activity" }, session)).status, 403);
+    assert.equal((await authorized("lock")).status, 200);
+    assert.equal((await authorized("activity")).status, 403);
+    const again = await act({ op: "unlock" });
+    const againToken = (await again.json()).token;
+    const againCookie = again.headers.get("Set-Cookie").split(";")[0];
+    const recent = db.sqlite
+      .prepare("SELECT digest FROM owners ORDER BY rowid DESC LIMIT 1")
+      .get();
+    db.sqlite
+      .prepare("UPDATE owners SET expires=? WHERE digest=?")
+      .run(Date.now() - 1, recent.digest);
+    assert.equal(
+      (await act({ op: "activity" }, againToken, againCookie)).status,
+      403,
+    );
+    assert.equal(
+      db.sqlite
+        .prepare("DELETE FROM owners WHERE digest=? AND expires<=?")
+        .run(recent.digest, Date.now()).changes,
+      1,
+    );
+    // A separate client exercises the account limit independently of the IP limit.
+    const client = {"CF-Connecting-IP":"192.0.2.35"};
+    for (let i = 0; i < 6; i++)
+      assert.equal((await act({ op: "unlock" }, "wrong", "", client)).status, 403);
+    assert.equal((await act({ op: "unlock" }, env.OFFICIAL_ADMIN_KEY, "", client)).status, 429);
+    delete env.MW_APEX_COMPAT;
+    assert.equal((await gateway({ op: "ownerBegin" })).status, 404);
+    assert.equal((await gateway({ op: "unlock" })).status, 404);
+    assert.equal(
+      (
+        await worker.fetch(
+          new Request("https://app.matiwheels.com/api/owner/admin.js", {
+            headers: { "X-MW-Console": "apex" },
+          }),
+          env,
+        )
+      ).status,
+      404,
+    );
     assert.equal((await admin("lock")).status, 200);
     assert.equal((await admin("activity")).status, 403);
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM owners").get().n, 1);

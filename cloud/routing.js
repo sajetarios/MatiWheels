@@ -1508,3 +1508,24 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   check(lastBlocked?.blocked !== "usage-storage-unavailable", "Cannot verify road fare usage right now. Try again later.", 503);
   check(false, "Please wait a minute before checking this fare again.", 429);
 }
+
+// Only the two leading candidates are compared, once per automatic search.
+// Use the same atomic daily/monthly and cooldown guards as navigation.
+export async function pickupSeconds(db,env,owner,session,from,to,v,fetcher=fetch) {
+  const cfg=routingConfig(env);
+  if(!cfg.enabled||!cfg.tomtomConfigured||!within(from)||!within(to)||
+     !providerOrder(cfg,true,await loadNavConfig(db)).includes("tomtom"))return null;
+  const now=Date.now();
+  const context={quote:true,owner,session,target:to,bucket:await sign(env.MW_PEPPER,"pickup-eta:"+owner),
+    trip:{s:2,v,live:{pos:from},pin:to,a:0}};
+  if(await reserveProvider(db,"tomtom",cfg,context,null,now))return null;
+  try {
+    const result=await providerRequest("tomtom",env,context,(url,opts)=>
+      fetcher(url,{...opts,signal:AbortSignal.timeout(2400)}));
+    await outcome(db,"tomtom",true,now);
+    return result.route.routes[0].duration;
+  }catch(e){
+    await outcome(db,"tomtom",false,now,now+(e.status===429?300000:30000),"pickup-unavailable");
+    return null;
+  }
+}

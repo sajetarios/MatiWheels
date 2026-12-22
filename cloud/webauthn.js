@@ -3,6 +3,7 @@
 // (Face ID, Touch ID, Android fingerprint/face, Windows Hello, desktop browsers).
 // Never collects, transmits, or stores biometric data or private keys.
 
+import { notify } from "./alerts.js";
 import { check, id, sign, equal } from "./security.js";
 import { normalizePHMobile, parseDeviceLabel } from "./phone.js";
 
@@ -387,6 +388,7 @@ export async function completePasskeyRegistration(pilot, u, q, requestUrl, offic
     label,
     now,
   );
+  notify(pilot, u.id, "security", u.id, "Passkey added", "Review your passkeys in Security & Login.", null, now+86400000, id());
   pilot.audit("passkeyAdd", u.id, { alg: parsed.alg, label });
   await pilot.commit();
 
@@ -604,6 +606,7 @@ export async function revokePasskey(pilot, owner, passkeyId) {
   const existing = await pilot.first("SELECT id,label FROM passkeys WHERE id=? AND owner=? AND revoked_at IS NULL", passkeyId, owner);
   check(existing, "Passkey not found.", 404);
   pilot.add("UPDATE passkeys SET revoked_at=? WHERE id=? AND owner=?", now, passkeyId, owner);
+  notify(pilot, owner, "security", owner, "Passkey removed", "Review your passkeys in Security & Login.", null, now+86400000, id());
   pilot.audit("passkeyRevoke", owner, { label: existing.label });
   await pilot.commit();
   return { revoked: true, id: passkeyId, label: existing.label };

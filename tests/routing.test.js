@@ -948,3 +948,27 @@ test("stationary driver heading is not forwarded to routing providers so parked 
   assert.equal(capturedUrl.searchParams.get("vehicleHeading"), null, "Stationary speed < 2 m/s must omit vehicleHeading");
 });
 
+
+test("Automatic search compares traffic ETAs within the shared daily cap",async t=>{
+  const {pickupSeconds}=await import("../cloud/routing.js");
+  const {fastest,radius,plausible,limitFor}=await import("../cloud/search.js");
+  const {db,sqlite}=database(t),now=Date.now();
+  sqlite.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,?,?,?,?,?)").run("p","passenger","phone","s","v","{}");
+  sqlite.prepare("INSERT INTO sessions VALUES(?,?,?)").run("session","p",now+60000);
+  const config={...env,MW_PEPPER:"synthetic",TOMTOM_DAILY_LIMIT:"2"};
+  const a=[6.95,126.21], b=[6.951,126.211], to=[6.9568,126.20755];
+  let calls=0;
+  const estimate=from=>pickupSeconds(db,config,"p","session",from,to,0,async url=>{
+    assert.equal(new URL(url).searchParams.get("traffic"),"true");
+    calls++;
+    return Response.json({routes:[{summary:{lengthInMeters:1200,travelTimeInSeconds:from===a?300:180}}]});
+  });
+  assert.equal(await fastest([a,b],estimate),b);
+  await new Promise(resolve=>setTimeout(resolve,300));
+  assert.equal(await fastest([a,b],estimate),a);
+  assert.equal(calls,2);
+  assert.deepEqual([0,20,40,60,90].map(s=>radius({started:0,limit:8},s*1000)),[1,2,3,5,8]);
+  assert.equal(limitFor(a,{MW_EXTENDED_BARANGAYS:""}),5);
+  assert.equal(limitFor(a,{MW_PICKUP_LIMIT_KM:"100"}),8);
+  assert.equal(plausible({matchingSource:"gps",pin:a,matchingAt:now},{time:now+1000,pos:to,accuracy:12}),false);
+});
