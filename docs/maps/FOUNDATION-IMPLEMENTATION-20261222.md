@@ -35,7 +35,7 @@ The following boundaries remain independently identifiable in source:
 | GPS acquisition | `web/pilot.js`, `LiveService.java` | Preserve valid measured motion; order browser quality reports and uploads |
 | GPS validation and participant state | `cloud/worker.js` | Canonical heading, weak/live distinction, quality timestamp ordering |
 | Routing/provider gateway | `cloud/routing.js` | Reject known prohibited candidates; keep provider-specific prohibition evidence across retries |
-| Navigation and ETA | `cloud/routing.js`, `web/streets.js` | Equivalent maneuver-aware remaining distance/time calculations; stationary heading handling |
+| Navigation and ETA | `cloud/routing.js`, `web/streets.js` | Equivalent maneuver-aware remaining distance/time calculations; bounded detailed-geometry projection; stationary heading handling |
 | Routing persistence | Existing `routing_routes`, `routing_jobs`, usage/state tables | Policy version, metadata-only invalidations and active-leg retention |
 | Fare-distance persistence | Existing `fare_distance_cache`, namespaced `idempotency_keys` | Versioned positive cache keys and short-lived negative access evidence |
 | Administration/security | Existing official/hosted-admin workers and APIs | No access expansion or configuration replacement |
@@ -65,6 +65,12 @@ Non-active fare evidence expires after ten minutes. This is a bounded quote-cach
 ### Progress timing and GPS
 
 Server remaining time now follows the maneuver/segment timing used by the browser, with fractional progress within a segment. The equal-length fixture with 60- and 600-second segments reports 600 seconds at the second-segment boundary in both implementations, replacing the server's previous 330-second uniform-distance estimate. Geometry-only routes retain an explicit proportional fallback because maneuver timing is unavailable. This fixes internal consistency; it does not establish real-trip ETA accuracy below 15%.
+
+Review found a supported-input regression in that timing change: the OSRM normalizer already accepted up to 24,000 total step-coordinate entries, but the internal projector rejected reconstructed guidance above 12,000 points. A normalized synthetic candidate with 200 overview points, 13,000 detailed points, 13,099 step entries and a snapshot below the existing `serialized.length <= 600000` guard reproduced missing server progress. An on-road detailed route could also be treated as off-route and trigger an unnecessary provider request.
+
+The correction preserves the external 12,000-point overview limit and the existing 24,000-entry total step budget. It checks the budget while merging step geometry and explicitly permits that bounded result in internal progress and cached-route matching. Public overview projection keeps its original 12,000-point default. Cached deviation checking reuses the already calculated match distance, removing a redundant projection. The correction retains maneuver timing and detailed geometry; it does not substitute the simplified overview when valid guidance exceeds 12,000 points.
+
+Five additional source regressions cover 12,000-, 12,001- and 23,999-point detailed routes; the exact 24,000-entry total step boundary; rejection beyond the overview and step limits; actual browser/server timing and distance agreement; and fresh-cache reuse without provider calls. The fixtures pass real normalization and endpoint validation and remain below the snapshot-size cap. Independent review reran those five tests successfully; the executing engineer reported 74/74 in the focused foundation-plus-routing suite. These are local functional results, not CI, production, real-road or CPU-budget acceptance. Dense-route processing remains an infrastructure risk described below.
 
 Measured speed below 1.5 m/s prevents an unstable stationary heading from moving server route progress onto a nearby parallel road. This is a narrow correction to route-progress matching, not a guarantee of lane-level accuracy or a complete connectivity-based map matcher.
 
@@ -102,7 +108,26 @@ There are no new providers, paid resources, credentials, endpoints, background p
 
 New persistence is small policy/ordering metadata rather than a movement archive. Fare evidence is scoped by a keyed context and short TTL; active navigation metadata follows the authorized leg lifecycle. This does not turn precise geographic contexts into a general claim of anonymization. Existing access controls, minimization, deletion and organizational privacy obligations continue to apply.
 
-There is additional D1 work for checking fare evidence, guarding updates and identifying active invalidations. No measured CPU, account quota or cost-saving claim is made. Preserve provider limits and measure Worker invocations, D1 rows read/written, query latency, error counts and provider quota before scaling. The official shared-admin artifact routes `/*` through its Worker, which must be included in actual usage accounting.
+There is additional D1 work for checking fare evidence, guarding updates and identifying active invalidations. Production Workers CPU, account usage and operating cost remain unmeasured. Preserve provider limits and measure Worker invocations, D1 rows read/written, query latency, error counts and provider quota before scaling. The official shared-admin artifact routes `/*` through its Worker, which must be included in actual usage accounting.
+
+### Dense-route processing risk
+
+The geometry correction resolves missing progress and avoidable provider calls; it does not establish that dense routes fit the free-plan CPU budget. The current per-fix path parses the snapshot, validates and merges step geometry, creates cumulative distances and calculates maneuver-aware progress. Its work is approximately linear in serialized bytes, overview points, step entries, merged points and maneuver count. Additional working memory is linear in step entries and maneuvers. The forward matching window restricts eligible matches but still scans the preceding route to accumulate distance; an off-route fix may require additional linear projections. No new quadratic scan was identified in these server functions.
+
+An exploratory local probe compared the actual `routeProgressForFix()` implementation with local audit snapshot `08f5683`, which represents upstream `16dab645` and is not a production deployment identifier. The executing engineer used Node v24.24.0 on a Linux x64 shared host, the same normalized serialized synthetic routes, an immediate in-memory database-read stub, 40 warm-up calls per version and alternating baseline/current execution order. JSON parsing was included. Each smaller fixture had 300 measured calls per version; each dense fixture had 150. Provider calls, database network latency, authentication, telemetry and response serialization were excluded.
+
+**The following values are Node wall times, not Cloudflare Workers CPU measurements.** Shared-host scheduling, allocation and garbage collection are included. The fixture sizes illustrate accepted inputs and do not describe a measured production route distribution.
+
+| Synthetic route: overview points / total step entries / maneuvers | Snapshot bytes | Calls per version | Baseline p50 / p95 | Corrected implementation p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 200 / 219 / 20 | 21,098 | 300 | 0.087 / 0.287 ms | 0.137 / 0.429 ms |
+| 2,000 / 2,099 / 100 | 182,862 | 300 | 0.847 / 2.849 ms | 1.212 / 6.400 ms |
+| 200 / 13,099 / 100 | 540,382 | 150 | 2.162 / 4.104 ms | 4.864 / 8.770 ms |
+| 2 / 24,000 / 2 | 429,983 | 150 | 3.014 / 4.590 ms | 9.298 / 14.393 ms |
+
+These measurements concern a subsequent precise fix with existing progress. Initial progress acquisition in the corrected implementation measured 5.770 ms p50, 21.266 ms p95 and 46.592 ms p99 for the 540,382-byte fixture, and 10.113 ms p50, 15.240 ms p95 and 17.744 ms p99 for the exact step-budget fixture. An earlier 1.07 MB stress probe exceeded the accepted snapshot-size cap and is excluded from this table and from supported-input acceptance evidence.
+
+The dense fixtures establish a concrete CPU-budget risk. They neither prove a Workers quota failure nor justify claiming the complete request fits the published [Workers Free 10 ms CPU allowance](https://developers.cloudflare.com/workers/platform/limits/). Profile the actual Worker handler with representative and maximum accepted routes, including initial acquisition, subsequent fixes and off-route cases, before asserting compatibility at those sizes. That measurement must include authorization, storage, telemetry and response work omitted by this probe. Any further optimization must preserve maneuver timing and bounded geometry. No paid plan or other infrastructure change was activated to accommodate this risk.
 
 The public terms/privacy review is in `PROVIDER-AND-PRIVACY-REVIEW.md`. It does not certify account entitlements or compliance with the Philippine Data Privacy Act.
 

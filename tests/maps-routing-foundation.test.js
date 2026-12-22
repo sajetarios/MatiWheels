@@ -4,8 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import {
-  normalizeTomTom, requestRoute, requestFareDistance, routingSnapshot,
-  routeProgressForFix, selectAlternativeRoute, selectFastestRoute, selectFareRoute,
+  normalizeTomTom, normalizeOSRM, validateRouteEndpoints, requestRoute, requestFareDistance, routingSnapshot,
+  routeProgressForFix, distanceFromRoute, selectAlternativeRoute, selectFastestRoute, selectFareRoute,
 } from "../cloud/routing.js";
 
 // Synthetic fixtures exercise the real selectors, D1-compatible transactions,
@@ -443,6 +443,77 @@ test("maps foundation: equal-millisecond fare responses cannot clear prohibition
 const browser = vm.createContext({});
 vm.runInContext(readFileSync(new URL("../web/streets.js", import.meta.url), "utf8") + "\nglobalThis.nav = mwNavigation;", browser);
 const nav = browser.nav;
+function detailedOSRMRoute(pointCount) {
+  const coordinates = Array.from({ length: pointCount }, (_, i) => [Number((126.21 + i * .000001).toFixed(6)), 6.95]);
+  const middle = Math.floor((pointCount - 1) / 2);
+  const spans = [[0, middle], [middle, pointCount - 1]];
+  return { code: "Ok", routes: [{ distance: 3000, duration: 900,
+    geometry: { type: "LineString", coordinates: [coordinates[0], coordinates.at(-1)] },
+    legs: [{ steps: spans.map(([start, end], i) => ({ distance: [600, 2400][i], duration: [60, 840][i],
+      name: "Synthetic detailed segment", maneuver: { type: i ? "turn" : "depart", modifier: "straight", location: coordinates[start] },
+      geometry: { type: "LineString", coordinates: coordinates.slice(start, end + 1) },
+    })) }],
+  }] };
+}
+for (const pointCount of [12000, 12001, 23999]) {
+  test("maps foundation: detailed OSRM geometry retains maneuver timing at " + pointCount + " points", async t => {
+    const { db, sqlite } = database(t), now = Date.now(), ctx = context(sqlite, now);
+    const raw = detailedOSRMRoute(pointCount), candidate = normalizeOSRM(raw), route = candidate.route;
+    const ends = route.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+    validateRouteEndpoints(candidate, ends[0], ends[1]);
+    const value = snapshot(route, ctx, now, { provider: "osrm" });
+    assert.ok(JSON.stringify(value).length < 600000, "This accepted fixture must fit the real snapshot limit");
+    assert.equal(route.routes[0].legs[0].steps.reduce((sum, step) => sum + step.geometry.coordinates.length, 0), pointCount + 1);
+    save(sqlite, ctx, value, now);
+    const client = nav.parse(route);
+    assert.equal(client.points.length, pointCount, "The detailed geometry must not collapse to the overview");
+    const pos = Array.from(client.points[Math.floor(pointCount / 4)]);
+    client.progress = nav.project(client, pos).along;
+    const expected = nav.guidance(client);
+    const actual = await routeProgressForFix(db, ctx.trip, { pos, time: now + 1000, accuracy: 8 }, now + 1000);
+    assert.ok(Number.isFinite(actual?.seconds), "Accepted detailed geometry must retain live progress");
+    assert.ok(Math.abs(actual.seconds - expected.duration) < .001, "Server timing must follow the same maneuvers as the browser");
+    assert.ok(Math.abs(actual.meters - expected.remaining) < .001, "Server distance must follow the same detailed geometry");
+    assert.ok(Math.abs(actual.seconds - 900 * (1 - client.progress / client.length)) > 100,
+      "The slow downstream maneuver must not inherit the route-average speed");
+  });
+}
+test("maps foundation: navigation geometry keeps the existing overview and total step point limits", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), ctx = context(sqlite, now);
+  const overSteps = detailedOSRMRoute(24000);
+  assert.throws(() => normalizeOSRM(overSteps), /Invalid fallback guidance/);
+  save(sqlite, ctx, snapshot(overSteps, ctx, now, { provider: "osrm" }), now);
+  assert.equal(await routeProgressForFix(db, ctx.trip, { pos: [6.95, 126.215], time: now + 1000, accuracy: 8 }, now + 1000), null,
+    "A persisted over-budget detailed route must fail closed before projection");
+  const overOverview = detailedOSRMRoute(12001);
+  overOverview.routes[0].geometry.coordinates = overOverview.routes[0].legs[0].steps.flatMap((step, i) =>
+    i ? step.geometry.coordinates.slice(1) : step.geometry.coordinates);
+  assert.throws(() => normalizeOSRM(overOverview), /Invalid fallback/);
+  assert.equal(distanceFromRoute(overOverview, [6.95, 126.215]), Infinity,
+    "Public overview projection keeps its 12,000-point limit");
+  save(sqlite, ctx, snapshot(overOverview, ctx, now, { provider: "osrm" }), now);
+  assert.equal(await routeProgressForFix(db, ctx.trip, { pos: [6.95, 126.215], time: now + 1000, accuracy: 8 }, now + 1000), null,
+    "The internal guidance budget must not expand the external overview limit");
+});
+test("maps foundation: on-road detailed guidance reuses the fresh cache without a provider call", async t => {
+  const { db, sqlite } = database(t), now = Date.now(), ctx = context(sqlite, now);
+  let calls = 0;
+  for (const pointCount of [13000, 23999]) {
+    const route = normalizeOSRM(detailedOSRMRoute(pointCount)).route;
+    const point = route.routes[0].legs[0].steps[0].geometry.coordinates[Math.floor(pointCount / 4)];
+    ctx.trip.live = { pos: [point[1], point[0]], accuracy: 8, time: now, at: now };
+    sqlite.prepare("UPDATE rides SET data=? WHERE id=?").run(JSON.stringify(ctx.trip), ctx.trip.id);
+    const value = snapshot(route, ctx, now - 5000, { provider: "osrm" });
+    save(sqlite, ctx, value, now - 5000);
+    const result = await requestRoute(db, { ...env, ...fallback }, { ...ctx, reason: "off-route" }, now, async () => {
+      calls++;
+      return Response.json(rawRoute());
+    });
+    assert.equal(calls, 0, "An on-road point must not spend provider quota for " + pointCount + " detailed points");
+    assert.equal(result.routing.revision, value.revision);
+    assert.equal(result.routing.generatedAt, value.generatedAt);
+  }
+});
 function timedRoute({ multiLeg = false, simplifiedOverview = false, geometryOnly = false } = {}) {
   const coordinates = [[126.21, 6.954], [126.21, 6.955], [126.211, 6.955], [126.211, 6.956]];
   const distances = [400, 1700, 900], durations = [40, 600, 60];

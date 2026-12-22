@@ -13,6 +13,7 @@ const REQUEST_GAP_MS = 30000;
 const DEVIATION_GAP_MS = 3000;
 const LEASE_MS = 20000;
 const MAX_POINTS = 12000;
+const MAX_STEP_POINTS = MAX_POINTS * 2;
 const MAX_BODY = 1500000;
 import { points as stops } from "./ride-rules.js";
 const nonnegative = n => Number.isFinite(n) && n >= 0;
@@ -773,7 +774,7 @@ function normalizeOSRMRoute(row) {
     if (!nonnegative(step.distance) || !nonnegative(step.duration) || !coordinate(step.maneuver?.location) ||
         typeof step.maneuver.type !== "string" || !Array.isArray(step.geometry?.coordinates) ||
         !step.geometry.coordinates.length || !step.geometry.coordinates.every(coordinate) ||
-        (count += step.geometry.coordinates.length) > MAX_POINTS * 2) throw Error("Invalid fallback guidance");
+        (count += step.geometry.coordinates.length) > MAX_STEP_POINTS) throw Error("Invalid fallback guidance");
     return { distance: step.distance, duration: step.duration, name: roadName(step.name) || roadName(step.ref),
       maneuver: { type: safeText(step.maneuver.type, 40), modifier: safeText(step.maneuver.modifier, 40),
         location: step.maneuver.location,
@@ -795,9 +796,9 @@ export function normalizeOSRM(data, selectionOptions = {}) {
   return selectFastestRoute(candidates, selectionOptions);
 }
 
-function positionOnRoute(route, point, maximum = Infinity, minimum = 0, heading = null) {
+function positionOnRoute(route, point, maximum = Infinity, minimum = 0, heading = null, pointLimit = MAX_POINTS) {
   const coordinates = route?.routes?.[0]?.geometry?.coordinates;
-  if (!Array.isArray(coordinates) || coordinates.length > MAX_POINTS) return null;
+  if (!Array.isArray(coordinates) || coordinates.length > Math.min(pointLimit, MAX_STEP_POINTS)) return null;
   const factor = Math.cos(point[0] * Math.PI / 180), x = point[1] * factor, y = point[0];
   let best = null, along = 0;
   for (let i = 1; i < coordinates.length; i++) {
@@ -832,7 +833,7 @@ function navigationMetrics(route) {
   const path = route?.routes?.[0];
   let coordinates = path?.geometry?.coordinates;
   if (!path || !nonnegative(path.distance) || !nonnegative(path.duration) ||
-      !Array.isArray(coordinates) || coordinates.length < 2 || !coordinates.every(coordinate) ||
+      !Array.isArray(coordinates) || coordinates.length < 2 || coordinates.length > MAX_POINTS || !coordinates.every(coordinate) ||
       !Array.isArray(path.legs) || !path.legs.length ||
       !path.legs.every(leg => Array.isArray(leg?.steps) && leg.steps.length)) throw Error("Invalid route");
   const rawSteps = path.legs.flatMap(leg => leg.steps), parts = rawSteps.map(step => step?.geometry?.coordinates);
@@ -840,7 +841,12 @@ function navigationMetrics(route) {
   let starts = null;
   if (parts.every(part => Array.isArray(part) && part.length)) {
     const street = [], indices = [];
+    let count = 0;
     for (const part of parts) {
+      // Detailed guidance already permits twice the overview point budget.
+      // Bound its merge as well as projection; never discard maneuver timing
+      // merely because a simplified overview has fewer coordinates.
+      if ((count += part.length) > MAX_STEP_POINTS) throw Error("Invalid geometry");
       indices.push(Math.max(0, street.length - 1));
       for (const [i, point] of part.entries()) {
         if (!coordinate(point) || (!i && street.length && distance(street.at(-1), point) > 3))
@@ -915,11 +921,11 @@ export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
     // route after an app update or reconnect. Bootstrap from the whole road;
     // only later fixes use a bounded forward window to avoid crossing jumps.
     const forward = positionOnRoute(matchingRoute,fix.pos,same?previous+Math.max(250,movement*2+fix.accuracy*2):Infinity,
-      same?Math.max(0,previous-30):0, heading);
+      same?Math.max(0,previous-30):0, heading, MAX_STEP_POINTS);
     const threshold = Math.max(22,fix.accuracy*1.6), onForward = forward && forward.away <= threshold;
     // A planned U-turn or return leg can occupy a road already travelled.
     // Prefer the nearby forward continuation before diagnosing backtracking.
-    const matched = onForward ? forward : positionOnRoute(matchingRoute,fix.pos,same?previous:Infinity);
+    const matched = onForward ? forward : positionOnRoute(matchingRoute,fix.pos,same?previous:Infinity,0,null,MAX_STEP_POINTS);
     if (!matched) return null;
     const onRoad = matched.away <= threshold;
     const wrongWayHeading = onRoad && heading !== null && matched.bearing !== null &&
@@ -929,7 +935,8 @@ export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
       (wrongWayHeading && (!onForward || matched.along <= previous + 5));
     const consecutive = same && old.fixTime === trip.live.time && trip.live.accuracy <= 35 &&
       old.fixTime < fix.time && fix.time-old.fixTime < 30000;
-    return {revision:route.revision,stage:trip.s,fixTime:fix.time,away:onForward?forward.away:distanceFromRoute(matchingRoute,fix.pos),
+    return {revision:route.revision,stage:trip.s,fixTime:fix.time,away:onForward?forward.away:
+      positionOnRoute(matchingRoute,fix.pos,Infinity,0,null,MAX_STEP_POINTS)?.away ?? Infinity,
       ...(onForward && !wrongWayHeading && matched.away<=30 && metrics.length>0 ? {...remainingMetrics(metrics,matched.along),gap:matched.away}:{}),
       highWater:onForward&&!wrongWayHeading?Math.max(previous,matched.along):previous,
       reverse:reverse?Math.min(2,(consecutive?old.reverse||0:0)+1):0};
@@ -1343,7 +1350,7 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
   // noise; the client requires successive off-route fixes before requesting.
   const progress = trip.live.routeProgress;
   const matchingRoute = cached?.route ? navigationMetrics(cached.route).route : null;
-  const matchedNow = matchingRoute ? positionOnRoute(matchingRoute, trip.live.pos) : null;
+  const matchedNow = matchingRoute ? positionOnRoute(matchingRoute, trip.live.pos,Infinity,0,null,MAX_STEP_POINTS) : null;
   const reverseByDistance = cached?.route && progress?.revision === cached.revision && progress.stage === trip.s &&
     progress.fixTime === trip.live.time && progress.reverse >= 2 && Number.isFinite(progress.highWater) &&
     progress.highWater - (matchedNow?.along ?? Infinity) > Math.max(45, trip.live.accuracy * 2);
@@ -1352,7 +1359,7 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
     (validHeading(context.heading) ?? validHeading(trip.live?.heading) ?? validHeading(trip.live?.course)) !== null &&
     angleDiff(validHeading(context.heading) ?? validHeading(trip.live?.heading) ?? validHeading(trip.live?.course), matchedNow.bearing) > 130;
   const reverse = reverseByDistance || reverseByHeading;
-  const offRoute = cached?.route && (reverse || distanceFromRoute(matchingRoute, trip.live.pos) >
+  const offRoute = cached?.route && (reverse || (matchedNow?.away ?? Infinity) >
     Math.max(22, trip.live.accuracy * 1.6));
   if (cached?.route && cached.freshUntil > now && !(reason === "off-route" && offRoute && now - cached.generatedAt >= DEVIATION_GAP_MS))
     return { routing: cached };

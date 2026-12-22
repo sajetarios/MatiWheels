@@ -10,13 +10,13 @@ Environment: Debian 13 executor, Node 24.24.0, Python 3.12, repository-pinned np
 
 | Check | Before changes | Corrected local result |
 | --- | --- | --- |
-| Complete primary Node suite | 319 passed, 0 failed/skipped | 365 passed, 0 failed/skipped |
+| Complete primary Node suite | 319 passed, 0 failed/skipped | 370 passed, 0 failed/skipped |
 | Hosted-admin owner/Access checks | 2 passed | 2 passed |
 | Single-host redirect and route isolation | Passed | Passed |
 | Official shared-admin packaging | Passed | Passed; byte-equal to the hosted-admin Worker/routes |
 | Advisory audit | Zero reported vulnerabilities | Zero reported vulnerabilities at every severity |
-| New routing regression set on preserved production module | 32 failures and 1 pass | 33 passed |
-| Existing plus new focused routing tests | Existing defects uncovered by additional cases | 69 passed, 0 skipped |
+| Initial new routing regression set on preserved production module | 32 failures and 1 pass | All 33 passed; five later geometry-budget regressions are recorded separately below |
+| Existing plus new focused routing tests | Existing defects uncovered by additional cases | 74 passed, 0 skipped, including the five geometry-budget regressions |
 | GPS/API, hybrid, synchronization and capacity group | New serializer/quality races reproduced before their corrections | 84 passed, 0 skipped |
 | Client navigation, renderer and retired-response group | New traffic/retirement regressions reproduced | 61 passed at the focused checkpoint |
 | Existing v53 geography/navigation suite | Obsolete entire-route-green source-string expectation detected during integration | 6 passed after checking neutral route and actual unknown-traffic behavior |
@@ -24,7 +24,7 @@ Environment: Debian 13 executor, Node 24.24.0, Python 3.12, repository-pinned np
 | Actual WebKit retirement/traffic/recovery case | New test introduced with this work | Passed for driver and passenger views |
 | Complete local WebKit navigation suite | Not a physical-device baseline | Exit 0; all eight reported navigation/recovery/layout groups passed |
 
-The primary suite grew by 46 tests. Suite totals overlap and must not be added together as a unique-test count. A test pass is not an estimate of physical GPS accuracy, route legality, latency or battery saving.
+The primary suite grew by 51 tests. Suite totals overlap and must not be added together as a unique-test count. A test pass is not an estimate of physical GPS accuracy, route legality, latency or battery saving.
 
 Final clean command:
 
@@ -33,7 +33,7 @@ npm test
 npm audit --audit-level=high --json
 ```
 
-`npm test` exited 0. The primary runner reported 365 tests, 365 passes, no failures, skips, cancellations or todo entries, and approximately 21.05 seconds of runner time. The subsequent hosted-admin suite passed 2/2, followed by successful single-host isolation and shared-admin packaging. Runner time is not an application latency measurement.
+`npm test` exited 0. The latest primary runner reported 370 tests, 370 passes, no failures, skips, cancellations or todo entries, and approximately 22.71 seconds of runner time. The prior 365/365 local checkpoint remains recorded in the earlier CI attempt below. The subsequent hosted-admin suite passed 2/2, followed by successful single-host isolation and shared-admin packaging. Runner time is not an application latency measurement.
 
 The audit command exited 0 and reported zero info, low, moderate, high and critical advisories. This is dependency-advisory evidence, not a penetration test or proof of absence of security defects.
 
@@ -53,6 +53,14 @@ One WebKit run overlapped a rebuild and failed when the build replaced a tile fi
 
 The existing full browser scenario expected measured motion to be omitted and an older GPS callback to discard a newer still-fresh fix. Those assertions described the behaviors this phase intentionally changes. It now verifies exact measured heading/speed, excludes derived server navigation state from the upload, preserves the newer fix when an older callback arrives, and separately advances time to verify real observation expiry through `refreshLive()`. This does not claim an exact 24-second autonomous expiry on a suspended page; the existing independent map expiry budget can reach 30 seconds.
 
+## First branch CI attempt and browser fixture correction
+
+[GitHub Actions run 51071536940](https://github.com/sajetarios/MatiWheels/actions/runs/51071536940) tested published foundation commit `8b1b12699d416edfd5aa0b8c16c896c5f5badc51`, tree `418147e07e8d00afb3de8adcf51e48b4f97e6788`, and **failed**. Dependency installation, 365/365 primary tests, 2/2 hosted-admin tests, isolation/packaging, artifact upload and dependency audit passed. Chromium failed at the new route-retirement fixture's initial `.mw-steps.is_visible()` assertion. Downstream D1 restore and Android/WebKit exchange gates did not run; deployment was skipped. The uploaded artifact therefore has no release approval.
+
+Source inspection confirmed that the step control is nested inside a closed `.mw-options` details element. A ready route correctly removes the control's own hidden state; Chromium still treats the closed ancestor as invisible. The fixture now first asserts `!node.hidden` to prove ready guidance was installed, clicks the actual Route details summary, and retains the original rendered-visibility assertion. All retirement, stale-response rejection and checked-recovery assertions remain. The test does not change the route callback, production UI or browser security settings. Independent read-only review confirmed this distinction.
+
+The follow-up source also includes the geometry-budget correction described below. Required CI must run on that newer head. [PR107](https://github.com/sajetarios/MatiWheels/pull/107) carries the revision-specific latest CI receipt; neither this failed attempt nor an earlier local success substitutes for that receipt.
+
 ## Synthetic correctness improvements
 
 | Scenario | Observed correction | What is not established |
@@ -64,6 +72,8 @@ The existing full browser scenario expected measured motion to be omitted and an
 | Old/legacy/reordered route arrives after retirement | Client keeps path, alternatives and directions withdrawn | Behavior of already-open older clients before update/reload |
 | Equal-length 60s + 600s route at the second-segment boundary | Server remaining time aligns with browser at 600s, replacing 330s | Median real-trip ETA error below 15% |
 | Extended maneuver timing replay | Seven positions across four route configurations agree within 0.001s/metres in the regression | Real road speed, traffic or pickup-delay accuracy |
+| Accepted detailed route exceeds 12,000 points | Internal progress accepts bounded guidance up to the existing 24,000 step-entry budget; external overview limit stays 12,000 | Unbounded geometry or measured Workers CPU compliance |
+| On-road cached detailed route at 13,000 and 23,999 points | Fresh cache is reused with zero provider calls in the actual request handler | Representative production quota reduction or latency |
 | Stationary heading beside a parallel/return road | Low-speed heading no longer chooses the adjacent route segment | Lane-level positioning or a full road-connectivity matcher |
 | Valid zero speed/north heading or near-north rounding | Valid measurements survive; rounded heading stays in [0,360) | Hardware GNSS calibration |
 | Weak-quality event reordered around recovery | Stale quality cannot hide a newer fix; older recovery cannot revive live status | Native weak-report parity or unrestricted PWA background GPS |
@@ -82,7 +92,7 @@ MW_WEBKIT=/home/agent/.cache/ms-playwright/webkit-2336/pw_run.sh \
 
 The new isolated browser case exercises both actual driver and passenger map views, with two labeled synthetic route alternatives. It verifies neutral traffic, removal of visible alternatives and path geometry, loss of maneuver/repeat availability, speech cancellation, visible explanation, rejection of reviewed/legacy/unseen older responses and recovery from a newer checked route.
 
-The final complete local navigation invocation exited 0. Its eight reported groups passed: navigation/voice; retained-route retry; fresh-GPS route retry; basemap/context-loss fallback; native Java-bridge fixture; traffic/alternatives/wrong-direction/arrival; route-policy retirement/recovery; and driver/passenger layouts. The log also contains request-teardown `BrokenPipeError`/`CancelledError` diagnostics while browser contexts close; no testcase assertion failed in that final invocation. GitHub Chromium/WebKit/emulator receipts remain separate release checks. The native bridge fixture runs in a browser and is not an installed APK test.
+The final complete local navigation invocation after the route-details fixture correction exited 0 (`../navigation-webkit-boundary-final.log`). Its eight reported groups passed: navigation/voice; retained-route retry; fresh-GPS route retry; basemap/context-loss fallback; native Java-bridge fixture; traffic/alternatives/wrong-direction/arrival; route-policy retirement/recovery; and driver/passenger layouts. The log also contains request-teardown `BrokenPipeError`/`CancelledError` diagnostics while browser contexts close; no testcase assertion failed in that final invocation. GitHub Chromium/WebKit/emulator receipts remain separate release checks. The native bridge fixture runs in a browser and is not an installed APK test.
 
 No physical Android APK, iPhone Safari/PWA, road driving, GNSS open-sky accuracy, background-battery or signed in-place update acceptance is claimed. The native motion serializer is implemented in source; protected APK compilation/signing/update verification remains required. Native weak-signal-report parity is still pending.
 
@@ -92,10 +102,31 @@ The requested real journeys around Mati Terminal, Public Market, City Hall, Dahi
 
 ## Performance and operating cost
 
-The baseline's device/network target table remains unmeasured. There is no valid before/after p50/p95/p99, 60FPS, 5–10m accuracy, three-second delivery or battery claim. The corrected synthetic outputs above are measurable correctness improvements, not performance substitutes.
+The baseline's device/network target table remains unmeasured. There is no valid production or real-device before/after p50/p95/p99, 60FPS, 5–10m accuracy, three-second delivery or battery claim. The corrected synthetic outputs above establish correctness. The isolated timing probe below measures only the stated server function on the local host.
 
 No infrastructure was purchased or activated. The candidate retains existing adapters, provider budgets and Cloudflare storage. Actual account plan, concurrent workload, CPU, D1 row counts and provider entitlement remain unverified. Additional policy reads and metadata updates must be included in a representative cost/load test; no zero-cost scale guarantee is made.
+
+### Bounded detailed geometry: regression and local timing probe
+
+Review reproduced a regression introduced by the new maneuver-timing path: OSRM normalization accepted routes with up to 24,000 total step entries, but projection of reconstructed detailed geometry still enforced the 12,000-point overview limit. An accepted 540 KB snapshot with 200 overview points and 13,099 step entries lost progress. An on-road detailed cached route also unnecessarily called a provider.
+
+The correction retains the 12,000 external overview limit and 24,000 total step-entry limit, validates the detailed merge, passes the bounded allowance only to internal navigation projections, and reuses the existing projection for the cached-route deviation check. Five regressions cover 12,000, 12,001 and 23,999 detailed points; exactly 24,000 total step entries; oversized geometry rejection; actual normalization and snapshots below 600 KB; browser/server maneuver timing; and zero-provider-call cache reuse. The focused combined routing suite passed 74/74 and independent execution of the five new tests passed 5/5. No cache, schema, retention limit or provider was added.
+
+The timing probe compared the actual `routeProgressForFix()` with local preserved baseline commit `08f5683`. Environment: Node 24.24.0, Linux x64 shared executor; immediate in-memory database read; JSON parsing included; 40 warm-up calls per version; alternating baseline/current execution order; 300 measured calls for the two smaller fixtures and 150 for each dense fixture. No authentication, database network latency, provider fetch, audit or response serialization was included. The synthetic fixture sizes are not a measured production distribution.
+
+| Subsequent precise fix with existing progress | Serialized snapshot | Baseline p50 / p95 | Corrected p50 / p95 |
+| --- | ---: | ---: | ---: |
+| 200 overview points, 219 step entries, 20 maneuvers | 21,098 B | 0.087 / 0.287 ms | 0.137 / 0.429 ms |
+| 2,000 overview points, 2,099 step entries, 100 maneuvers | 182,862 B | 0.847 / 2.849 ms | 1.212 / 6.400 ms |
+| 200 overview points, 13,099 step entries, 100 maneuvers | 540,382 B | 2.162 / 4.104 ms | 4.864 / 8.770 ms |
+| 2 overview points, 24,000 step entries, 2 maneuvers | 429,983 B | 3.014 / 4.590 ms | 9.298 / 14.393 ms |
+
+For initial progress acquisition, the 540 KB fixture measured 5.770 / 21.266 / 46.592 ms at p50/p95/p99. The exact step-budget fixture measured 10.113 / 15.240 / 17.744 ms. All tabulated synthetic snapshots fit the existing `serialized.length <= 600000` guard; their ASCII fixture contents make the tabulated byte sizes equivalent to string length. An earlier 1.07 MB stress fixture exceeded that cap and is excluded from the acceptance table.
+
+These are **Node wall times, not Cloudflare Workers CPU measurements**. Shared-host scheduling, allocation and garbage collection affect them. The algorithm remains linear in serialized input, overview/step geometry and maneuvers, but additional validation, merging and segment calculations add work. The dense fixtures establish a concrete CPU-budget risk; they do not prove a Workers quota failure or support a claim that a complete request fits a 10 ms CPU envelope. Profiling the complete request on the actual Worker is a remaining release gate.
 
 ## Production gate
 
 No production deployment, protected admin change or APK download-link update is established by this report. The existing workflow's automatic upload targets the pilot artifact, while the official app needs the composed shared-admin artifact. Correct official project/bindings, isolated preview, final CI, protected rollback point, native/physical acceptance and post-deployment health evidence remain applicable gates. User authorization exists to release verified improvements; missing access or test evidence must not be replaced with a claim that the release happened.
+
+Automatic approval review blocked opening the Cloudflare dashboard before account inspection. Its stated reason was the user's restriction on restricted portals without separate approval. A specific read-only dashboard-access question was presented; no approval or private-account inspection is recorded at this report's capture time. No alternate access path was used. Public source/release inspection and CI work continued independently.

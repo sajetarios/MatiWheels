@@ -460,6 +460,10 @@ def exercise_route_policy_retirement(browser, name, base):
                 view.guide(policyTrip,passenger);view.show(0,1,null,passenger,true);
                 view.track({pos:[6.95,126.21],accuracy:10,at:now,remaining:30000},4);
             }""", {"ready": ready, "passenger": passenger, "now": now})
+            # A ready route exposes the step control, but its enclosing route
+            # details must be opened before asserting browser visibility.
+            assert page.locator(".mw-steps").evaluate("node => !node.hidden")
+            page.locator(".mw-options > summary").click()
             assert page.locator(".mw-steps").is_visible()
             assert page.locator(".mw-traffic-status").get_attribute("data-traffic") == "unknown"
             assert page.locator(".mw-signal").inner_text() == "No reported delay"
@@ -482,8 +486,8 @@ def exercise_route_policy_retirement(browser, name, base):
                 assert page.locator(".mw-alt-route").count() == 0
                 assert page.locator('path[stroke="#229bff"]').count() == 0
                 assert "No road ETA" in page.locator(".mw-distance").inner_text()
-                # The detailed notice is inside closed navigation options;
-                # the same explanation must also be visible on the map card.
+                # The detailed notice is inside navigation options; the same
+                # explanation must also be visible on the map card.
                 assert notice in page.locator(".mw-navnotice").text_content()
                 visible_notice = page.locator(".mw-flow-detail")
                 assert visible_notice.is_visible()
