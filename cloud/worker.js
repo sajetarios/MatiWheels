@@ -2448,13 +2448,19 @@ export class Pilot {
         if (this.env.ownerGateway && q.credential) {
           await ownerFinish(this,this.env.officialOwner,q);
         } else {
-        if(this.env.ownerGateway)check(await this.first("SELECT 1 FROM official_owner_key WHERE owner=?",this.env.officialOwner),"Finish owner setup first.",403);
-        const adminBucket = await this.throttleAccount("admin", this.env.ownerGateway?"owner-backup":"console");
-        if (!equal(key, token)) {
-          await this.recordAuthFailure(adminBucket);
-          check(false, "Check your admin key.", 403);
-        }
-        this.clearAuthFailures(adminBucket);
+          // The dedicated entry has already verified the Access JWT and pinned owner.
+          // A backup login never creates or replaces a passkey.
+          const backup = this.env.ownerGateway;
+          if (backup) check(this.env.dedicatedAdmin && this.env.officialOwner &&
+            q.credential === undefined && q.challenge === undefined,
+            "Owner sign-in required.",403);
+          const adminBucket = await this.throttleAccount("admin", backup ? "owner-backup" : "console");
+          if (!equal(key, token)) {
+            await this.recordAuthFailure(adminBucket);
+            check(false, "Check your admin key.", 403);
+          }
+          this.clearAuthFailures(adminBucket);
+          if (backup) this.audit("ownerBackupVerified", "console");
         }
         const session = id() + id();
         this.add(

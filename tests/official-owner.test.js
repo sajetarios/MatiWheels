@@ -316,7 +316,26 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
         (await act({ op: "list" }, prefix + "a".repeat(32))).status,
         403,
       );
-    assert.equal((await act({ op: "unlock" })).status, 403);
+    // No passkey yet. The correct key alone must not grant access.
+    const pre = (fields = {}, headers = {}, secret = env.OFFICIAL_ADMIN_KEY) =>
+      act({op:"unlock", ...fields}, secret, "", {"CF-Connecting-IP":"192.0.2.60", ...headers});
+    for (const invalid of ["", assertion, jwt+"x", await signAdmin({aud:[aud],sub:"other"}),
+      await signAdmin({aud:[aud],exp:1})])
+      assert.equal((await pre({}, {"Cf-Access-Jwt-Assertion":invalid,"X-MW-Console":"apex"})).status,403);
+    assert.equal((await pre({}, {Origin:"https://matiwheels.com"})).status,403);
+    assert.equal((await pre({credential:null})).status,403);
+    assert.equal((await pre({challenge:"invalid"})).status,403);
+    assert.equal((await pre({}, {}, "incorrect")).status,403);
+    const early = await pre();
+    assert.equal(early.status,200);
+    const earlyCookie = early.headers.get("Set-Cookie").split(";")[0];
+    const earlyToken = (await early.json()).token;
+    assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,200);
+    assert.equal((await act({op:"activity"},earlyToken,earlyCookie,{"Cf-Access-Jwt-Assertion":""})).status,403);
+    assert.equal((await act({op:"lock"},earlyToken,earlyCookie)).status,200);
+    assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,403);
+    assert.equal(db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,0);
+    assert.equal(db.sqlite.prepare("SELECT count(*) n FROM audit WHERE action='ownerBackupVerified'").get().n,1);
     const { code } = await (await admin("ownerPair")).json();
     assert.match(code, /^[a-f0-9]{32}$/);
     const options = await (await act({ op: "ownerBegin", code })).json();

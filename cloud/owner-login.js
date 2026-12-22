@@ -58,7 +58,10 @@ if (location.origin === "https://admin.matiwheels.com") {
   note.textContent = enrolling
     ? "Enter your existing admin key, then save the passkey on this device."
     : "Use Face ID, Touch ID or your device screen lock.";
-  fallback.onclick = () => mode(true);
+  fallback.onclick = () => {
+    mode(true);
+    note.textContent = "Use your existing Super Admin key. No passkey setup is required for this option.";
+  };
   if (enrolling) {
     form.querySelector("h2").textContent = "Set up your passkey";
     form.addEventListener(
