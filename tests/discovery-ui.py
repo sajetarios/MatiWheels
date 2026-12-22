@@ -485,7 +485,9 @@ def run(engine, name):
         elif body["op"] == "fareQuote":
             route.fulfill(json={"fare":26,"minutes":10,"tariff":{"meters":5000,"tier":2,"basis":"trip"},
                                 "priceQuote":{"version":"approved-1","rev":7,"expires":4102444800000,"sig":"synthetic"}})
-        elif body["op"] in ("previous", "nearby"):
+        elif body["op"] == "nearby":
+            route.fulfill(json={"drivers": []})
+        elif body["op"] == "previous":
             rows = [] if auth.endswith("synthetic-new-session") else [{**CAR, "link": "old-driver-link", "preferred": True}]
             result = {"drivers": rows}
             if mode["hold_previous"] and auth.endswith("synthetic-old-session"):
