@@ -729,7 +729,7 @@ def run(engine, name, origin):
         # A failed map library must not hide the home or payment form.
         no_map = context.new_page()
         no_map.set_default_timeout(5000)
-        no_map.route("**/leaf.js", lambda route: route.fulfill(content_type="application/javascript", body=""))
+        no_map.route("**/leaf.js*", lambda route: route.fulfill(content_type="application/javascript", body=""))
         no_map.on("pageerror", lambda error: errors.append(str(error)))
         no_map.goto(origin + "/passenger/")
         no_map.locator("#explore").wait_for(state="visible")
