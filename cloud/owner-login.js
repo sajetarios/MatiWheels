@@ -54,7 +54,7 @@ if (location.origin === "https://admin.matiwheels.com") {
     fallback.style.display = showKey ? "none" : "block";
     primary.textContent = enrolling
       ? "Set up a passkey"
-      : "Sign in with a passkey";
+      : "Sign in with a passkey · Face ID or fingerprint";
     key.disabled = !showKey;
     key.required = showKey;
     if (showKey) key.focus();
@@ -67,7 +67,7 @@ if (location.origin === "https://admin.matiwheels.com") {
     ? "Enter your existing admin key, then save the passkey on this device."
     : keyFirst
       ? "Use your existing Super Admin key. To enable Face ID, choose Session → Set up a passkey after signing in."
-      : "Use Face ID, Touch ID or your device screen lock.";
+      : "Your device may also offer a PIN or screen lock.";
   fallback.onclick = () => {
     mode(true);
     note.textContent = "Use your existing Super Admin key. No passkey setup is required for this option.";

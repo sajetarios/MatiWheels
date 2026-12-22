@@ -1320,12 +1320,24 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       }
     }
     if (!quoteCandidates.length) throw Error("Invalid route");
-    const best = selectFareCandidate(quoteCandidates, { vehicle: trip.v });
+    const usable = context.includePath ? quoteCandidates.filter(candidate => {
+      // Keep prohibition evidence even when that route has no usable geometry.
+      // A malformed alternative must not turn a closure into a provider error.
+      if (candidate.hasClosure || candidate.restricted) return true;
+      try {
+        const checked = { route: { routes: [{ geometry: fareGeometry(provider, candidate.source) }] } };
+        validateRouteEndpoints(checked, start, target);
+        candidate.geometry = checked.route.routes[0].geometry;
+        candidate.roadAccess = checked.roadAccess;
+        return true;
+      } catch { return false; }
+    }) : quoteCandidates;
+    const best = selectFareCandidate(usable, { vehicle: trip.v });
     const road = { distance: best.distance, duration: best.duration };
     const result = { route: { routes: [road] } };
     if (context.includePath) {
-      road.geometry = fareGeometry(provider, quoteCandidates[best.index].source);
-      validateRouteEndpoints(result, start, target);
+      road.geometry = usable[best.index].geometry;
+      result.roadAccess = usable[best.index].roadAccess;
     }
     return result;
   }

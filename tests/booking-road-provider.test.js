@@ -191,9 +191,25 @@ for (const [name, provider, change] of [
     data.alternates[0].trip.legs.push({ shape: encode(points) });
   }],
 ]) {
-  test(`booking road rejects ${name} without inventing a line or choosing another fare`, async t => {
+  test(`booking road excludes ${name} before quoting the surviving exact alternate`, async t => {
     const { db, sqlite, now, context } = fixture(t);
     const data = response(provider); change(data);
+    let calls = 0;
+    const result = await requestFareDistance(db, config(provider), { ...context, includePath: true }, now,
+      async () => { calls++; return Response.json(data); });
+    assert.deepEqual(result, { meters: 4000, minutes: 10, roadPath: detour, roadAttribution: credits[provider] });
+    assert.equal(calls, 1, "validation does not make a second provider request");
+    assert.equal(sqlite.prepare("SELECT count(*) n FROM fare_distance_cache").get().n, 0);
+    assert.equal(sqlite.prepare("SELECT count(*) n FROM routing_routes").get().n, 0);
+  });
+  test(`booking road rejects ${name} when no valid alternate remains`, async t => {
+    const { db, sqlite, now, context } = fixture(t);
+    const data = response(provider); change(data);
+    // The malformed option is the only remaining candidate. A separate test
+    // above verifies that a valid alternative receives its own fare and path.
+    if (provider === "osrm") data.routes = [data.routes[1]];
+    if (provider === "geoapify") data.features = [data.features[1]];
+    if (provider === "valhalla") { data.trip = data.alternates[0].trip; data.alternates = []; }
     await rejected(() => requestFareDistance(db, config(provider), { ...context, includePath: true }, now,
       async () => Response.json(data)));
     assert.equal(sqlite.prepare("SELECT count(*) n FROM fare_distance_cache").get().n, 0);
@@ -202,3 +218,35 @@ for (const [name, provider, change] of [
     assert.equal(sqlite.prepare(`SELECT reason FROM ${table} WHERE provider=?`).get(provider).reason, "provider-invalid-route");
   });
 }
+
+test("booking road preserves PR112's valid TomTom alternate when a shorter candidate has malformed geometry", async t => {
+  const { db, sqlite, now, context } = fixture(t);
+  // Preserve the production regression's alternatives and expected 2200m
+  // choice while using accepted fixture endpoints, without stubbing coverage.
+  const { from, to } = context, road = [points[0],points[1],points.at(-1)];
+  const row = (distance, coordinates) => ({ summary: { lengthInMeters: distance, travelTimeInSeconds: 180 },
+    legs: [{ points: coordinates.map(([longitude,latitude]) => ({longitude,latitude})) }] });
+  let calls = 0;
+  const result = await requestFareDistance(db, config("tomtom"), { ...context, from, to, includePath: true }, now, async url => {
+    calls++; assert.equal(new URL(url).searchParams.get("routeRepresentation"), "polyline");
+    return Response.json({routes:[row(500,[[0,0],[1,1]]),row(3300,[road[0],road[2]]),row(2200,road)]});
+  });
+  assert.deepEqual(result, {meters:2200,minutes:3,roadPath:road,roadAttribution:credits.tomtom});
+  assert.equal(calls, 1);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM fare_distance_cache").get().n, 0);
+});
+
+test("booking road malformed candidates cannot rescue a valid but prohibited alternative or bypass its evidence", async t => {
+  const { db, sqlite, now, context } = fixture(t), hosts = [];
+  const env = { ...config("tomtom"), ...envs.osrm };
+  const row = (distance, coords, sections = []) => ({summary:{lengthInMeters:distance,travelTimeInSeconds:600},sections,
+    legs:[{points:coords.map(([longitude,latitude])=>({longitude,latitude}))}]});
+  const data = {routes:[row(500,[[0,0],[1,1]]),row(2400,points,[{simpleCategory:"ROAD_CLOSURE"}]),
+    row(2500,detour,[{sectionType:"PEDESTRIAN"}])]};
+  const fetcher = async url => {hosts.push(new URL(url).hostname);return Response.json(data)};
+  await rejected(() => requestFareDistance(db, env, {...context,includePath:true}, now, fetcher), 503, /No accessible road route/);
+  await rejected(() => requestFareDistance(db, {...env,TOMTOM_DAILY_LIMIT:"1"}, {...context,includePath:true}, now+31000, fetcher), 503, /No accessible road route/);
+  assert.deepEqual(hosts, ["api.tomtom.com"]);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM idempotency_keys WHERE owner='maps-routing'").get().n, 1);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM fare_distance_cache").get().n, 0);
+});

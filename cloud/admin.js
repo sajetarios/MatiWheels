@@ -20,18 +20,28 @@ let main = shell,
 async function safetyRequest(op,fields={}){
  const session=key
  if(!session)throw Error()
- const res=await fetch('/admin/placements',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session,'X-MW-Browser':location.protocol==='https:'?'1':'0'},body:JSON.stringify({op,...fields}),signal:AbortSignal.timeout(9000)})
+ const countCheck=privateConsole && op==='safetyCount'
+ const res=await fetch(countCheck?'/session':'/admin/placements',{method:'POST',cache:'no-store',redirect:'error',
+  headers:{'Content-Type':'application/json',...(countCheck?{}:{Authorization:'Bearer '+session}),'X-MW-Browser':location.protocol==='https:'?'1':'0'},
+  body:JSON.stringify({op,...fields,...(countCheck?{sessionProof:session}:{})}),signal:AbortSignal.timeout(9000)})
  const data=await res.json()
  if(key!==session)throw Error()
  if(res.status===403)closeConsole()
  if(!res.ok)throw Error()
  return data
 }
+let safetyFailures=0
 function safetyNotice(n){
  const node=main.querySelector('.safetyNotice')
  if(!node)return
- node.hidden=!n
- node.textContent=n>0?n+' safety alerts awaiting review · Open':n?'Safety updates unavailable · Retry':''
+ const count=n<0 ? latestData?.safetyPending : n
+ const stale=n<0
+ const message=(count>0 ? count+' safety alerts awaiting review · Open' : '')+
+   (stale ? (count>0 ? ' · Last known count' : 'Safety updates delayed · Open Safety') : '')
+ node.hidden=!message
+ node.style.background=count>0?'#9f1835':'#49412b'
+ node.setAttribute('aria-live',count>0?'assertive':'polite')
+ if(node.textContent!==message)node.textContent=message
 }
 let checkingSafety=false,refreshSafety
 setInterval(async()=>{
@@ -41,9 +51,11 @@ setInterval(async()=>{
  const session=key
  try{
   const {count}=await safetyRequest('safetyCount')
+  if(!Number.isInteger(count)||count<0)throw Error()
+  safetyFailures=0
   if(latestData)latestData.safetyPending=count
   safetyNotice(count)
- }catch{if(session===key)safetyNotice(-1)}
+ }catch{if(session===key && ++safetyFailures>=2)safetyNotice(-1)}
  finally{checkingSafety=false}
 },5000)
 function mountSafety(host,history){
@@ -1087,6 +1099,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     if (isRead && !focusNext && document.querySelector("#lock") &&
         (pressingLock || performance.now() < preserveLockUntil)) return;
     if (op === "routingUsage") data = { ...latestData, ...data };
+    if(Number.isInteger(data.safetyPending))safetyFailures=0;
     latestData = data;
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
@@ -1138,7 +1151,7 @@ if (location.origin === "https://matiwheels-official-app.pages.dev") {
     const primary = document.createElement("a");
     primary.href = "https://admin.matiwheels.com/";
     primary.referrerPolicy = "no-referrer";
-    primary.textContent = "Open primary Super Admin";
+    primary.textContent = "Sign in with Face ID, fingerprint or device PIN";
     note.replaceChildren(primary, " · This page is for recovery.");
   }
 }
@@ -1924,6 +1937,7 @@ function draw(data, preserveInputs = true) {
   lockButton.onpointerdown = () => { pressingLock = true; };
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
   if((privateConsole && form.dataset.passkey === "none") || location.origin==="https://matiwheels-official-app.pages.dev"){
+    el(sessionActions,"p","Use Face ID, fingerprint or your device PIN for Super Admin.");
     button(sessionActions,"Set up a passkey",async()=>{
       try {
         const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json","X-MW-Browser":"1",Authorization:"Bearer "+key},body:JSON.stringify({op:"ownerPair"})});
@@ -3120,5 +3134,12 @@ function drawTariffManagement(workspace, data) {
 
 portalSessions.watch("admin",()=>key,closeConsole);
 key=portalSessions.read("admin");
-if (key) run();
+const pairing = privateConsole && /^\#pair=[a-f0-9]{32}$/.test(location.hash);
+if (pairing) key = "";
+function sessionChecked() {
+  document.documentElement.classList.add("sessionChecked");
+}
+if (key) run().finally(sessionChecked);
+else sessionChecked();
+
 addEventListener("pageshow",event=>{if(event.persisted)refreshVisible()});
