@@ -189,7 +189,7 @@ const sponsorshipMessages = {
   pendingRequest: "This pending sponsorship request is no longer available. Refresh the queue.",
 };
 
-class Pilot {
+export class Pilot {
   constructor(env) {
     this.env = env;
     this.db = env.DB;
@@ -2309,6 +2309,10 @@ class Pilot {
       persistent ? Math.max(0, Math.floor(remaining / 1000)) : null));
     return {...result, token: (persistent ? "mwp." : "mwt.") + selector};
   }
+  ownerSession(token) {
+    if (this.env.dedicatedAdmin) return "admin:" + this.env.officialOwner + ":" + token;
+    return token;
+  }
   async route(request, path) {
     this.cookies = [];
     this.noticeCookies = request.headers.get("Cookie") || "";
@@ -2413,7 +2417,9 @@ class Pilot {
     if (path === "/admin/placements") {
       if (this.env.OFFICIAL_DB) {
         if (this.env.ownerGateway) {
-          this.env.officialOwner=await pinned(this);
+          const identity = await pinned(this);
+          check(this.env.dedicatedAdmin && identity === this.env.officialOwner,"Owner sign-in required.",403);
+          this.env.officialOwner=identity;
           if(q.op==="ownerBegin" || q.op==="ownerRegister"){
             await this.throttle(ip);
             if(q.op==="ownerRegister"){
@@ -2442,18 +2448,24 @@ class Pilot {
         if (this.env.ownerGateway && q.credential) {
           await ownerFinish(this,this.env.officialOwner,q);
         } else {
-        if(this.env.ownerGateway)check(await this.first("SELECT 1 FROM official_owner_key WHERE owner=?",this.env.officialOwner),"Finish owner setup first.",403);
-        const adminBucket = await this.throttleAccount("admin", this.env.ownerGateway?"owner-backup":"console");
-        if (!equal(key, token)) {
-          await this.recordAuthFailure(adminBucket);
-          check(false, "Check your admin key.", 403);
-        }
-        this.clearAuthFailures(adminBucket);
+          // The dedicated entry has already verified the Access JWT and pinned owner.
+          // A backup login never creates or replaces a passkey.
+          const backup = this.env.ownerGateway;
+          if (backup) check(this.env.dedicatedAdmin && this.env.officialOwner &&
+            q.credential === undefined && q.challenge === undefined,
+            "Owner sign-in required.",403);
+          const adminBucket = await this.throttleAccount("admin", backup ? "owner-backup" : "console");
+          if (!equal(key, token)) {
+            await this.recordAuthFailure(adminBucket);
+            check(false, "Check your admin key.", 403);
+          }
+          this.clearAuthFailures(adminBucket);
+          if (backup) this.audit("ownerBackupVerified", "console");
         }
         const session = id() + id();
         this.add(
           "INSERT INTO owners VALUES(?,?)",
-          await sign(key,this.env.ownerGateway?"apex:"+session:session),
+          await sign(key,this.ownerSession(session)),
           Date.now() + 900000,
         );
         this.add("DELETE FROM owners WHERE expires<=?", Date.now());
@@ -2480,7 +2492,7 @@ class Pilot {
         check(/^[a-f0-9]{32}$/.test(secret || ""), "Unlock the console again.", 403);
         token = token.slice(4) + secret;
       }
-      const digest = await sign(key,this.env.ownerGateway?"apex:"+token:token);
+      const digest = await sign(key,this.ownerSession(token));
       // Only a deliberate interaction renews access. Dashboard reads never do.
       if (selector && q.op === "activity") {
         const now = Date.now();
@@ -2514,7 +2526,7 @@ class Pilot {
           digest,
           Date.now(),
         );
-      if(q.op==="ownerPair" && this.env.OFFICIAL_DB && !this.env.ownerGateway)return issuePair(this);
+      if(q.op==="ownerPair" && this.env.OFFICIAL_DB && (!this.env.ownerGateway || this.env.dedicatedAdmin === true))return issuePair(this);
       if(q.op.startsWith("alert")){
 
         return center(this,q,"admin","admin",digest,owner.expires);
@@ -2689,22 +2701,9 @@ export default {
     const url = new URL(request.url);
     let path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
     const appDomain = url.hostname === "app.matiwheels.com";
-    // Keep /admin on the private origin. The apex proxy can reach only
-    // these static files and the authenticated session handler.
-    if (official && appDomain && path.startsWith('/api/owner/')) {
-      if(request.headers.get('X-MW-Console')!=='apex')return new Response(null,{status:404});
-      const asset = path.slice('/api/owner/'.length);
-      if (request.method === 'GET') {
-        const shared = ['alerts.js','coverage.js','locations.js','sessions.js','tariff-preview.js'];
-        const consoleFiles = ['owner-login.js','admin.js','revenue-ui.js','simulation.js',''];
-        if (!shared.includes(asset) && !consoleFiles.includes(asset)) return new Response(null,{status:404});
-        return env.ASSETS.fetch(new Request(url.origin+(shared.includes(asset)?'/':'/admin/')+asset));
-      }
-      if (asset!=='placements' || request.method!=='POST' ||
-          request.headers.get('Origin')!==url.origin ||
-          request.headers.get('X-MW-Browser')!=='1') return new Response(null,{status:403});
-      env={...env,ownerGateway:true};
-    }
+    // Only the dedicated admin entry and the protected recovery origin handle owner operations.
+    if (official && appDomain && path.startsWith('/api/owner'))
+      return new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}});
     if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))
       return new Response("Not found", { status: 404 });
     if (official && env.officialOwner && path==="/admin/readiness") {
@@ -2727,7 +2726,6 @@ export default {
         },
       });
     }
-    if (env.ownerGateway) path="/admin/placements";
     if (!["/api/pilot", "/api/pilot/photo", "/api/pilot/verification", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {

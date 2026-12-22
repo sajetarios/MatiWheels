@@ -1,3 +1,4 @@
+const privateConsole = location.origin === "https://admin.matiwheels.com";
 const $ = (s) => document.querySelector(s),
   shell = $("main"),
   form = $("form");
@@ -745,6 +746,16 @@ function closeConsole() {
   clearRoutingReading();
   location.reload();
 }
+// Refresh can finish between pointerdown and click. Keep the original Lock
+// target mounted through the click, even on touch browsers with delayed clicks.
+let pressingLock = false, preserveLockUntil = 0;
+function releaseLockTarget() {
+  if (!pressingLock) return;
+  pressingLock = false;
+  preserveLockUntil = performance.now() + 400;
+}
+for (const event of ["pointerup", "pointercancel", "blur"])
+  window.addEventListener(event, releaseLockTarget, true);
 async function lock() {
   window.mwAlerts?.reset();
   const session = key;
@@ -965,19 +976,59 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   }
   let readSucceeded = false;
   const notice = $("#notice");
+  const signingIn = privateConsole && op === "unlock";
+  const submit = signingIn && form.querySelector("button:not([type=button])");
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = "Signing in…";
+  }
   notice.textContent = "";
   try {
-    const res = await fetch("/admin/placements", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + key,
-        "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ op, ...fields }),
-      signal: AbortSignal.timeout(12000),
-    });
-    let data = await res.json();
+    let res, data;
+    const opening = privateConsole && isRead && !latestData;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch("/admin/placements", {
+          method: "POST",
+          ...(signingIn || opening ? {
+            credentials: "same-origin", redirect: "manual", cache: "no-store",
+            referrerPolicy: "same-origin",
+          } : {}),
+          headers: {
+            Authorization: "Bearer " + key,
+            "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ op, ...fields }),
+          signal: AbortSignal.timeout(12000),
+        });
+        if ((signingIn || opening) && (res.type === "opaqueredirect" ||
+            res.headers.get("content-type")?.includes("text/html"))) {
+          if (key === requestSession) {
+            if (signingIn) key = "";
+            location.replace("/");
+          }
+          return;
+        }
+        data = await res.json();
+        break;
+      } catch (error) {
+        if (key !== requestSession) return;
+        const interrupted = ["TypeError", "AbortError", "TimeoutError"].includes(error.name);
+        // Retry only the initial dashboard read. Never replay a key or decision.
+        if (opening && interrupted && !attempt && navigator.onLine !== false) continue;
+        if (!signingIn && !opening) throw error;
+        if (signingIn) key = "";
+        notice.textContent = navigator.onLine === false
+          ? "You’re offline. Reconnect, then restart sign-in. "
+          : "Couldn’t reach Super Admin. Check your connection or renew access. ";
+        const restart = document.createElement("a");
+        restart.href = "/";
+        restart.textContent = "Restart sign-in";
+        notice.append(restart);
+        return;
+      }
+    }
     if (key !== requestSession) return;
     if (!res.ok) {
       if (res.status === 403) {
@@ -997,6 +1048,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     }
     if (op === "unlock") {
       clearRoutingReading();
+      if (privateConsole && (typeof data?.token !== "string" || !data.token))
+        throw Error("Sign-in could not be confirmed. Reload the page and try again.");
       key = data.token;
       portalSessions.put("admin",key);
       deadline = 0;
@@ -1014,6 +1067,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
         routingReadFailed = false;
       } else routingReadFailed = true;
     }
+    if (isRead && !focusNext && document.querySelector("#lock") &&
+        (pressingLock || performance.now() < preserveLockUntil)) return;
     if (op === "routingUsage") data = { ...latestData, ...data };
     latestData = data;
     form.style.display = "none";
@@ -1026,6 +1081,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin(({safety:"Safety",finance:"Revenue",incident:"Accounts",service:"Routing & usage"})[a.kind]||"Drivers",a.target));
     readSucceeded = op === "list";
   } catch (e) {
+    if (signingIn && key === requestSession) key = "";
     if (key && key === requestSession && isRead) routingReadFailed = true;
     notice.textContent = e.name === "TimeoutError" || e.name === "AbortError"
       ? isRead ? "The update took too long. Use Refresh to try again." : "The connection took too long. Refresh to check whether your change was saved before trying again."
@@ -1036,6 +1092,10 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       if (message) message.textContent = e.message + " Refresh eligibility before retrying.";
     }
   } finally {
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = "Unlock";
+    }
     if (key === requestSession && isRead) routingReadPending = false;
     updateRoutingFreshness();
     busy = false;
@@ -1048,7 +1108,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       $("#notice").textContent = "Approval was not sent because the refresh failed. Refresh and confirm again.";
   }
 }
-if(location.origin==="https://matiwheels.com"){
+if(["https://matiwheels.com","https://admin.matiwheels.com"].includes(location.origin)){
   window.addEventListener("mw-owner-unlock",async event=>{
     if(busy || !document.documentElement.classList.contains("locked"))return;
     key="";
@@ -1057,6 +1117,7 @@ if(location.origin==="https://matiwheels.com"){
 }
 form.onsubmit = (e) => {
   e.preventDefault();
+  if (privateConsole && busy) return;
   key = $("#key").value;
   form.reset();
   run("unlock");
@@ -1831,22 +1892,40 @@ function draw(data, preserveInputs = true) {
   });
   refresh.id = "refresh";
   refresh.dataset.routingFocus = "refresh";
-  button(actions, "Lock", lock).id = "lock";
+  const lockButton = button(actions, "Lock", lock);
+  lockButton.id = "lock";
+  lockButton.onpointerdown = () => { pressingLock = true; };
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
-  if(location.origin==="https://matiwheels-official-app.pages.dev"){
-    button(sessionActions,"Set up Face ID",async()=>{
+  if((privateConsole && form.dataset.passkey === "none") || location.origin==="https://matiwheels-official-app.pages.dev"){
+    button(sessionActions,"Set up a passkey",async()=>{
       try {
         const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json","X-MW-Browser":"1",Authorization:"Bearer "+key},body:JSON.stringify({op:"ownerPair"})});
         const result=await res.json();
         if(!res.ok || !/^[a-f0-9]{32}$/.test(result.code))throw Error(result.error || "Setup is unavailable.");
+        if (privateConsole) {
+          // Close the current session before enrollment. The one-use code stays
+          // in the fragment, and registration requires the key again.
+          await portalSessions.end("admin", key);
+          key = "";
+          location.replace("/?setup=1#pair=" + result.code);
+          return;
+        }
         const link=el(sessionActions,"a","Continue on this device within 5 minutes");
-        link.href="https://matiwheels.com/admin/#pair="+result.code;
+        link.href="https://admin.matiwheels.com/#pair="+result.code;
         link.referrerPolicy="no-referrer";
         link.focus();
       }catch(error){$("#notice").textContent=error.message}
     });
   }
-  button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
+  if(privateConsole){
+    button(sessionActions,"Sign out",async()=>{
+      try {
+        await portalSessions.end("admin",key);
+        shell.replaceChildren();
+        location.replace("/cdn-cgi/access/logout");
+      } catch { $("#notice").textContent="Sign-out failed. Check your connection and try again."; }
+    });
+  } else button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   refreshSafety=null;
   refreshRecovery=null;
   if(tab!=="Safety"){
@@ -1865,6 +1944,15 @@ function draw(data, preserveInputs = true) {
     return;
   }
   if (tab === "Revenue") {
+    if (privateConsole) {
+      refresh.hidden = true;
+      const panel = el(main, "section", "", "overviewPanel");
+      el(panel, "h2", "Revenue");
+      el(panel, "p", "Paid rides, payments and monetization are disabled.");
+      el(panel, "p", "Settled rides · " + data.totals[0]);
+      button(panel, "View ledger and exports", () => selectTab("Wallet"));
+      return;
+    }
     const host=el(main,"div","","revPanel"), session=key;
     async function request(fields){
       if (!session || session!==key || !host.isConnected) throw Error("Session changed.");
@@ -2020,7 +2108,7 @@ function draw(data, preserveInputs = true) {
       }
     });
   } else if (tab === "Wallet") {
-    heading("Test credits", "Latest 60 pilot credit entries. These balances do not represent money. Paid service credits are in Revenue.");
+    heading("Test credits", privateConsole ? "Read-only history. Paid service credits are disabled." : "Latest 60 pilot credit entries. These balances do not represent money. Paid service credits are in Revenue.");
     const exportTools = el(main, "div", "", "adminExport");
     const exportBtn = el(exportTools, "button", "Export fare payments (CSV)");
     exportBtn.id = "export-fares";
@@ -2239,8 +2327,8 @@ function draw(data, preserveInputs = true) {
           );
           if (op === "approve") {
             control.dataset.approvePlacement = id;
-            control.disabled = capacity?.eligibility?.canApprove !== true;
-            control.title = control.disabled ? "Resolve the eligibility checks above, then refresh." : "Approve and activate · ₱25 test credits";
+            control.disabled = privateConsole || capacity?.eligibility?.canApprove !== true;
+            control.title = privateConsole ? "Paid placements are disabled." : control.disabled ? "Resolve the eligibility checks above, then refresh." : "Approve and activate · ₱25 test credits";
             control.setAttribute("aria-label", control.disabled ? "approve (eligibility blocked)" : "approve");
             if (control.disabled) control.setAttribute("aria-describedby", "eligibility-" + id);
             const review = info.querySelector("[data-eligibility-review]");
@@ -2273,7 +2361,7 @@ function draw(data, preserveInputs = true) {
         }
       }
       verificationTools(row,info,d);
-      if(!c.privateReview && c.state!=="registered" && !c.legacy){
+      if(!privateConsole && !c.privateReview && c.state!=="registered" && !c.legacy){
       const creditTools = disclosure(row, "Test credit", "driver-credit-" + id, "adminRecordDetail");
       el(creditTools, "small", "Pilot credit only. Paid service credits are managed in Revenue.");
       button(creditTools, "Add test credit", () => {

@@ -514,7 +514,8 @@ html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-rad
     .adminSync small { color:#a8b1a4; }
     .adminSession { width:auto; padding:0!important; border:0!important; margin:0!important; background:transparent!important; position:relative; }
     .adminSession > summary { min-height:40px; padding:8px 10px!important; border:1px solid #464d43; border-radius:9px; font-size:14px; color:#e5eadf; }
-    .adminSession > button { position:absolute; top:calc(100% + 6px); right:0; width:210px; z-index:5; padding:12px; box-shadow:0 8px 28px #0009; }
+    .adminSession[open] { display:flex; flex-direction:column; gap:6px; max-width:100%; }
+    .adminSession[open] > :is(button,a) { position:static; display:block; width:min(210px,100%); padding:12px; overflow-wrap:anywhere; }
     .adminContent h2 { font-size:23px; letter-spacing:-.5px; line-height:1.25; }
     .adminHeading { margin:2px 0 12px; }
     .adminHeading h2 { margin:0; }
