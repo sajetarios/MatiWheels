@@ -532,6 +532,8 @@ def run(engine, name):
     delayed.pop().continue_()
     p.wait_for_load_state("domcontentloaded")
     p.unroute("**/rides.js*")
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     assert p.locator("#sponsoredDrivers .featuredDriver").count() == 1
     assert p.locator("#monthlyDrivers .featuredDriver").count() == 2
@@ -637,6 +639,8 @@ def run(engine, name):
     assert p.locator("#cancel").inner_text().lower() == "cancel search"
     assert any_booking.value.post_data_json["pin"] == [6.9512637,126.2110057]
     p.reload()
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     # The same driver's earned/organic entry is not falsely labeled an ad.
     p.locator('#monthlyDrivers [data-driver-ref="paid-test"] button').click()
@@ -663,6 +667,8 @@ def run(engine, name):
     mode["tariff"] = False
     PASSENGER["controlledBooking"] = True
     p.reload()
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     p.locator('#monthlyDrivers [data-driver-ref="paid-test"] button').click()
     p.wait_for_function("confirmedCar?.ref === 'paid-test'")
@@ -673,6 +679,8 @@ def run(engine, name):
     assert controlled.value.post_data_json["method"] == "Test"
     del PASSENGER["controlledBooking"]
     p.reload()
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     # A reopened previous-driver sheet cannot receive the prior passenger's history.
     mode["hold_previous"] = True

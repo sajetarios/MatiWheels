@@ -291,6 +291,8 @@ def run(engine, name, index):
         p.fill("#placeSearch input", "Mati Baywalk")
         p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
         assert p.evaluate("draft===null && +$('a').value===0")
+        p.click('#app[data-booking="0"] #go')
+        p.click('#app[data-booking="1"] #go')
         p.locator("#suggestion").filter(has_text="Mika").wait_for()
         assert "Sponsored" not in p.locator("#suggestion").inner_text()
         p.locator("#sponsoredDrivers .featuredDriver").filter(has_text="Mika").wait_for()

@@ -118,6 +118,8 @@ function installPlaceSearch(){
     }
     portalSessions.tab.setItem(key,$('b').value);shortcuts()
    })
+   const icon=name==='Home'?'M3 10 12 3 21 10V21H15V14H9V21H3Z':'M3 7H21V21H3ZM8 7V3H16V7M3 12H21M12 11V15'
+   b.insertAdjacentHTML('afterbegin',`<svg aria-hidden="true" viewBox="0 0 24 24" stroke-linejoin="round"><path d="${icon}"/></svg>`)
    b.title=stop?.name||'Save current destination'
    if(stop){
     b.setAttribute('aria-label',name+' · '+stop.name)
@@ -138,7 +140,7 @@ function installPlaceSearch(){
   saveIds(RECENT_KEY,recents);shortcuts()
   refresh();box.open=false
   fields[targetField].focus({preventScroll:true})
-  $('form').scrollIntoView({block:'center'})
+  $('app').closest('main').scrollTop=0
  }
  function refresh(){
   for(const id of ['a','b']){
@@ -694,6 +696,7 @@ $('rdPhoto').insertAdjacentHTML('afterend','<strong id="photoNotice"></strong>')
 $('rdAbout').insertAdjacentHTML('afterend','<div id="driverInfo" aria-live="polite"></div>')
 const rdDialog=$('rideDetails')
 $('rdVehicleDetails').before(Object.assign(document.createElement('button'),{id:'rdRefresh',textContent:'Refresh available vehicles'}))
+rdDialog.querySelector('.rdBottom').after($('rdAlternatives'),$('rdVehicleDetails'))
 $('rdRefresh').onclick=()=>favoriteMode?displayRide(choice):openChoice(choice)
 function renderAlternativeCars(cars,selected,j){
  const list=$('rdAlternatives');list.replaceChildren()

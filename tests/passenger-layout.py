@@ -290,7 +290,7 @@ def run(engine, name, origin):
         assert not any(r["op"]=="preview" for r in requests)
         assert "Current location" in page.locator('#placeFieldA').inner_text()
         page.evaluate("$('b').value=2;$('b').dispatchEvent(new Event('change'))")
-        assert page.locator("#explore").is_visible()
+        assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
@@ -444,6 +444,12 @@ def run(engine, name, origin):
         page.wait_for_function("document.querySelector('main').scrollTop <= 1")
         assert page.evaluate("scrollY <= 1")
 
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         # All three payment controls remain clickable above the persistent dock.
         for label in ["GCash QR", "Maya QR", "Cash"]:
             choice = page.locator("#methods").get_by_role("button", name=label, exact=True)
@@ -529,9 +535,15 @@ def run(engine, name, origin):
         page.wait_for_function("!busy")
         page.evaluate("call('get')")
         page.wait_for_function("$('app').dataset.stage === '0' && homeRequest === ''")
-        assert page.locator("#explore").is_visible()
+        assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.evaluate("pickup.mode==='finding' && !draft")
         page.evaluate("fixes.at(-1).ok("+fix+")")
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         assert page.locator("#homeMore").is_visible()
         assert page.locator("#mapStage #explore,#mapStage #homeMore").count() == 0
 
@@ -575,6 +587,12 @@ def run(engine, name, origin):
         ], cancellations()
         assert page.evaluate("pickup.mode==='finding' && !draft")
         page.evaluate("fixes.at(-1).ok("+fix+")")
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         assert page.locator("#homeMore").is_visible()
 
         for change in ["trip", "stage", "session"]:
@@ -602,6 +620,12 @@ def run(engine, name, origin):
 
         page.evaluate("fixes.at(-1).ok("+fix+")")
         page.wait_for_function("homeRequest === ''")
+        assert page.locator("#homeMore").is_hidden()
+        assert page.locator("#methods").is_hidden()
+        page.click('#app[data-booking="0"] #go')
+        assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        page.click('#app[data-booking="1"] #go')
+        assert page.locator("#cars").is_visible()
         # Realistic error/empty/photo states must retain usable booking actions.
         for state in ["no-photo", "empty", "error"]:
             mode["state"] = state
