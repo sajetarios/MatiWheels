@@ -272,6 +272,7 @@ function installPlaceSearch(){
   const matches=ordered
   for(const button of filters.children)button.setAttribute('aria-pressed',String(button.dataset.category===category))
   syncFavBtn()
+  box.querySelector('.missingPlace')?.remove()
   results.replaceChildren();box.scrollTop=0
   let offset=0
   function more(){
@@ -309,10 +310,10 @@ function installPlaceSearch(){
    status.textContent=matches.length?(search.similar&&!matches[0]?.hint?'Similar names · ':'')+offset+' of '+matches.length+(matches.length===1?' place':' places'):'No matches. Try another name or set a pin.'
    if(query&&offset===matches.length){
     const manual=document.createElement('button')
-    manual.type='button';manual.className='placeMore'
+    manual.type='button';manual.className='missingPlace'
     manual.textContent='Missing a place? Set on map'
     manual.onclick=()=>pinBtn.click()
-    results.append(manual)
+    results.after(manual)
    }
    if(offset<matches.length){
     const next=document.createElement('button')
