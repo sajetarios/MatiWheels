@@ -15,8 +15,9 @@ export const RESEND_FREE_PROVIDER_LIMITS = Object.freeze({
 export const EMAIL_HARD_LIMITS = Object.freeze({
   daily: 85,
   monthly: 2500,
-  warningPercent: 75,
-  criticalPercent: 90,
+  warningPercent: 70,
+  criticalPercent: 85,
+  reservePercent: 95,
 });
 
 export const OFFICIAL_SENDER_EMAIL = "security@matiwheels.com";
@@ -253,6 +254,20 @@ export function buildSecurityNoticeEmail({ event, role, name, deviceLabel, detai
       intro: `Your MatiWheels ${roleLabel} account recovery was completed with a new verified email and password. All previous sessions have been signed out.`,
       footer: "If you did not complete this recovery, contact MatiWheels support immediately.",
     },
+    trusted_device: {
+      subject: "New device trusted on MatiWheels",
+      preheader: "A new browser or app can stay signed in.",
+      title: "New trusted device",
+      intro: `Your ${roleLabel} account can now stay signed in on this device for 30 days, renewed with use.`,
+      footer: "If this wasn’t you, open Security & Login, sign out of all devices and change your password.",
+    },
+    suspicious_attempt: {
+      subject: "MatiWheels blocked a sign-in after repeated failed attempts",
+      preheader: "Review your account security.",
+      title: "Sign-in blocked",
+      intro: `A correct password was entered for your ${roleLabel} account after several failed attempts. No session was created.`,
+      footer: "If this wasn’t you, change your password immediately. Otherwise use a passkey or account recovery.",
+    },
     sessions_revoked: {
       subject: "All devices were signed out of your MatiWheels account",
       preheader: "All active MatiWheels sessions were signed out.",
@@ -348,7 +363,7 @@ async function logDelivery(db, { provider, kind, owner, status, providerId = nul
     // Prune older delivery log entries to stay lightweight on D1 free tier.
     await db
       .prepare("DELETE FROM email_delivery_log WHERE created_at<?")
-      .bind(now - 30 * 86400000)
+      .bind(now - 32 * 86400000)
       .run();
   } catch {
     // Non-fatal logging failure should not crash an already-completed auth action.
@@ -379,6 +394,12 @@ export async function sendTransactionalEmail(
     };
   }
 
+  // Optional notices share the same atomic counters with a lower ceiling.
+  // Leave the final 15% for codes and critical security events.
+  if (kind === "notice_trusted_device") {
+    for (const period of ["daily", "monthly"])
+      limits[period] = Math.min(limits[period]-1, Math.ceil(limits[period] * EMAIL_HARD_LIMITS.criticalPercent / 100));
+  }
   let reservation;
   try {
     reservation = await reserveQuota(db, provider, limits, now);
@@ -484,7 +505,7 @@ export async function sendTransactionalEmail(
  * Super Admin email delivery status and free-tier quota telemetry.
  * Never returns API keys, raw recipient emails, or OTP codes.
  */
-export async function emailMonitoringReport(db, env, now = Date.now()) {
+export async function emailMonitoringReport(db, env, now = Date.now(), { summaryOnly = false } = {}) {
   const { day, month } = utcPeriods(now);
   const limits = configuredHardLimits(env);
   const configured = typeof env?.RESEND_API_KEY === "string" && env.RESEND_API_KEY.trim().length > 0;
@@ -511,6 +532,11 @@ export async function emailMonitoringReport(db, env, now = Date.now()) {
         );
     const daily = sumKind("day");
     const monthly = sumKind("month");
+    if (summaryOnly) return {
+      configured,
+      daily: { remaining: Math.max(0, limits.daily - daily.sent) },
+      monthly: { remaining: Math.max(0, limits.monthly - monthly.sent) },
+    };
     const recent = (
       await db
         .prepare(
@@ -522,8 +548,14 @@ export async function emailMonitoringReport(db, env, now = Date.now()) {
       .prepare("SELECT COUNT(*) AS verified, (SELECT COUNT(*) FROM account_emails WHERE verified=0) AS pending FROM account_emails WHERE verified=1")
       .first();
 
-    const dailyPercent = Math.min(100, Math.round((daily.sent / limits.daily) * 100));
-    const monthlyPercent = Math.min(100, Math.round((monthly.sent / limits.monthly) * 100));
+    const byPurpose = (await db.prepare(
+      "SELECT kind,COUNT(*) AS total FROM email_delivery_log WHERE status='sent' AND created_at>=? AND created_at<=? GROUP BY kind ORDER BY total DESC,kind"
+    ).bind(Date.parse(month + "-01T00:00:00Z"), now).all()).results;
+    const dailyPercent = Math.min(100, Math.floor((daily.sent / limits.daily) * 100));
+    const monthlyPercent = Math.min(100, Math.floor((monthly.sent / limits.monthly) * 100));
+    const peak = Math.max(dailyPercent, monthlyPercent);
+    const threshold = [EMAIL_HARD_LIMITS.reservePercent, EMAIL_HARD_LIMITS.criticalPercent,
+      EMAIL_HARD_LIMITS.warningPercent].find(level => peak >= level) || 0;
     const state = !configured
       ? "unconfigured"
       : daily.sent >= limits.daily || monthly.sent >= limits.monthly
@@ -538,7 +570,7 @@ export async function emailMonitoringReport(db, env, now = Date.now()) {
       provider: "Resend (Free tier · $0/mo)",
       configured,
       sender,
-      state,
+      state, threshold, byPurpose,
       utcDay: day,
       utcMonth: month,
       providerLimits: RESEND_FREE_PROVIDER_LIMITS,

@@ -414,14 +414,21 @@ async function bookChoice(car){
  if(!draft&&!destDraft&&$('a').value===$('b').value)return alert('Choose different stops first.')
  if(+$('n').value>seatLimit[choice])return alert('Select a vehicle with enough seats.')
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
+ if(draft&&pickup?.mode==='gps'&&Date.now()-pickup.position.time>30000){
+  if(!confirm('Your GPS reading is over 30 seconds old. Keep the displayed pin as your fixed pickup? Cancel to refresh GPS.')){
+   $('rideDetails').close();refreshPickup();return
+  }
+  manualPickup(draft)
+ }
  const favorite=!!car&&favoriteMode, approvedFare=currentFare()
  if((fareVersion||t.tariffVehicles?.includes(choice))&&!approvedFare){alert('Check the current road fare first.');return}
- if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (driver may differ from preview)')+' for ₱'+approvedFare.fare.toFixed(2)+' total? '+partySummary({...selection(choice),fare:approvedFare.fare})))return
- if(!approvedFare&&car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
- if(!approvedFare&&!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
+ if(t.controlledBooking&&!confirm('Request a test ride'+(approvedFare?' with a simulated fare of ₱'+approvedFare.fare.toFixed(2):'')+'? Do not pay cash or transfer money.'))return
+ if(!t.controlledBooking&&approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (up to 2 minutes, with TomTom pickup estimates when available)')+' for ₱'+approvedFare.fare.toFixed(2)+' total? '+partySummary({...selection(choice),fare:approvedFare.fare})))return
+ if(!t.controlledBooking&&!approvedFare&&car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
+ if(!t.controlledBooking&&!approvedFare&&!car&&!confirm('Search for up to 2 minutes? TomTom may estimate pickup times. Your driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
  const session=token,route=fareRoute(),vehicle=choice
- const intent={...selection(vehicle),pin:draft?draft.slice():null,method,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
+ const intent={...selection(vehicle),pin:draft?draft.slice():null,method,progressive:!car,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
  bookingPending=true
  const status=$('rdBookingStatus')
  status.textContent='Submitting your ride request…'
@@ -632,7 +639,7 @@ function paintFare(){
  if(offer||!active){
   const ride=selection(choice)
   const fare=offer?.fare??((draft||destDraft)?customFare(draft||stops[ride.a],destDraft||ride.b,choice,ride.n):quote(ride.a,ride.b,choice,ride.n)).fare
-  const summary=partySummary({...ride,fare})
+  const summary=partySummary({...ride,fare,testRide:t.controlledBooking})
   if(summary){
    breakdown.hidden=false
    breakdown.textContent=(offer?breakdown.textContent+' · ':'')+summary
@@ -732,7 +739,7 @@ async function updateAvailable(j,count){
    $('rdName').textContent=wanted?'Selected driver unavailable':'No matching vehicles'
    $('rdAbout').textContent='No vehicle is confirmed for this trip. Try another ride type or refresh availability.'
    statusInfo(requestedFavorite?'Your favorite must be available, within 5 km of pickup and have enough seats. Try again or choose a nearby ride.':'Only eligible online drivers with enough seats near your pickup are shown.')
-   $('anyDriver').hidden=!requestedFavorite
+   $('anyDriver').hidden=false
    $('rdBook').firstElementChild.textContent='Driver unavailable'
    renderAlternativeCars(result.choices||[],null,j);return
   }
@@ -780,7 +787,7 @@ function displayRide(i){
  $('rdAbout').textContent=['Exclusive 4- or 6-seater · One fare for your group.','A compact ride for one passenger on short trips around Mati.','A compact three-wheeler with a covered passenger bench for short trips around Mati.'][j]
  $('rdSeats').textContent=cap+(cap===1?' seat':' seats')
  $('rdTime').textContent=invalid?'—':q.minutes+' min'
- $('rdPay').textContent=method
+ $('rdPay').textContent=t.controlledBooking?'Test ride · No payment':method
  $('rdRoute').textContent=(draft?pickupLabel():places[from])+' → '+(destDraft?destLabel():places[to])+' · '+count+(count===1?' rider':' riders')
  $('rdCost').textContent=invalid?'Set route':t?.tariffVehicles?.includes(j)?'Checking fare rules…':'₱'+q.fare
  $('rdFareCheck').hidden=true;$('rdFareBreakdown').hidden=true;$('anyDriver').disabled=true;$('rdFareLabel').textContent=t?.tariffVehicles?.includes(j)?'Approved test fare':'Estimated test fare'
@@ -828,7 +835,7 @@ async function groupQuote(){
   }
   part(card,'p','','Subtotal '+money(invoice.gross/100)+' · MatiWheels discount '+invoice.percent+'% (−'+money(invoice.discount/100)+')')
   part(card,'strong','','Group total '+money(invoice.total/100))
-  part(body,'p','',(t.productionMode?'Pay each driver in cash. ':'No payment is collected. ')+'One invoice appears in History. All drivers must accept the request.')
+  part(body,'p','',(t.productionMode&&!t.controlledBooking?'Pay each driver in cash. ':'No payment is collected. ')+'One invoice appears in History. All drivers must accept the request.')
   const button=add(body,'Book '+invoice.cars.length+' cars · '+money(invoice.total/100),async()=>{
    if(!current()||priceQuote.expires<=Date.now()){status.textContent='Trip changed or quote expired. Check the fare again.';return}
    button.disabled=true
@@ -924,7 +931,7 @@ async function groupQuote(){
   const group=+$('n').value>6
   app.classList.toggle('rideGroup',group)
   drivers.hidden=group
-  payment.textContent=group?'Cash · Group':methodLabel(method)+'  ›'
+  payment.textContent=t.controlledBooking?'Test ride · No payment':group?'Cash · Group':methodLabel(method)+'  ›'
   if(search.open)searchLabels()
   const state=$('feature').dataset.state
   const message=group?'Group ride · Multiple cars':state==='empty'?'No nearby drivers for this ride. Try another vehicle.':
