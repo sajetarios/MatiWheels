@@ -33,7 +33,7 @@ function installPlaceSearch(){
  <div class="placeFilters" role="group" aria-label="Filter places"></div>
  <div class="placeQuick" hidden></div>
  <small role="status" aria-live="polite"></small><div class="placeResults"></div>
- <div class="placeSourceRow"><small class="placeSource">Check the pin before booking. Area and street pins are approximate. © OpenStreetMap contributors</small><button type="button" class="placeSuggestBtn">Suggest place</button></div>`
+ <div class="placeSourceRow"><small class="placeSource">Selecting a destination sends both stops to the routing service for a road preview. Area and street pins are approximate. © OpenStreetMap contributors</small><button type="button" class="placeSuggestBtn">Suggest place</button></div>`
  $('form').prepend(box)
 
  const noteBox=document.createElement('div')
@@ -646,7 +646,8 @@ const fav=()=>Number(portalSessions.tab.getItem('mwRideFavorite')??-1)
 let fareNotice=null
 let bookingPreview=null,showQuotedRoad=()=>{}
 function routeRequest(type){
- return JSON.stringify({...selection(type),pin:draft})
+ const {pickupNote,...ride}=selection(type)
+ return JSON.stringify({...ride,pin:draft})
 }
 function validPreview(type){
  return bookingPreview&&bookingPreview.session===token&&bookingPreview.key===routeRequest(type)&&
@@ -1001,41 +1002,58 @@ async function groupQuote(){
  const summaryLine=part(app,'div','bookingSummary')
  const stages=['Where to?','Confirm route','Choose a ride']
  let step=0,roadKey='',roadSession=null,roadSeq=0
- const roadButton=button('bookingRoad','Show road route')
+ let roadTimer=null
+ const roadButton=button('bookingRoad','Finding road route…')
  roadButton.hidden=true
  roadButton.style.cssText='position:absolute;bottom:28px;left:50%;transform:translateX(-50%);z-index:650;width:auto;max-width:85%;min-height:40px;padding:8px 14px;border-radius:22px;background:#123f36;color:white;font:600 14px system-ui;box-shadow:0 2px 8px #0003'
  roadButton.setAttribute('aria-live','polite')
  $('mapStage').append(roadButton)
  function syncRoad(){
-  const active=step>0&&t?.approved&&!t.trip&&!app.hidden&&t.tariffVehicles?.includes(v)&&+$('n').value<=6&&!pickupProblem()
+  const active=(step>0||!!destDraft)&&t?.approved&&!t.trip&&!app.hidden&&t.tariffVehicles?.includes(v)&&!pickupProblem()&&(draft||destDraft||$('a').value!==$('b').value)
   const key=active?routeRequest(v):''
   roadButton.hidden=!key
   if(key!==roadKey||roadSession!==token){
    roadSeq++;roadSession=token;roadKey=key;bookingPreview=null
    view?.bookingRoad?.(null)
-   roadButton.disabled=false;roadButton.textContent='Show road route'
+   clearTimeout(roadTimer)
+   roadButton.disabled=false
+   if(key){
+    roadButton.textContent='Finding road route…'
+    roadButton.disabled=true
+    const expected=roadSeq
+    roadTimer=setTimeout(()=>{if(expected===roadSeq)return loadRoad()},350)
+   }
   }
  }
  showQuotedRoad=result=>{
   if(!roadKey||roadKey!==routeRequest(v)||roadSession!==token||t?.trip)return
+  clearTimeout(roadTimer)
   const ok=view?.bookingRoad?.(result.roadPath)
-  roadButton.textContent=ok?(result.tariff.meters/1000).toFixed(2)+' km · '+result.minutes+' min':'Retry road route'
-  if(ok)bookingPreview={result,key:roadKey,session:token}
+  roadButton.disabled=!!ok
+  roadButton.textContent=ok?((result.tariff?.meters??result.meters)/1000).toFixed(2)+' km · '+result.minutes+' min':'Retry road route'
+  if(ok&&result.priceQuote)bookingPreview={result,key:roadKey,session:token}
  }
- roadButton.onclick=async()=>{
+ roadButton.onclick=()=>{if(!roadButton.disabled)return loadRoad()}
+ async function loadRoad(){
+  const expected=roadSeq
   syncRoad()
-  if(!roadKey||roadButton.disabled)return
+  if(!roadKey||expected!==roadSeq)return
   const cached=validPreview(v)
   if(cached)return showQuotedRoad(cached)
   const seq=++roadSeq
   roadButton.disabled=true;roadButton.textContent='Finding road route…'
   try{
-   const result=await fleetAPI('fareQuote',{...selection(),pin:draft,consent:true,includePath:true})
+   const {pickupNote,...ride}=selection()
+   const previewOnly=ride.n>6||!!(draft&&ride.pedicab==='shared')
+   const result=await fleetAPI('fareQuote',{...ride,pin:draft,consent:true,includePath:true,previewOnly})
    syncRoad()
    if(seq===roadSeq)showQuotedRoad(result)
   }catch{
-   if(seq===roadSeq)roadButton.textContent='Route unavailable · Retry'
-  }finally{if(seq===roadSeq)roadButton.disabled=false}
+   if(seq===roadSeq){
+    roadButton.disabled=false
+    roadButton.textContent='Route unavailable · Retry'
+   }
+  }
  }
  function setStep(i){
   step=i;render();bookingView();main.scrollTop=0

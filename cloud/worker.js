@@ -1076,6 +1076,12 @@ export class Pilot {
       if(this.controlled)check(q.method==="Test" && !this.enabled && this.roadFares,"Test booking unavailable.",403);
     }
     if(group)check(!q.target&&!q.favorite&&!q.carSeats&&["fareQuote","request"].includes(q.op),"Check the Group Ride fare first.");
+    // A map preview cannot create a booking or issue a signed fare.
+    if(q.op==="fareQuote" && q.previewOnly===true){
+      check(q.consent===true && q.includePath===true && !q.target && !q.groupPlan);
+      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:pickupPos,to:destPos,vehicle:q.v,destId:q.b,includePath:true});
+      return {roadPath:road.roadPath,minutes:road.minutes,meters:road.meters};
+    }
     if(q.pedicab==="shared")check(!q.pin,"Choose a named pickup for a shared pedicab.");
     check(!q.groupPlan||group);
     if(!group && q.v===0 && q.carSeats===undefined) q={...enrichedQ,carSeats:q.n>4?6:4};

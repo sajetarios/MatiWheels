@@ -17,21 +17,57 @@ test('booking uses provider turns, clears bad data and never joins pins directly
  assert.equal(lines.length,0)
  assert.doesNotMatch(streets,/link=L\.polyline\(\[start,end\]/)
 })
-test('changing stops during a route request discards the response',async()=>{
- let resolve,stop=1,drawn=false
- const button={style:{},setAttribute(){}}
- const ctx={button:()=>button,$:()=>({append(){},value:1}),app:{hidden:false},v:0,
-  t:{approved:true,tariffVehicles:[0]},pickupProblem:()=>false,token:'test',selection:()=>({b:stop}),draft:null,
-  view:{bookingRoad(path){if(path)drawn=true;return true}},fleetAPI:()=>new Promise(r=>resolve=r)}
+function autoPreview(){
+ const button={style:{},setAttribute(){}},requests=[],drawn=[]
+ let next=null
+ const ctx={button:()=>button,$:id=>({append(){},value:id==='a'?0:1}),app:{hidden:false},v:0,
+  setTimeout:fn=>{next=fn},clearTimeout:()=>{next=null},
+  t:{approved:true,tariffVehicles:[0,2]},pickupProblem:()=>false,token:'test',draft:null,destDraft:null,stop:1,
+  selection:()=>({a:0,b:ctx.stop,v:ctx.v,n:1,pedicab:ctx.v===2?'shared':undefined,pickupNote:'private'}),
+  view:{bookingRoad(path){if(path)drawn.push(path);return !!path}},
+  fleetAPI:(op,input)=>new Promise((resolve,reject)=>requests.push({op,input,resolve,reject}))}
  vm.runInNewContext(rides.slice(rides.indexOf('let bookingPreview='),rides.indexOf('let previewSeq=0'))+
-  rides.slice(rides.indexOf(' let step=0,roadKey'),rides.indexOf(' function setStep(i)'))+'step=2;syncRoad()',ctx)
- const pending=button.onclick()
- stop++
- resolve({roadPath:[[126,6],[126,7]],tariff:{meters:1000},minutes:5})
+  rides.slice(rides.indexOf(' let step=0,roadKey'),rides.indexOf(' function setStep(i)')),ctx)
+ return {ctx,button,requests,drawn,run:()=>{const f=next;next=null;return f?.()},
+  select:()=>vm.runInNewContext('step=1;syncRoad()',ctx)}
+}
+test('destination selection schedules one preview without tapping, stale results cannot replace the new route',async()=>{
+ const {ctx,button,requests,drawn,run,select}=autoPreview()
+ ctx.syncRoad()
+ assert.equal(run(),undefined)
+ select();ctx.syncRoad()
+ const old=run()
+ assert.equal(requests.length,1)
+ assert.equal(requests[0].input.includePath,true)
+ assert.equal('pickupNote' in requests[0].input,false)
+ ctx.stop++;select();ctx.stop++;select()
+ const current=run()
+ assert.equal(requests.length,2)
+ assert.equal(requests[1].input.b,3)
+ requests[0].resolve({roadPath:[1],tariff:{meters:400},minutes:2})
+ await old
+ assert.equal(drawn.length,0)
+ requests[1].resolve({roadPath:[2],tariff:{meters:1000},minutes:5})
+ await current
+ assert.deepEqual(drawn,[[2]])
+ assert.equal(button.textContent,'1.00 km · 5 min')
+ ctx.syncRoad()
+ assert.equal(run(),undefined)
+})
+test('GPS shared ride pin shows a preview without creating a fare and only retries on demand',async()=>{
+ const {ctx,button,requests,run,drawn}=autoPreview()
+ ctx.draft=[6.95,126.2];ctx.destDraft=[6.96,126.21];ctx.v=2;ctx.syncRoad()
+ const pending=run()
+ assert.equal(requests[0].input.previewOnly,true)
+ requests[0].reject(Error('network'))
  await pending
- assert.equal(drawn,false)
  assert.equal(button.disabled,false)
- assert.equal(button.textContent,'Show road route')
+ assert.match(button.textContent,/Retry/)
+ const retry=button.onclick()
+ requests[1].resolve({roadPath:[2],meters:1500,minutes:7})
+ await retry
+ assert.deepEqual(drawn,[[2]])
+ assert.equal(button.textContent,'1.50 km · 7 min')
 })
 
 test('a passenger fare preview requests and draws the selected TomTom road, while normal quotes stay compact',async()=>{
