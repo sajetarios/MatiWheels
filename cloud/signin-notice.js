@@ -32,9 +32,11 @@ export async function recognizeBrowser(pilot, owner, windowMs, now = Date.now())
   const known = !!match && +match[2] > now && +match[2] <= now + windowMs &&
     !pilot.recentFailures && equal(match[3], await mac(+match[2], !!match[1]));
   // A later opt-in can send a trusted-device email without another bell alert.
-  if (known && !(pilot.trusted && match[1])) return true;
+  const upgrade = known && pilot.trusted && !!match[1];
+  if (known && !upgrade && +match[2] - now > windowMs / 4) return true;
+  pilot.noticeRenewal = known && !upgrade;
   const until = now + windowMs;
-  const prefix = pilot.trusted ? "" : "r.";
+  const prefix = pilot.trusted || (known && !match[1]) ? "" : "r.";
   pilot.noticeCookie = cookie(prefix + until + "." + await mac(until, !pilot.trusted), Math.floor(windowMs / 1000));
   return known;
 }

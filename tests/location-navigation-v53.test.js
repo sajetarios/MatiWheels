@@ -33,7 +33,7 @@ const ALL_26_BARANGAYS = [
 ];
 
 test("All 26 barangays have verified searchable locations, valid coordinates, and offline reverse geocoding", () => {
-  assert.equal(matiLocations.length, 685);
+  assert.equal(matiLocations.length, 730);
   const byBarangay = new Map(ALL_26_BARANGAYS.map((b) => [b, []]));
   matiLocations.forEach(([name, lat, lon, category], id) => {
     const barangay = matiArea.name([lat, lon]);
@@ -239,7 +239,7 @@ test("End-to-end Worker + D1: 26-barangay booking, destPin, pickupNote, suggesti
   const pubRes = await mf.dispatchFetch("https://example.test/api/locations");
   assert.equal(pubRes.status, 200);
   const pubData = await pubRes.json();
-  assert.equal(pubData.staticCount, 685);
+  assert.equal(pubData.staticCount, 730);
   assert.deepEqual(pubData.overrides, []);
 
   // 2. Passenger submits a Bobon location suggestion; Super Admin inspects and approves it live
@@ -255,7 +255,7 @@ test("End-to-end Worker + D1: 26-barangay booking, destPin, pickupNote, suggesti
   assert.equal(sug.barangay, "Bobon");
 
   let rep = await admin("list");
-  assert.equal(rep.locationsCatalog.staticCount, 685);
+  assert.equal(rep.locationsCatalog.staticCount, 730);
   assert.equal(rep.locationsCatalog.barangayCounts.length, 26);
   assert.equal(rep.locationSuggestions.length, 1);
   assert.equal(rep.locationSuggestions[0].status, "pending");
@@ -290,7 +290,7 @@ test("End-to-end Worker + D1: 26-barangay booking, destPin, pickupNote, suggesti
 
   const exportedJson = await admin("exportLocations", { format: "json" });
   assert.equal(exportedJson.format, "json");
-  assert.equal(exportedJson.count, 686);
+  assert.equal(exportedJson.count, matiLocations.length + 1);
   const exportedCsv = await admin("exportLocations", { format: "csv" });
   assert.equal(exportedCsv.format, "csv");
   assert.ok(exportedCsv.csv.includes("Bobon Coastal Viewpoint Pier"));
