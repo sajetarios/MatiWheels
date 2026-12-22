@@ -1,0 +1,29 @@
+name: Verify compact legend on official app
+on:
+  push:
+    branches: [release/compact-legend-f3fe341]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium webkit
+          python tests/nearby-map-browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-compact-legend
+          path: out/official/
+          include-hidden-files: true
+          retention-days: 1
