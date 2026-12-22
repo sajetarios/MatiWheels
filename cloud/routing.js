@@ -1453,7 +1453,7 @@ export async function routingUsage(db, env, now = Date.now()) {
 
  // Explicit passenger fare checks share the exact same daily, monthly, rolling and
  // provider pacing budget as navigation. No road geometry or coordinates are stored.
-export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null},now=Date.now(),fetcher=fetch) {
+export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null,includePath=false},now=Date.now(),fetcher=fetch) {
   const config=routingConfig(env);
   const navConfig = await loadNavConfig(db);
   const order=providerOrder(config, false, navConfig);
@@ -1464,7 +1464,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   const context={quote:true,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
   const useCache = env.MW_ENABLE_FARE_CACHE === "true" || order.some((p) => V2_PROVIDERS.has(p));
   const cacheKey = `${from[0].toFixed(4)},${from[1].toFixed(4)}:${destKey}:${vehicle}`;
-  if (useCache) {
+  if (useCache && !includePath) {
     try {
       const hit = await sql(db, "SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?", cacheKey, now).first();
       if (hit) return { meters: hit.meters, minutes: hit.minutes };
@@ -1491,7 +1491,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
             cacheKey, provider, out.meters, out.minutes, now + 300000),
         ]).catch(() => {});
       }
-      return out;
+      return includePath ? {...out, roadPath:road.geometry.coordinates} : out;
     } catch (error) {
       lastError = error;
       const cooldown = error?.status === 429 ? now + (error.retryMs || 300000) : [401, 403].includes(error?.status) ? now + DAY : now + 30000;
