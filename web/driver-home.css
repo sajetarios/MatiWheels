@@ -260,8 +260,8 @@ html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfoo
 /* Route details and consent open above the scrolling navigation footer. */
 html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfooter :is(.mw-options-content,.mw-consent) {
   position: fixed;
-  inset: auto 8px 8px auto;
-  max-height: calc(100cqh - 16px);
+  inset: calc(134px + env(safe-area-inset-top)) 8px auto auto;
+  max-height: min(calc(100cqh - 16px), calc(100dvh - 154px - env(safe-area-inset-top)));
   overflow-y: auto;
   z-index: 2;
 }
