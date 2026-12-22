@@ -802,7 +802,7 @@ def exercise_layout(browser, name, base):
                         const r=el.getBoundingClientRect();
                         return !r.width || !r.height || r.right<=box.left || r.left>=box.right || r.bottom<=box.top || r.top>=box.bottom;
                     })
-            }"""), (role,width,height,"Shield overlaps navigation")
+            }"""), (role,width,height,"Shield overlaps navigation",shield.evaluate("""el => [el,...el.parentElement.querySelectorAll('.mw-navhead,.mw-speed,.mw-dim-toggle,.mw-map-actions')].map(n=>[n.className,n.getBoundingClientRect().toJSON()])"""))
             assert page.locator("#map .credit").is_visible()
             assert "invert" not in page.locator(".leaflet-tile-pane").evaluate("e=>getComputedStyle(e).filter")
             if width < height:

@@ -182,7 +182,7 @@ body.mw-driver-home #sheet { border-radius: 22px; background: #202923; border-co
 body.mw-driver-home main > :is(#alert, #feedback):not(:empty) { position: fixed; z-index: 1500; left: 12px; right: 12px; top: calc(114px + env(safe-area-inset-top)); margin: 0; padding: 11px 13px; border-radius: 13px; background: #342b24f5; border: 1px solid #987657; font-size: 13px; box-shadow: 0 4px 16px #0003; }
 body.mw-driver-home main > #feedback:not(:empty) { background: #283629f5; border-color: #7b995c; color: #dbebc8; }
 /* Guidance keeps its own map/footer grid, above the persistent ride actions. */
-html[data-role=driver] body.mw-driver-home main #app #mapStage[data-navigation] { top: calc(116px + env(safe-area-inset-top)) !important; bottom: calc(var(--driver-panel-height) + var(--driver-dock)) !important; border-radius: 0; }
+html[data-role=driver] body.mw-driver-home main #app #mapStage[data-navigation] { top: calc(130px + env(safe-area-inset-top)) !important; bottom: calc(var(--driver-panel-height) + var(--driver-dock)) !important; border-radius: 0; }
 html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] #safetyShield { top: calc(80px + env(safe-area-inset-top)); }
 html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navhead { margin-top: 8px; }
 body.mw-driver-home #driverMapSettings .mw-preview-traffic { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; padding: 0; }
