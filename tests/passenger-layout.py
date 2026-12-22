@@ -378,9 +378,14 @@ def run(engine, name, origin):
         search.fill("")
         assert page.locator("#rideFilters, .placeBarangay").count() == 0
         assert "All 26 barangays" in page.locator("#placeSearch [role=status]").inner_text()
-        assert "20 of 699" in page.locator("#placeSearch [role=status]").inner_text()
+        assert "20 of 1000" in page.locator("#placeSearch [role=status]").inner_text()
         page.locator(".placeMore").click()
-        assert "40 of 699" in page.locator("#placeSearch [role=status]").inner_text()
+        assert "40 of 1000" in page.locator("#placeSearch [role=status]").inner_text()
+        search.fill("Mati Bridge")
+        assert page.locator(".placeResults button").first.get_attribute("data-map-only") == "true"
+        assert "Choose a meeting point" in page.locator(".placeResults button").first.inner_text()
+        search.fill("Prk Kapamilya")
+        assert "Kapamilya" in page.locator(".placeResults button").first.inner_text()
         search.fill("Taguibo Elementary School")
         assert "Taguibo Elementary School" in page.locator(".placeResults button").first.inner_text()
         search.fill("7.034459, 126.206351")

@@ -32,7 +32,7 @@ function installPlaceSearch(){
  <div class="placeFilters" role="group" aria-label="Filter places"></div>
 
  <small role="status" aria-live="polite"></small><div class="placeResults"></div>
- <div class="placeSourceRow"><small class="placeSource">Selecting a destination sends both stops to the routing service for a road preview. Area and street pins are approximate. © OpenStreetMap contributors</small><button type="button" class="placeSuggestBtn">Suggest place</button></div>`
+ <div class="placeSourceRow"><small class="placeSource">Selecting a destination sends both stops to the routing service for a road preview. Area and street pins are approximate. © OpenStreetMap contributors · <a href="/places-license.txt" target="_blank" rel="noopener">Overture Maps</a></small><button type="button" class="placeSuggestBtn">Suggest place</button></div>`
  $('form').prepend(box)
 
  const noteBox=document.createElement('div')
@@ -261,7 +261,16 @@ function installPlaceSearch(){
    const suggestion=ordered.shift()
    ordered.splice(Math.min(ordered.length,4),0,suggestion)
   }
-  const matches=ordered
+  // A listing with only an approximate point always requires a map handoff.
+  const directory=globalThis.matiDirectory?.search(query,category,from)||[]
+  const split=globalThis.matiPlaceSearch.normalize(query)
+  const leading=[],remaining=[]
+  for(const listing of directory){
+   const item={listing}
+   if(split&&(listing.key===split||search.similar))leading.push(item)
+   else remaining.push(item)
+  }
+  const matches=[...leading,...ordered,...remaining]
   for(const button of filters.children)button.setAttribute('aria-pressed',String(button.dataset.category===category))
   syncFavBtn()
   box.querySelector('.missingPlace')?.remove()
@@ -302,6 +311,19 @@ function installPlaceSearch(){
     button.className='placeRow'
     button.append(title,detail)
     results.append(button)
+    if(item.listing){
+     const p=item.listing
+     title.textContent=p.name
+     detail.textContent=[p.type,p.barangay,p.address,'Approximate · Choose a meeting point on the map'].filter(Boolean).join(' · ')
+     button.dataset.mapOnly='true'
+     button.onclick=()=>{
+      if(!view?.focus){status.textContent='Map still loading. Try again in a moment.';return}
+      if(!field||driver||t?.trip)return
+      pinBtn.click()
+      view.focus(p.point)
+     }
+     continue
+    }
     if(item.hint){
      title.textContent=school+' (DOIT College of Mati)'
      detail.textContent='Don Mariano Marcos Ave, Sainz · Set entrance on map'
@@ -311,7 +333,7 @@ function installPlaceSearch(){
     const {entry}=item
     button.dataset.placeId=entry.id
     title.textContent=entry.name
-    detail.textContent=[entry.category,entry.barangay,entry.addressHint||entry.detail||(entry.area!==entry.barangay?entry.area:"")].filter(Boolean).join(' · ')
+    detail.textContent=[entry.category,entry.barangay,entry.addressHint||entry.locality||entry.detail||(entry.area!==entry.barangay?entry.area:"")].filter(Boolean).join(' · ')
     const distance=index.distanceText(entry,from)
     if(distance){
      const badge=document.createElement('span')
@@ -322,7 +344,7 @@ function installPlaceSearch(){
     button.onclick=()=>selectEntry(entry)
    }
    offset=Math.min(offset+20,matches.length)
-   status.textContent=matches.length?(search.similar&&!matches[0]?.hint?'Similar names · ':browse?'All 26 barangays · ':'')+offset+' of '+matches.length+(matches.length===1?' place':' places'):'No match. Paste latitude, longitude or set a pin on the map.'
+   status.textContent=matches.length?(search.similar&&!matches[0]?.hint&&!leading.length?'Similar names · ':browse?'All 26 barangays · ':'')+offset+' of '+matches.length+(matches.length===1?' place':' places'):'No match. Paste latitude, longitude or set a pin on the map.'
    if(query&&offset===matches.length){
     const manual=document.createElement('button')
     manual.type='button';manual.className='missingPlace'
