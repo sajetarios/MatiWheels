@@ -796,15 +796,20 @@ export function normalizeOSRM(data, selectionOptions = {}) {
   return selectFastestRoute(candidates, selectionOptions);
 }
 
-function positionOnRoute(route, point, maximum = Infinity, minimum = 0, heading = null, pointLimit = MAX_POINTS) {
+function positionOnRoute(route, point, maximum = Infinity, minimum = 0, heading = null, pointLimit = MAX_POINTS, prepared = null) {
   const coordinates = route?.routes?.[0]?.geometry?.coordinates;
   if (!Array.isArray(coordinates) || coordinates.length > Math.min(pointLimit, MAX_STEP_POINTS)) return null;
+  // Only locally prepared geometry can supply lengths. Provider JSON and the
+  // public overview projector keep the original bounded calculation path.
+  const metrics = prepared?.route === route && prepared.lengths?.length === coordinates.length &&
+    prepared.cumulative?.length === coordinates.length ? prepared : null;
   const factor = Math.cos(point[0] * Math.PI / 180), x = point[1] * factor, y = point[0];
   let best = null, along = 0;
   for (let i = 1; i < coordinates.length; i++) {
     const a = coordinates[i - 1], b = coordinates[i], ax = a[0] * factor, ay = a[1];
     const dx = b[0] * factor - ax, dy = b[1] - ay;
-    const length = haversineM([a[1], a[0]], [b[1], b[0]]);
+    const length = metrics ? metrics.lengths[i] : haversineM([a[1], a[0]], [b[1], b[0]]);
+    if (metrics) along = metrics.cumulative[i - 1];
     if (along > maximum) break;
     if (along+length < minimum) {along += length;continue;}
     let part = length ? Math.max(0, (minimum-along)/length, Math.min(1, (maximum-along)/length,
@@ -838,9 +843,9 @@ function navigationMetrics(route) {
       !path.legs.every(leg => Array.isArray(leg?.steps) && leg.steps.length)) throw Error("Invalid route");
   const rawSteps = path.legs.flatMap(leg => leg.steps), parts = rawSteps.map(step => step?.geometry?.coordinates);
   const distance = (a, b) => haversineM([a[1], a[0]], [b[1], b[0]]);
-  let starts = null;
+  let starts = null, cumulative = null, lengths = null;
   if (parts.every(part => Array.isArray(part) && part.length)) {
-    const street = [], indices = [];
+    const street = [], indices = [], offsets = [0], segments = [0];
     let count = 0;
     for (const part of parts) {
       // Detailed guidance already permits twice the overview point budget.
@@ -849,19 +854,27 @@ function navigationMetrics(route) {
       if ((count += part.length) > MAX_STEP_POINTS) throw Error("Invalid geometry");
       indices.push(Math.max(0, street.length - 1));
       for (const [i, point] of part.entries()) {
-        if (!coordinate(point) || (!i && street.length && distance(street.at(-1), point) > 3))
-          throw Error("Invalid geometry");
-        if (!street.length || distance(street.at(-1), point) > .01) street.push(point);
+        if (!coordinate(point)) throw Error("Invalid geometry");
+        const gap = street.length ? distance(street.at(-1), point) : 0;
+        if (!i && street.length && gap > 3) throw Error("Invalid geometry");
+        if (!street.length || gap > .01) {
+          if (street.length) { offsets.push(offsets.at(-1) + gap); segments.push(gap); }
+          street.push(point);
+        }
       }
     }
     if (street.length >= 2 && distance(coordinates[0], street[0]) < 3 &&
         distance(coordinates.at(-1), street.at(-1)) < 3) {
-      coordinates = street; starts = indices;
+      coordinates = street; starts = indices; cumulative = offsets; lengths = segments;
     }
   }
-  const cumulative = [0];
-  for (let i = 1; i < coordinates.length; i++)
-    cumulative.push(cumulative[i - 1] + distance(coordinates[i - 1], coordinates[i]));
+  if (!cumulative) {
+    cumulative = [0]; lengths = [0];
+    for (let i = 1; i < coordinates.length; i++) {
+      const length = distance(coordinates[i - 1], coordinates[i]);
+      cumulative.push(cumulative[i - 1] + length); lengths.push(length);
+    }
+  }
   let at = 0;
   const steps = rawSteps.map((step, i) => {
     if (!nonnegative(step.distance) || !nonnegative(step.duration)) throw Error("Invalid route");
@@ -870,7 +883,7 @@ function navigationMetrics(route) {
     at += step.distance;
     return result;
   });
-  return { distance: path.distance, length: cumulative.at(-1), steps,
+  return { distance: path.distance, length: cumulative.at(-1), steps, cumulative, lengths,
     route: { routes: [{ geometry: { coordinates } }] } };
 }
 function remainingMetrics(metrics, progress) {
@@ -921,11 +934,11 @@ export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
     // route after an app update or reconnect. Bootstrap from the whole road;
     // only later fixes use a bounded forward window to avoid crossing jumps.
     const forward = positionOnRoute(matchingRoute,fix.pos,same?previous+Math.max(250,movement*2+fix.accuracy*2):Infinity,
-      same?Math.max(0,previous-30):0, heading, MAX_STEP_POINTS);
+      same?Math.max(0,previous-30):0, heading, MAX_STEP_POINTS, metrics);
     const threshold = Math.max(22,fix.accuracy*1.6), onForward = forward && forward.away <= threshold;
     // A planned U-turn or return leg can occupy a road already travelled.
     // Prefer the nearby forward continuation before diagnosing backtracking.
-    const matched = onForward ? forward : positionOnRoute(matchingRoute,fix.pos,same?previous:Infinity,0,null,MAX_STEP_POINTS);
+    const matched = onForward ? forward : positionOnRoute(matchingRoute,fix.pos,same?previous:Infinity,0,null,MAX_STEP_POINTS,metrics);
     if (!matched) return null;
     const onRoad = matched.away <= threshold;
     const wrongWayHeading = onRoad && heading !== null && matched.bearing !== null &&
@@ -936,7 +949,7 @@ export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
     const consecutive = same && old.fixTime === trip.live.time && trip.live.accuracy <= 35 &&
       old.fixTime < fix.time && fix.time-old.fixTime < 30000;
     return {revision:route.revision,stage:trip.s,fixTime:fix.time,away:onForward?forward.away:
-      positionOnRoute(matchingRoute,fix.pos,Infinity,0,null,MAX_STEP_POINTS)?.away ?? Infinity,
+      positionOnRoute(matchingRoute,fix.pos,Infinity,0,null,MAX_STEP_POINTS,metrics)?.away ?? Infinity,
       ...(onForward && !wrongWayHeading && matched.away<=30 && metrics.length>0 ? {...remainingMetrics(metrics,matched.along),gap:matched.away}:{}),
       highWater:onForward&&!wrongWayHeading?Math.max(previous,matched.along):previous,
       reverse:reverse?Math.min(2,(consecutive?old.reverse||0:0)+1):0};
@@ -1349,8 +1362,8 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
   // unchanged route. Accuracy-aware distance plus the 3s interval still bounds
   // noise; the client requires successive off-route fixes before requesting.
   const progress = trip.live.routeProgress;
-  const matchingRoute = cached?.route ? navigationMetrics(cached.route).route : null;
-  const matchedNow = matchingRoute ? positionOnRoute(matchingRoute, trip.live.pos,Infinity,0,null,MAX_STEP_POINTS) : null;
+  const metrics = cached?.route ? navigationMetrics(cached.route) : null;
+  const matchedNow = metrics ? positionOnRoute(metrics.route, trip.live.pos,Infinity,0,null,MAX_STEP_POINTS,metrics) : null;
   const reverseByDistance = cached?.route && progress?.revision === cached.revision && progress.stage === trip.s &&
     progress.fixTime === trip.live.time && progress.reverse >= 2 && Number.isFinite(progress.highWater) &&
     progress.highWater - (matchedNow?.along ?? Infinity) > Math.max(45, trip.live.accuracy * 2);

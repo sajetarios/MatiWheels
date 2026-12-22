@@ -130,3 +130,40 @@ These are **Node wall times, not Cloudflare Workers CPU measurements**. Shared-h
 No production deployment, protected admin change or APK download-link update is established by this report. The existing workflow's automatic upload targets the pilot artifact, while the official app needs the composed shared-admin artifact. Correct official project/bindings, isolated preview, final CI, protected rollback point, native/physical acceptance and post-deployment health evidence remain applicable gates. User authorization exists to release verified improvements; missing access or test evidence must not be replaced with a claim that the release happened.
 
 Automatic approval review blocked opening the Cloudflare dashboard before account inspection. Its stated reason was the user's restriction on restricted portals without separate approval. A specific read-only dashboard-access question was presented; no approval or private-account inspection is recorded at this report's capture time. No alternate access path was used. Public source/release inspection and CI work continued independently.
+
+## Prepared geometry follow-up: behavior and cost
+
+This follow-up compares the optimized source with passing candidate e7db6e3, represented locally by 069ef600b5ba00c38743a367c044b86577e23c27 and tree 1145ae4ac61a3cd3081f9e3d70580ac507a1afe3. It is a later source change and requires its own complete CI receipt on PR107.
+
+Four new tests plus the existing focused routing group passed: **78/78**, zero skips, approximately 6.06 seconds. They cover first/subsequent/off-route/backtracking/heading matching, duplicate junctions, overview fallback, accepted detailed budgets and the original overview bound. The deterministic zero-repeated-haversines assertion is an optimization contract; it is not by itself evidence of faster requests or a prior geographic error.
+
+Independent comparison directly against the unchanged earlier source, rather than only the new generic/prepared paths, found exact parity across 109 fixtures: 101 accepted and eight identically rejected; 46,242 projection comparisons; 808 remaining-distance/time comparisons; 1,710 actual exported routeProgressForFix comparisons, including 1,188 non-null results. Cases include duplicate/zero-length segments, partial/missing geometry, endpoint fallback, invalid continuity, thresholds near 0.01/2/3 metres, bounded windows, headings, parallel return segments and both geometry budgets. No material source flaw was found.
+
+### Local before/after measurements
+
+Method: actual routeProgressForFix; same normalized persisted synthetic JSON; immediate in-memory D1 read stub; JSON parsing included; Node v24.24.0 on Linux x64 shared executor; 40 warm-up calls per version; alternating version order; 300 measured calls per version for small/medium fixtures and 150 for dense fixtures. Every fixture/mode's returned fields were checked for exact equality before timing. No live coordinates or account records were used. All snapshots fit the existing 600 KB serialized-size cap.
+
+| Fixture / mode | Snapshot | Baseline p50 / p95 / p99 ms | Optimized p50 / p95 / p99 ms |
+| --- | ---: | ---: | ---: |
+| 200 overview / 219 step entries / 20 maneuvers; initial | 21,098 B | 0.1980 / 1.5893 / 4.3574 | 0.1830 / 1.7657 / 2.6638 |
+| Same small fixture; subsequent | 21,098 B | 0.2122 / 0.7453 / 1.2282 | 0.1923 / 0.5571 / 1.3440 |
+| 2,000 overview / 2,099 step entries / 100 maneuvers; initial | 182,862 B | 1.5530 / 7.6382 / 15.0391 | 1.3687 / 6.7041 / 12.4132 |
+| Same medium fixture; subsequent | 182,862 B | 1.4167 / 4.5736 / 7.2053 | 1.2579 / 4.5540 / 8.5849 |
+| 200 overview / 13,099 step entries / 100 maneuvers; initial | 540,382 B | 6.8249 / 19.0661 / 65.3132 | 5.9508 / 16.6794 / 51.9958 |
+| Same detailed fixture; subsequent | 540,382 B | 4.8983 / 8.4722 / 10.6303 | 4.3493 / 7.0486 / 8.4733 |
+| 2 overview / exactly 24,000 step entries / 2 maneuvers; initial | 429,983 B | 11.0928 / 17.3747 / 18.8891 | 9.2475 / 16.4653 / 20.9132 |
+| Same exact-budget fixture; subsequent | 429,983 B | 9.5916 / 16.4293 / 23.5507 | 8.3989 / 16.4069 / 20.6605 |
+
+Dense-route median reduction is approximately 11–17%. The exact-budget subsequent p95 is effectively unchanged; some p99 values and maxima worsen. The largest optimized maximum was 113.0965 ms for the detailed initial fixture and 58.7844 ms for exact-budget subsequent fixes. Tail variation is retained, not excluded.
+
+These are **Node wall times, not Workers CPU**, including shared-host scheduling and garbage collection. They exclude actual D1/network latency, authentication, audit and response work. They are not a production route distribution or physical-device measurement. Actual complete-handler Worker CPU/load acceptance remains required.
+
+### Later account/source evidence
+
+The authorized authenticated Cloudflare inspection completed after the earlier sign-in blockage. Public release.json now declares version 0.60/code60 at 7f1d45b41005633e4831e4cfd90a3c7dd82b4ad8. GitHub identifies this as PR106's synthetic merge, with tree 638c7a30db8a8d8b9caca8040b2b379403c249ac, identical to preserved 563cfd1. No integration delta was needed. Private account/Access/usage/recovery observations are retained outside the public source tree.
+
+The e7db6e3 checkpoint passed full CI in run 51073936880: 370 primary and two hosted-admin tests, browser/D1/native-emulator gates; production deployment and official APK upload were skipped. This later optimization must pass fresh mandatory CI. Neither checkpoint establishes provider entitlement, a functional isolated official preview, physical road/device acceptance or a production deployment.
+
+### Complete local gate for the optimization
+
+The integrated follow-up completed npm test with exit 0: **374/374 primary tests**, **2/2 hosted-admin tests**, zero failures/skips/cancellations/todo, single-host isolation and official shared-admin composition passed. The primary runner reported 26,765.95 ms; this is suite duration, not application latency. The source/lockfile dependency versions remain unchanged. Fresh GitHub CI on this later head is still required; the earlier e7db6e3 success does not attest the follow-up.

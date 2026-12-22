@@ -150,3 +150,17 @@ The native motion change requires a candidate APK built and signed through `andr
 Automated results for this candidate must be recorded separately from the 319-test baseline. Synthetic closures, parallel-road traces and maneuver timings are deliberately test data, not geographic corrections or driven journeys. Browser WebKit tests do not establish iPhone PWA background behavior. Neither a passing build nor a PR is a production deployment.
 
 The release evidence record must include the final tested commit, complete suite results, browser/emulator results, advisory audit, preview/production receipts when available, unchanged protected boundaries and all remaining device/geographic/performance acceptance items. Until those are verified, the capability ledger remains the authoritative statement of incomplete gates.
+
+## Prepared geometry follow-up
+
+After the passing e7db6e3 source checkpoint, a separately reviewed optimization removes repeated route-only distance calculations. It keeps each exact segment length and cumulative offset local to a single invocation. Step continuity, duplicate suppression and cumulative distance reuse the same computed gap; forward, backtracking and off-route projections then reuse the prepared lengths.
+
+Prepared values are accepted only for the identical internal route object and matching bounded array lengths. Public overview projection retains its original path and 12,000-point default. Detailed geometry still uses the 24,000 raw step-entry budget. Exact segment lengths are retained independently of cumulative offsets to preserve floating-point threshold behavior. Authorization, fresh D1 reads, policy/prohibition checks, replay guards, expiry, database writes and response fields do not change.
+
+There is no cross-request cache or additional location history. The bounded arrays remain in request memory; additional retained segment-length storage and cumulative-offset lifetime must be included in actual Worker memory/CPU profiling.
+
+Independent comparison against the unchanged passing source found exact parity across 109 synthetic fixtures (101 accepted and eight identically rejected), 46,242 projections, 808 remaining-metric comparisons and 1,710 actual exported progress-function comparisons. Four new regression tests and 74 existing focused routing tests passed. An optimization-contract test checks zero repeated haversine calls during prepared projection; its prior failure describes redundant work, not an incorrect prior location result.
+
+The same accepted synthetic JSON fixtures showed approximately 11–17% lower dense-route median Node wall time. Exact-budget subsequent-fix p95 remained approximately 16.4 ms. Some tail measurements worsened. Full methodology and every p50/p95/p99 value are in the validation follow-up; neither this optimization nor local timing clears the actual complete-handler Workers CPU gate.
+
+Later authorized account inspection reconciled the public release declaration 7f1d45b to the already preserved 563cfd1 source tree. Official target, environment metadata and D1 identity were inspected. Private operational findings remain outside the public source reports. Authenticated inspection is complete; provider entitlement/configuration, isolated functional preview, physical/geographic acceptance and actual production deployment remain separate gates.
