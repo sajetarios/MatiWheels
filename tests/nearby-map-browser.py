@@ -144,9 +144,11 @@ def exercise(engine, engine_name):
 
                 # Session loss must clear retained locations immediately, including DOM markers.
                 access["valid"] = False
-                page.wait_for_function("!busy")
-                page.evaluate("call('get')")
-                page.wait_for_function("!token")
+                page.evaluate("""async () => {
+                    if (busy && callInFlight) await callInFlight.done
+                    if (token) await call('get')
+                }""")
+                assert page.evaluate("!token"), (role, errors, page.locator("#alert").text_content(), [r.get("op") for r in requests[-4:]])
                 assert page.locator("#map .mw-nearby-driver").count() == 0
                 assert not page.locator("#nearbyDrivers").is_visible()
                 assert not errors, errors
