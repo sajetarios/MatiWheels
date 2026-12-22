@@ -100,19 +100,16 @@ function renderNearbyDrivers(state='ready'){
   legend.innerHTML='<summary><span class="mw-nearby-pill"><span data-nearby-short aria-hidden="true"></span><span data-nearby-count role="status" aria-live="polite"></span></span></summary>'+
    '<div><strong>All vehicles · 5 km</strong>'+[0,1,2].map(vehicle=>
    '<span class="mw-nearby-key-item mw-nearby-v'+vehicle+'">'+globalThis.mwNearbyVehicles.icon(vehicle)+'<span>'+globalThis.mwNearbyVehicles.names[vehicle]+'</span></span>').join('')+'</div>'
-  let listeners
-  legend.addEventListener('toggle',()=>{
-   listeners?.abort()
-   if(!legend.open)return
-   listeners=new AbortController()
-   const close=()=>{legend.open=false;listeners.abort()}
-   document.addEventListener('pointerdown',event=>{
-    if(!legend.contains(event.target))close()
-   },{capture:true,signal:listeners.signal})
-   document.addEventListener('keydown',event=>{
-    if(event.key==='Escape'){close();legend.querySelector('summary').focus({preventScroll:true})}
-   },{signal:listeners.signal})
-  })
+  // Native toggle events are queued. Handle dismissal even immediately after opening.
+  document.addEventListener('pointerdown',event=>{
+   if(legend.open&&!legend.contains(event.target))legend.open=false
+  },true)
+  document.addEventListener('keydown',event=>{
+   if(legend.open&&event.key==='Escape'){
+    legend.open=false
+    legend.querySelector('summary').focus({preventScroll:true})
+   }
+  },true)
   stage.append(legend)
  }
  legend.hidden=state==='hidden'

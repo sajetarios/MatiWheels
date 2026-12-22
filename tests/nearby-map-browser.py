@@ -102,6 +102,10 @@ def exercise(engine, engine_name):
                 assert "5 km" in key
                 page.keyboard.press("Escape")
                 assert not panel.is_visible()
+                toggle.tap()
+                panel.wait_for(state="visible")
+                page.locator("#map").dispatch_event("pointerdown")
+                assert not panel.is_visible()
                 assert all("v" not in r and "carSeats" not in r and "n" not in r
                            for r in requests if r.get("op") == "nearby")
                 labels = page.locator("#map .mw-nearby-driver").evaluate_all(
