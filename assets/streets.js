@@ -392,7 +392,7 @@ function streets(node,onPin,onNote,options={}){
  const mask=matiMapMask()
  const city=L.latLngBounds(mask.slice(1).flat()).pad(.025)
  const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:city,maxBoundsViscosity:1,bounceAtZoomLimits:false,minZoom:12,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
- const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:11,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:10,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
  // Clip every preview provider, including traffic and offline tiles, under
  // the interactive markers. A city outline stays visible without street data.
  const pane=m.createPane('matiBoundary')
@@ -401,6 +401,19 @@ function streets(node,onPin,onNote,options={}){
   color:'#497f69',weight:1,fillColor:'#cfdfeb',fillOpacity:1,fillRule:'evenodd',smoothFactor:.4}).addTo(m)
  // Only a long trip may expand the overview beyond the local zoom floor.
  function fitTrip(points,options){
+  const handle=passenger&&document.getElementById('rideGrip')
+  if(handle?.offsetHeight&&node.clientHeight){
+   const panel=handle.getBoundingClientRect()
+   const side=getComputedStyle(handle).getPropertyValue('--mapLeft')
+   const topCard=stage.parentElement.querySelector('.routeFields')
+   const pill=document.getElementById('routePill')
+   const upper=Math.max(topCard?.getBoundingClientRect().bottom||0,pill?.getBoundingClientRect().bottom||0)
+   const top=side?40:Math.max(upper+26,options.paddingTopLeft?.[1]||32)
+   const bottom=side?60:Math.max(38,node.clientHeight-panel.top+(document.getElementById('bookingRoad')?.offsetHeight?66:30))
+   const available=node.clientHeight-top-bottom
+   if(available<20)return
+   options={...options,padding:[0,0],paddingTopLeft:[side?panel.right+36:48,top],paddingBottomRight:[46,bottom]}
+  }
   m.setMinZoom(8)
   m.fitBounds(points,options)
   m.setMinZoom(Math.min(12,m.getZoom()))
@@ -547,6 +560,23 @@ function streets(node,onPin,onNote,options={}){
   html:'<div style="background:'+color+'"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true">'+
    (text==='A'?'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/>':'<path d="M6 22V3h14l-4 5 4 5H6"/>')+'</svg></div>'
  }):L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
+ let bookingPath=null,bookingStops=''
+ function drawBookingPath(){
+  const style={interactive:false,smoothFactor:0,lineJoin:'round',lineCap:'round'}
+  link=L.layerGroup([
+   L.polyline(bookingPath,{...style,color:'#fff',weight:9}),
+   L.polyline(bookingPath,{...style,color:'#116552',weight:5})
+  ]).addTo(m)
+ }
+ function bookingRoad(coords){
+  link?.remove();link=null;bookingPath=null
+  if(!passenger||tripInfo||!edit||!bookingStops||!Array.isArray(coords)||coords.length<2||
+    !coords.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])&&Math.abs(p[0])<=180&&Math.abs(p[1])<=90))return false
+  bookingPath=coords.map(([lng,lat])=>[lat,lng])
+  drawBookingPath()
+  fitTrip([...JSON.parse(bookingStops),...bookingPath],{padding:[42,54],maxZoom:17,animate:false})
+  return true
+ }
  function show(a,b,pin,editable,force,destPin=null,location=null){
   edit=editable
   const fix=location?.fix
@@ -557,6 +587,8 @@ function streets(node,onPin,onNote,options={}){
    unbounded=outside
   }
   const start=missing?null:pin||stops[a],end=b===null?start:(destPin||stops[b])
+  const pair=passenger&&edit&&!tripInfo&&!outside&&b!==null&&start&&inside(start)&&inside(end)?JSON.stringify([start,end]):''
+  if(pair!==bookingStops){bookingRoad(null);bookingStops=pair}
   const k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin,fix])
   if(k===last&&!force){
    if(m.getSize().x!==node.clientWidth||m.getSize().y!==node.clientHeight)m.invalidateSize()
@@ -585,7 +617,7 @@ function streets(node,onPin,onNote,options={}){
   if(force||!last||tripInfo)previewMoved=false
   last=k
   pickup?.remove();dest?.remove();link?.remove()
-  link=L.polyline([start,end],{color:'#b5d94c',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
+  if(bookingPath)drawBookingPath()
   if(!location&&pin&&edit&&pinAccuracy>0){
    pinRing=L.circle(start,{radius:pinAccuracy,color:'#b5d94c',weight:1.5,fillColor:'#b5d94c',fillOpacity:.14,interactive:false}).addTo(m)
   }
@@ -602,8 +634,23 @@ function streets(node,onPin,onNote,options={}){
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
   else if(fix&&pin===fix.pos&&!previewMoved&&force!==true)m.setView(start,17,{animate:false})
-  else if(force!==false&&!previewMoved)fitTrip([start,end],{padding:[40,40],maxZoom:17,animate:false})
+  else if(force!==false&&!previewMoved)fitTrip([start,end,...(bookingPath||[])],{padding:[40,40],maxZoom:17,animate:false})
+  spaceStops()
  }
+ // Move only the letter badges. The location, drag anchor and fare stay exact.
+ function spaceStops(){
+  if(!passenger||!edit||tripInfo||!pickup||!dest||!m.getZoom())return
+  const a=pickup.getElement(),b=dest.getElement()
+  if(!a||!b)return
+  const d=m.latLngToLayerPoint(dest.getLatLng()).subtract(m.latLngToLayerPoint(pickup.getLatLng()))
+  const close=dest.options.opacity!==0&&Math.abs(d.x)<40&&Math.abs(d.y+(a.classList.contains('mw-pickup-anchor')?26:0))<40
+  const side=d.x<0?-1:1
+  for(const [el,sign] of [[a,-side],[b,side]]){
+   el.classList.toggle('mw-offset-stop',close)
+   el.style.setProperty('--stop-shift',sign*21+'px')
+  }
+ }
+ if(passenger)m.on('zoomend',spaceStops)
  m.on('click',e=>{
   if(!edit)return
   if(activePinMode==='b'&&typeof options.onDestPin==='function')chooseDest([e.latlng.lat,e.latlng.lng])
@@ -804,7 +851,7 @@ function streets(node,onPin,onNote,options={}){
    }
   }
   if(!tripInfo){
-   link?.setStyle({opacity:0})
+   bookingRoad(null)
    followPosition()
   }
   const arrow=car?.getElement()?.querySelector('.mw-heading-arrow')
@@ -1664,6 +1711,12 @@ function streets(node,onPin,onNote,options={}){
   updateGuide()
  }
  m.on('resize',followPosition)
+ if(passenger)m.on('resize',()=>{
+  if(!edit||tripInfo||previewMoved||!pickup?.getElement()||!dest?.getElement()||!node.clientHeight||!node.clientWidth)return
+  const bounds=m.getBounds().pad(-.08)
+  const points=[pickup.getLatLng(),dest.getLatLng()]
+  if(points.some(p=>!bounds.contains(p)))fitTrip(points,{padding:[42,42],maxZoom:17,animate:false})
+ })
  let resizeRaf=0
  const resizeObserver=new ResizeObserver(()=>{
   if(resizeRaf)return
@@ -1672,7 +1725,13 @@ function streets(node,onPin,onNote,options={}){
  resizeObserver.observe(node);resizeObserver.observe(stage)
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
- return {guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
+ function fitPassengerSheet(){
+  if(!passenger||following||manualView||previewMoved||!pickup?.getElement()||!dest?.getElement())return
+  const points=[pickup.getLatLng(),dest.getLatLng(),...(bookingPath||[])]
+  if(tripInfo&&car?.getElement())points.push(car.getLatLng())
+  fitTrip(points,{padding:[42,42],maxZoom:17,animate:false})
+ }
+ return {fitPassengerSheet,bookingRoad,guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
   for(const event of ['touchstart','click','dblclick'])node.removeEventListener(event,previewGesture,true)
   cancelAnimationFrame(resizeRaf);preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}

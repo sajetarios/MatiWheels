@@ -792,7 +792,12 @@ def exercise_layout(browser, name, base):
             assert page.locator("#map .credit").is_visible()
             assert "invert" not in page.locator(".leaflet-tile-pane").evaluate("e=>getComputedStyle(e).filter")
             if width < height:
-                main = page.locator("main").bounding_box()
+                # Passenger map spans the viewport. Only the scrolling controls
+                # must end above the fixed dock, including during an active trip.
+                main = page.locator("#rideScroll" if role == "passenger" else "main").bounding_box()
+                if role == "passenger":
+                    assert map_box["height"] >= height - 1
+                    assert not page.locator("#rideScroll #dock, #rideScroll #mapStage").count()
                 dock = page.locator("#dock").bounding_box()
                 assert main["y"] + main["height"] <= dock["y"], (role, main, dock)
             if role == "driver":

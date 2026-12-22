@@ -1027,6 +1027,7 @@
     signin_password: 'Signed in with password',
     signin_passkey: 'Signed in with passkey',
     signup: 'Account created',
+    signin_blocked: 'Sign-in blocked after repeated attempts',
     switch_mode: 'Switched account mode',
     password_changed: 'Password updated',
     password_reset_otp: 'Password reset via email OTP',
@@ -1528,7 +1529,7 @@
     // Card 5: Active Sessions & Sign out of all devices
     const sessCard = document.createElement('section');
     sessCard.className = 'mwSecCard';
-    sessCard.innerHTML = `<div class="mwSecCardHead"><h3>Active Sessions</h3><span class="mwSecPill">${s.sessions.length} active</span></div><p>Review devices currently signed into this profile.</p>`;
+    sessCard.innerHTML = `<div class="mwSecCardHead"><h3>Active Sessions</h3><span class="mwSecPill">${s.sessions.length} active</span></div><p>Manage this profile on other devices. Sign out everywhere if your phone is lost.</p>`;
     const sessStatus = document.createElement('div');
     sessStatus.className = 'mwStatusBox';
     sessCard.append(sessStatus);
@@ -1610,7 +1611,7 @@
     const toggleLbl = document.createElement('label');
     toggleLbl.className = 'mwSecToggle';
     const toggleText = document.createElement('span');
-    toggleText.textContent = 'Email alerts for passkey & session changes (critical password/email alerts always send)';
+    toggleText.textContent = 'Email me when I trust a new device. Routine sign-ins and sign-outs stay quiet. Critical security alerts remain on.';
     const toggleBox = document.createElement('input');
     toggleBox.type = 'checkbox';
     toggleBox.checked = s.email.securityNotify !== false;

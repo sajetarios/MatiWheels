@@ -28,13 +28,17 @@ const scheduleTile=(()=>{
 })()
 const homePath=appRole?'/'+appRole+'/':'/pilot'
 const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
-const forApp=payload=>appRole?{...payload,role:appRole}:payload
+const forApp=payload=>{
+ const fields=appRole?{...payload,role:appRole}:payload
+ return fields.op==='request'&&t?.controlledBooking?{...fields,op:'requestTestRide',method:'Test'}:fields
+}
 if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
 const launchRole=portalSessions.launchRole(appRole)
 const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
 if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
+ releaseWaitLock(true)
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
  portalSessions.remove(appRole,token)
@@ -177,8 +181,8 @@ let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGenerati
 function matchingSampleFrom(p){
  const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
  const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
- if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<0||accuracy>100||!Number.isFinite(time)||Date.now()-time>30000||time-Date.now()>5000)return null
- return {pos:rounded(pos),accuracy:Math.ceil(accuracy),time,speed:p.coords.speed}
+ if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<=0||accuracy>50||!Number.isFinite(time)||Date.now()-time>20000||time-Date.now()>2000)return null
+ return {pos:pos.map(x=>Math.round(x*1e5)/1e5),accuracy:Math.ceil(accuracy),time,speed:p.coords.speed}
 }
 function stopMatchingWatch(){
  matchingRelease?.();matchingRelease=null
@@ -230,7 +234,7 @@ function syncMatchingWatch(){
 }
 function matchingFields(){
  syncMatchingWatch()
- return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=30000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
+ return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=20000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
 }
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
@@ -241,7 +245,7 @@ async function selectedMatching(){
 async function goOnlineGPS(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
  if(manualMatching)return selectedMatching()
- if(!confirm('Go online using GPS? With notifications enabled, you can receive requests at your last stop for up to one hour away. Native apps can update your location in the background. Go offline before leaving if GPS is paused.'))return
+ if(!confirm('Go online using GPS? TomTom may use your location to estimate pickup time. With notifications enabled, you can receive requests at your last stop for up to one hour away. Native apps can update your location in the background. Go offline before leaving if GPS is paused.'))return
  const g=++matchingGeneration,session=token
  matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
  const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
@@ -249,7 +253,7 @@ async function goOnlineGPS(){
   if(!valid())return
   matchingStarting=false;$('go').disabled=false
   if(fix){manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,matchingFix:fix});return}
-  note('No accurate current GPS. Retry or explicitly use a fixed matching location.')
+  note('GPS needs a reading within 50 m. Enable precise location and retry, or choose a fixed pickup point.')
   await selectedMatching()
  }
  if(!navigator.geolocation?.getCurrentPosition||document.hidden){await done(null);return}
@@ -289,6 +293,7 @@ function selection(type=v){
 }
 function partySummary(ride,receipt=false){
  const {v,n,fare,payMode}=ride
+ if(ride.testRide)return n+' passenger'+(n===1?'':'s')+' · No payment'
  if(v===1||!n)return ''
  if(v===2&&n<2)return ride.pedicab==='exclusive'?'Exclusive · All five seats reserved':ride.pedicab==='shared'?'Shared · Other riders may join':''
  const cents=Math.round(fare*100),low=Math.floor(cents/n),extra=cents%n
@@ -310,12 +315,12 @@ const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
 const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
 function idemKey(){return 'mw_'+keyForGps()}
-function methodLabel(m){return m==='Cash'||m==='QRPh'?m:m+' QR'}
+function methodLabel(m){return t?.controlledBooking||m==='Test'?'Test ride · No payment':m==='Cash'||m==='QRPh'?m:m+' QR'}
 function paymentPanel(edit,tr){
  const panel=$('pay');panel.replaceChildren();panel.hidden=!edit&&!tr
- const prod=!!t?.productionMode
+ const prod=!!t?.productionMode&&!t.controlledBooking
  if(edit){
-  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Unavailable')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'No money is collected.')+'</small>'
+  panel.innerHTML=t.controlledBooking?'<strong>Test ride · No payment</strong><div id=methods></div>':'<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Unavailable')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'No money is collected.')+'</small>'
   const n=+$('n').value
   if(n>6){
    panel.replaceChildren()
@@ -331,15 +336,15 @@ function paymentPanel(edit,tr){
    label.textContent='Pedicab ride'
    const rideType=document.createElement('select')
    rideType.id='pedicabMode'
-   rideType.add(new Option('Shared · Pay per rider','shared'))
+   rideType.add(new Option('Shared · Reserve seats','shared'))
    rideType.add(new Option('Exclusive · Reserve 5 seats','exclusive'))
    rideType.value=pedicab
    rideType.onchange=()=>{pedicab=rideType.value;paint(true)}
    label.append(rideType)
-   part(label,'small','',pedicab==='shared'?'Other riders may join. Choose a named pickup and destination.':'Private ride. Your group pays for all five seats.')
+   part(label,'small','',pedicab==='shared'?'Other riders may join. Choose a named pickup and destination.':'Private ride. All five seats are reserved.')
    panel.insertBefore(label,$('methods'))
   }
-  if(v===0||v===2&&n>1){
+  if(v===0||v===2&&n>1&&!t.controlledBooking){
    const label=document.createElement('label')
    label.textContent=v===0?'Exclusive car · One fare':'Pedicab payment'
    const select=document.createElement('select')
@@ -354,12 +359,13 @@ function paymentPanel(edit,tr){
    }
    label.append(select);panel.insertBefore(label,$('methods'))
   }
-  for(const option of ['Cash','GCash','Maya','QRPh']){
+  if(!t.controlledBooking)for(const option of ['Cash','GCash','Maya','QRPh']){
    const choice=add($('methods'),methodLabel(option),()=>{method=option;paymentPanel(true,null)})
    choice.disabled=v===2&&payMode==='each'&&option!=='Cash'
    choice.className=option===method?'on':'';choice.setAttribute('aria-pressed',String(option===method))
   }
  }else if(tr){
+  if(tr.testRide){panel.textContent='Test ride · Do not pay or collect money.';return}
   const due=tr.s===5
   panel.innerHTML='<div class=split><strong>'+methodLabel(tr.method)+'</strong><b>'+(prod?'Verified':'Unavailable')+'</b></div>'
   if(partySummary(tr))add(panel,partySummary(tr))
@@ -384,7 +390,12 @@ function paymentPanel(edit,tr){
   }
   add(panel,tr.offered?driver?'Passenger marked this payment sent. Confirm only after checking the '+(prod?'received':'sample')+' amount.':'Waiting for the driver to confirm receipt.':driver?'Waiting for the passenger to mark payment sent.':'Mark the '+(prod?'':'sample ')+'payment sent to continue.')
   $('go').disabled=driver?!tr.offered:!!tr.offered
-  $('go').hidden=false; $('go').textContent=driver?(tr.offered?(prod?'Confirm receipt':'Confirm test receipt'):'Waiting for passenger'):(tr.offered?'Waiting for driver':(prod?'Mark payment sent':'Mark test payment sent'))
+  if(t.controlledBooking){
+  if(driver){button[1]='Accept test ride';button[4]='Finish test ride'}
+  else button[0]='Find a test ride'
+  $('detail').textContent+=' · Test ride only. No payment.'
+ }
+ $('go').hidden=false; $('go').textContent=driver?(tr.offered?(prod?'Confirm receipt':'Confirm test receipt'):'Waiting for passenger'):(tr.offered?'Waiting for driver':(prod?'Mark payment sent':'Mark test payment sent'))
  }
 }
 function cardName(c){return c.color+' '+c.model+' · '+c.year+' · '+c.seats+' seat'+(c.seats===1?'':'s')}
@@ -728,6 +739,77 @@ function editExterior(){
  }
 }
 
+// Keep an explicitly online driver reachable while waiting on this screen.
+// A screen lock never substitutes for a recent check-in or a verified push device.
+let waitLock=null, waitLockPending=false, waitAwake=false, waitGeneration=0
+function waitingHere(){
+ return !!(token&&t?.role==='driver'&&t.approved&&t.online&&!t.trip&&!document.hidden)
+}
+function releaseWaitLock(reset=false){
+ if(reset)waitAwake=false
+ waitGeneration++
+ const old=waitLock
+ waitLock=null
+ old?.release().catch(()=>{})
+}
+async function syncWaitLock(){
+ if(!waitingHere()){releaseWaitLock(!t?.online||!!t?.trip||!token);return}
+ if(!waitAwake||!navigator.wakeLock||waitLock||waitLockPending)return
+ const generation=waitGeneration,session=token
+ waitLockPending=true
+ try{
+  const lock=await navigator.wakeLock.request('screen')
+  if(session!==token||generation!==waitGeneration||!waitingHere()||!waitAwake){await lock.release();return}
+  waitLock=lock
+  lock.addEventListener('release',()=>{
+   if(waitLock!==lock)return
+   waitLock=null
+   if(!document.hidden)waitAwake=false
+   paintAwake()
+  },{once:true})
+ }catch{if(generation===waitGeneration)waitAwake=false}
+ finally{waitLockPending=false;paintAwake()}
+}
+function paintAwake(){
+ const b=$('waitAwake')
+ if(!b)return
+ b.textContent=waitLock?'Screen stays on · Turn off':'Keep screen awake'
+ b.setAttribute('aria-pressed',String(!!waitLock))
+}
+function waitingControls(host){
+ const bg=t.availableUntil>Date.now()
+ const text=part(host,'p','',bg?'Background alerts active. Go offline before leaving your stop.':
+  'Keep this screen open. Without background alerts, switching apps or locking your phone pauses ride offers after check-ins stop.')
+ text.style.cssText='font-size:14px;line-height:1.45;margin:10px 0'
+ const actions=part(host,'div','')
+ actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px'
+ if(!bg&&t.alertsAvailable&&window.mwAlerts?.verificationSettings)
+  add(actions,'Set up ride alerts',()=>window.mwAlerts.verificationSettings())
+ if(navigator.wakeLock){
+  const control=add(actions,'Keep screen awake',async()=>{
+   if(!waitingHere())return
+   if(waitLock||waitAwake){releaseWaitLock(true);paintAwake();return}
+   waitAwake=true
+   await syncWaitLock()
+   if(!waitLock&&control.isConnected&&waitingHere())control.textContent='Screen lock unavailable · Retry'
+  })
+  control.id='waitAwake'
+  paintAwake()
+ }
+ for(const b of actions.children){b.type='button';b.style.cssText='flex:1 1 130px;min-height:44px;font-size:14px;padding:10px;white-space:normal'}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(appRole!=='driver')return
+ if(document.hidden)releaseWaitLock()
+ else if(waitingHere()){
+  syncWaitLock()
+  if(Date.now()-lastAccountRead>30000){
+   $('alert').dataset.syncError='1'
+   showReconnecting()
+  }
+ }
+})
+window.addEventListener('pagehide',()=>releaseWaitLock())
 function showReconnecting(){
  $('conn').textContent='Reconnecting…'
  $('alert').textContent=''
@@ -748,14 +830,15 @@ function paint(force){
  document.body.classList.toggle('mw-driver-navigation',navigation&&driver)
  document.body.classList.toggle('mw-passenger-trip',navigation&&!driver)
  $('app').dataset.stage=String(s)
- if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
+ if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){($('rideScroll')||$('app').closest('main')).scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
- if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small')||$('out'),async(a,intent)=>{
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
  const current=token
  if(callInFlight)await callInFlight.done
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
  $('sheet').close()
- if(['decision','account','security','expiry'].includes(a.kind)){
+ if(a.kind==='security')return openSecuritySettings()
+ if(['decision','account','expiry'].includes(a.kind)){
    if(!t.approved)return $('pending').scrollIntoView()
    return profilePage(sheet('Profile'))
  }
@@ -818,8 +901,8 @@ function paint(force){
  const waiting=driver&&!s&&t.online
  if(waiting&&!t.coveragePaused){
    const ready=t.availableUntil>Date.now()
-   const live=t.matchingSource==='gps'&&t.matchingAt>Date.now()-60000
-   $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady?'Online · Fixed location':'Location update required'
+   const live=t.matchingReady&&t.matchingSource==='gps'&&t.matchingAt>Date.now()-30000
+   $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady&&t.matchingSource!=='gps'?'Online · Fixed location':'Matching paused · Check location'
  }
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
@@ -856,8 +939,13 @@ function paint(force){
  $('estimate').textContent=official?'Road distance · Approved tariff':edit||s?q.minutes+' min · '+(q.tariff?'Approved test fare':'Test estimate'):''
  const pickupName=tr?(tr.pickupLabel||(tr.custom?'Custom pickup':places[a])):places[a]
  const destName=tr?(tr.destLabel||(tr.destPin?'Custom destination':places[b])):places[b]
- $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.coveragePaused?'Move to an active barangay to receive requests.':t.matchingReady===false?'Matching resumes with a fresh location.':'Passenger browsing is private. '+(t.availableUntil>Date.now()?'Go offline before moving without live GPS.':'Enable phone notifications in the bell for background requests.')):(pending?tr.km+' km to pickup':pickupName)+' → '+destName+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(tr.pickupNote&&s>=2&&s<=3?' · Note: '+tr.pickupNote:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':' · Request expires after 10 minutes.'):'')
+ $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.coveragePaused?'Move to an active barangay to receive requests.':t.matchingReady===false?'Matching resumes with a fresh location.':'Passenger browsing is private. '+(t.availableUntil>Date.now()?'Go offline before moving without live GPS.':'Enable phone notifications in the bell for background requests.')):(pending?tr.km+' km to pickup':pickupName)+' → '+destName+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(tr.pickupNote&&s>=2&&s<=3?' · Note: '+tr.pickupNote:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':tr.search?' · Searching up to 2 minutes.':' · Request expires after 10 minutes.'):'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
+ if(t.controlledBooking){
+  if(driver){button[1]='Accept test ride';button[4]='Finish test ride'}
+  else button[0]='Find a test ride'
+  $('detail').textContent+=' · Test ride only. No payment.'
+ }
  $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
  $('go').disabled=driver?s===5||matchingStarting:s===0?!!pickupProblem()||!navigator.onLine||(!pin&&!dPin&&a===b):s!==5
  show('cancel',s>0&&s<=3);$('cancel').textContent=pending?'Decline offer':'Cancel ride'
@@ -871,7 +959,7 @@ function paint(force){
  }
  dispatchPanel(tr,edit)
  const completed=t.history.filter(x=>x.s===6)
- $('total').textContent=completed.length+' settled · ₱'+completed.reduce((sum,h)=>sum+h.fare,0)
+ $('total').textContent=completed.length+ (t.controlledBooking?' test rides · Simulated ₱':' settled · ₱')+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.pickupLabel||(h.custom?'Custom pickup':places[h.a]))+' → '+(h.destLabel||places[h.b])+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
 }
 async function requestRouting(payload,{signal}={}){
@@ -953,6 +1041,7 @@ function completeStartup(){
  window.mwBootComplete?.()
 }
 function expirePortalSession(){
+ releaseWaitLock(true)
  window.mwAlerts?.reset()
  clearSafety()
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
@@ -1033,9 +1122,25 @@ async function call(op,extra={}){
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
  if(recovered||JSON.stringify(t)!==JSON.stringify(data)){
+   const ended=!driver&&op==='get'&&t?.trip?.s===1&&!data.trip&&(t.trip.search||t.trip.favorite)?t.trip:null
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
-   $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
+   $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?data.history[0].testRide?'Test ride complete. No payment due.':'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
+   const completedRide=!driver&&t?.trip&&!data.trip&&data.history?.find(h=>h.s===6&&h.id===t.trip.id)
    t=data;paint();refreshLive()
+   if(completedRide)window.mwTripComplete?.(completedRide)
+   if(ended){
+    $('feedback').replaceChildren()
+    const prompt=ended.favorite?'Your favorite driver did not accept. Review this trip and find another driver?':'Search ended. Review the fare and continue searching?'
+    const again=add($('feedback'),prompt,()=>{
+     if(token!==requestToken||t?.trip)return
+     $('a').value=ended.a;$('b').value=ended.b;v=ended.v
+     capacity();$('n').value=ended.n
+     manualPickup(ended.pin||null);destDraft=ended.destPin||null
+     pickupNoteValue=ended.pickupNote||'';$('pickupNote').value=pickupNoteValue
+     paint(true);openChoice(v)
+    })
+    again.type='button'
+   }
  }
  if(op==='get'&&window.mwSecurity?.openPostSignupVerifyModal){
    let stashed=null
@@ -1046,6 +1151,7 @@ async function call(op,extra={}){
  }
  syncMatchingWatch()
  syncShift()
+ if(driver)syncWaitLock()
  return true
  }catch(e){
   if(op==='get')syncFailures++
@@ -1209,9 +1315,29 @@ $('auth').onsubmit=async event=>{
  }catch(e){$('authError').textContent=e.message}
  finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
 }
-$('out').onclick=async()=>{if(busy)return;stopMatchingWatch();stopSharing();busy=true
- try{await portalSessions.end(appRole,token);logout()}
- catch{busy=false;alert('Could not confirm sign out. Check your connection and retry.')}}
+async function signOutClient(everywhere=false){
+ if(busy&&callInFlight)await callInFlight.done
+ if(busy||!token)return
+ const label=appRole==='driver'?'Driver':'Passenger'
+ if(!confirm(everywhere
+  ? 'Sign out of your '+label+' account on every device, including this one?'
+  : 'Sign out of Passenger and Driver in this app or browser? Driver location sharing will stop.'))return
+ busy=true
+ try{
+  if(everywhere){
+   const response=await fetch('/api/pilot',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({op:'logoutAll',role:appRole}),redirect:'error',signal:AbortSignal.timeout(12000)})
+   if(!response.ok)throw Error()
+  }else{
+   await portalSessions.endClients(appRole,token)
+  }
+  logout()
+ }catch{
+  busy=false
+  alert(everywhere?'Could not confirm sign-out on all devices. Check your connection and retry.':'Some sessions may still be active. Check your connection and retry signing out.')
+ }
+}
+$('out').onclick=()=>signOutClient()
 
 $('go').onclick=()=>{
  const r=t.trip
@@ -1220,7 +1346,7 @@ $('go').onclick=()=>{
  if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
  if(r.s===1&&r.direct&&r.extra)return
  if(r.s===5){
-  const prod=!!t?.productionMode
+  const prod=!!t?.productionMode&&!t.controlledBooking
   const refEl=$('paymentRefInput')
   const paymentRef=refEl?refEl.value.trim():''
   if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+methodLabel(r.method)+(prod?'?':' in test mode? No money will move.')))call(driver?'confirmPayment':'offerPayment',{id:r.id,idempotencyKey:idemKey(),...(paymentRef?{paymentRef}:{})})
@@ -1232,9 +1358,10 @@ $('cancel').onclick=async()=>{
  const trip=t?.trip,session=token,role=t?.role
  if(cancelPending||!trip||![1,2,3].includes(trip.s))return
  const intent={id:trip.id,s:trip.s,op:driver&&trip.s===1?'skip':'cancel'}
- if(!confirm($('cancel').textContent+'?'))return
  cancelPending=intent;$('cancel').disabled=true
  try{
+  if(driver || !window.mwCancelRide){if(!confirm($('cancel').textContent+'?'))return}
+  else if(!await window.mwCancelRide(trip))return
   // A background refresh must not consume a confirmed cancellation tap.
   // Its existing request timeout bounds this wait; mutations are never queued.
   const pending=callInFlight
@@ -1612,7 +1739,7 @@ $('centerCar').onclick=()=>view?.focusCar()
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&sharing&&!sharing.native)stopSharing('Sharing paused. Tap Share live GPS to restart.');else if(!document.hidden&&t&&!editingApplication)call('get')})
 window.addEventListener('pagehide',()=>{if(sharing)stopSharing()})
 const artwork=['data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQ4LDk0KSBzY2FsZSgwLjkpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTE5LDk2KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjA0LDg3KSBzY2FsZSgwLjg1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxwYXRoIGZpbGw9InVybCgjc2lsdmVyKSIgZD0iTTEwIDk3TDE0IDcyUTE5IDYyIDYyIDU0TDEwMyAzMFExMjcgMjEgMTY3IDI2UTE4MSAyNyAyMDkgNDdMMjI5IDUxTDIzMyA3NEwyMjYgOTFMMjIzIDkxUTIyMCA2MiAyMDUgNjVRMTg1IDY2IDE4NCA5NEwxNDUgMTAyUTE0NCA3MSAxMjEgNzBROTUgNzIgOTMgMTA3TDIzIDEwNVoiLz4KPHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik03MCA1NEwxMDYgMzJRMTI0IDI3IDE1NCAzMEwxMjQgNTRaTTEzMiA1NEwxNTkgMzBMMTY3IDMxTDE3NCA1MFpNMTc4IDUwTDE3MiAzMkwyMDEgNDdaIi8+CjxwYXRoIGZpbGw9IiMxNTE5MWQiIGQ9Ik0xNSA3OEw3MCA3OUw1NSA5NkwyNCA5NVpNNjkgODdMODggNzlMODIgOTlMNjMgMTAyWk0xMiA5OEw5NCAxMDFMODkgMTA2TDIwIDEwNFoiLz4KPHBhdGggZmlsbD0iI2U3ZmRmZiIgc3Ryb2tlPSIjNTY2MDY3IiBkPSJNNjUgNzVMOTggNjVMODkgNzZMNjUgODBaTTEzIDcwTDI1IDc2TDE0IDc2WiIvPgo8cGF0aCBzdHJva2U9IiM2ODZlNzEiIGZpbGw9Im5vbmUiIGQ9Ik0xNDUgOTVMMTg4IDg3TTEzNiA1N0wxNDcgOTJNMTc2IDUyTDE3NyA4OE0xNDIgNjFMMTU0IDYwTTE4MyA1N0wxOTEgNTYiLz48cGF0aCBmaWxsPSIjMTAxNTE5IiBkPSJNMTI4IDU3TDEzMCA0N0wxNDcgNDVMMTQ1IDU0WiIvPjxwYXRoIGZpbGw9IiNiZjNiMzUiIGQ9Ik0yMTUgNTdMMjMxIDU0TDIzMiA2MUwyMjIgNjNaIi8+PHBhdGggc3Ryb2tlPSJ3aGl0ZSIgZD0iTTI4IDgzSDU3TTMxIDg3SDU0TTM2IDkxSDQ5TTI0IDY2TDkyIDYxIi8+PC9zdmc+', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDYwLDk5KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTc1LDk1KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PHBhdGggc3Ryb2tlPSIjOTM5YmExIiBzdHJva2Utd2lkdGg9IjYiIGQ9Ik02MCA5OUw4NSAzN00xMzAgODhMMTc1IDk1Ii8+PHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik02MyA2MUw3NyAyN0wxMTEgMjRMOTUgNzBMMTIzIDgyTDEzOSA1M0wyMDkgNDNMMTczIDc4TDE1MSAxMDJMOTQgOTlaIi8+PHBhdGggZmlsbD0idXJsKCNvcmFuZ2UpIiBkPSJNMzIgOTBRNDggNjIgODMgODJMODEgOTBRNjIgNzcgMzIgOTBNNTQgMzdMNzQgMjRMOTcgMzFMNzkgNzZMNTUgNjdaTTEyOCA3M0wxNDAgNTRMMjEwIDQ0TDE4MyA2NkwxNDAgODZMOTYgODVMODMgNjRMMTA1IDc4WiIvPjxwYXRoIGZpbGw9IiNkN2ZhZmYiIGQ9Ik01OSA0M0w4MCA0OEw2OCA2MUw1OCA1NVoiLz48cGF0aCBzdHJva2U9IiM4NTg5OGMiIHN0cm9rZS13aWR0aD0iNCIgZD0iTTcxIDMxTDUyIDlNOTMgMzJMMTE1IDExTTcyIDMwTDExOCAzNiIvPjxwYXRoIGZpbGw9IiMxODE5MWIiIGQ9Ik00MSA0SDU3TDYwIDE1SDQ1Wk0xMDggNUgxMjlMMTI2IDE0SDEwOVpNMTI2IDQ3TDE2MSA0NkwxODkgMzhMMjExIDQwTDIwMyA0OEwxMzkgNThaIi8+PHBhdGggZmlsbD0idXJsKCNzaWx2ZXIpIiBkPSJNMTMxIDk0TDE4OCA4M0wxODMgOTVMMTMzIDEwM1oiLz48L3N2Zz4=', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDY0LDk5KSBzY2FsZSgwLjk1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE4OCw5MCkgc2NhbGUoMC45KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEzNiwxMDIpIHNjYWxlKDEuMCkiPjxjaXJjbGUgcj0iMjEiIGZpbGw9IiMwYjBkMGUiIHN0cm9rZT0iIzQ4NDk0YyIvPjxjaXJjbGUgcj0iMTQiIGZpbGw9IiMyMTIzMjQiIHN0cm9rZT0idXJsKCNzaWx2ZXIpIiBzdHJva2Utd2lkdGg9IjIiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg0NSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDkwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTM1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjI1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjcwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMzE1KSIvPjxjaXJjbGUgcj0iNSIgZmlsbD0iIzVjNjE2NCIvPjwvZz48cGF0aCBmaWxsPSJ1cmwoI2phZGUpIiBkPSJNMjIgODhMMzUgMjRMNTIgMTZMMTgyIDEyTDIxMyAyMkwyMTcgNzdMMjA3IDkyUTE5OSA1NyAxNzQgNzdMMTY0IDk3TDE2MSAxMDFMMTE0IDEwMkw4NyA5OVE3OCA3MCA0NCA4MkwzOSA5N1oiLz48cGF0aCBmaWxsPSJ1cmwoI2dsYXNzKSIgZD0iTTMyIDYyTDQyIDI4SDExMkwxMDggNjJaTTExOCA2MkwxMjIgMjhIMTU4TDE2MSA1OVpNMTY4IDI2TDIwMSAyNEwyMDUgNTdMMTY5IDU5WiIvPjxwYXRoIGZpbGw9IiMxMzE1MTYiIGQ9Ik0xNjYgNjVMMTkyIDYzTDE2MiA5MlpNMjUgMjlMMzkgMTZMMTg0IDEwTDIyMCAyMUwyMTQgMjZMMTU2IDIzTDEyMyAyOVoiLz48cGF0aCBmaWxsPSJ1cmwoI3NpbHZlcikiIGQ9Ik0yNSA2OEgxMDNMOTQgNzZMMjYgNzVaTTEyNyA1NkgxMzlMMTQzIDk5SDEzNVpNMjAgODlINDBWOTVIMjBaIi8+PHBhdGggZmlsbD0iI2VkZmZmOSIgZD0iTTMwIDY5SDQ0Vjc2SDMwWk03NyA2OUg5M1Y3Nkg3N1oiLz48cGF0aCBzdHJva2U9IiNiYmIiIHN0cm9rZS13aWR0aD0iMyIgZD0iTTEyNSA1MUwxMTEgNDRNMTM1IDU1TDE1NyA0NE03MCAzMEw2NSA2MSIvPjxwYXRoIGZpbGw9InVybCgjamFkZSkiIGQ9Ik0xMTAgOTRRMTIyIDY0IDE1MyA4MUwxNTggOTFRMTMwIDgwIDExMCA5NFoiLz48L3N2Zz4='],symbols={'home': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg>', 'clock': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 .01 0M12 6V12L16 15"/></svg>', 'heart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 21L3 12C-3 3 8 0 12 7C16 0 27 3 21 12Z"/></svg>', 'user': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3a4 4 0 1 0 .01 0M4 21Q4 14 12 14T20 21"/></svg>', 'car': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L6 4H18L21 10V19H3ZM3 10H21M6 14H8M16 14H18M6 19V21M18 19V21"/></svg>', 'chart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 20V12M12 20V4M19 20V9"/></svg>', 'wallet': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 6L17 2V6M3 6H21V20H3ZM21 11H15V15H21"/></svg>', 'grid': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z"/></svg>', 'key': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 13a6 6 0 1 0 -1 -1L2 18V22H6V19H9Z"/></svg>', 'list': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 3H20V21H4ZM8 8H16M8 12H16M8 16H13"/></svg>'}
-function progress(s){return '<div class="track">'+['Request','Accept','Pickup','Trip','Payment','Settled'].map((x,i)=>'<span class="'+(i<s?'done':'')+'"><i>'+(i+1<s||s===6?'✓':i+1)+'</i>'+x+'</span>').join('')+'</div>'}
+function progress(s){return '<div class="track">'+(t?.controlledBooking?['Request','Accept','Pickup','Trip','Finish']:['Request','Accept','Pickup','Trip','Payment','Settled']).map((x,i)=>'<span class="'+(i<s?'done':'')+'"><i>'+(i+1<s||s===6?'✓':i+1)+'</i>'+x+'</span>').join('')+'</div>'}
 const money=n=>'₱'+n.toLocaleString('en-PH',{maximumFractionDigits:2})
 const localDay=ms=>new Date(ms+28800000).toISOString().slice(0,10)
 let saved=[],lastTripId
@@ -1806,6 +1933,12 @@ function tripActions(s,tr){
   }})
  }
  box.dataset.offer=offer
+ if(s===1&&!driver&&tr.search){
+  const {elapsed,radius,waiting}=tr.search
+  const status=add(box,(waiting?'Looking for available drivers':'Waiting for a driver to accept')+' · Within '+radius+' km · '+elapsed+' of 120 seconds')
+  status.setAttribute('role','status')
+  $('cancel').textContent='Cancel search'
+ }
  if(s===1&&tr.direct){
   $('title').textContent=tr.extra?(driver?'Awaiting approval':'Review pickup charge'):(driver?'Direct request':'Waiting for '+(tr.partner||'your driver'))
   if(tr.pendingCar)add(box,'Requested '+tr.partner+' · '+cardName(tr.pendingCar))
@@ -1829,7 +1962,7 @@ function tripActions(s,tr){
     }).className='primary'
     $('cancel').textContent='Decline fee & cancel request'
    }
-  }else if(driver&&tr.canQuote)add(box,'Propose extra pickup fee',()=>{
+  }else if(driver&&!tr.testRide&&tr.canQuote)add(box,'Propose extra pickup fee',()=>{
    const amount=Number(prompt('Extra test pesos for pickup over 5 km (1–100)'))
    if(!amount)return
    if(!Number.isInteger(amount)||amount<1||amount>100)return alert('Enter whole pesos from 1 to 100.')
@@ -1839,7 +1972,8 @@ function tripActions(s,tr){
  if(!driver&&!s){
   const last=t.history.find(h=>h.s===6&&!h.stars&&!h.invoice)
   if(last)add(box,'Rate your last ride',()=>rateRide(last)).className='lastRideRating'
-  $('go').after(box)
+  if($('go').parentNode===$('app'))$('tripControls').append(box)
+  else $('go').after(box)
  }else if(!driver){
   $('go').before(box)
  }
@@ -1856,9 +1990,10 @@ function renderExtras(s,edit,tr){
  $('card').innerHTML=driver?'<section><div class=split><div><small>Today’s test earnings</small><div class=amount>'+money(fees(today)-costs(today))+'</div><small>'+today.length+' settled · last 10 rides</small></div><img class=vehicle alt="" src="'+artwork[t.vehicle]+'"></div><hr><div class=split><strong></strong><b>'+vehicles[t.vehicle]+'</b></div></section>':tr?'<section class=split><img style="width:32%" alt="" src="'+artwork[tr.v]+'"><div><strong></strong><small>'+vehicles[tr.v]+' · '+steps[s]+'</small></div></section>':''
  if(driver){
   const balance=part($('card').querySelector('section'),'div','shift')
-  part(balance,'span','',s?'●  On assignment':t.online?'●  Online':'○  Offline')
-  part(balance,'span','',(t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
+  part(balance,'span','',s?'●  On assignment':!t.online?'○  Offline':t.matchingReady===false?'○  Matching paused':t.availableUntil>Date.now()?'●  Online':'●  Online · App open')
+  part(balance,'span','',(t.controlledBooking?'Test credits  ':t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
  }
+ if(driver&&t.online&&!s)waitingControls($('card').querySelector('section'))
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
   const box=$('card').querySelector('section')
@@ -1873,7 +2008,7 @@ function renderExtras(s,edit,tr){
    vehiclePicture(box,c.photoTag,tr.id)
   }
  }
- $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
+ $('stage').innerHTML=s?(driver?'<hr><div class=split><small>'+(tr.testRide?'Simulated net':'You earn')+' · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!pickupProblem()&&!destDraft&&!draft&&$('a').value!==$('b').value)
  const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
  const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
@@ -1900,7 +2035,7 @@ function renderExtras(s,edit,tr){
   }
   if(!i){
    const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'
-   $('app').closest('main').scrollTo({top:0,behavior})
+   ;($('rideScroll')||$('app').closest('main')).scrollTo({top:0,behavior})
    window.scrollTo({top:0,behavior});return
   }
   const body=sheet(labels[i])
@@ -1953,7 +2088,7 @@ document.addEventListener('visibilitychange',()=>{
  lastInteraction=Date.now()
  if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
  refreshSession()
- if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
+ if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions(true)
 })
 window.addEventListener('online',refreshSession)
 window.addEventListener('pageshow',event=>{
@@ -1985,7 +2120,7 @@ function dispatchPanel(tr,edit){
    }
    part(box,'p','',tr.s===5?'Confirm cash for this car only. The invoice is ready when all drivers confirm.':'The map and messages show the selected car above.')
   }else{
-   part(box,'small','','Collect '+money(tr.fare)+' · MatiWheels credits '+money(tr.discountCents/100)+' at settlement.')
+   part(box,'small','',tr.testRide?'Test ride · Collect no money.':'Collect '+money(tr.fare)+' · MatiWheels credits '+money(tr.discountCents/100)+' at settlement.')
   }
   if(tr.waiting){
    part(box,'p','',tr.waiting+' driver(s) still to accept. All must accept within two minutes.')
@@ -1997,7 +2132,7 @@ function dispatchPanel(tr,edit){
   part(box,'strong','','Shared pedicab · '+tr.occupied+' of '+tr.capacity+' seats reserved')
   if(!driver)return
   for(const line of tr.manifest)part(box,'small','',line.ref+' · '+line.n+' riders · '+money(line.fare)+' · '+(line.offered?'Payment sent':steps[line.s]))
-  if(tr.s===4){
+  if(tr.s===4&&!tr.testRide){
    const previous=tr.roadside||0
    part(box,'p','',previous+' roadside · Same destination only. Collect directly outside the app.')
    const row=part(box,'div','row')

@@ -140,6 +140,13 @@ def run(engine, name, index):
         p.wait_for_function("() => !busy")
         p.evaluate("async()=>{await call('get')}")
 
+    def review(p):
+        for stage in ["0","1"]:
+            if p.locator("#app").get_attribute("data-booking")==stage:
+                p.click("#go")
+        assert p.locator("#app").get_attribute("data-booking")=="2"
+        go(p)
+
     def go(p):
         p.wait_for_function("""() => {
             const action = document.querySelector('#go')
@@ -243,9 +250,13 @@ def run(engine, name, index):
         d.click("#close")
         # The approval opens a native confirmation dialog. Focus the admin tab first.
         a.bring_to_front()
+        # Bringing the tab forward can start a presence read. Finish both
+        # reads before clicking controls that are replaced during rendering.
+        a.wait_for_function("() => !busy")
         a.get_by_text("Refresh", exact=True).click()
-        a.wait_for_timeout(200)
+        a.wait_for_function("() => !busy")
         a.locator("#admin-section").select_option("Sponsored")
+        a.wait_for_function("() => !busy")
         a.locator("[data-eligibility-review]").get_by_text("Ready to approve", exact=True).wait_for()
         assert a.locator("[data-eligibility-check='noUnfinishedRide']").get_attribute("data-passed") == "true"
         a.get_by_text("approve", exact=True).wait_for(state="visible")
@@ -254,7 +265,12 @@ def run(engine, name, index):
         placements = a.locator("aside").filter(has_text="Until")
         previous_count = placements.count()
         approve = a.get_by_text("approve", exact=True)
-        approve.click()
+        approve.scroll_into_view_if_needed()
+        with a.expect_response(lambda r: r.url.endswith("/admin/placements")
+                               and r.request.method == "POST"
+                               and r.request.post_data_json.get("op") == "approve") as decision:
+            approve.click()
+        assert decision.value.ok, decision.value.status
         approve.wait_for(state="hidden")
         placements.nth(previous_count).wait_for(state="visible")
         d.bring_to_front()
@@ -275,6 +291,8 @@ def run(engine, name, index):
         p.fill("#placeSearch input", "Mati Baywalk")
         p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
         assert p.evaluate("draft===null && +$('a').value===0")
+        p.click('#app[data-booking="0"] #go')
+        p.click('#app[data-booking="1"] #go')
         p.locator("#suggestion").filter(has_text="Mika").wait_for()
         assert "Sponsored" not in p.locator("#suggestion").inner_text()
         p.locator("#sponsoredDrivers .featuredDriver").filter(has_text="Mika").wait_for()
@@ -293,7 +311,7 @@ def run(engine, name, index):
         assert "30 consecutive days" in monthly_rules
         p.locator("#discoveryRules summary").click()
         p.click("#methods button:nth-child(2)")
-        go(p)
+        review(p)
         p.wait_for_function('() => confirmedCar?.driver==="Mika"')
         p.wait_for_function("() => document.querySelector('#rdPhoto').naturalWidth>0")
         assert p.locator("#rdVehicleDetails").is_visible()
@@ -535,6 +553,7 @@ def run(engine, name, index):
         api(dk, 409, role="driver", op="confirmPayment", id=ride)
         get(p)
         p.wait_for_function("() => !t.trip")
+        p.locator('#sheet[data-page="complete"] #close').click()
         d.locator("#dock [aria-label=Earnings]").click()
         assert "Net" in d.locator(".journey").first.inner_text()
         d.click("#close")
@@ -572,7 +591,7 @@ def run(engine, name, index):
         p.bring_to_front()
         # A fresh booking restores GPS, even after a manually selected pickup.
         p.wait_for_function("() => draft?.[0]===6.95126 && draft?.[1]===126.21101")
-        p.click("#go")
+        review(p)
         p.wait_for_function("() => document.querySelector('#rideDetails').dataset.availability==='empty'")
         assert not p.locator("#rdVehicleDetails").is_visible()
         assert not p.locator("#rdPhoto").is_visible()
@@ -608,6 +627,7 @@ def run(engine, name, index):
                 action.click()
                 return true
             }""")
+            p.get_by_text("Confirm cancellation",exact=True).click()
         p.wait_for_function("() => !t.trip")
         p.locator("#dock [aria-label=History]").click()
         assert not p.locator(".journey").first.get_by_text("View Receipt").count()
@@ -788,16 +808,22 @@ def run(engine, name, index):
         review.locator("summary").first.click()
         assert "Local Synthetic" not in reviewer.locator("body").inner_text()
         review.get_by_text("Open private documents",exact=True).click()
-        review.get_by_text("Legal name · Local Synthetic",exact=True).wait_for()
+        field = review.locator("dl.reviewFields > div").filter(has=reviewer.get_by_text("Legal name", exact=True))
+        field.locator("dd").wait_for()
+        assert field.locator("dd").inner_text() == "Local Synthetic"
         approve = review.get_by_text("Approve driver",exact=True)
         assert approve.is_disabled()
-        review.locator('input[type=checkbox]').check()
+        attestation = review.locator('.reviewConfirm input[type=checkbox]')
+        assert attestation.is_disabled()
         assert approve.is_disabled()
         docs = review.locator("[data-private-review] details")
         assert docs.count() == 5
         for doc in docs.all():
             doc.locator("summary").click()
             doc.locator("summary").filter(has_text="✓").wait_for()
+        assert attestation.is_enabled() and approve.is_disabled()
+        attestation.check()
+        assert approve.is_enabled()
         approve.click()
         reviewer.locator(".adminRecord").filter(has_text="Fixture"+str(index)).filter(has_text="approved").first.wait_for()
         fresh.bring_to_front()
