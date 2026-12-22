@@ -801,6 +801,7 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
      max-height:none!important;min-height:0!important;border:0!important;border-radius:0!important;z-index:0!important;
     }
     & #mapStage #map{width:100%!important;height:100%!important;margin:0!important;border-radius:0!important}
+    & #mapStage #nearbyDrivers{top:calc(var(--head) + var(--route) + 6px)}
     & #mapStage[data-navigation]{grid-template:100% / 100%}
     & #mapStage[data-navigation] .credit{bottom:calc(var(--deck) + 82px)}
     & #mapStage .mw-navfooter{position:absolute;bottom:var(--deck);left:0;right:0;max-height:25dvh;overflow:auto;z-index:1001}
@@ -868,6 +869,7 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
      }
      &[data-stage="0"] #go{width:calc(var(--panel) - 24px)!important}
      & #mapStage:not([data-navigation]) .leaflet-top.leaflet-left{top:var(--head)!important;left:var(--mapLeft)!important}
+     & #mapStage #nearbyDrivers{top:var(--head);left:calc(var(--mapLeft) + 60px);right:68px}
      & #mapStage :is(.credit,.mw-navfooter){bottom:0;left:var(--mapLeft)}
      & #mapStage .mw-navhead{margin-left:var(--mapLeft);max-width:calc(100vw - var(--mapLeft) - 138px)}
      & #mapStage[data-navigation] .leaflet-top.leaflet-left{bottom:94px}

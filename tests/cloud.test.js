@@ -434,7 +434,7 @@ async function exercisePilot(t,dispatchOnly) {
     await owner("coverage",{rev:saved.serviceArea.rev,paused:[]});
     await d("online",{zone:0});
   });
-  await t.test("GPS matching uses fresh coordinates without exposing them to passengers", async () => {
+  await t.test("GPS matching retains the confirmed point for one hour without fabricating GPS freshness", async () => {
     const point = [6.951, 126.216], now = Date.now();
     const fix = { pos: point, accuracy: 12, time: now };
     await d("online", { zone: 4, matchingFix: { ...fix, accuracy: 500 } }, 409);
@@ -453,8 +453,10 @@ async function exercisePilot(t,dispatchOnly) {
     try {
       const stale = {...old, matchingAt: Date.now()-61000, matchingWrittenAt:Date.now()-61000, seen:Date.now()};
       await db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(stale),driverId).run();
-      assert.equal((await d("get")).matchingReady,false);
-      assert.equal((await api(pk, passenger, "preview", route)).available,null);
+      const retained=await d("get");
+      assert.equal(retained.matchingReady,true);
+      assert.equal(retained.matchingAt,stale.matchingAt);
+      assert.equal((await api(pk, passenger, "preview", route)).available.stationary,true);
       state=await d("get",{matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
       assert.equal(state.matchingReady,true);
       assert.deepEqual(state.matchingPoint,[6.952,126.215]);
@@ -463,11 +465,11 @@ async function exercisePilot(t,dispatchOnly) {
     }finally{await d("offline");await d("online",{zone:0});}
     assert.equal((await d("get")).matchingSource,"manual");
   });
-  await t.test("Closing the driver browser preserves online intent without matching stale devices", async () => {
+  await t.test("Closing the driver browser expires discovery after one hour and foreground confirmation restores it", async () => {
     const parked = async () => {
       const ago = Date.now() - 3600000;
-      await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?) WHERE id=?")
-        .bind(ago,ago,ago,driverId).run();
+      await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?,'$.availableUntil',?,'$.shiftUntil',?) WHERE id=?")
+        .bind(ago,ago,ago,Date.now()-1,Date.now()-1,driverId).run();
       const admin = (await owner("list")).drivers.find(row => row.id === driverId);
       assert.equal(admin.online,true);
       assert.equal(admin.reachable,false);
@@ -481,19 +483,41 @@ async function exercisePilot(t,dispatchOnly) {
       assert.equal(reopened.matchingSource,"gps");
       assert.equal(reopened.matchingReady,false);
       assert.equal((await api(pk,passenger,"preview",route)).available,null);
-      const restored = await d("get",{matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
+      const restored = await d("get",{foreground:true,push:false,matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
       assert.equal(restored.matchingReady,true);
       assert.ok((await api(pk,passenger,"preview",route)).available);
       await d("offline");
       assert.equal((await d("get")).online,false);
       await d("online",{zone:0});
       await parked();
-      const fixed = await d("get");
+      const fixed = await d("get",{foreground:true,push:false});
       assert.equal(fixed.online,true);
       assert.equal(fixed.matchingSource,"manual");
       assert.equal(fixed.matchingReady,true);
       assert.ok((await api(pk,passenger,"preview",route)).available);
     } finally { await d("offline"); await d("online",{zone:0}); }
+  });
+  await t.test("a retained fixed-location driver explicitly confirms the waiting point before accepting",async()=>{
+    const {points}=await import("../cloud/ride-rules.js");
+    await d("online",{zone:0,foreground:true,push:false});
+    const waiting=(await d("get")).matchingPoint;
+    const ago=Date.now()-180000;
+    await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingConfirmedAt',?) WHERE id=?")
+      .bind(ago,ago,driverId).run();
+    const offered=(await api(pk,passenger,"request",route)).trip;
+    try{
+      const pending=await d("get");
+      assert.equal(pending.trip.confirmLocation,true);
+      assert.deepEqual(pending.matchingPoint,waiting);
+      await d("accept",{id:offered.id},409);
+      await d("accept",{id:offered.id,confirmWaitingPoint:points[4]},409);
+      const accepted=await d("accept",{id:offered.id,confirmWaitingPoint:waiting});
+      assert.equal(accepted.trip.s,2);
+    }finally{
+      const current=(await api(pk,passenger,"get")).trip;
+      if(current)await api(pk,passenger,"cancel",{id:current.id,s:current.s});
+      await d("online",{zone:0});
+    }
   });
   await t.test("Discovery groups enforce month evidence, ad expiry and booking eligibility", async () => {
     const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
@@ -527,7 +551,7 @@ async function exercisePilot(t,dispatchOnly) {
       await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "pending" } });
       assert.equal((await api(pk, passenger, "preview", route)).sponsored.length, 0);
       for (const changes of [
-        { online: false }, { seen: at - 91000 }, { balance: 0 }, { disabled: true },
+        { online: false }, { seen: at - 3600001,availableUntil:at-1,shiftUntil:at-1 }, { balance: 0 }, { disabled: true },
         { vehicle: 1 }, { zone: 4 },
         { check: { ...profile.check, state: "suspended" } },
         { check: { ...profile.check, expires: at - 1 } },
@@ -561,8 +585,12 @@ async function exercisePilot(t,dispatchOnly) {
     const put = (id, profile) => db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(profile), id).run();
     const cancel = async (ride) => { rides.push(ride.id); await api(pk, passenger, "cancel", { id: ride.id, s: 1 }); };
     try {
-      for (const fixture of fixtures) await db.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,'driver',?,?,?,?)")
-        .bind(fixture.id, "synthetic-" + fixture.id, random(), random(), JSON.stringify(fixture.profile)).run();
+      for (const fixture of fixtures) {
+        fixture.profile.shiftSession=random();
+        await db.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,'driver',?,?,?,?)")
+          .bind(fixture.id, "synthetic-" + fixture.id, random(), random(), JSON.stringify(fixture.profile)).run();
+        await db.prepare("INSERT INTO sessions VALUES(?,?,?)").bind(fixture.profile.shiftSession,fixture.id,at+DAY).run();
+      }
       await put(driverId, { ...base, lastOfferedAt: 100, seen: at, ratingTimeline: reviews });
       const first = await api(pk, passenger, "preview", route);
       assert.equal(first.available.ref, base.ref);
@@ -604,6 +632,7 @@ async function exercisePilot(t,dispatchOnly) {
       for (const id of rides) await db.prepare("DELETE FROM rides WHERE id=?").bind(id).run();
       for (const fixture of fixtures) {
         await db.prepare("DELETE FROM rides WHERE d=?").bind(fixture.id).run();
+        await db.prepare("DELETE FROM sessions WHERE owner=?").bind(fixture.id).run();
         await db.prepare("DELETE FROM accounts WHERE id=?").bind(fixture.id).run();
       }
       await put(driverId, JSON.parse(original));
@@ -1318,7 +1347,7 @@ test("real D1 outbox, encrypted admin Web Push and Android decision ticket with 
   await call("driver",driver,"park",{},409)
   await go()
   const parked=await call("driver",driver,"park")
-  assert.ok(parked.availableUntil>Date.now() && parked.availableUntil<=Date.now()+1800000)
+  assert.ok(parked.availableUntil>Date.now() && parked.availableUntil<=Date.now()+3600000)
   await idle()
   const ride=(await call("passenger",passenger,"request",route)).trip
   await job("offer")
@@ -1333,7 +1362,7 @@ test("real D1 outbox, encrypted admin Web Push and Android decision ticket with 
    assert.match(offer.body,/Mati Baywalk.*Mati Public Market.*₱100/)
    await resolve(j.ticket,secret,410)
   }
-  await call("driver",driver,"accept",{id:ride.id})
+  await call("driver",driver,"accept",{id:ride.id,matchingFix:{pos:[6.951,126.216],accuracy:12,time:Date.now()}})
   const profile=JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(row.id).first()).profile)
   assert.equal(profile.availableUntil,undefined)
  })

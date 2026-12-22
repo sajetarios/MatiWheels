@@ -38,6 +38,7 @@ const launchRole=portalSessions.launchRole(appRole)
 const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
 if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
+ clearNearbyDrivers()
  releaseWaitLock(true)
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
@@ -72,6 +73,88 @@ function resetPickup(){
 }
 let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
 const pickup = appRole==='passenger' ? new PassengerPickup() : null
+// Map browsing is shared by both portals and is independent of booking filters.
+let nearbyRequest=null,nearbyTimer=0,nearbyExpiryTimer=0,nearbyRevision=0,nearbyFetchedAt=0,nearbyCenter=null,nearbySnapshot=[]
+function nearbyMapPoint(){
+ const trip=t?.trip
+ let point
+ if(trip){
+  const local=driver&&typeof localNavigationFix==='function'?localNavigationFix():null
+  point=local?.pos||trip.live?.pos||trip.pin||trip.pickupPos||stops[trip.a]
+ }else point=driver?(t.online?t.matchingPoint:draft||stops[+$('zone').value]):draft||
+  (pickup&&pickup.mode!=='manual'&&pickup.mode!=='gps'?null:stops[+$('a').value])
+ return Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&inside(point)?point.slice():null
+}
+function renderNearbyDrivers(state='ready'){
+ const rows=globalThis.mwNearbyVehicles?.normalize(nearbySnapshot)||[]
+ view?.nearby?.(rows)
+ clearTimeout(nearbyExpiryTimer);nearbyExpiryTimer=0
+ const now=Date.now(),expiry=Math.min(...rows.map(row=>row.availableUntil))
+ if(Number.isFinite(expiry))nearbyExpiryTimer=setTimeout(()=>{nearbyExpiryTimer=0;renderNearbyDrivers()},Math.max(1,expiry-now))
+ const stage=$('mapStage')||$('map')?.parentElement
+ if(!stage)return
+ let legend=$('nearbyDrivers')
+ if(!legend){
+  legend=document.createElement('div');legend.id='nearbyDrivers';legend.className='mw-nearby-key'
+  legend.setAttribute('aria-label','Nearby vehicles')
+  legend.innerHTML='<span data-nearby-count role="status" aria-live="polite"></span><div>'+[0,1,2].map(vehicle=>
+   '<span class="mw-nearby-key-item mw-nearby-v'+vehicle+'">'+globalThis.mwNearbyVehicles.icon(vehicle)+'<span>'+globalThis.mwNearbyVehicles.names[vehicle]+'</span></span>').join('')+'</div>'
+  stage.append(legend)
+ }
+ legend.hidden=state==='hidden'
+ legend.dataset.state=state
+ const count=rows.filter(row=>!row.own).length
+ const message=state==='loading'?'Checking nearby drivers…':state==='error'?'Nearby drivers unavailable · Reconnecting':
+  count+' nearby '+(count===1?'driver':'drivers')+' · All vehicles · 5 km'
+ const status=legend.querySelector('[data-nearby-count]')
+ if(status.textContent!==message)status.textContent=message
+}
+function clearNearbyDrivers(){
+ nearbyRevision++
+ clearTimeout(nearbyTimer);nearbyTimer=0
+ clearTimeout(nearbyExpiryTimer);nearbyExpiryTimer=0
+ nearbyRequest?.abort();nearbyRequest=null
+ nearbyCenter=null;nearbyFetchedAt=0;nearbySnapshot=[]
+ view?.nearby?.([])
+ if($('nearbyDrivers'))$('nearbyDrivers').hidden=true
+}
+function scheduleNearbyDrivers(){
+ clearTimeout(nearbyTimer)
+ nearbyTimer=setTimeout(()=>{nearbyTimer=0;renderNearbyDrivers();syncNearbyDrivers(true)},15000)
+}
+async function syncNearbyDrivers(force=false){
+ const point=nearbyMapPoint()
+ if(!token||!t?.approved||!view||document.hidden||navigator.onLine===false||$('map')?.hidden||!point){clearNearbyDrivers();return}
+ const moved=!nearbyCenter||mwNavigation.distance(point,nearbyCenter)>=40
+ if(!force&&!moved&&(nearbyRequest||Date.now()-nearbyFetchedAt<15000))return
+ clearTimeout(nearbyTimer);nearbyTimer=0
+ nearbyRequest?.abort()
+ const revision=++nearbyRevision,session=token,controller=nearbyRequest=new AbortController()
+ nearbyCenter=point
+ if(moved){nearbySnapshot=[];renderNearbyDrivers('loading')}
+ const timeout=setTimeout(()=>controller.abort(),10000)
+ try{
+  const response=await fetch('/api/pilot',{method:'POST',headers:{Authorization:'Bearer '+session,'Content-Type':'application/json'},
+   body:JSON.stringify(forApp({op:'nearby',point})),signal:controller.signal,cache:'no-store'})
+  if(!response.ok)throw Error('Nearby drivers unavailable')
+  const data=await response.json()
+  if(revision!==nearbyRevision||session!==token||document.hidden)return
+  nearbySnapshot=globalThis.mwNearbyVehicles.normalize(data.drivers)
+  nearbyFetchedAt=Date.now()
+  renderNearbyDrivers()
+ }catch{
+  if(revision!==nearbyRevision||session!==token||document.hidden)return
+  nearbySnapshot=[];renderNearbyDrivers('error')
+ }finally{
+  clearTimeout(timeout)
+  if(revision===nearbyRevision){nearbyRequest=null;scheduleNearbyDrivers()}
+ }
+}
+document.addEventListener('visibilitychange',()=>document.hidden?clearNearbyDrivers():syncNearbyDrivers(true))
+window.addEventListener('pagehide',clearNearbyDrivers)
+window.addEventListener('pageshow',()=>syncNearbyDrivers(true))
+window.addEventListener('offline',clearNearbyDrivers)
+window.addEventListener('online',()=>syncNearbyDrivers(true))
 function pickupActive(){
  return !!(pickup && token && t?.approved && !t.trip && !driver && !document.hidden)
 }
@@ -158,6 +241,7 @@ function syncOfflineLocations(){
 }
 portalSessions.watch(appRole,()=>token,next=>{
  if(!token&&explicitLogin)return
+ clearNearbyDrivers()
  stopMatchingWatch();stopSharing()
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
@@ -238,14 +322,14 @@ function matchingFields(){
 }
 async function selectedMatching(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement. With phone notifications on, you can receive requests here for up to one hour after leaving the app. Go offline before leaving.')){
+ if(confirm('Use the selected map pin or landmark as your confirmed waiting point? You stay visible here for up to 1 hour, even if you switch apps or lock your phone. This point does not follow movement. Go offline before leaving. Enable ride alerts to hear new requests in the background.')){
   manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft,fixedShift:true})
  }
 }
 async function goOnlineGPS(){
  if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
  if(manualMatching)return selectedMatching()
- if(!confirm('Go online using GPS? TomTom may use your location to estimate pickup time. With notifications enabled, you can receive requests at your last stop for up to one hour away. Native apps can update your location in the background. Go offline before leaving if GPS is paused.'))return
+ if(!confirm('Go online using GPS? TomTom may use your location to estimate pickup time. You stay visible at your last confirmed location for up to 1 hour, even if you switch apps or lock your phone. Go offline before moving if GPS is paused. Enable ride alerts to hear new requests in the background.'))return
  const g=++matchingGeneration,session=token
  matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
  const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
@@ -740,7 +824,8 @@ function editExterior(){
 }
 
 // Keep an explicitly online driver reachable while waiting on this screen.
-// A screen lock never substitutes for a recent check-in or a verified push device.
+// Keeping the screen awake is optional; discoverability uses the server's
+// one-hour confirmed-location window, independently of notification permissions.
 let waitLock=null, waitLockPending=false, waitAwake=false, waitGeneration=0
 function waitingHere(){
  return !!(token&&t?.role==='driver'&&t.approved&&t.online&&!t.trip&&!document.hidden)
@@ -778,12 +863,15 @@ function paintAwake(){
 }
 function waitingControls(host){
  const bg=t.availableUntil>Date.now()
- const text=part(host,'p','',bg?'Background alerts active. Go offline before leaving your stop.':
-  'Keep this screen open. Without background alerts, switching apps or locking your phone pauses ride offers after check-ins stop.')
+ const alerts=window.mwAlerts?.ready?.(token)
+ const text=part(host,'p','',bg?'Visible until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+
+  ' — up to 1 hour at your last confirmed location, even if you switch apps or lock your phone. Go offline before leaving without live GPS.':
+  'Confirm your location to stay visible for up to 1 hour, including while the app is in the background or your phone is locked.')
  text.style.cssText='font-size:14px;line-height:1.45;margin:10px 0'
+ if(!alerts)part(host,'small','','Enable ride alerts to hear new requests while the app is in the background.')
  const actions=part(host,'div','')
  actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px'
- if(!bg&&t.alertsAvailable&&window.mwAlerts?.verificationSettings)
+ if(!alerts&&t.alertsAvailable&&window.mwAlerts?.verificationSettings)
   add(actions,'Set up ride alerts',()=>window.mwAlerts.verificationSettings())
  if(navigator.wakeLock){
   const control=add(actions,'Keep screen awake',async()=>{
@@ -859,7 +947,7 @@ function paint(force){
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
- if(!t.approved){if(pickup)resetPickup();clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
+ if(!t.approved){clearNearbyDrivers();if(pickup)resetPickup();clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
  window.mwSecurity?.syncEmailReminderBanner?.(t,()=>openSecuritySettings())
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
@@ -910,6 +998,7 @@ function paint(force){
  safetyControls(tr,displayMap)
  view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap),{trafficOverlay:t?.trafficOverlay===true})
  if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
+ syncNearbyDrivers()
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){
    $('base').before($('title'),$('card'),$('go'))
@@ -923,7 +1012,7 @@ function paint(force){
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
   if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.availableUntil>Date.now()?'Background availability until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · Last confirmed stop while GPS is paused.':t.matchingSource==='gps'?(t.matchingReady?'GPS accuracy ±'+t.matchingAccuracy+' m · Keep this screen open until background availability starts.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupProblem()||(!navigator.onLine?'Offline · Reconnect before booking.':'')||pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
+ note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.availableUntil>Date.now()?'Background availability until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · Last confirmed location while GPS is paused.':t.matchingSource==='gps'?(t.matchingReady?'GPS accuracy ±'+t.matchingAccuracy+' m · Confirm your location to start one-hour availability.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupProblem()||(!navigator.onLine?'Offline · Reconnect before booking.':'')||pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
  if($('a').options[$('a').selectedIndex])$('a').options[$('a').selectedIndex].text=draft?pickupLabel():places[+$('a').value]
  if(previousPickup!==$('a').selectedIndex&&$('a').options[previousPickup]){$('a').options[previousPickup].text=places[+$('a').options[previousPickup].value];previousPickup=$('a').selectedIndex}
  globalThis.refreshPlaceFields?.()
@@ -1041,6 +1130,7 @@ function completeStartup(){
  window.mwBootComplete?.()
 }
 function expirePortalSession(){
+ clearNearbyDrivers()
  releaseWaitLock(true)
  window.mwAlerts?.reset()
  clearSafety()
@@ -1070,8 +1160,14 @@ async function call(op,extra={}){
      navigator.geolocation.getCurrentPosition(p=>resolve(matchingSampleFrom(p)),()=>resolve(null),{enableHighAccuracy:true,timeout:9000,maximumAge:0})
    })
    if(owner!==token||extra.id!==t?.trip?.id)return
-   if(!fix){$('alert').textContent='Allow precise location to accept this request.';return}
-   extra={...extra,matchingFix:fix}
+   if(fix)extra={...extra,matchingFix:fix}
+   else if(t.matchingSource==='manual'&&inside(t.matchingPoint)){
+    const where=readablePinAddress(t.matchingPoint)||'your selected waiting point'
+    if(!confirm('Are you still at '+where+'? Confirm your current location before accepting this request.')){
+     $('alert').textContent='Location not confirmed. You can decline this request.';return
+    }
+    extra={...extra,confirmWaitingPoint:t.matchingPoint.slice()}
+   }else{$('alert').textContent='Allow precise location to accept this request.';return}
  }
  if(driver&&!document.hidden&&(op==='get'||op==='online')){
    extra={...extra,foreground:true,push:window.mwAlerts?.ready?.(token)}

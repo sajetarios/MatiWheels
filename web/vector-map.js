@@ -174,6 +174,7 @@ window.mwVectorMap = (() => {
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,markerRaf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false,lastFlowAt=0
   const mapListeners=[]
   let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0,lastMarkerAt=0
+  const nearbyMarkers=new Map()
   let partial=false,limited=false
   const tileFailures=new WeakSet()
   function flowError(error){
@@ -208,6 +209,8 @@ window.mwVectorMap = (() => {
    mapListeners.length=0
    for(const marker of markers)marker.remove()
    markers=[]
+   for(const marker of nearbyMarkers.values())marker.remove()
+   nearbyMarkers.clear()
    try{map?.remove()}catch{}
    if(isTomTom||hybridTraffic)try{gl?.removeProtocol(protocol)}catch{}
    host.remove();credit.remove();delete stage.dataset.vector;delete stage.dataset.provider
@@ -297,6 +300,22 @@ window.mwVectorMap = (() => {
    renderedState=s
    const data=geometry(s),signature=JSON.stringify(data)
    if(signature!==lastGeometry){map.getSource('mw-path').setData(data);lastGeometry=signature}
+   const nearby=window.mwNearbyVehicles
+   const rows=nearby?.normalize(s.nearby)||[],refs=new Set(rows.map(row=>row.ref))
+   for(const [ref,marker] of nearbyMarkers)if(!refs.has(ref)){marker.remove();nearbyMarkers.delete(ref)}
+   for(const row of rows){
+    let marker=nearbyMarkers.get(row.ref)
+    if(!marker){
+     const element=document.createElement('div');element.className='mw-nearby-driver'
+     marker=new gl.Marker({element,rotationAlignment:'viewport',pitchAlignment:'viewport'})
+     nearbyMarkers.set(row.ref,marker)
+    }
+    const element=marker.getElement(),title=nearby.label(row)
+    element.innerHTML=nearby.html(row);element.title=title;element.setAttribute('role','img');element.setAttribute('aria-label',title)
+    element.dataset.vehicle=String(row.vehicle);element.dataset.stationary=String(row.stationary);element.dataset.own=String(row.own)
+    marker.setLngLat(lngLat(row.point))
+    if(!element.isConnected)marker.addTo(map)
+   }
    ;[s.start,s.end,s.position].forEach((p,i)=>{
     const marker=markers[i]
     if(!p){if(i===2)markerPos=null;marker.remove();return}

@@ -28,14 +28,12 @@ const unpack = (row) => ({
   rev: row.rev,
   role: row.role,
 });
-const approved = (d) =>
-  !d.disabled && d.check.state === "approved" && d.check.expires > Date.now();
-// A closed browser stops checking in. Keep the driver's shift preference
-// separate from the short window in which we can deliver a ride offer.
-const online = (d) => approved(d) && (d.online === true || d.online === 1);
-const parked = (d, now) => Number.isFinite(d.availableUntil) && d.availableUntil > now && !!d.parkProof;
+const approved = (d, now = Date.now()) =>
+  !d.disabled && d.check?.state === "approved" && d.check.expires > now;
+const online = (d, now = Date.now()) => approved(d,now) && (d.online === true || d.online === 1);
+const parked = (d, now) => Number.isFinite(d.availableUntil) && d.availableUntil > now && !!(d.shiftSession || d.parkProof);
 const reachable = (d, now = Date.now()) =>
-  online(d) && (!d.shiftUntil || d.shiftUntil>now) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
+  online(d,now) && (!d.shiftUntil || d.shiftUntil>now) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
     parked(d, now));
 const MATCH_FRESH = 30000;
 // Heartbeats alone must never refresh a GPS location. Explicit fixed pins

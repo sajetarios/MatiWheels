@@ -4,6 +4,7 @@ import {pinned,issuePair,ownerBegin,ownerFinish} from "./owner-passkey.js";
 import { recognizeBrowser } from "./signin-notice.js";
 import {isolate,disabled as disabledOperations} from './isolation.js';
 import {arm,updateMotion,needsFix,endParking,validBinding,checkedProfile,HOUR} from "./availability.js";
+import {nearbyDrivers,NEARBY_RADIUS_KM} from "./nearby-drivers.js";
 import {center,notify,offer,status,proximity,resolveTicket,drain,cleanup,dispatch} from './alerts.js';
 import { submitReview, readReview, decideReview } from "./driver-review.js";
 import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js";
@@ -153,6 +154,7 @@ function clearMatching(u) {
   delete u.matchingAt;
   delete u.matchingAccuracy;
   delete u.matchingWrittenAt;
+  delete u.matchingConfirmedAt;
   delete u.movingUntil;
   delete u.shiftSession;
   delete u.shiftUntil;
@@ -165,6 +167,7 @@ function storeMatching(u, fix, now = Date.now()) {
   u.matchingAt = fix.time;
   u.matchingAccuracy = fix.accuracy;
   u.matchingWrittenAt = now;
+  if(u.availableUntil>now)u.parkPoint=fix.pos;
 }
 // Use the same eligibility predicate for queue ordering, admin diagnostics
 // and the pre-charge check. Offline status is deliberately not a blocker.
@@ -204,9 +207,7 @@ export class Pilot {
     return this.db.prepare(statement).bind(...values);
   }
   async renewAvailability(u,expiry,now) {
-    const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
-    if (!device) { endParking(u); return; }
-    arm(u,device,expiry,u.pin || points[u.zone],now);
+    return arm(u,null,expiry,u.pin || points[u.zone],now);
   }
   async usage() {
     const result = await routingUsage(this.db,this.env);
@@ -671,12 +672,13 @@ export class Pilot {
     return this.issueMode(other,u,expires,"switchMode");
   }
   async user(k) {
-    return unpack(
-      await this.first(
-        "SELECT id,rev,role,profile FROM accounts WHERE id=?",
-        k,
-      ),
-    );
+    return this.checkedUser(await this.first("SELECT id,rev,role,profile FROM accounts WHERE id=?",k));
+  }
+  async checkedUser(row) {
+    const user=unpack(row);
+    if(user.role!=="driver" || (!user.shiftSession && !user.parkProof))return user;
+    const binding=await this.first(`SELECT ${validBinding} AS bound FROM accounts a WHERE a.id=?`,Date.now(),Date.now(),user.id);
+    return unpack(checkedProfile({...row,bound:binding?.bound}));
   }
   async active(u) {
     const key = u.role === "driver" ? "d" : "p";
@@ -811,7 +813,7 @@ export class Pilot {
         photoTag,
         online: online(u),
         // Only this driver's own stationary matching location, never a passenger pin.
-        ...(!t && online(u) ? {
+        ...((!t || t.s===1) && online(u) ? {
           matchingPoint: u.pin || points[u.zone],
           matchingSource: u.matchingSource === "gps" ? "gps" : "manual",
           matchingReady: matchingReady(u) && this.serves(u.pin || points[u.zone]),
@@ -967,13 +969,11 @@ export class Pilot {
         EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) busy FROM accounts a
    LEFT JOIN links l ON l.d=a.id AND l.p=?
    WHERE a.role='driver' AND json_extract(a.profile,'$.online')=1
-   AND (json_extract(a.profile,'$.seen')>? OR EXISTS (
-     SELECT 1 FROM alert_devices ad JOIN sessions s ON s.digest=ad.session AND s.owner=a.id
-     WHERE ad.owner=a.id AND ad.role='driver' AND ad.proof=json_extract(a.profile,'$.parkProof')
-       AND ad.until_ms>? AND s.expires>? AND json_extract(a.profile,'$.availableUntil')>?))
+   AND (json_extract(a.profile,'$.seen')>? OR json_extract(a.profile,'$.availableUntil')>?
+     OR json_extract(a.profile,'$.shiftUntil')>?)
    AND (NOT EXISTS (SELECT 1 FROM rides WHERE d=a.id AND stage<6)
      ${shared?"OR EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6 AND json_extract(data,'$.pool') IS NOT NULL)":""})`,
-        Date.now(),Date.now(),u.id, Date.now()-90000, Date.now(), Date.now(), Date.now(),
+        Date.now(),Date.now(),u.id, Date.now()-90000, Date.now(), Date.now(),
       );
     const paid = price.id ? price.monetized : this.enabled;
     // The private pair cannot enter the general pool, even during rotation,
@@ -983,10 +983,21 @@ export class Pilot {
     // migrate indexes in response to a booking.
     const single=shared && this.controlled && await this.first("SELECT 1 FROM sqlite_master WHERE type='index' AND name='driver_active'");
     const eligible=shared?await sharedAvailability(this,single?scoped.filter(r=>!r.busy):scoped,q,fee):scoped;
-    const choices=matchDrivers(eligible.map(checkedProfile),q,fee,price,paid,range)
+    const choices=matchDrivers(eligible.map(r=>checkedProfile(r)),q,fee,price,paid,range)
       .filter(({d})=>this.serves(d.pin || points[d.zone]));
     if(q.pedicab==="exclusive")return choices.filter(x=>x.card.seats===5);
     return shared?choices.sort((a,b)=>Number(!!b.pool)-Number(!!a.pool)):choices;
+  }
+  async nearby(u,point) {
+    check(pin(point),"Choose a location inside Mati City.");
+    const now=Date.now();
+    const rows=await this.all(`SELECT a.id,a.rev,a.role,a.profile,${validBinding} AS bound,
+      EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy
+      FROM accounts a WHERE a.role='driver' AND json_extract(a.profile,'$.online')=1
+      AND (json_extract(a.profile,'$.seen')>? OR json_extract(a.profile,'$.availableUntil')>?
+        OR json_extract(a.profile,'$.shiftUntil')>?)`,now,now,now-90000,now,now);
+    const scoped=this.pair?rows.filter(r=>(u.id===this.pair.passenger || u.id===this.pair.driver)===(r.id===this.pair.driver)):rows;
+    return {drivers:nearbyDrivers(scoped,point,u.id,now).filter(d=>this.serves(d.point)),radiusKm:NEARBY_RADIUS_KM,updatedAt:now};
   }
   // A short-lived request has no driver until a real offer exists. Use the
   // existing expiring key store so there is no schema change or fake account.
@@ -1432,7 +1443,7 @@ export class Pilot {
     this.trusted = !!trustedRow;
     const row = trustedRow || await lookup("session:");
     check(row, "Sign in again.", 401);
-    const u = unpack(row),
+    const u = await this.checkedUser(row),
       driver = u.role === "driver",
       { op } = q;
     this.actor = u.id;
@@ -1493,6 +1504,10 @@ export class Pilot {
     }
     if(op==="submitVerification") return submitReview(this,u,q);
     if(op==="locations") return publicLocationsDelta(this.db);
+    if(op==="nearby") {
+      check(!driver || approved(u),"Driver approval is required to view nearby drivers.",403);
+      return this.nearby(u,q.point);
+    }
     if(op==="suggestLocation") return submitLocationSuggestion(this,u,q);
     if(op==="partnerSpot"){
       check(!driver);
@@ -1538,19 +1553,26 @@ export class Pilot {
       if(!driver || !online(u) || t || u.shiftSession!==this.session ||
          !(u.shiftUntil>now) || u.matchingSource!=="gps")return {stop:true};
       const fix=matchingFix(q.matchingFix,now);
-      if(!fix || !this.serves(fix.pos)){
+      const raw=q.matchingFix;
+      const validOutside=raw && Array.isArray(raw.pos) && raw.pos.length===2 && raw.pos.every(Number.isFinite) &&
+        Math.abs(raw.pos[0])<=90 && Math.abs(raw.pos[1])<=180 && Number.isFinite(raw.accuracy) &&
+        raw.accuracy>0 && raw.accuracy<=50 && Number.isFinite(raw.time) && raw.time>=now-20000 && raw.time<=now+2000 &&
+        !this.serves(raw.pos);
+      if(validOutside){
         endParking(u);
         delete u.matchingAt;
+        u.shiftUntil=now;
         this.save(u);await this.commit();
         return {stop:true};
       }
+      // Locked phones may suspend GPS or send an expired reading. Neither is
+      // a new location confirmation, nor a reason to erase the original hour.
+      if(!fix)return {stop:false};
       if(plausible(u,fix) && fix.time>(u.matchingAt||0) && now-u.matchingWrittenAt>=MATCH_WRITE){
         storeMatching(u,fix,now);
-        // Without a live push registration never advertise a background device.
-        const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>?",u.id,this.session,now);
-        if(!device)return {stop:true};
         u.seen=now;
-        arm(u,device,u.shiftUntil,u.pin,now);
+        // Update the public position inside the original foreground lease only.
+        if(u.availableUntil>now)u.parkPoint=u.pin;
         this.save(u);await this.commit();
       }
       return {stop:false};
@@ -1620,8 +1642,7 @@ export class Pilot {
       if (driver && u.online) {
         const now = Date.now();
         let changed = false;
-        if(u.availableUntil && (u.availableUntil<=now || !await this.first(
-          "SELECT 1 FROM alert_devices WHERE owner=? AND proof=? AND until_ms>?",u.id,u.parkProof,now))){
+        if(u.availableUntil && u.availableUntil<=now){
           endParking(u);
           changed=true;
         }
@@ -1650,11 +1671,11 @@ export class Pilot {
             changed = true;
           }
           if(!t && q.foreground===true && (!u.shiftSession || u.shiftSession===this.session || !(u.shiftUntil>now))
-             && (changed || q.push===true && !u.automatic && !(u.movingUntil>now) && (u.matchingSource!=="gps" || u.matchingAt>now-30000) || !u.shiftUntil || u.shiftUntil<=now+HOUR-30000 || q.push===false && u.automatic)){
+             && (u.matchingSource!=="gps" || u.matchingAt>now-30000)
+             && (changed || !u.availableUntil || u.availableUntil<=now+HOUR-30000)){
             u.shiftSession=this.session;
-            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry);
-            if(q.push===true)await this.renewAvailability(u,row.sessionExpiry,now);
-            else if(q.push===false)endParking(u);
+            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry,u.check.expires);
+            await this.renewAvailability(u,u.shiftUntil,now);
             changed=true;
           }
         }
@@ -1741,26 +1762,18 @@ export class Pilot {
           "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage<6)",
           u.id,
         );
-        const park = async (required) => {
-          const now=Date.now();
-          const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>? ORDER BY until_ms DESC LIMIT 1",u.id,this.session,now);
-          if(!device){
-            check(!required,"Open the notification bell and enable push on this device first.");
-            return;
-          }
-          u.parkProof=device.proof;
-          u.parkPoint=u.pin || points[u.zone];
-          u.availableUntil=Math.min(now+1800000,device.until_ms,row.sessionExpiry);
-        };
         if(op==="park"){
-          check(this.alertsFor(u),"Alerts are not enabled for this account.",403);
           check(this.serves(u.pin || points[u.zone]),"Matching is paused in this barangay.");
           this.guardArea();
           check(online(u),"Go online first.");
           if(q.stop===true)endParking(u);
           else {
             check(u.matchingSource==="manual" || matchingFix({pos:u.pin,time:u.matchingAt,accuracy:u.matchingAccuracy}),"Wait for a fresh GPS location and try again.");
-            await park(true);
+            const now=Date.now();
+            u.shiftSession=this.session;
+            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry,u.check.expires);
+            if(u.matchingSource==="manual")u.matchingConfirmedAt=now;
+            await this.renewAvailability(u,u.shiftUntil,now);
           }
         } else if (op === "online") {
           check(integer(q.zone, 0, points.length - 1) && (q.pin == null || pin(q.pin)));
@@ -1771,17 +1784,15 @@ export class Pilot {
           this.guardArea();
           clearMatching(u);
           Object.assign(u, { online: true, locationCount: integer(q.locationCount, 6, points.length) ? q.locationCount : 6, zone: q.zone, pin: q.pin || null,
-            matchingSource: "manual", seen: now });
+            matchingSource: "manual", matchingConfirmedAt:now, seen: now });
           if(u.favoriteRequests!==false){
             const followers=await this.all("SELECT l.p,l.link FROM links l JOIN alert_preferences f ON f.owner=l.p WHERE l.d=? AND l.preferred=1 AND (f.muted & 2)=2 ORDER BY l.link LIMIT 12",u.id);
             for(const f of followers)notify(this,f.p,"favorite",f.link,"Favorite driver online","Check current availability before requesting a ride.",null,now+90000,Math.floor(now/DAY));
           }
           if (fix) storeMatching(u, fix, now);
-          if(q.foreground===true){
-            u.shiftSession=this.session;
-            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry);
-            if(q.push===true)await this.renewAvailability(u,row.sessionExpiry,now);
-          }else if(!fix && q.fixedShift===true && this.alertsFor(u))await park(false);
+          u.shiftSession=this.session;
+          u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry,u.check.expires);
+          await this.renewAvailability(u,u.shiftUntil,now);
         } else if (op === "offline") {
           u.online = false;
           clearMatching(u);
@@ -2043,11 +2054,16 @@ export class Pilot {
       }
       if(driver && op==="accept" && t.s===1 && (t.confirmLocation || needsFix(d))){
         const fix=matchingFix(q.matchingFix);
-        check(fix && this.serves(fix.pos) &&
-          (!t.search||distance(fix.pos,t.pin||t.pickupPos||points[t.a])<=radius(t.search)) &&
-          distance(d.parkPoint || d.pin || points[d.zone],fix.pos)<=0.25,
-          "Confirm GPS near your waiting point or decline this request.");
-        storeMatching(d,fix);
+        const waiting=d.parkPoint || d.pin || points[d.zone];
+        const fixed=!fix && d.matchingSource==="manual" && pin(q.confirmWaitingPoint) &&
+          distance(waiting,q.confirmWaitingPoint)<=0.025;
+        const confirmed=fix?.pos || (fixed?waiting:null);
+        check(confirmed && this.serves(confirmed) &&
+          (!t.search||distance(confirmed,t.pin||t.pickupPos||points[t.a])<=radius(t.search)) &&
+          distance(waiting,confirmed)<=0.25,
+          "Confirm your current location near your waiting point or decline this request.");
+        if(fix)storeMatching(d,fix);
+        else d.matchingConfirmedAt=Date.now();
         d.seen=Date.now();
       }
       const prevStage = t.s;
