@@ -36,7 +36,7 @@ if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
 const launchRole=portalSessions.launchRole(appRole)
 const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
-if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
+if(redirectingSession&&!portalSessions.earlyDriver)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
  clearNearbyDrivers()
  releaseWaitLock(true)
@@ -213,14 +213,16 @@ function applyLocationDelta(overrides){
  if(globalThis.matiPlaceSearch){
   globalThis.mwLocationIndex=globalThis.matiPlaceSearch.create(globalThis.matiLocations||[],{overrides})
  }
+ const selects=['a','b','zone'].map(id=>$(id)).filter(Boolean).map(sel=>({
+  sel,byId:new Map(Array.from(sel.options,opt=>[Number(opt.value),opt]))
+ }))
  for(const item of overrides){
   if(!item||!Number.isInteger(item.id)||item.active===false)continue
   places[item.id]=item.name
   if(typeof stops!=='undefined')stops[item.id]=[item.lat,item.lon]
-  for(const selId of ['a','b','zone']){
-   const sel=$(selId);if(!sel)continue
-   let opt=[...sel.options].find(o=>Number(o.value)===item.id)
-   if(!opt){opt=new Option(item.name,item.id);sel.add(opt)}
+  for(const {sel,byId} of selects){
+   let opt=byId.get(item.id)
+   if(!opt){opt=new Option(item.name,item.id);sel.add(opt);byId.set(item.id,opt)}
    else opt.text=item.name
   }
  }
@@ -228,15 +230,19 @@ function applyLocationDelta(overrides){
  globalThis.refreshPlaceFields?.()
 }
 function syncOfflineLocations(){
+ let applied=null
  try{
   const cached=JSON.parse(localStorage.getItem('mwLocationsCache')||'null')
-  if(Array.isArray(cached?.overrides))applyLocationDelta(cached.overrides)
+  if(Array.isArray(cached?.overrides)&&cached.overrides.length){
+   applyLocationDelta(cached.overrides)
+   applied=JSON.stringify(cached.overrides)
+  }
  }catch{}
  if(typeof fetch!=='function')return
- fetch('/api/locations',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{
-  if(!data||!Array.isArray(data.overrides))return
+ fetch('/api/locations',{priority:'low'}).then(r=>r.ok?r.json():null).then(data=>{
+  if(!data||!Array.isArray(data.overrides)||JSON.stringify(data.overrides)===applied)return
   try{localStorage.setItem('mwLocationsCache',JSON.stringify(data))}catch{}
-  applyLocationDelta(data.overrides)
+  if(data.overrides.length||applied||!globalThis.mwLocationIndex)applyLocationDelta(data.overrides)
  }).catch(()=>{})
 }
 portalSessions.watch(appRole,()=>token,next=>{
@@ -351,7 +357,17 @@ function mapNotice(message){
  const problem=pickupActive()?pickupProblem():''
  note(problem||message)
 }
-for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
+// Populate each select in one insertion without changing persisted place IDs.
+function populateStops(){
+ const options=document.createDocumentFragment()
+ places.forEach((x,i)=>options.append(new Option(x,i)))
+ for(const id of ['a','b']){
+  $(id).append(options.cloneNode(true))
+  $(id).onchange=()=>paint()
+ }
+ $('zone').append(options)
+}
+populateStops()
 $('b').value=1
 const seatLimit=[6,1,5]
 let carSeats=0,payMode='group',pedicab='shared'
@@ -390,7 +406,6 @@ function partySummary(ride,receipt=false){
  const mode=ride.pedicab==='exclusive'?'Exclusive · ':ride.pedicab==='shared'?'Shared · ':''
  return mode+(payMode==='each'?'Pay each · '+shares+(receipt?'':' · Confirm once after everyone pays'):'Pay as group · One payment of '+money(fare))
 }
-places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 syncOfflineLocations()
 function show(id,visible){$(id).hidden=!visible}
 function logout(){window.mwAlerts?.reset();stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
@@ -920,7 +935,7 @@ function paint(force){
  $('app').dataset.stage=String(s)
  if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){($('rideScroll')||$('app').closest('main')).scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
- if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,driver&&t.approved&&window.mwDriverHome?$('driverNotificationAnchor'):navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
  const current=token
  if(callInFlight)await callInFlight.done
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
@@ -1050,6 +1065,7 @@ function paint(force){
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+ (t.controlledBooking?' test rides · Simulated ₱':' settled · ₱')+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.pickupLabel||(h.custom?'Custom pickup':places[h.a]))+' → '+(h.destLabel||places[h.b])+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
+ if(driver)window.mwDriverHome?.render(t,{view,location:readablePinAddress(t.matchingPoint||draft||stops[+$('zone').value])})
 }
 async function requestRouting(payload,{signal}={}){
  const session=token,ride=t?.trip
@@ -1085,6 +1101,7 @@ let lastAccountRead=0
 let lastInteraction=Date.now(),lastSync=0,syncFailures=0
 for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true})
 function syncDelay(state,idle,failures){
+ if(!state&&failures)return Math.min(60000,5000*2**Math.min(4,failures-1))
  if(state?.trip&&[2,3,4].includes(state.trip.s))return 3000
  const active=state?.trip||state?.online||!state?.approved
  if(active)return 5000
@@ -1191,7 +1208,7 @@ async function call(op,extra={}){
   restoreStatus()
   restoreTimer=setTimeout(()=>abort.abort(),12000)
  }
- const send=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
+ const send=()=>fetch('/api/pilot',{method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
  let r=await send()
  let data=await r.json()
  // Give the browser cookie jar one chance to finish restoring. Never
@@ -2089,7 +2106,11 @@ function renderExtras(s,edit,tr){
   part(balance,'span','',s?'●  On assignment':!t.online?'○  Offline':t.matchingReady===false?'○  Matching paused':t.availableUntil>Date.now()?'●  Online':'●  Online · App open')
   part(balance,'span','',(t.controlledBooking?'Test credits  ':t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
  }
- if(driver&&t.online&&!s)waitingControls($('card').querySelector('section'))
+ if(driver&&t.online&&!s){
+  const controls=part($('card').querySelector('section'),'div','')
+  controls.id='waitControls'
+  waitingControls(controls)
+ }
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
   const box=$('card').querySelector('section')
@@ -2177,7 +2198,7 @@ function refreshSession(){if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t
 // Keep booking and live ride latency independent of the previous idle interval.
 setInterval(()=>{
  const now=Date.now()
- if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures))refreshSession()
+ if((t||navigator.onLine!==false)&&now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures))refreshSession()
 },1000)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return

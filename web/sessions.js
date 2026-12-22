@@ -143,5 +143,11 @@ const portalSessions = (() => {
       finish()
     } catch { alert('Some sessions may still be active. Check your connection and retry signing out.') }
   }
-  return {read,put,remove,watch,end,endClients,endAll,tab,activate,launchRole}
+  // The unified entry is Passenger. Resolve a remembered Driver before
+  // running Passenger map scripts. Never redirect explicit sign-ins or alerts.
+  const earlyDriver = globalThis.location?.pathname === '/' &&
+    document.documentElement?.dataset?.role === 'passenger' &&
+    !location.hash.startsWith('#alert=') && launchRole('passenger') === 'driver'
+  if (earlyDriver) location.replace('/driver/')
+  return {read,put,remove,watch,end,endClients,endAll,tab,activate,launchRole,earlyDriver}
 })()

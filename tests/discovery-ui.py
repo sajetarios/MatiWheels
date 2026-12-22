@@ -234,7 +234,9 @@ def pwa_session_reopen(browser):
                 })
             if op == "preview":
                 return route.fulfill(json={"available": None, "choices": [], "sponsored": [], "monthlyTopRated": []})
-            if op in ("previous", "nearby"):
+            if op == "nearby":
+                return route.fulfill(json={"drivers": []})
+            if op == "previous":
                 return route.fulfill(json={"drivers": []})
             assert op == "get", "Unexpected synthetic operation: " + op
             return route.fulfill(json={**PASSENGER, "role": role, "name": "Reopen Test",
@@ -485,8 +487,6 @@ def run(engine, name):
         elif body["op"] == "fareQuote":
             route.fulfill(json={"fare":26,"minutes":10,"tariff":{"meters":5000,"tier":2,"basis":"trip"},
                                 "priceQuote":{"version":"approved-1","rev":7,"expires":4102444800000,"sig":"synthetic"}})
-        elif body["op"] == "nearby":
-            route.fulfill(json={"drivers": []})
         elif body["op"] == "previous":
             rows = [] if auth.endswith("synthetic-new-session") else [{**CAR, "link": "old-driver-link", "preferred": True}]
             result = {"drivers": rows}

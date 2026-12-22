@@ -55,7 +55,8 @@ await writeFile(output + "/release.json", JSON.stringify({ ...release, revision 
 for (const path of ["passenger/index.html", "driver/index.html", "join/index.html", "admin/index.html"]) {
   const file = output + "/" + path;
   let html = (await readFile(file, "utf8"))
-    .replace("</title>", '</title><script src="/alerts.js?v=1"></script><style>' + await readFile('web/alerts.css','utf8') + '</style>')
+    .replace("</title>", '</title><script' + (/^(passenger|driver)\//.test(path) ? ' defer' : '') +
+      ' src="/alerts.js?v=1"></script><style>' + await readFile('web/alerts.css','utf8') + '</style>')
     .replace(/\?v=\d+/g, "?v=" + release.androidVersionCode)
     .replace("</title>", '</title><meta name="matiwheels-release" content="' + release.version + '">')
     .replace('<body>', devices ? '<body><strong role="status">Device test · Synthetic accounts only</strong>' : '<body>')
