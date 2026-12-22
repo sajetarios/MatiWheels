@@ -114,8 +114,8 @@ body.mw-driver-home #driverGrip > span { width: 34px; height: 4px; background: #
 body.mw-driver-home #driverScroll { min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: #65725d transparent; padding: 0 18px 8px; scroll-padding: 12px; }
 body.mw-driver-home #driverPanel[data-expanded=true] { height: calc(100dvh - var(--driver-top) - var(--driver-dock) - 18px); }
 body.mw-driver-home #driverPanel[data-expanded=true] #driverScroll { flex: 1; }
-body.mw-driver-home #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel:not([data-expanded=true]) { max-height: min(45dvh, calc(100dvh - 290px - var(--driver-dock))); }
-body.mw-driver-home #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel[data-expanded=true] { max-height: calc(100dvh - 248px - var(--driver-dock)); }
+body.mw-driver-home #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel:not([data-expanded=true]) { max-height: min(45dvh, max(128px, calc(100dvh - 388px - var(--driver-dock)))); }
+body.mw-driver-home #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel[data-expanded=true] { max-height: calc(100dvh - 320px - var(--driver-dock)); }
 body.mw-driver-home #driverVehicleTag { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #aebeac; line-height: 1.2; }
 body.mw-driver-home #driverVehicleTag > span:first-child { display: flex; }
 body.mw-driver-home #driverVehicleTag svg { width: 18px; height: 18px; }
@@ -245,3 +245,14 @@ body.mw-driver-home #driverMapSettings .mw-preview-legend { width: 100%; }
   html[data-role=driver] body.mw-driver-home #driverActions #go, html[data-role=driver] body.mw-driver-home #driverActions #cancel { min-height: 44px; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { body.mw-driver-home * { scroll-behavior: auto !important; } }
+
+/* Reserve the map action rail when navigation instructions wrap. */
+html[data-role=driver] body.mw-driver-home main #app #mapStage[data-navigation] {
+  container-type: size;
+}
+html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfooter {
+  box-sizing: border-box;
+  min-height: 0;
+  max-height: max(56px, 100cqh - 132px);
+  overflow-y: auto;
+}
