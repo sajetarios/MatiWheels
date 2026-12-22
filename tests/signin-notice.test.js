@@ -4,7 +4,7 @@ import { timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { recognizeBrowser } from "../cloud/signin-notice.js";
 
-test("sign-in notice recognition is scoped to consent, owner, browser and revocation", async t => {
+test("sign-in notice recognition is independent of persistence and scoped to owner, browser and revocation", async t => {
   if (!crypto.subtle.timingSafeEqual) {
     crypto.subtle.timingSafeEqual = timingSafeEqual;
     t.after(() => { delete crypto.subtle.timingSafeEqual; });
@@ -24,7 +24,16 @@ test("sign-in notice recognition is scoped to consent, owner, browser and revoca
   const marker = pilot.noticeCookie.split(";")[0];
   pilot.noticeCookies = "other=1; " + marker;
   assert.equal(await known(),true);
-  assert.equal(await known({trusted:false}),false);
+  assert.equal(await known({trusted:false}),true);
+  const temporary = {...pilot, trusted:false, noticeCookies:""};
+  assert.equal(await recognizeBrowser(temporary,"p",lifetime,now),false);
+  const seen = temporary.noticeCookie.split(";")[0];
+  assert.match(seen,/=r\./);
+  assert.equal(await known({trusted:false,noticeCookies:seen},"p",now+lifetime-1),true);
+  assert.equal(await known({trusted:false,noticeCookies:seen},"p",now+lifetime),false);
+  assert.equal(await known({trusted:false,noticeCookies:seen},"d"),false);
+  assert.equal(await known({trusted:false,noticeCookies:seen,recentFailures:true}),false);
+  assert.equal(await known({noticeCookies:seen.replace("=r.","=")}),false);
   assert.equal(await known({noticeCookies:""}),false);
   assert.equal(await known({noticeCookies:marker.slice(0,-1)+(marker.endsWith("a")?"b":"a")}),false);
   assert.equal(await known({userAgent:"iPhone Safari"}),false);

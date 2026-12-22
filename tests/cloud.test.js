@@ -1173,9 +1173,11 @@ async function exercisePilot(t,dispatchOnly) {
     const login = {op:"signin",role:"auto",choice:passenger,phone:"09000000008",password,browserSession:true};
     const tab = await send(login);
     assert.match(tab.data.token,/^mwt\.[a-f0-9]{32}$/);
-    assert.doesNotMatch(tab.cookies[0],/Max-Age/);
+    assert.match(tab.cookies[0],/^__Host-mw-notice-.*; Max-Age=2592000$/);
+    assert.match(tab.cookies.at(-1),/^__Host-mw-[a-f0-9]{32}=/);
+    assert.doesNotMatch(tab.cookies.at(-1),/Max-Age/);
     const legacy = await send({...login,remember:true});
-    assert.match(legacy.cookies[0],/Max-Age=86400$/);
+    assert.match(legacy.cookies.at(-1),/Max-Age=86400$/);
     const renew = {op:"get",renewTrusted:true};
     for (const original of [tab,legacy]) {
       const result = await send(renew,original.data.token.replace("mwt.","mwp."),original.cookie);
