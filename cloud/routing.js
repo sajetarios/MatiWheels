@@ -326,6 +326,7 @@ export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
       distance,
       duration,
       baseDuration,
+      geometry: c.geometry,
       hasClosure: !!c.hasClosure,
       restricted: !!c.restricted,
     };
@@ -347,7 +348,8 @@ export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
     return { ...c, score };
   });
   scored.sort((a, b) => a.score - b.score || a.distance - b.distance || a.duration - b.duration);
-  return { distance: scored[0].distance, duration: scored[0].duration };
+  const { distance, duration, geometry } = scored[0];
+  return geometry ? { distance, duration, geometry } : { distance, duration };
 }
 
 // Compare valid candidate routes using a Google-Maps-style balanced practical
@@ -484,9 +486,7 @@ export function normalizeORS(data, selectionOptions = {}) {
   return selectFastestRoute(candidates, selectionOptions);
 }
 
-export function normalizeGeoapify(data) {
-  const feat = data?.features?.[0];
-  const rawGeom = feat?.geometry;
+function geoapifyPath(rawGeom) {
   if (rawGeom?.type === "MultiLineString" && (!Array.isArray(rawGeom.coordinates) ||
       rawGeom.coordinates.some((segment,index) => !Array.isArray(segment) || !segment.length ||
         !segment.every(coordinate) || index > 0 &&
@@ -495,6 +495,13 @@ export function normalizeGeoapify(data) {
   const coords = rawGeom?.type === "MultiLineString"
     ? rawGeom.coordinates.flatMap((seg, i) => i ? seg.slice(1) : seg)
     : rawGeom?.coordinates;
+  return coords;
+}
+
+export function normalizeGeoapify(data) {
+  const feat = data?.features?.[0];
+  const rawGeom = feat?.geometry;
+  const coords = geoapifyPath(rawGeom);
   const props = feat?.properties;
   if (!Array.isArray(coords) || coords.length < 2 || coords.length > MAX_POINTS ||
       !coords.every(coordinate) || !props || !nonnegative(props.distance) ||
@@ -1044,7 +1051,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
     }
     if (context.quote) {
       for (const name of ["instructionsType","sectionType","language"]) url.searchParams.delete(name);
-      url.searchParams.set("routeRepresentation","summaryOnly");
+      if (!context.includePath) url.searchParams.set("routeRepresentation","summaryOnly");
       if (straightM >= 250) {
         url.searchParams.set("maxAlternatives", "2");
         url.searchParams.set("alternativeType", "anyRoute");
@@ -1083,18 +1090,31 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
   const data = JSON.parse(text + decoder.decode());
   if (context.quote) {
     const quoteCandidates = [];
+    // Keep the path attached to its own fare through alternate scoring.
+    function addQuote(summary, readPath) {
+      if (!context.includePath) return quoteCandidates.push(summary);
+      try {
+        const coordinates = readPath();
+        if (!Array.isArray(coordinates) || coordinates.length > MAX_POINTS) return;
+        const row = { ...summary, geometry: { type: "LineString", coordinates } };
+        validateRouteEndpoints({ route: { routes: [row] } }, start, target);
+        if (!row.hasClosure && !row.restricted) quoteCandidates.push(row);
+      } catch {
+        // A malformed alternate must not hide a usable route.
+      }
+    }
     if (provider === "ors") {
       for (const feat of (data?.features || []).slice(0, 3)) {
         const s = feat?.properties?.summary;
         if (nonnegative(s?.distance) && nonnegative(s?.duration)) {
-          quoteCandidates.push({ distance: s.distance, duration: s.duration });
+          addQuote({ distance: s.distance, duration: s.duration }, () => feat.geometry.coordinates);
         }
       }
     } else if (provider === "geoapify") {
       for (const feat of (data?.features || []).slice(0, 3)) {
         const p = feat?.properties;
         if (nonnegative(p?.distance) && nonnegative(p?.time)) {
-          quoteCandidates.push({ distance: p.distance, duration: p.time });
+          addQuote({ distance: p.distance, duration: p.time }, () => geoapifyPath(feat.geometry));
         }
       }
     } else if (provider === "valhalla") {
@@ -1102,13 +1122,13 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       for (const t of trips) {
         const s = t?.summary;
         if (nonnegative(s?.length) && nonnegative(s?.time)) {
-          quoteCandidates.push({ distance: s.length * 1000, duration: s.time });
+          addQuote({ distance: s.length * 1000, duration: s.time }, () => decodePolyline6(t.legs[0].shape));
         }
       }
     } else if (provider === "osrm") {
       for (const r of (data?.routes || []).slice(0, 3)) {
         if (nonnegative(r?.distance) && nonnegative(r?.duration)) {
-          quoteCandidates.push({ distance: r.distance, duration: r.duration });
+          addQuote({ distance: r.distance, duration: r.duration }, () => r.geometry.coordinates);
         }
       }
     } else {
@@ -1116,19 +1136,19 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
         const s = r?.summary;
         if (nonnegative(s?.lengthInMeters) && nonnegative(s?.travelTimeInSeconds)) {
           const hasClosure = Array.isArray(r.sections) && r.sections.some((sec) => sec?.simpleCategory === "ROAD_CLOSURE" || sec?.magnitudeOfDelay === 4);
-          quoteCandidates.push({
+          addQuote({
             distance: s.lengthInMeters,
             duration: s.travelTimeInSeconds,
             noTrafficDuration: nonnegative(s.noTrafficTravelTimeInSeconds) ? s.noTrafficTravelTimeInSeconds : null,
             hasClosure,
             restricted: hasRestrictedTomTomSection(r.sections),
-          });
+          }, () => r.legs[0].points.map(p => [p.longitude, p.latitude]));
         }
       }
     }
     if (!quoteCandidates.length) throw Error("Invalid route");
     const best = selectFareRoute(quoteCandidates, { vehicle: trip.v });
-    return { route: { routes: [{ distance: best.distance, duration: best.duration }] } };
+    return { route: { routes: [best] } };
   }
   const selectionOptions = { previousRoute: context.previousRoute || null, reason: context.reason || "start", vehicle: trip.v };
   let normalized;
@@ -1453,7 +1473,7 @@ export async function routingUsage(db, env, now = Date.now()) {
 
  // Explicit passenger fare checks share the exact same daily, monthly, rolling and
  // provider pacing budget as navigation. No road geometry or coordinates are stored.
-export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null},now=Date.now(),fetcher=fetch) {
+export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null,includePath=false},now=Date.now(),fetcher=fetch) {
   const config=routingConfig(env);
   const navConfig = await loadNavConfig(db);
   const order=providerOrder(config, false, navConfig);
@@ -1461,10 +1481,10 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   const bucket=await sign(env.MW_PEPPER,"fare-quote:"+owner);
   const staticDestIdx = stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1]);
   const destKey = staticDestIdx >= 0 ? String(staticDestIdx) : `${to[0].toFixed(4)},${to[1].toFixed(4)}`;
-  const context={quote:true,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
+  const context={quote:true,includePath,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
   const useCache = env.MW_ENABLE_FARE_CACHE === "true" || order.some((p) => V2_PROVIDERS.has(p));
   const cacheKey = `${from[0].toFixed(4)},${from[1].toFixed(4)}:${destKey}:${vehicle}`;
-  if (useCache) {
+  if (useCache && !includePath) {
     try {
       const hit = await sql(db, "SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?", cacheKey, now).first();
       if (hit) return { meters: hit.meters, minutes: hit.minutes };
@@ -1491,7 +1511,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
             cacheKey, provider, out.meters, out.minutes, now + 300000),
         ]).catch(() => {});
       }
-      return out;
+      return includePath ? {...out, roadPath:road.geometry.coordinates} : out;
     } catch (error) {
       lastError = error;
       const cooldown = error?.status === 429 ? now + (error.retryMs || 300000) : [401, 403].includes(error?.status) ? now + DAY : now + 30000;
@@ -1507,4 +1527,25 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   check(lastBlocked?.blocked !== "free-limit-protected", "The free routing allowance has been reached. Fares are paused.", 429);
   check(lastBlocked?.blocked !== "usage-storage-unavailable", "Cannot verify road fare usage right now. Try again later.", 503);
   check(false, "Please wait a minute before checking this fare again.", 429);
+}
+
+// Only the two leading candidates are compared, once per automatic search.
+// Use the same atomic daily/monthly and cooldown guards as navigation.
+export async function pickupSeconds(db,env,owner,session,from,to,v,fetcher=fetch) {
+  const cfg=routingConfig(env);
+  if(!cfg.enabled||!cfg.tomtomConfigured||!within(from)||!within(to)||
+     !providerOrder(cfg,true,await loadNavConfig(db)).includes("tomtom"))return null;
+  const now=Date.now();
+  const context={quote:true,owner,session,target:to,bucket:await sign(env.MW_PEPPER,"pickup-eta:"+owner),
+    trip:{s:2,v,live:{pos:from},pin:to,a:0}};
+  if(await reserveProvider(db,"tomtom",cfg,context,null,now))return null;
+  try {
+    const result=await providerRequest("tomtom",env,context,(url,opts)=>
+      fetcher(url,{...opts,signal:AbortSignal.timeout(2400)}));
+    await outcome(db,"tomtom",true,now);
+    return result.route.routes[0].duration;
+  }catch(e){
+    await outcome(db,"tomtom",false,now,now+(e.status===429?300000:30000),"pickup-unavailable");
+    return null;
+  }
 }

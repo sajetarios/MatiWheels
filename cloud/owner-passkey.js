@@ -6,17 +6,23 @@ import {
 } from "@simplewebauthn/server";
 import { check, id, sign } from "./security.js";
 
-const rpID = "matiwheels.com",
-  expectedOrigin = "https://matiwheels.com";
+import { adminOrigin } from "./official-owner.js";
+const rpID = "matiwheels.com";
 const verification = {
   expectedRPID: rpID,
-  expectedOrigin,
+  expectedOrigin: adminOrigin,
   requireUserVerification: true,
 };
 const encode = (bytes) => btoa(String.fromCharCode(...bytes));
 const decode = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
 const fail = "Owner verification failed. Please try again.";
-const digest = (p, value) => sign(p.env.MW_PEPPER, "owner-passkey:" + value);
+const digest = (p, value, purpose) =>
+  sign(
+    p.env.MW_PEPPER,
+    (p.env.dedicatedAdmin && purpose !== "pair"
+      ? "admin-passkey:"
+      : "owner-passkey:") + value,
+  );
 export async function pinned(p) {
   const row = await p.first(
     "SELECT min(target) AS identity FROM audit WHERE action='ownerBootstrap' HAVING count(*)=1",
@@ -28,7 +34,7 @@ async function issue(p, owner, purpose, value) {
   p.add("DELETE FROM official_owner_challenge WHERE expires<=?", Date.now());
   p.add(
     "INSERT INTO official_owner_challenge VALUES(?,?,?,?)",
-    await digest(p, value),
+    await digest(p, value, purpose),
     purpose,
     owner,
     Date.now() + (purpose === "pair" ? 300000 : 120000),
@@ -43,7 +49,7 @@ async function consume(p, owner, purpose, value) {
   );
   const row = await p.first(
     "DELETE FROM official_owner_challenge WHERE digest=? AND purpose=? AND owner=? AND expires>? RETURNING owner",
-    await digest(p, value),
+    await digest(p, value, purpose),
     purpose,
     owner,
     Date.now(),
@@ -53,7 +59,7 @@ async function consume(p, owner, purpose, value) {
 export async function issuePair(p) {
   const owner = await pinned(p);
   check(
-    p.env.officialOwner === owner && !p.env.ownerGateway && p.adminDigest,
+    p.env.officialOwner === owner && (!p.env.ownerGateway || p.env.dedicatedAdmin === true) && p.adminDigest,
     fail,
     403,
   );
@@ -90,7 +96,12 @@ export async function ownerBegin(p, owner, code) {
     await issue(p, owner, "register", options.challenge);
     return options;
   }
+  const enrolled = await p.first(
+    "SELECT credential FROM official_owner_key WHERE slot=1 AND owner=?",
+    owner,
+  );
   const options = await generateAuthenticationOptions({
+    ...(enrolled ? { allowCredentials: [{ id: enrolled.credential }] } : {}),
     rpID,
     userVerification: "required",
   });
@@ -101,7 +112,11 @@ export async function ownerFinish(p, owner, q) {
   const register = q.op === "ownerRegister";
   await consume(p, owner, register ? "register" : "login", q.challenge);
   const response = q.credential;
-  const opts = { ...verification, expectedChallenge: q.challenge, response };
+  const opts = {
+    ...verification,
+    expectedChallenge: q.challenge,
+    response,
+  };
   if (register) {
     const result = await verifyRegistrationResponse({
       ...opts,
