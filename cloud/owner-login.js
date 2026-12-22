@@ -14,6 +14,7 @@ async function call(op, fields = {}, password = "") {
     body: JSON.stringify({ op, ...fields }),
     cache: "no-store",
     redirect: "error",
+    signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) {
     const error = Error("Verification failed");
@@ -29,6 +30,9 @@ if (location.origin === "https://admin.matiwheels.com") {
   const label = key.closest("label"),
     submit = form.querySelector("button"),
     note = form.querySelector("p");
+  if (typeof form.onsubmit !== "function" || typeof portalSessions === "undefined")
+    throw Error("Sign-in unavailable");
+  submit.disabled = false;
   const code = new URLSearchParams(location.hash.slice(1)).get("pair");
   const enrolling = /^[a-f0-9]{32}$/.test(code || "");
   if (enrolling) history.replaceState(null, "", location.pathname);
@@ -54,10 +58,15 @@ if (location.origin === "https://admin.matiwheels.com") {
     key.required = showKey;
     if (showKey) key.focus();
   }
-  mode(enrolling);
+  const keyFirst = !enrolling && form.dataset.passkey === "none";
+  primary.style.display = keyFirst ? "none" : "block";
+  mode(enrolling || keyFirst);
+  note.setAttribute("role", "status");
   note.textContent = enrolling
     ? "Enter your existing admin key, then save the passkey on this device."
-    : "Use Face ID, Touch ID or your device screen lock.";
+    : keyFirst
+      ? "Use your existing Super Admin key. To enable Face ID, choose Session → Set up a passkey after signing in."
+      : "Use Face ID, Touch ID or your device screen lock.";
   fallback.onclick = () => {
     mode(true);
     note.textContent = "Use your existing Super Admin key. No passkey setup is required for this option.";
@@ -77,6 +86,8 @@ if (location.origin === "https://admin.matiwheels.com") {
   primary.onclick = async () => {
     if (enrolling && !key.reportValidity()) return;
     primary.disabled = true;
+    const caption = primary.textContent;
+    primary.textContent = "Waiting for your device…";
     const message = document.querySelector("#notice");
     message.textContent = "";
     try {
@@ -97,12 +108,14 @@ if (location.origin === "https://admin.matiwheels.com") {
       }
     } catch (error) {
       if (enrolling) key.value = "";
+      else mode(true);
       message.textContent = error.status === 429
         ? "Too many attempts. Wait a minute before trying again."
         : enrolling
-        ? "Setup did not finish. Start again from the private console."
+        ? "Setup did not finish. Reload and sign in with your key, then retry from Session."
         : "Passkey sign-in did not finish. Retry or use your admin key.";
     } finally {
+      primary.textContent = caption;
       primary.disabled = false;
     }
   };

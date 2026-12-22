@@ -966,6 +966,12 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   }
   let readSucceeded = false;
   const notice = $("#notice");
+  const signingIn = privateConsole && op === "unlock";
+  const submit = signingIn && form.querySelector("button:not([type=button])");
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = "Signing in…";
+  }
   notice.textContent = "";
   try {
     const res = await fetch("/admin/placements", {
@@ -1027,6 +1033,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin(({safety:"Safety",finance:"Revenue",incident:"Accounts",service:"Routing & usage"})[a.kind]||"Drivers",a.target));
     readSucceeded = op === "list";
   } catch (e) {
+    if (signingIn && key === requestSession) key = "";
     if (key && key === requestSession && isRead) routingReadFailed = true;
     notice.textContent = e.name === "TimeoutError" || e.name === "AbortError"
       ? isRead ? "The update took too long. Use Refresh to try again." : "The connection took too long. Refresh to check whether your change was saved before trying again."
@@ -1037,6 +1044,10 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       if (message) message.textContent = e.message + " Refresh eligibility before retrying.";
     }
   } finally {
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = "Unlock";
+    }
     if (key === requestSession && isRead) routingReadPending = false;
     updateRoutingFreshness();
     busy = false;
@@ -1058,6 +1069,7 @@ if(["https://matiwheels.com","https://admin.matiwheels.com"].includes(location.o
 }
 form.onsubmit = (e) => {
   e.preventDefault();
+  if (privateConsole && busy) return;
   key = $("#key").value;
   form.reset();
   run("unlock");
@@ -1834,12 +1846,20 @@ function draw(data, preserveInputs = true) {
   refresh.dataset.routingFocus = "refresh";
   button(actions, "Lock", lock).id = "lock";
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
-  if(location.origin==="https://matiwheels-official-app.pages.dev"){
+  if((privateConsole && form.dataset.passkey === "none") || location.origin==="https://matiwheels-official-app.pages.dev"){
     button(sessionActions,"Set up a passkey",async()=>{
       try {
         const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json","X-MW-Browser":"1",Authorization:"Bearer "+key},body:JSON.stringify({op:"ownerPair"})});
         const result=await res.json();
         if(!res.ok || !/^[a-f0-9]{32}$/.test(result.code))throw Error(result.error || "Setup is unavailable.");
+        if (privateConsole) {
+          // Close the current session before enrollment. The one-use code stays
+          // in the fragment, and registration requires the key again.
+          await portalSessions.end("admin", key);
+          key = "";
+          location.replace("/?setup=1#pair=" + result.code);
+          return;
+        }
         const link=el(sessionActions,"a","Continue on this device within 5 minutes");
         link.href="https://admin.matiwheels.com/#pair="+result.code;
         link.referrerPolicy="no-referrer";

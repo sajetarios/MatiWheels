@@ -59,7 +59,7 @@ async function consume(p, owner, purpose, value) {
 export async function issuePair(p) {
   const owner = await pinned(p);
   check(
-    p.env.officialOwner === owner && !p.env.ownerGateway && p.adminDigest,
+    p.env.officialOwner === owner && (!p.env.ownerGateway || p.env.dedicatedAdmin === true) && p.adminDigest,
     fail,
     403,
   );

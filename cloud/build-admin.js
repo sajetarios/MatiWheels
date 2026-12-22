@@ -14,7 +14,7 @@ const html = (await read("cloud/admin.html"))
       "</style>",
   )
   .replace("</html>", '<script src="/admin/owner-login.js"></script></html>');
-await writeFile(out + "/index.html", html);
+
 await writeFile(
   out + "/_routes.json",
   JSON.stringify({ version: 1, include: ["/*"], exclude: [] }),
@@ -42,6 +42,18 @@ await build({
   bundle: true,
   format: "esm",
 });
+// Deliver the login in one authenticated response. Block submission until both
+// handlers load, including when a browser extension blocks a required script.
+let page = html.replace('id="key"', 'id="key" disabled')
+  .replace('<button class="primary">Unlock</button>', '<button class="primary" disabled>Unlock</button>')
+  .replace("Authorized administrators only.", "Loading secure sign-in… If this stays visible, reload the page.");
+for (const [tag, path] of html.matchAll(/<script src="(\/[a-z/-]+\.js)(?:\?[^"]*)?"><\/script>/g)) {
+  const source = await read(out + path);
+  if (/<\/script/i.test(source)) throw Error("Unsafe inline script");
+  page = page.replace(tag, () => '<script nonce="MW_REQUEST_NONCE">' + source + '</script>');
+}
+if (page.includes('<script src=')) throw Error("Unpackaged sign-in script");
+await writeFile(out + "/index.html", page);
 const source = await readFile("web/pilot.js", "utf8");
 const start = source.indexOf("function appSpec("),
   end = source.indexOf("function startEnrollment(");

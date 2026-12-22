@@ -90,9 +90,23 @@ async function handle(request, env, ctx) {
       ).test(mime)
     )
       return deny(404);
-    return new Response(file.body, {
-      headers: { ...policy, "Content-Type": mime },
-    });
+    // Only the authenticated owner gets this hint. Never send a credential ID.
+    let body = file.body;
+    const headers = { ...policy, "Content-Type": mime };
+    if (url.pathname === "/" && request.method === "GET") {
+      const enrolled = await p.first(
+        "SELECT 1 FROM official_owner_key WHERE slot=1 AND owner=?", owner,
+      );
+      const nonce = crypto.randomUUID().replaceAll("-", "");
+      headers["Content-Security-Policy"] = policy["Content-Security-Policy"].replace(
+        "script-src 'self'", "script-src 'self' 'nonce-" + nonce + "'",
+      );
+      body = (await file.text()).replaceAll("MW_REQUEST_NONCE", nonce).replace(
+        '<form id="adminLogin">',
+        '<form id="adminLogin" data-passkey="' + (enrolled ? "ready" : "none") + '">',
+      );
+    }
+    return new Response(body, { headers });
   }
   p.ctx = ctx;
   p.official = p.publicReview = p.roadFares = true;

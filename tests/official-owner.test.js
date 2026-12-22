@@ -232,7 +232,7 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
       ADMIN_ACCESS_AUD: aud,
       ASSETS: {
         fetch: () =>
-          new Response("admin", { headers: { "Content-Type": "text/html" } }),
+          new Response('<form id="adminLogin">', { headers: { "Content-Type": "text/html" } }),
       },
     };
     const get = (url = origin, assertion = jwt, bindings = cfg) =>
@@ -276,6 +276,15 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
     }
     const page = await get();
     assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /data-passkey="none"/);
+    if (shared) {
+      const nonce = page.headers.get("Content-Security-Policy").match(/'nonce-([a-f0-9]+)'/)[1];
+      assert.equal(html.includes("MW_REQUEST_NONCE"), false);
+      assert.equal(html.includes("<script src="), false);
+      assert.equal(html.split('<script nonce="' + nonce + '">').length - 1, 7);
+      assert.equal((await get()).headers.get("Content-Security-Policy").includes(nonce), false);
+    }
     assert.match(page.headers.get("Cache-Control"), /no-store/);
     assert.match(
       page.headers.get("Content-Security-Policy"),
@@ -332,7 +341,10 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
     const earlyToken = (await early.json()).token;
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,200);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie,{"Cf-Access-Jwt-Assertion":""})).status,403);
+    assert.equal((await act({op:"ownerPair"},earlyToken,"")).status,403);
+    assert.equal((await act({op:"ownerPair"},earlyToken,earlyCookie)).status,200);
     assert.equal((await act({op:"lock"},earlyToken,earlyCookie)).status,200);
+    assert.equal((await act({op:"ownerPair"},earlyToken,earlyCookie)).status,403);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,403);
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,0);
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM audit WHERE action='ownerBackupVerified'").get().n,1);
@@ -380,6 +392,7 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
         0,
         Date.now(),
       );
+    assert.match(await (await get()).text(), /data-passkey="ready"/);
     const enrolled = await (await act({ op: "ownerBegin" })).json();
     assert.equal(enrolled.rpId, "matiwheels.com");
     assert.equal(enrolled.userVerification, "required");

@@ -2526,7 +2526,7 @@ export class Pilot {
           digest,
           Date.now(),
         );
-      if(q.op==="ownerPair" && this.env.OFFICIAL_DB && !this.env.ownerGateway)return issuePair(this);
+      if(q.op==="ownerPair" && this.env.OFFICIAL_DB && (!this.env.ownerGateway || this.env.dedicatedAdmin === true))return issuePair(this);
       if(q.op.startsWith("alert")){
 
         return center(this,q,"admin","admin",digest,owner.expires);
