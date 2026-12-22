@@ -684,7 +684,22 @@ globalThis.matiLocations = [
 ["Tamisan Barangay Hall (6.8456, 126.2950)",6.845603,126.294956,"Townhall"],
 ["Tamisan Covered Court",6.847895,126.29839,"Sports centre"],
 ["Tamisan Covered Court (6.8457, 126.2951)",6.845716,126.295055,"Sports centre"],
-["Tamisan Elementary School",6.843535,126.298119,"School"]
+["Tamisan Elementary School",6.843535,126.298119,"School"],
+["Calasagan",7.007103,126.135128,"Hamlet"],
+["Calasagan Elementary School",7.008184,126.133137,"School"],
+["Taguibo Elementary School",7.034459,126.206351,"School"],
+["Taguibo Agricultural Vocational High School",7.035454,126.206179,"School"],
+["Talucanga Elementary School",6.462261,126.215497,"School"],
+["Bait",7.072221,126.277843,"Hamlet"],
+["D. Andan Primary School",7.071262,126.275552,"School"],
+["Travaasa Yoga",6.897313,126.295481,"Sports centre"],
+["Bobon National High School",6.868905,126.325902,"School"],
+["Mayo National High School",7.005383,126.333847,"School"],
+["Vicente Almario, Sr. Memorial School",7.005916,126.334121,"School"],
+["Bobon Elementary School",6.867494,126.326562,"School"],
+["Badas-Culian Road · Badas",6.939761,126.188638,"Street · approximate"],
+["Mamali-Macambol Road · Macambol",6.86972,126.174706,"Street · approximate"],
+["Dahican-Bobon Road · Bobon",6.868841,126.323209,"Street · approximate"]
 ];
 
 // Presentation/search only. Never reorder or remove persisted location IDs.
@@ -894,6 +909,8 @@ globalThis.matiPlaceSearch = (() => {
       ].filter(Boolean).join(', ');
       entry.key = normalize([entry.raw, entry.name, entry.area, entry.detail, entry.barangay, brgyText,
         entry.addressHint, entry.category, categoryWords(entry.category), ...entry.aliases,
+        entry.barangay === 'Langka' ? 'Lanca' : '',
+        entry.barangay === 'Don Salvador Lopez, Sr.' ? 'DSL' : '',
         'Mati City Davao Oriental'].join(' '));
       entry.tokens = entry.key.split(' ').filter(Boolean);
       entry.nameKeys = [entry.name, entry.raw, ...entry.aliases].map(normalize).filter(Boolean);

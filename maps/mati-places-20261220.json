@@ -1,0 +1,171 @@
+{
+  "source": "https://tiles.openfreemap.org/planet/20261220_080001_pt/",
+  "attribution": "OpenFreeMap · OpenMapTiles · © OpenStreetMap contributors, ODbL 1.0",
+  "entries": [
+    {
+      "id": 685,
+      "name": "Calasagan",
+      "lat": 7.007103,
+      "lon": 126.135128,
+      "category": "Hamlet",
+      "barangay": "Sanghay",
+      "tile": "14/13933/7873.pbf",
+      "layer": "place",
+      "feature": 80232640251
+    },
+    {
+      "id": 686,
+      "name": "Calasagan Elementary School",
+      "lat": 7.008184,
+      "lon": 126.133137,
+      "category": "School",
+      "barangay": "Sanghay",
+      "tile": "14/13932/7872.pbf",
+      "layer": "poi",
+      "feature": 9748872742
+    },
+    {
+      "id": 687,
+      "name": "Taguibo Elementary School",
+      "lat": 7.034459,
+      "lon": 126.206351,
+      "category": "School",
+      "barangay": "Taguibo",
+      "tile": "14/13936/7871.pbf",
+      "layer": "poi",
+      "feature": 115459983
+    },
+    {
+      "id": 688,
+      "name": "Taguibo Agricultural Vocational High School",
+      "lat": 7.035454,
+      "lon": 126.206179,
+      "category": "School",
+      "barangay": "Taguibo",
+      "tile": "14/13936/7871.pbf",
+      "layer": "poi",
+      "feature": 115459993
+    },
+    {
+      "id": 689,
+      "name": "Talucanga Elementary School",
+      "lat": 6.462261,
+      "lon": 126.215497,
+      "category": "School",
+      "barangay": "Luban",
+      "tile": "14/13936/7897.pbf",
+      "layer": "poi",
+      "feature": 158850133
+    },
+    {
+      "id": 690,
+      "name": "Bait",
+      "lat": 7.072221,
+      "lon": 126.277843,
+      "category": "Hamlet",
+      "barangay": "Don Salvador Lopez, Sr.",
+      "tile": "14/13940/7869.pbf",
+      "layer": "place",
+      "feature": 90243764881
+    },
+    {
+      "id": 691,
+      "name": "D. Andan Primary School",
+      "lat": 7.071262,
+      "lon": 126.275552,
+      "category": "School",
+      "barangay": "Don Salvador Lopez, Sr.",
+      "tile": "14/13939/7869.pbf",
+      "layer": "poi",
+      "feature": 9751694872
+    },
+    {
+      "id": 692,
+      "name": "Travaasa Yoga",
+      "lat": 6.897313,
+      "lon": 126.295481,
+      "category": "Sports centre",
+      "barangay": "Bobon",
+      "tile": "14/13940/7877.pbf",
+      "layer": "poi",
+      "feature": 126122982041
+    },
+    {
+      "id": 693,
+      "name": "Bobon National High School",
+      "lat": 6.868905,
+      "lon": 126.325902,
+      "category": "School",
+      "barangay": "Bobon",
+      "tile": "14/13941/7878.pbf",
+      "layer": "poi",
+      "feature": 131118583
+    },
+    {
+      "id": 694,
+      "name": "Mayo National High School",
+      "lat": 7.005383,
+      "lon": 126.333847,
+      "category": "School",
+      "barangay": "Mayo",
+      "tile": "14/13941/7872.pbf",
+      "layer": "poi",
+      "feature": 130742463
+    },
+    {
+      "id": 695,
+      "name": "Vicente Almario, Sr. Memorial School",
+      "lat": 7.005916,
+      "lon": 126.334121,
+      "category": "School",
+      "barangay": "Mayo",
+      "tile": "14/13941/7872.pbf",
+      "layer": "poi",
+      "feature": 130742473
+    },
+    {
+      "id": 696,
+      "name": "Bobon Elementary School",
+      "lat": 6.867494,
+      "lon": 126.326562,
+      "category": "School",
+      "barangay": "Bobon",
+      "tile": "14/13941/7878.pbf",
+      "layer": "poi",
+      "feature": 131118573
+    },
+    {
+      "id": 697,
+      "name": "Badas-Culian Road · Badas",
+      "lat": 6.939761,
+      "lon": 126.188638,
+      "category": "Street · approximate",
+      "barangay": "Badas",
+      "tile": "14/13935/7875.pbf",
+      "layer": "transportation_name",
+      "feature": 2975200272
+    },
+    {
+      "id": 698,
+      "name": "Mamali-Macambol Road · Macambol",
+      "lat": 6.86972,
+      "lon": 126.174706,
+      "category": "Street · approximate",
+      "barangay": "Macambol",
+      "tile": "14/13934/7878.pbf",
+      "layer": "transportation_name",
+      "feature": 3016055840
+    },
+    {
+      "id": 699,
+      "name": "Dahican-Bobon Road · Bobon",
+      "lat": 6.868841,
+      "lon": 126.323209,
+      "category": "Street · approximate",
+      "barangay": "Bobon",
+      "tile": "14/13941/7878.pbf",
+      "layer": "transportation_name",
+      "feature": 9037535082
+    }
+  ]
+}
