@@ -33,3 +33,42 @@ test('changing stops during a route request discards the response',async()=>{
  assert.equal(button.disabled,false)
  assert.equal(button.textContent,'Show road route')
 })
+
+test('a passenger fare preview requests and draws the selected TomTom road, while normal quotes stay compact',async()=>{
+ const source=readFileSync('cloud/routing.js','utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'')
+ const ctx={URL,URLSearchParams,AbortSignal,TextDecoder,stops:[],within:()=>true,sign:async()=>'',loadNavConfig:async()=>null,
+  check:(ok,message)=>assert.ok(ok,message),recordNavTelemetry:async()=>{}}
+ vm.runInNewContext(source+`
+ routingConfig=()=>({enabled:true})
+ providerOrder=()=>['tomtom']
+ reserveProvider=async()=>null
+ outcome=async()=>{}
+ `,ctx)
+ const from=[6.95,126.2],to=[6.96,126.21]
+ const road=[[126.2,6.95],[126.2,6.96],[126.21,6.96]]
+ const env={TOMTOM_API_KEY:'fixture'}
+ const ask=(includePath,fetcher)=>ctx.requestFareDistance({},env,{from,to,vehicle:0,includePath},10000,fetcher)
+ const row=(lengthInMeters,points)=>({summary:{lengthInMeters,travelTimeInSeconds:180},
+  legs:[{points:points.map(([longitude,latitude])=>({longitude,latitude}))}]})
+ let mode
+ const result=await ask(true,async url=>{
+  mode=new URL(url).searchParams.get('routeRepresentation')
+  return Response.json({routes:[row(500,[[0,0],[1,1]]),row(3300,[road[0],road[2]]),row(2200,road)]})
+ })
+ assert.equal(mode,'polyline')
+ assert.equal(result.meters,2200)
+ assert.deepEqual(JSON.parse(JSON.stringify(result.roadPath)),road)
+ const lines=[]
+ const map={passenger:true,edit:true,tripInfo:null,m:{},link:null,fitTrip(){},
+  L:{polyline:path=>lines.push(path),layerGroup:()=>({addTo(){return this}})}}
+ vm.runInNewContext(streets.slice(streets.indexOf(' let bookingPath='),streets.indexOf(' function show(a,b,pin'))+
+  "bookingStops='[[6.95,126.2],[6.96,126.21]]'",map)
+ assert.equal(map.bookingRoad(result.roadPath),true)
+ assert.equal(JSON.stringify(lines[1]),JSON.stringify([from,[6.96,126.2],to]))
+ const compact=await ask(false,async url=>{
+  mode=new URL(url).searchParams.get('routeRepresentation')
+  return Response.json({routes:[{summary:row(2200,road).summary}]})
+ })
+ assert.equal(mode,'summaryOnly')
+ assert.equal(compact.roadPath,undefined)
+})
