@@ -91,7 +91,7 @@ function historyPage(body,filter=0){
  const rows=t.history
  const hero=part(body,'div','rideSummary')
  part(hero,'small','eyebrow',rows.some(r=>r.monetized)?'Fares · Last 10 rides':'Estimated fares · Last 10 rides')
- if(t.productionMode){
+ if(t.productionMode&&!t.controlledBooking){
   const spot=part(body,'div','')
   fleetAPI('partnerSpot').then(({label})=>{
    if(!label||!spot.isConnected)return
@@ -144,7 +144,7 @@ function receiptPage(h){
  const paper=part(body,'article','paper')
  const mark=part(part(paper,'div','wordmark'),'span','mwMark','Mati')
  part(mark,'span','','Wheels')
- part(paper,'small','',t.productionMode?'MatiWheels · '+(h.invoice?'Group Ride invoice':'Receipt'):'Trip summary · No payment collected')
+ part(paper,'small','',h.testRide?'Test ride · No payment':t.productionMode?'MatiWheels · '+(h.invoice?'Group Ride invoice':'Receipt'):'Trip summary · No payment collected')
  const details=h.receipt||{}, car=details.vehicle
  const vehicle=[vehicles[h.v],car?.color,car?.make,car?.model,car?.year,car?.number].filter(Boolean).join(' · ')
  const extra=h.extra||0
@@ -158,6 +158,11 @@ function receiptPage(h){
    ['Subtotal',money((bill.total+bill.discount)/100)],['MatiWheels discount ('+bill.percent+'%)','−'+money(bill.discount/100)],
    ['Payment',bill.complete?'Cash · Confirmed':'Pending'],['Total paid',money(bill.total/100)])
  }
+ if(h.testRide){
+  const start=rows.findIndex(([label])=>label.startsWith('Payment'))
+  if(start>=0)rows.splice(start)
+  rows.push(['Simulated fare',money(h.fare)],['Amount paid',money(0)])
+ }
  for(const [label,value] of rows){
  if(label==='Pickup'){itinerary(paper,h);continue}
  if(label==='Drop-off')continue
@@ -165,7 +170,7 @@ function receiptPage(h){
  part(row,'span','',label)
  part(row,'strong','',value)
  }
- const text=['MatiWheels · '+(h.invoice?'Group Ride invoice':'Receipt')+(t.productionMode?'':' · No payment collected'),...rows.map(r=>r.join(': '))].join('\n')
+ const text=[h.testRide?'Test ride · No payment':'MatiWheels · '+(h.invoice?'Group Ride invoice':'Receipt')+(t.productionMode?'':' · No payment collected'),...rows.map(r=>r.join(': '))].join('\n')
  const controls=part(body,'div','actions')
  if(navigator.share)add(controls,'Share',async()=>{
  try{await navigator.share({title:'MatiWheels receipt',text})}catch(e){if(e.name!=='AbortError')part(body,'p','','Sharing unavailable. Use Download instead.')}
@@ -186,7 +191,7 @@ function receiptPage(h){
 function walletBreakdown(body,gross,cost,completed){
  const card=part(body,'section','mwWalletBreakdown');
  const top=part(card,'div','mwWalletSectionTop');
- part(top,'h3','','Earnings breakdown');
+ part(top,'h3','',t.controlledBooking?'Simulated earnings':'Earnings breakdown');
  part(top,'small','','Last 10 rides');
  const count=part(card,'div','mwWalletCount',completed+' completed '+(completed===1?'ride':'rides')+' in this history');
  for(const [id,label,value] of [['gross','Gross fares',gross],['commission','Commission deducted',cost],['net','Net earnings',gross-cost]]){
@@ -206,17 +211,18 @@ function walletPage(body){
  part(intro,'p','',t.service?'Non-cash credits are separate from paid service credits.':'Track your commission credits and ride earnings.');
  const hero=part(body,'section','mwWalletHero');
  const head=part(hero,'div','mwWalletHeroTop');
- part(head,'span','','Commission credit');
+ part(head,'span','',t.controlledBooking?'Test credits':'Commission credit');
  const mark=part(head,'span','mwWalletIcon');
  mark.innerHTML=symbols.wallet;
  mark.setAttribute('aria-hidden','true');
  part(hero,'strong','mwWalletBalance',money(t.balance/100)).id='walletBalance';
- part(hero,'p','','Available for commission fees and sponsored placement.');
+ part(hero,'p','',t.controlledBooking?'One-time ₱500 for test commissions. No cash value, top-ups or automatic refills.':'Available for commission fees and sponsored placement.');
  const rate=part(hero,'div','mwWalletRate');
  rate.hidden=!!t.service;
  part(rate,'span','','Commission rate · New requests');
  part(rate,'strong','',t.currentRate+'%').id='walletRate';
  walletBreakdown(body,gross,cost,completed);
+ if(t.controlledBooking)return
  const promo=part(body,'section','mwWalletPromo');
  const promoTop=part(promo,'div','mwWalletSectionTop');
  part(promoTop,'h3','','Sponsored placement');
@@ -251,7 +257,7 @@ function driverEarningsPage(body){
  $('sheet').dataset.page='earnings';
  const rows=t.history||[],gross=fees(rows),cost=costs(rows),completed=rows.filter(h=>h.s===6).length;
  const summary=part(body,'section','mwWalletHero');
- part(summary,'span','mwTestTag','ESTIMATED EARNINGS');
+ part(summary,'span','mwTestTag',t.controlledBooking?'TEST RIDES · NO PAYOUT':'ESTIMATED EARNINGS');
  part(summary,'p','','Net earnings · Last 10 rides');
  part(summary,'strong','mwWalletBalance',money(gross-cost));
  part(summary,'p','',completed+' completed '+(completed===1?'ride':'rides'));

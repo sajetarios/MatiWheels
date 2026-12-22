@@ -1006,3 +1006,48 @@ test('Separate compiled environments reject each other’s sessions and enforce 
   }
   DB.sqlite.close();pilot.sqlite.close();
 })
+
+test("Controlled official booking uses test credits once and never settles money",async t=>{
+ const {db,env:{MW_MEDIA,MW_ADMIN_KEY,MW_PEPPER,...base}}=await dispatchFixture(t,{d1:4});
+ const {default:handler}=await import('../out/official/_worker.js');
+ db.sqlite.exec(readFileSync('cloud/official-identity.sql','utf8'));
+ const env={OFFICIAL_DB:db,OFFICIAL_MEDIA:MW_MEDIA,OFFICIAL_PEPPER:MW_PEPPER,
+   OFFICIAL_ADMIN_KEY:MW_ADMIN_KEY,MW_PRODUCTION_MODE:'true',ORS_API_KEY:base.ORS_API_KEY,MW_ENABLE_FARE_CACHE:'true'};
+ const call=async(index,op,args={},status=200)=>{
+   const r=await api(env,{role:index===4?'driver':'passenger',op,...args},
+     {handler,path:'/api/app',origin:'https://app.matiwheels.com',token:String(index).repeat(64)});
+   assert.equal(r.status,status,op+" "+r.data.error);
+   return r.data;
+ };
+ const reset=()=>db.sqlite.exec("UPDATE accounts SET profile=json_set(profile,'$.balance',0) WHERE id='d1'");
+ reset();
+ for(let i=0;i<2;i++)assert.equal((await call(4,'get')).balance,50000);
+ assert.equal((await call(1,'get')).controlledBooking,true);
+ for(const op of ['request','offerPayment','confirmPayment','buyCredit'])await call(1,op,{},403);
+ const q={a:0,b:1,v:0,n:1,carSeats:4,method:'Test',consent:true};
+ for(const method of ['Cash','GCash','QRPh','Maya'])await call(1,'requestTestRide',{...q,method},403);
+ const {priceQuote}=await call(1,'fareQuote',q);
+ const first=await call(1,'requestTestRide',{...q,priceQuote});
+ await call(1,'cancel',{id:first.trip.id,s:1});
+ assert.equal((await call(4,'get')).balance,50000);
+ const {trip}=await call(1,'requestTestRide',{...q,priceQuote});
+ assert.equal(trip.testRide,true);
+ const id=trip.id,matchingFix={pos:dispatchStops[0],accuracy:9,time:Date.now()};
+ await call(4,'accept',{id,matchingFix:{...matchingFix,accuracy:80}},409);
+ await call(4,'accept',{id,matchingFix});
+ for(const s of [2,3,4])await call(4,'advance',{id,s});
+ await call(4,'advance',{id,s:4},409);
+ const h=(await call(1,'get')).history[0];
+ assert.equal(h.s,6);
+ assert.equal(h.testRide,true);
+ assert.equal(h.receipt.amountPaidCents,0);
+ assert.equal((await call(4,'get')).balance,48400);
+ db.sqlite.exec("UPDATE accounts SET profile=json_set(profile,'$.check.state','pending'),rev=rev+1 WHERE id='d1'");
+ const pending=await call(1,'requestTestRide',{...q,priceQuote});
+ assert.equal(pending.trip.search.waiting,true);
+ assert.equal(db.sqlite.prepare("SELECT count(*) n FROM rides WHERE stage<6").get().n,0);
+ db.sqlite.exec("UPDATE accounts SET profile=json_set(profile,'$.check.state','approved'),rev=rev+1 WHERE id='d1'");
+ for(const table of ['payment_intents','revenue_entries'])assert.equal(db.sqlite.prepare('SELECT count(*) n FROM '+table).get().n,0);
+ reset();
+ assert.equal((await call(4,'get')).balance,0);
+});
