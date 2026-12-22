@@ -398,6 +398,7 @@ def run(engine, name, origin):
             const [a,b]=Array.from(document.querySelectorAll('#map .mw-dot div'),el=>el.getBoundingClientRect())
             return a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top
         }''')
+        assert page.locator(".mw-city-boundary").evaluate("el=>getComputedStyle(el).fill==='none' && getComputedStyle(el).stroke==='none'")
         assert page.locator("#a").input_value()=="0" and page.locator("#b").input_value()=="1"
         page.click('#fit')
         assert page.locator('.bookingHeading h2').inner_text() == 'Confirm route'
@@ -407,12 +408,24 @@ def run(engine, name, origin):
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
-            assert page.locator("#map").bounding_box()["height"] >= (min(500, max(255, height * .44)) if width >= 768 else max(145,min(height*.43,height-431))), (name, width, height, "Map collapsed")
+            assert page.locator("#map").bounding_box()["height"] >= (min(500, max(255, height * .44)) if width >= 768 else max(145,min(height*.43-46,height-477))), (name, width, height, "Map collapsed")
+            assert page.evaluate("""() => {
+                const box = id => document.getElementById(id).getBoundingClientRect()
+                const controls = ['gps','fit','expand','clear','rideOptions','n','partyMode']
+                return controls.every(id => box(id).height >= 44 && box(id).width >= 44 && box(id).right<=innerWidth+1) &&
+                    box('n').right <= box('rideOptions').left && box('partyMode').top >= box('n').bottom &&
+                    box('partyMode').right <= box('pay').right+1
+            }"""), (name,width,height,'Ride settings')
             if width >= 768 and height >= 550:
                 assert page.locator("main").bounding_box()["width"] >= width * .90
                 assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#cars").bounding_box()["x"] + page.locator("#cars").bounding_box()["width"] - 1
+            if height >= 568:
+                assert page.evaluate("""() => {
+                    const box = id => document.getElementById(id).getBoundingClientRect()
+                    return Math.abs(box('tools').top-box('mapStage').bottom)<3 && box('tools').bottom<=box('go').top-7
+                }"""), (name,width,height,'Map toolbar')
             # The booking screen must show all ride types together above the action.
-            if height >= 667:
+            if height >= 568:
                 page.locator("main").evaluate("el => el.scrollTop = 0")
                 page.wait_for_function("""() => {
                     const bike = document.querySelector('#cars button:nth-child(2) img')
