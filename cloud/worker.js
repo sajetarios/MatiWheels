@@ -2554,7 +2554,7 @@ export class Pilot {
     // Only the verified admin host maps /session to this internal route.
     if (this.env.dedicatedAdmin && this.env.dedicatedSession) {
       check(path === "/admin/placements" && this.env.ownerGateway &&
-        ["unlock", "list", "ownerBegin", "ownerRegister", "safetyCount"].includes(q.op) &&
+        ["unlock", "list", "ownerBegin", "ownerRegister", "safetyCount", "readReview"].includes(q.op) &&
         typeof q.sessionProof === "string" && /^[a-zA-Z0-9._-]*$/.test(q.sessionProof),
         "Owner sign-in required.", 403);
       token = q.sessionProof;

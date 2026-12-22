@@ -874,16 +874,30 @@ function verificationTools(row,info,d) {
   el(review,"small","Review on a private screen. Check the person, vehicle, identifiers, ownership, applicable permits and valid dates against the originals. Return unclear or incomplete submissions.");
   const replacements=new Set();
   const privateBox=el(review,"div","");
+  let generation=0;
   const open=button(review,"Open private documents",async()=>{
-    const session=key;
+    const session=key, request=++generation;
+    const current=()=>request===generation && review.isConnected && review.open && key===session && !document.hidden;
     open.disabled=true;
     privateBox.replaceChildren();
     try{
-      const res=await fetch("/admin/placements",{method:"POST",headers:{Authorization:"Bearer "+session,"Content-Type":"application/json","X-MW-Browser":location.protocol==="https:"?"1":"0"},
-        body:JSON.stringify({op:"readReview",id,revision}),signal:AbortSignal.timeout(30000)});
+      const res=await fetch(privateConsole?"/session":"/admin/placements",{
+        method:"POST",credentials:"same-origin",cache:"no-store",redirect:"manual",
+        referrerPolicy:"same-origin",
+        headers:{...(privateConsole?{}:{Authorization:"Bearer "+session}),
+          "Content-Type":"application/json","X-MW-Browser":location.protocol==="https:"?"1":"0"},
+        body:JSON.stringify({op:"readReview",id,revision,...(privateConsole?{sessionProof:session}:{})}),
+        signal:AbortSignal.timeout(30000)
+      });
+      if(res.type==="opaqueredirect" || res.status===401 || res.status===403 ||
+         res.headers.get("content-type")?.includes("text/html"))
+        throw Error("Sign in again to open private documents.");
+      if(res.status>=500)throw Error("Document service unavailable. Try again shortly.");
       const data=await res.json();
-      if(!review.isConnected || !review.open || key!==session || document.hidden)return;
+      if(!current())return;
       if(!res.ok)throw Error(data.error||"Refresh the list and try again.");
+      if(!data?.proof || !data.fields || !data.images || !Object.keys(data.images).length)
+        throw Error("Incomplete document response. Refresh the list and try again.");
       el(privateBox,"p","Open each photo below before approving. If any details do not match, return the application for corrections.");
       for(const [label,value] of Object.entries(data.fields))el(privateBox,"p",label+" · "+value);
       const inspected=new Set();
@@ -938,10 +952,14 @@ function verificationTools(row,info,d) {
       updateApproval();
       open.hidden=true;
       button(privateBox,"Hide documents",clear);
-    }catch(e){if(key===session)privateBox.textContent=e.message}
+    }catch(e){
+      if(current())privateBox.textContent=["TypeError","AbortError","TimeoutError","SyntaxError"].includes(e.name)
+        ?"Could not load documents. Check your connection and try again. If this continues, sign in again."
+        :e.message;
+    }
     finally{open.disabled=false}
   });
-  function clear(){privateBox.replaceChildren();open.hidden=false}
+  function clear(){generation++;privateBox.replaceChildren();open.hidden=false}
   privateBox.dataset.privateReview="";
   review.addEventListener("toggle",()=>{if(!review.open)clear()});
   privateBox.addEventListener("clearReview",clear);
