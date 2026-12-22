@@ -31,7 +31,7 @@ def exercise(engine,name):
         wait("document.querySelector('#carName')?.textContent==='Vios'")
         pg.click('#saveRoute');pg.click('#dock button:nth-child(3)')
         pg.get_by_text('Remove route').wait_for();pg.click('#close')
-        pg.select_option('#n','3');pg.click('#go')
+        pg.select_option('#n','3');pg.click('#go');pg.click('#go');pg.click('#go')
         wait("confirmedCar?.driver==='Mika'")
         pg.click('#rdNext');pg.get_by_text('Not enough seats.',exact=False).wait_for()
         assert pg.locator('#rdBook').is_disabled()
@@ -50,7 +50,7 @@ def exercise(engine,name):
         pg.once('dialog',lambda d:d.dismiss())
         pg.get_by_text('Approve total',exact=False).click()
         assert trip['s']==1 and trip['fare']==100
-        pg.once('dialog',lambda d:d.accept());pg.click('#cancel')
+        pg.click('#cancel');pg.get_by_text('Confirm cancellation',exact=True).click()
         wait('!t.trip')
         assert pilot.users['0']['history'][0]['extra']==0 and not pilot.trips
         assert not errs,errs
