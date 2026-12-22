@@ -230,7 +230,7 @@ def run(engine, name, origin):
     # Fail closed for all non-local resources, including OSM tiles.
     context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
     mode = {"state": "available", "long": False, "hold_get": False}
-    account = {**PASSENGER}
+    account = {**PASSENGER, "alertsAvailable": True}
     errors, requests, held_gets = [], [], []
 
     def api(route):
@@ -275,6 +275,9 @@ def run(engine, name, origin):
         else:
             route.fulfill(json=account)
 
+    context.route(origin + "/api/app", lambda route: route.fulfill(json={
+        "items": [{"event": "sample", "kind": "ride", "created": 1700000000000,
+                   "title": "Test notification", "body": "Sample ride update"}]}))
     context.route(origin + "/api/pilot", api)
     page = context.new_page()
     page.add_init_script("""window.fixes=[];
@@ -295,6 +298,14 @@ def run(engine, name, origin):
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button").count() == 5
+        bell = page.locator("#rideScroll > header .mw-bell")
+        bell.locator("span").wait_for(state="visible")
+        assert bell.locator("span").inner_text() == "1"
+        bell.click()
+        page.locator("dialog.mw-inbox[open]").wait_for()
+        page.keyboard.press("Escape")
+        page.locator("dialog.mw-inbox[open]").wait_for(state="hidden")
+        page.locator("#rideScroll").evaluate("el => el.scrollTop = 0")
         # A standalone iPhone must paint the map above and the dock below the scroller.
         page.set_viewport_size({"width": 430, "height": 932})
         page.wait_for_function("""() => {
@@ -437,6 +448,16 @@ def run(engine, name, origin):
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
+            assert bell.evaluate("""el => {
+                const button = el.getBoundingClientRect()
+                const header = el.parentElement
+                const brand = header.querySelector('strong').getBoundingClientRect()
+                const city = header.querySelector('small').getBoundingClientRect()
+                return button.width >= 44 && button.height >= 44 &&
+                    Math.abs(button.right - header.getBoundingClientRect().right) < 1 &&
+                    Math.max(brand.right, city.right) < button.left &&
+                    el.querySelector('span').getBoundingClientRect().right <= innerWidth
+            }"""), (name, width, "Passenger notification alignment")
             assert page.locator("#map").bounding_box()["height"] >= (min(500, max(255, height * .44)) if width >= 768 else max(145,min(height*.43-46,height-477))), (name, width, height, "Map collapsed")
             assert page.evaluate("""() => {
                 const box = id => document.getElementById(id).getBoundingClientRect()

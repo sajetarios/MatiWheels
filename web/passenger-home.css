@@ -767,8 +767,23 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
     scrollbar-width:none;overscroll-behavior:contain;scroll-padding:6px;
     display:flex;flex-direction:column;align-items:stretch;gap:0;
     & > *{flex:none;min-width:0}
-    & > header{order:8;padding:8px 0;min-height:48px}
-    & > footer{order:9}
+    & > header{
+     order:8;display:grid;grid-template-columns:minmax(0,1fr) auto;
+     align-items:center;gap:2px 12px;padding:12px 0 10px;margin:0;
+     & > strong{grid-area:1/1;font-size:19px;gap:5px;line-height:1.2}
+     & > strong svg{width:36px;height:22px}
+     & > small{grid-area:2/1;display:flex;align-items:center;gap:6px;color:#b7c0bd;line-height:1.4}
+     & > small::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--l)}
+     & > .mw-bell{
+      grid-area:1/2/3/3;justify-self:end;min-width:44px;min-height:44px;
+      background:#222829;border:1px solid #394041;color:#e3e9e6;
+      & > span:not([hidden]){top:-4px;right:-2px;padding-inline:4px;box-sizing:border-box}
+     }
+    }
+    & > footer{
+     order:9;margin:0;line-height:1.5;text-wrap:pretty;
+     & .releaseVersion{margin:0 0 3px;font-size:11px;color:#aab4b1}
+    }
     & > .mw-preview-traffic:not([hidden]){order:2;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px;padding:4px;background:#191f1c;border-radius:16px}
     & > .mw-preview-traffic button{padding:4px;min-width:0;min-height:44px;font-size:12px;overflow-wrap:anywhere}
     & > :is(#alert,#feedback){order:-9}
