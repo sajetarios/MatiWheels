@@ -1284,10 +1284,10 @@ $('cancel').onclick=async()=>{
  const trip=t?.trip,session=token,role=t?.role
  if(cancelPending||!trip||![1,2,3].includes(trip.s))return
  const intent={id:trip.id,s:trip.s,op:driver&&trip.s===1?'skip':'cancel'}
- if(driver || !window.mwCancelRide){if(!confirm($('cancel').textContent+'?'))return}
- else if(!await window.mwCancelRide(trip))return
  cancelPending=intent;$('cancel').disabled=true
  try{
+  if(driver || !window.mwCancelRide){if(!confirm($('cancel').textContent+'?'))return}
+  else if(!await window.mwCancelRide(trip))return
   // A background refresh must not consume a confirmed cancellation tap.
   // Its existing request timeout bounds this wait; mutations are never queued.
   const pending=callInFlight

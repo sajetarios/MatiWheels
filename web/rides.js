@@ -1059,9 +1059,15 @@ window.mwCancelRide=trip=>new Promise(resolve=>{
   radio.type='radio';radio.name='reason';radio.value=reason
   label.append(reason)
  }
- add(panel,'Keep my ride',()=>panel.close('keep')).className='primary'
- add(panel,'Confirm cancellation',()=>panel.close('cancel')).className='danger'
- panel.onclose=()=>{panel.remove();resolve(panel.returnValue==='cancel'&&t?.trip?.id===trip.id&&t.trip.s===trip.s)}
+ function finish(confirmed){
+  panel.onclose=null
+  if(panel.open)panel.close()
+  panel.remove()
+  resolve(confirmed&&t?.trip?.id===trip.id&&t.trip.s===trip.s)
+ }
+ add(panel,'Keep my ride',()=>finish(false)).className='primary'
+ add(panel,'Confirm cancellation',()=>finish(true)).className='danger'
+ panel.onclose=()=>finish(false)
  panel.showModal()
 })
 window.mwTripComplete=h=>{
