@@ -19,7 +19,11 @@ async function call(op, fields = {}, password = "") {
   return response.json();
 }
 
-if (location.origin === "https://matiwheels.com") {
+if (
+  ["https://matiwheels.com", "https://admin.matiwheels.com"].includes(
+    location.origin,
+  )
+) {
   const form = document.querySelector("#adminLogin"),
     key = form.querySelector("#key");
   const label = key.closest("label"),
@@ -43,7 +47,9 @@ if (location.origin === "https://matiwheels.com") {
     label.style.display = showKey ? "block" : "none";
     submit.style.display = showKey && !enrolling ? "block" : "none";
     fallback.style.display = showKey ? "none" : "block";
-    primary.textContent = enrolling ? "Set up Face ID" : "Sign in with Face ID";
+    primary.textContent = enrolling
+      ? "Set up a passkey"
+      : "Sign in with a passkey";
     key.disabled = !showKey;
     key.required = showKey;
     if (showKey) key.focus();
@@ -51,7 +57,7 @@ if (location.origin === "https://matiwheels.com") {
   mode(enrolling);
   note.textContent = enrolling
     ? "Enter your existing admin key, then save the passkey on this device."
-    : "Use a passkey with Face ID or your device screen lock.";
+    : "Use Face ID, Touch ID or your device screen lock.";
   fallback.onclick = () => mode(true);
   if (enrolling) {
     form.querySelector("h2").textContent = "Set up your passkey";
@@ -76,7 +82,7 @@ if (location.origin === "https://matiwheels.com") {
       if (enrolling) {
         const credential = await startRegistration({ optionsJSON });
         await call("ownerRegister", { credential, challenge }, key.value);
-        location.replace("/admin/");
+        location.replace(location.pathname);
       } else {
         const credential = await startAuthentication({ optionsJSON });
         key.value = "";

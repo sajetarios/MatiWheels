@@ -6,6 +6,7 @@ import {
 } from "@simplewebauthn/server";
 import { check, id, sign } from "./security.js";
 
+import { adminOrigin } from "./official-owner.js";
 const rpID = "matiwheels.com",
   expectedOrigin = "https://matiwheels.com";
 const verification = {
@@ -16,7 +17,13 @@ const verification = {
 const encode = (bytes) => btoa(String.fromCharCode(...bytes));
 const decode = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
 const fail = "Owner verification failed. Please try again.";
-const digest = (p, value) => sign(p.env.MW_PEPPER, "owner-passkey:" + value);
+const digest = (p, value, purpose) =>
+  sign(
+    p.env.MW_PEPPER,
+    (p.env.dedicatedAdmin && purpose !== "pair"
+      ? "admin-passkey:"
+      : "owner-passkey:") + value,
+  );
 export async function pinned(p) {
   const row = await p.first(
     "SELECT min(target) AS identity FROM audit WHERE action='ownerBootstrap' HAVING count(*)=1",
@@ -28,7 +35,7 @@ async function issue(p, owner, purpose, value) {
   p.add("DELETE FROM official_owner_challenge WHERE expires<=?", Date.now());
   p.add(
     "INSERT INTO official_owner_challenge VALUES(?,?,?,?)",
-    await digest(p, value),
+    await digest(p, value, purpose),
     purpose,
     owner,
     Date.now() + (purpose === "pair" ? 300000 : 120000),
@@ -43,7 +50,7 @@ async function consume(p, owner, purpose, value) {
   );
   const row = await p.first(
     "DELETE FROM official_owner_challenge WHERE digest=? AND purpose=? AND owner=? AND expires>? RETURNING owner",
-    await digest(p, value),
+    await digest(p, value, purpose),
     purpose,
     owner,
     Date.now(),
@@ -101,7 +108,12 @@ export async function ownerFinish(p, owner, q) {
   const register = q.op === "ownerRegister";
   await consume(p, owner, register ? "register" : "login", q.challenge);
   const response = q.credential;
-  const opts = { ...verification, expectedChallenge: q.challenge, response };
+  const opts = {
+    ...verification,
+    expectedOrigin: p.env.dedicatedAdmin ? adminOrigin : expectedOrigin,
+    expectedChallenge: q.challenge,
+    response,
+  };
   if (register) {
     const result = await verifyRegistrationResponse({
       ...opts,

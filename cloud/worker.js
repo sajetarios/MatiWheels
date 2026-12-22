@@ -189,7 +189,7 @@ const sponsorshipMessages = {
   pendingRequest: "This pending sponsorship request is no longer available. Refresh the queue.",
 };
 
-class Pilot {
+export class Pilot {
   constructor(env) {
     this.env = env;
     this.db = env.DB;
@@ -2309,6 +2309,10 @@ class Pilot {
       persistent ? Math.max(0, Math.floor(remaining / 1000)) : null));
     return {...result, token: (persistent ? "mwp." : "mwt.") + selector};
   }
+  ownerSession(token) {
+    if (this.env.dedicatedAdmin) return "admin:" + this.env.officialOwner + ":" + token;
+    return this.env.ownerGateway ? "apex:" + token : token;
+  }
   async route(request, path) {
     this.cookies = [];
     this.noticeCookies = request.headers.get("Cookie") || "";
@@ -2413,7 +2417,9 @@ class Pilot {
     if (path === "/admin/placements") {
       if (this.env.OFFICIAL_DB) {
         if (this.env.ownerGateway) {
-          this.env.officialOwner=await pinned(this);
+          const identity = await pinned(this);
+          if (this.env.dedicatedAdmin) check(identity === this.env.officialOwner,"Owner sign-in required.",403);
+          this.env.officialOwner=identity;
           if(q.op==="ownerBegin" || q.op==="ownerRegister"){
             await this.throttle(ip);
             if(q.op==="ownerRegister"){
@@ -2453,7 +2459,7 @@ class Pilot {
         const session = id() + id();
         this.add(
           "INSERT INTO owners VALUES(?,?)",
-          await sign(key,this.env.ownerGateway?"apex:"+session:session),
+          await sign(key,this.ownerSession(session)),
           Date.now() + 900000,
         );
         this.add("DELETE FROM owners WHERE expires<=?", Date.now());
@@ -2480,7 +2486,7 @@ class Pilot {
         check(/^[a-f0-9]{32}$/.test(secret || ""), "Unlock the console again.", 403);
         token = token.slice(4) + secret;
       }
-      const digest = await sign(key,this.env.ownerGateway?"apex:"+token:token);
+      const digest = await sign(key,this.ownerSession(token));
       // Only a deliberate interaction renews access. Dashboard reads never do.
       if (selector && q.op === "activity") {
         const now = Date.now();
@@ -2689,6 +2695,9 @@ export default {
     const url = new URL(request.url);
     let path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
     const appDomain = url.hostname === "app.matiwheels.com";
+    // Default closed. Legacy compatibility must be explicitly enabled during staging.
+    if (official && appDomain && env.MW_APEX_COMPAT !== 'true' && path.startsWith('/api/owner'))
+      return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
     // Keep /admin on the private origin. The apex proxy can reach only
     // these static files and the authenticated session handler.
     if (official && appDomain && path.startsWith('/api/owner/')) {

@@ -1,3 +1,4 @@
+const privateConsole = location.origin === "https://admin.matiwheels.com";
 const $ = (s) => document.querySelector(s),
   shell = $("main"),
   form = $("form");
@@ -1048,7 +1049,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       $("#notice").textContent = "Approval was not sent because the refresh failed. Refresh and confirm again.";
   }
 }
-if(location.origin==="https://matiwheels.com"){
+if(["https://matiwheels.com","https://admin.matiwheels.com"].includes(location.origin)){
   window.addEventListener("mw-owner-unlock",async event=>{
     if(busy || !document.documentElement.classList.contains("locked"))return;
     key="";
@@ -1834,19 +1835,27 @@ function draw(data, preserveInputs = true) {
   button(actions, "Lock", lock).id = "lock";
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
   if(location.origin==="https://matiwheels-official-app.pages.dev"){
-    button(sessionActions,"Set up Face ID",async()=>{
+    button(sessionActions,"Set up a passkey",async()=>{
       try {
         const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json","X-MW-Browser":"1",Authorization:"Bearer "+key},body:JSON.stringify({op:"ownerPair"})});
         const result=await res.json();
         if(!res.ok || !/^[a-f0-9]{32}$/.test(result.code))throw Error(result.error || "Setup is unavailable.");
         const link=el(sessionActions,"a","Continue on this device within 5 minutes");
-        link.href="https://matiwheels.com/admin/#pair="+result.code;
+        link.href="https://admin.matiwheels.com/#pair="+result.code;
         link.referrerPolicy="no-referrer";
         link.focus();
       }catch(error){$("#notice").textContent=error.message}
     });
   }
-  button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
+  if(privateConsole){
+    button(sessionActions,"Sign out",async()=>{
+      try {
+        await portalSessions.end("admin",key);
+        shell.replaceChildren();
+        location.replace("/cdn-cgi/access/logout");
+      } catch { $("#notice").textContent="Sign-out failed. Check your connection and try again."; }
+    });
+  } else button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   refreshSafety=null;
   refreshRecovery=null;
   if(tab!=="Safety"){
@@ -1865,6 +1874,15 @@ function draw(data, preserveInputs = true) {
     return;
   }
   if (tab === "Revenue") {
+    if (privateConsole) {
+      refresh.hidden = true;
+      const panel = el(main, "section", "", "overviewPanel");
+      el(panel, "h2", "Revenue");
+      el(panel, "p", "Paid rides, payments and monetization are disabled.");
+      el(panel, "p", "Settled rides · " + data.totals[0]);
+      button(panel, "View ledger and exports", () => selectTab("Wallet"));
+      return;
+    }
     const host=el(main,"div","","revPanel"), session=key;
     async function request(fields){
       if (!session || session!==key || !host.isConnected) throw Error("Session changed.");
@@ -2020,7 +2038,7 @@ function draw(data, preserveInputs = true) {
       }
     });
   } else if (tab === "Wallet") {
-    heading("Test credits", "Latest 60 pilot credit entries. These balances do not represent money. Paid service credits are in Revenue.");
+    heading("Test credits", privateConsole ? "Read-only history. Paid service credits are disabled." : "Latest 60 pilot credit entries. These balances do not represent money. Paid service credits are in Revenue.");
     const exportTools = el(main, "div", "", "adminExport");
     const exportBtn = el(exportTools, "button", "Export fare payments (CSV)");
     exportBtn.id = "export-fares";
@@ -2239,8 +2257,8 @@ function draw(data, preserveInputs = true) {
           );
           if (op === "approve") {
             control.dataset.approvePlacement = id;
-            control.disabled = capacity?.eligibility?.canApprove !== true;
-            control.title = control.disabled ? "Resolve the eligibility checks above, then refresh." : "Approve and activate · ₱25 test credits";
+            control.disabled = privateConsole || capacity?.eligibility?.canApprove !== true;
+            control.title = privateConsole ? "Paid placements are disabled." : control.disabled ? "Resolve the eligibility checks above, then refresh." : "Approve and activate · ₱25 test credits";
             control.setAttribute("aria-label", control.disabled ? "approve (eligibility blocked)" : "approve");
             if (control.disabled) control.setAttribute("aria-describedby", "eligibility-" + id);
             const review = info.querySelector("[data-eligibility-review]");
@@ -2273,7 +2291,7 @@ function draw(data, preserveInputs = true) {
         }
       }
       verificationTools(row,info,d);
-      if(!c.privateReview && c.state!=="registered" && !c.legacy){
+      if(!privateConsole && !c.privateReview && c.state!=="registered" && !c.legacy){
       const creditTools = disclosure(row, "Test credit", "driver-credit-" + id, "adminRecordDetail");
       el(creditTools, "small", "Pilot credit only. Paid service credits are managed in Revenue.");
       button(creditTools, "Add test credit", () => {

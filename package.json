@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node cloud/build.js",
-    "test": "npm run build && node cloud/build.js --official && node --test tests/*.test.js"
+    "test": "npm run build && node cloud/build.js --official && node cloud/build-admin.js && node --test tests/*.test.js"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "2.0.0",
