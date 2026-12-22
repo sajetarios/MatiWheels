@@ -528,11 +528,9 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
  }
 }
 html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
- & #app[data-stage="0"] #mapStage:not([data-preview=ready]) #map{background:#232c34}
- & #app[data-stage="0"] #mapStage:not([data-preview=ready]) .leaflet-tile-pane{filter:invert(.91) hue-rotate(175deg) saturate(.65)}
- & #app[data-stage="0"] #mapStage:not([data-preview=ready]) .leaflet-control-zoom a{background:#22292e;color:white}
+ & #app #mapStage:not([data-navigation]) #map{background:#232c34}
+ & #app #mapStage:not([data-navigation]) .leaflet-tile-pane > .leaflet-layer:not([style*="z-index: 4;"]){filter:invert(.91) hue-rotate(175deg) saturate(.65)}
  & #app #title:not([hidden]){font-size:22px;margin:12px 0 4px}
- & #app #tripControls .bookingProgress h2{display:none}
  & #app #tripControls .bookingProgress{margin-bottom:8px}
  & #app #tripControls .bookingProgress progress{display:block;margin:4px 0}
  & #app #tripControls .bookingProgress progress[hidden]{display:none}
@@ -552,12 +550,12 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
  & #rideDetails .rdStats>div{padding:8px;min-width:0;overflow-wrap:anywhere}
  & #rideDetails .rdTop{position:sticky;top:0;z-index:5}
  @media(max-width:767px) and (min-height:550px){
-  & #app #mapStage[data-navigation]:not(:has(.big)){height:clamp(360px,52dvh,600px)}
+  & #app #mapStage[data-navigation]:not(:has(.big)){height:calc(56dvh + 112px)}
   & #app[data-stage="1"] #mapStage:not(:has(.big)){height:40dvh}
  }
 }
 html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
- & #app #mapStage:not([data-preview=ready]):not([data-navigation]) .mw-city-boundary{fill:#123747;stroke:#35565b}
+ & #app #mapStage:not([data-navigation]) .mw-city-boundary{fill:#123747;stroke:#35565b}
  & #app #mapStage:not([data-navigation]) .leaflet-control-zoom a{background:#22292e!important;color:white!important}
  & #app #mapStage[data-navigation] .leaflet-top.leaflet-left{right:68px;bottom:27px}
  & #rideDetails .rdAlternative small{color:#495344}
