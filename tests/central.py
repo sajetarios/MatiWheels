@@ -243,9 +243,13 @@ def run(engine, name, index):
         d.click("#close")
         # The approval opens a native confirmation dialog. Focus the admin tab first.
         a.bring_to_front()
+        # Bringing the tab forward can start a presence read. Finish both
+        # reads before clicking controls that are replaced during rendering.
+        a.wait_for_function("() => !busy")
         a.get_by_text("Refresh", exact=True).click()
-        a.wait_for_timeout(200)
+        a.wait_for_function("() => !busy")
         a.locator("#admin-section").select_option("Sponsored")
+        a.wait_for_function("() => !busy")
         a.locator("[data-eligibility-review]").get_by_text("Ready to approve", exact=True).wait_for()
         assert a.locator("[data-eligibility-check='noUnfinishedRide']").get_attribute("data-passed") == "true"
         a.get_by_text("approve", exact=True).wait_for(state="visible")
@@ -254,7 +258,12 @@ def run(engine, name, index):
         placements = a.locator("aside").filter(has_text="Until")
         previous_count = placements.count()
         approve = a.get_by_text("approve", exact=True)
-        approve.click()
+        approve.scroll_into_view_if_needed()
+        with a.expect_response(lambda r: r.url.endswith("/admin/placements")
+                               and r.request.method == "POST"
+                               and r.request.post_data_json.get("op") == "approve") as decision:
+            approve.click()
+        assert decision.value.ok, decision.value.status
         approve.wait_for(state="hidden")
         placements.nth(previous_count).wait_for(state="visible")
         d.bring_to_front()
