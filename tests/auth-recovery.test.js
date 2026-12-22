@@ -1050,3 +1050,63 @@ test("Migration 0010-auth-security.sql passes strict validator and reconcile-aut
     db.sqlite.close();
   }
 });
+
+for (const role of ["passenger", "driver"]) {
+  test(role + " routine sign-ins and logout stay email-free; trust, risk and revocation are distinct", async t => {
+    const { api, sentEmails, db } = makeHarness();
+    t.after(() => db.sqlite.close());
+    const login = { role, phone: "09185552222", password: "coastal sunrise at dahican test 74" };
+    const signup = await api({ ...login, op: "signup", name: "Test Rider", v: 0, email: role+"@example.test" });
+    assert.equal(signup.status, 200);
+    const auth = { token: signup.data.token };
+    assert.equal((await api({ op:"emailVerifyOtp", role, code:extractOtp(sentEmails[0]) }, auth)).status, 200);
+    sentEmails.length = 0;
+    const normal = await api({ ...login, op:"signin" });
+    assert.equal(normal.status, 200);
+    assert.equal((await api({ op:"logout", role }, {token:normal.data.token})).status, 200);
+    assert.equal(sentEmails.length, 0);
+    const trust = { ...login, op:"signin", role:"auto", browserSession:true, remember:true, trustedDays:30 };
+    const first = await api(trust);
+    assert.equal(first.status, 200);
+    assert.deepEqual(sentEmails.map(m => m.kind), ["notice_trusted_device"]);
+    const marker = first.setCookie.match(/__Host-mw-notice-[^;]+/)[0];
+    db.sqlite.exec("DELETE FROM attempts");
+    assert.equal((await api(trust,{cookie:marker})).status, 200);
+    assert.equal(sentEmails.length, 1);
+    assert.equal((await api({op:"securityPrefs",role,securityNotify:false},auth)).status,200);
+    assert.equal((await api(trust)).status,200);
+    assert.equal(sentEmails.length,1);
+    for (let i=0;i<3;i++) {
+      assert.equal((await api({...trust,password:"wrong sample password attempt"})).status,401);
+    }
+    const count = () => db.sqlite.prepare("SELECT COUNT(*) n FROM sessions").get().n;
+    const before = count();
+    for (const mode of [role,"auto"]) {
+      const blocked = await api({...trust,role:mode},{cookie:marker});
+      assert.equal(blocked.status,403);
+      assert.equal(blocked.data.token,undefined);
+      assert.equal(count(),before);
+    }
+    assert.deepEqual(sentEmails.map(m=>m.kind),["notice_trusted_device","notice_suspicious_attempt"]);
+    assert.equal((await api({op:"logoutAll",role},auth)).status,200);
+    assert.equal(count(),0);
+    assert.equal(sentEmails.at(-1).kind,"notice_sessions_revoked");
+  });
+}
+
+test("email dashboard thresholds and optional notice reserve protect recovery codes", async t => {
+  const { emailMonitoringReport } = await import("../cloud/email.js");
+  const { db, env } = makeHarness({MW_EMAIL_DAILY_LIMIT:20, MW_EMAIL_MONTHLY_LIMIT:100});
+  t.after(() => db.sqlite.close());
+  const now = Date.now();
+  const send = kind => sendTransactionalEmail(db,env,{kind,now,to:"test@example.test",subject:"Test",text:"Test",html:"Test"});
+  for(let i=1;i<=20;i++){
+    if(i===18) assert.equal((await send("notice_trusted_device")).sent,false);
+    assert.equal((await send("otp_password_reset")).sent,true);
+    const stats = await emailMonitoringReport(db,env,now);
+    assert.equal(stats.threshold,i>=19?95:i>=17?85:i>=14?70:0);
+    assert.equal(stats.daily.remaining,20-i);
+    assert.equal(stats.byPurpose[0].total,i);
+  }
+  assert.equal((await send("otp_password_reset")).sent,false);
+});

@@ -401,6 +401,8 @@ export class Pilot {
       this.add("INSERT OR REPLACE INTO account_recovery(owner,digest,expires) VALUES(?,?,?)",row.id,digest,Date.now()+365*DAY);
     }
     this.clearAuthFailures(bucket);
+    if (reset) notify(this, row.id, "security", row.id, "Password reset",
+      "Your password was reset using a recovery code.", null, Date.now()+DAY, id());
     this.audit(op,row.id);
     await this.commit();
     if (reset) {
@@ -433,7 +435,7 @@ export class Pilot {
       const ipHash = (await sign(this.env.MW_PEPPER, "activity-ip:" + (ip || "local"))).slice(0, 16);
       stmts.push(this.sql(
         "INSERT INTO login_activity(id,owner,event,method,device_label,ip_hash,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
-        id(), owner, event, method, parseDeviceLabel(this.userAgent), ipHash, "success", now,
+        id(), owner, event, method, parseDeviceLabel(this.userAgent), ipHash, event === "signin_blocked" ? "failed" : "success", now,
       ));
       await this.db.batch(stmts);
     } catch {
@@ -473,7 +475,7 @@ export class Pilot {
     await this.throttle(ip);
     const pepper = this.env.MW_PEPPER,
       phone = await sign(pepper, "phone:" + number);
-    const acctBucket = op === "signin" ? await this.throttleAccount(role, phone) : null;
+    const acctBucket = op === "signin" ? await this.throttleAccount("client-signin", phone) : null;
     if (role === "auto") {
       const rows = await this.all(
         "SELECT id,role,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE phone=? AND role IN ('driver','passenger')", phone);
@@ -490,12 +492,13 @@ export class Pilot {
       }
       const usable = matches.filter(r => !r.disabled);
       check(usable.length, "Account suspended. Contact MatiWheels support.", 403);
-      this.clearAuthFailures(acctBucket);
       // A fresh sign-in authenticates a profile independently. Only switchMode
       // rotates an existing session and requires both profiles to be idle.
       if (usable.length === 2 && !q.choice) return { chooseMode: true };
       const selected = q.choice == null ? usable[0] : usable.find(r => r.role === q.choice);
       check(selected, "Check your sign-in details and selected profile.", 401);
+      await this.checkClientRisk(selected.id, selected.role, ip);
+      this.clearAuthFailures(acctBucket);
       this.actor = selected.id;
       for (const r of usable) this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",r.id,r.rev);
       return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+(this.trusted ? TRUST_WINDOW : DAY),op,{ip,number});
@@ -549,6 +552,7 @@ export class Pilot {
         await this.recordAuthFailure(acctBucket);
         check(false, "Check your sign-in details.", 401);
       }
+      await this.checkClientRisk(row.id, role, ip);
       this.clearAuthFailures(acctBucket);
       this.guard(
         "SELECT 1 FROM accounts WHERE id=? AND rev=?",
@@ -567,6 +571,7 @@ export class Pilot {
     if(op==="signin")await this.signInNotice(this.actor);
     this.audit(op, this.actor);
     await this.commit();
+    if (this.pendingTrustNotice) await sendAccountSecurityEmail(this, { ...this.pendingTrustNotice, role });
     if (this.recordAuthEvent) {
       await this.recordAuthEvent(this.actor, op === "signup" ? "signup" : "signin_password", {
         method: op === "signup" ? "signup" : "password", ip, digest, trusted: !!this.trusted,
@@ -587,6 +592,22 @@ export class Pilot {
   noTrip(a,b) {
     this.guard("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM rides WHERE stage<6 AND (p IN (?,?) OR d IN (?,?)))",a,b,a,b);
   }
+  async checkClientRisk(owner, role, ip) {
+    if (!this.recentFailures) return;
+    // A valid password after repeated failures must not issue a session.
+    // Keep recovery and WebAuthn available even when email is at capacity.
+    const deviceLabel = parseDeviceLabel(this.userAgent);
+    notify(this, owner, "security", owner, "Sign-in blocked",
+      deviceLabel + ". Repeated attempts detected. Review your security settings.",
+      null, Date.now()+DAY, "risk-" + Math.floor(Date.now()/300000));
+    this.audit("blockedSignIn", owner);
+    await this.commit();
+    await this.recordAuthEvent(owner, "signin_blocked", {method:"password", ip});
+    await sendAccountSecurityEmail(this, {
+      owner, role, event: "suspicious_attempt", deviceLabel, critical: true,
+    });
+    check(false, "Sign-in paused after repeated attempts. Use your passkey or recover your account. You can retry after the security pause.", 403);
+  }
   async signInNotice(owner) {
     try {
       if (await recognizeBrowser(this, owner, TRUST_WINDOW)) return;
@@ -594,6 +615,8 @@ export class Pilot {
       // A recognition failure must never suppress a security notice.
     }
     const device = parseDeviceLabel(this.userAgent);
+    if (this.trusted && this.noticeCookie && device !== "Unknown device")
+      this.pendingTrustNotice = { owner, deviceLabel: device, event: "trusted_device" };
     notify(this, owner, "security", owner, "New sign-in",
       device + ". If this wasn’t you, review your active sessions.", null, Date.now()+DAY, id());
   }
@@ -608,6 +631,7 @@ export class Pilot {
     this.audit(op,target.id);
     const proof = other ? await sign(this.env.MW_PEPPER,"mode:"+digest+":"+other.id) : undefined;
     await this.commit();
+    if (this.pendingTrustNotice) await sendAccountSecurityEmail(this, { ...this.pendingTrustNotice, role: target.role });
     await this.recordAuthEvent(
       target.id,
       op === "passkeySignin" ? "signin_passkey" : op === "switchMode" ? "switch_mode" : "signin_password",
@@ -1440,7 +1464,7 @@ export class Pilot {
       await this.recordAuthEvent(u.id, "passkey_added", { method: "webauthn", ip });
       await sendAccountSecurityEmail(this, {
         owner: u.id, role: u.role, name: u.name, event: "passkey_added",
-        deviceLabel: parseDeviceLabel(this.userAgent), detailText: added.label, critical: false,
+        deviceLabel: parseDeviceLabel(this.userAgent), detailText: added.label, critical: true,
       });
       return added;
     }
@@ -1652,7 +1676,11 @@ export class Pilot {
       }
       const endedDigest = this.session;
       this.add(op==="logoutAll"?"DELETE FROM alert_devices WHERE owner=?":"DELETE FROM alert_devices WHERE session=?",op==="logoutAll"?u.id:this.session);
-      if (op === "logoutAll") this.add("DELETE FROM sessions WHERE owner=?", u.id);
+      if (op === "logoutAll") {
+        this.add("DELETE FROM sessions WHERE owner=?", u.id);
+        notify(this, u.id, "security", u.id, "All devices signed out",
+          "All sessions for this profile have ended.", null, Date.now()+DAY, id());
+      }
       else this.add("DELETE FROM sessions WHERE digest=?", this.session);
       this.session = null;
       this.audit(op, u.id);
@@ -1662,7 +1690,7 @@ export class Pilot {
           await this.recordAuthEvent(u.id, "sessions_revoked", { method: "logout_all", ip, clearMeta: true });
           await sendAccountSecurityEmail(this, {
             owner: u.id, role: u.role, name: u.name, event: "sessions_revoked",
-            deviceLabel: parseDeviceLabel(this.userAgent), critical: false,
+            deviceLabel: parseDeviceLabel(this.userAgent), critical: true,
           });
         } else if (endedDigest) {
           await this.sql("DELETE FROM session_meta WHERE digest=?", endedDigest).run();
