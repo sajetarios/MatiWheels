@@ -101,7 +101,7 @@ body.mw-driver-home #driverStatus[data-state=online]::before { background: #b5d9
 body.mw-driver-home #driverStatus[data-state=trip]::before { background: #b6d9ed; }
 body.mw-driver-home #driverStatus:is([data-state=paused], [data-state=checking])::before { background: #edbc74; }
 body.mw-driver-home #driverStatusRow #conn { font-size: 10px; padding: 5px 7px; border-radius: 7px; color: #344e40; background: #f3f7efeb; }
-html[data-role=driver] body.mw-driver-home #nearbyDrivers { top: calc(121px + env(safe-area-inset-top)); right: 64px; left: 16px; width: fit-content; max-width: calc(100% - 90px); margin: 0; text-align: left; border-radius: 11px; padding: 6px 8px; }
+html[data-role=driver] body.mw-driver-home #nearbyDrivers { top: calc(121px + env(safe-area-inset-top)); right: 64px; left: 16px; width: fit-content; max-width: calc(100% - 90px); margin: 0; text-align: left; border-radius: 11px; padding: 0; }
 body.mw-driver-home #nearbyDrivers > div { justify-content: flex-start; }
 html[data-role=driver] body.mw-driver-home #mapStage:not([data-navigation]) .leaflet-top.leaflet-left { top: auto; bottom: calc(var(--driver-panel-height) + var(--driver-dock) - var(--driver-map-inset, 110px) + 24px); left: auto; right: 12px; }
 html[data-role=driver] body.mw-driver-home #mapStage:not([data-navigation]) :is(.leaflet-bottom, .credit) { bottom: calc(var(--driver-panel-height) + var(--driver-dock) - var(--driver-map-inset, 110px)); }
@@ -139,6 +139,16 @@ body.mw-driver-home #base { padding: 10px 0; }
 body.mw-driver-home #base > label { font-size: 12px; }
 body.mw-driver-home #zone { font-size: 16px; color: #f2f4ed; background: #2a342c; border: 1px solid #4a5945; border-radius: 12px; }
 body.mw-driver-home #base > small { display: block; margin-top: 6px; color: #aebca8; }
+body.mw-driver-home #base .driverGpsDefault { margin: 0 0 12px; }
+body.mw-driver-home #base .driverGpsDefault strong { display: block; font-size: 13px; color: #e1ecd8; }
+body.mw-driver-home #base .driverGpsDefault small { display: block; margin-top: 3px; color: #aebca8; }
+body.mw-driver-home #driverFixedLocation { margin: 0; padding: 0 11px 10px; border: 1px solid #46543f; border-radius: 12px; background: #252e25; }
+body.mw-driver-home #driverFixedLocation > summary { min-height: 44px; font-size: 12px; font-weight: 550; color: #d5dfcb; }
+body.mw-driver-home #driverFixedLocation:not([open]) { padding-bottom: 0; }
+body.mw-driver-home #driverFixedLocation p { margin: 4px 0 9px; color: #b7c6af; }
+body.mw-driver-home #driverFixedLocation > small { display: block; margin-top: 8px; color: #aebca8; }
+body.mw-driver-home #driverFixedLocation #driverFixedPoint { font-size: 11px; overflow-wrap: anywhere; }
+body.mw-driver-home #driverAvailability #driverUntil[data-gps=notice] { color: #edc39c; }
 html[data-role=driver] body.mw-driver-home #note { display: block !important; color: #bdc9b6; line-height: 1.45; margin: 8px 0; }
 html[data-role=driver] body.mw-driver-home #tools:not([hidden]) { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin: 7px 0 12px; }
 body.mw-driver-home #waitControls > p { margin: 8px 0 !important; font-size: 12px !important; color: #bdc9b6; }

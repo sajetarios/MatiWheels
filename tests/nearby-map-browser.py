@@ -91,9 +91,21 @@ def exercise(engine, engine_name):
                 page.wait_for_function("document.querySelectorAll('#map .mw-nearby-driver').length === 3")
                 for vehicle in range(3):
                     assert page.locator('#map .mw-nearby-driver[data-vehicle="' + str(vehicle) + '"]').count() == 1
+                toggle = page.locator("#nearbyDrivers summary")
+                panel = page.locator("#nearbyDrivers > div")
+                assert not panel.is_visible()
+                toggle.tap()
+                panel.wait_for(state="visible")
                 key = page.locator("#nearbyDrivers").inner_text()
                 for label in ("Car", "Motorcycle", "Pedicab"):
                     assert label in key, (role, key)
+                assert "5 km" in key
+                page.keyboard.press("Escape")
+                assert not panel.is_visible()
+                toggle.tap()
+                panel.wait_for(state="visible")
+                page.locator("#map").dispatch_event("pointerdown")
+                assert not panel.is_visible()
                 assert all("v" not in r and "carSeats" not in r and "n" not in r
                            for r in requests if r.get("op") == "nearby")
                 labels = page.locator("#map .mw-nearby-driver").evaluate_all(
@@ -131,10 +143,22 @@ def exercise(engine, engine_name):
                     assert page.locator("#map .mw-nearby-driver").count() == 3
 
                 # Session loss must clear retained locations immediately, including DOM markers.
+                # WebKit can stall on an intercepted HTTP authentication challenge.
+                # Deliver the same 401 JSON at the fetch boundary for that engine.
+                if engine_name == "webkit":
+                    page.evaluate("""() => {
+                        const realFetch = window.fetch.bind(window)
+                        window.fetch = (url, options) =>
+                            new URL(url, location.href).pathname === '/api/app'
+                            ? Promise.resolve(Response.json({error:'Synthetic session ended'}, {status:401}))
+                            : realFetch(url, options)
+                    }""")
                 access["valid"] = False
-                page.wait_for_function("!busy")
-                page.evaluate("call('get')")
-                page.wait_for_function("!token")
+                page.evaluate("""async () => {
+                    if (busy && callInFlight) await callInFlight.done
+                    if (token) await call('get')
+                }""")
+                assert page.evaluate("!token"), (role, errors, page.locator("#alert").text_content(), [r.get("op") for r in requests[-4:]])
                 assert page.locator("#map .mw-nearby-driver").count() == 0
                 assert not page.locator("#nearbyDrivers").is_visible()
                 assert not errors, errors
