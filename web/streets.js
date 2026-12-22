@@ -383,6 +383,53 @@ function matiMapMask(){
  return rings
 }
 
+// Nearby vehicle markers use only the public map fields. The location remains
+// anchored to its confirmed point even when collocated badges are spread apart.
+const mwNearbyVehicles=(()=>{
+ const names=['Car','Motorcycle','Pedicab']
+ const paths=[
+  '<path d="m5 10 2-5h10l2 5M4 10h16v8H4zM7 18v2m10-2v2M7 13h1m8 0h1M7 10h10"/>',
+  '<circle cx="5" cy="17" r="3"/><circle cx="19" cy="17" r="3"/><path d="m5 17 4-8h5l5 8M8 11l5 6H5m9-8-1-4h3M8 8h3"/>',
+  '<circle cx="5" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M5 18 9 9h4v9H5m8-12h8v9h-8M12 6V3h9M8 9H6m4 0 3 9"/>'
+ ]
+ const icon=vehicle=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[vehicle]+'</svg>'
+ function normalize(rows,now=Date.now()){
+  const found=new Map()
+  for(const row of Array.isArray(rows)?rows:[]){
+   if(!row||typeof row.ref!=='string'||!row.ref||row.ref.length>160||!Number.isInteger(row.vehicle)||!names[row.vehicle]||
+      !Array.isArray(row.point)||row.point.length!==2||!row.point.every(Number.isFinite)||Math.abs(row.point[0])>90||Math.abs(row.point[1])>180||
+      !Number.isFinite(row.availableUntil)||row.availableUntil<=now||!Number.isFinite(row.locationAt)||row.locationAt<=0)continue
+   found.set(row.ref,{ref:row.ref,vehicle:row.vehicle,point:row.point.slice(),locationAt:row.locationAt,availableUntil:row.availableUntil,
+    stationary:row.stationary===true||now-row.locationAt>=30000,own:row.own===true,status:row.status==='busy'?'busy':'available'})
+  }
+  const result=[...found.values()].sort((a,b)=>a.ref.localeCompare(b.ref)),groups=new Map()
+  for(const row of result){
+   const key=row.point.map(value=>value.toFixed(5)).join(',')
+   const group=groups.get(key)||[];group.push(row);groups.set(key,group)
+  }
+  for(const group of groups.values())for(const [i,row] of group.entries()){
+   // Reserve the center for pickup/drop-off and matched-trip markers. The
+   // upper fan clears A's raised badge and stays above the booking sheet.
+   const angle=group.length===1?0:i*Math.PI/(group.length-1)
+   const radius=Math.max(60,Math.ceil((group.length-1)*46/Math.PI))
+   row.offset=[Math.round(Math.cos(angle)*radius),-Math.round(Math.sin(angle)*radius)]
+  }
+  return result
+ }
+ function label(row,now=Date.now()){
+  const minutes=Math.max(0,Math.floor((now-row.locationAt)/60000))
+  const time=minutes?minutes+' min ago':'just now'
+  return (row.own?'You · ':'')+names[row.vehicle]+' · '+(row.status==='busy'?'Busy':'Online')+' · '+
+   (row.stationary?'Last confirmed location, ':'Location updated ')+time
+ }
+ function html(row){
+  const offset=row.offset||[0,0]
+  return '<span class="mw-nearby-pin mw-nearby-v'+row.vehicle+(row.stationary?' is-stationary':'')+(row.own?' is-own':'')+(row.status==='busy'?' is-busy':'')+'" style="--nearby-x:'+offset[0]+'px;--nearby-y:'+offset[1]+'px">'+icon(row.vehicle)+'</span>'
+ }
+ return {names,icon,normalize,label,html}
+})()
+globalThis.mwNearbyVehicles=mwNearbyVehicles
+
 function streets(node,onPin,onNote,options={}){
  const stage=node.parentElement,creditNode=node.querySelector('.credit')
  // SVG keeps these few route paths crisp and avoids a queued canvas redraw
@@ -392,7 +439,7 @@ function streets(node,onPin,onNote,options={}){
  const mask=matiMapMask()
  const city=L.latLngBounds(mask.slice(1).flat()).pad(.025)
  const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:city,maxBoundsViscosity:1,bounceAtZoomLimits:false,minZoom:12,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
- const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:11,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:10,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
  // Clip every preview provider, including traffic and offline tiles, under
  // the interactive markers. A city outline stays visible without street data.
  const pane=m.createPane('matiBoundary')
@@ -401,6 +448,19 @@ function streets(node,onPin,onNote,options={}){
   color:'#497f69',weight:1,fillColor:'#cfdfeb',fillOpacity:1,fillRule:'evenodd',smoothFactor:.4}).addTo(m)
  // Only a long trip may expand the overview beyond the local zoom floor.
  function fitTrip(points,options){
+  const handle=passenger&&document.getElementById('rideGrip')
+  if(handle?.offsetHeight&&node.clientHeight){
+   const panel=handle.getBoundingClientRect()
+   const side=getComputedStyle(handle).getPropertyValue('--mapLeft')
+   const topCard=stage.parentElement.querySelector('.routeFields')
+   const pill=document.getElementById('routePill')
+   const upper=Math.max(topCard?.getBoundingClientRect().bottom||0,pill?.getBoundingClientRect().bottom||0)
+   const top=side?40:Math.max(upper+26,options.paddingTopLeft?.[1]||32)
+   const bottom=side?60:Math.max(38,node.clientHeight-panel.top+(document.getElementById('bookingRoad')?.offsetHeight?66:30))
+   const available=node.clientHeight-top-bottom
+   if(available<20)return
+   options={...options,padding:[0,0],paddingTopLeft:[side?panel.right+36:48,top],paddingBottomRight:[46,bottom]}
+  }
   m.setMinZoom(8)
   m.fitBounds(points,options)
   m.setMinZoom(Math.min(12,m.getZoom()))
@@ -416,6 +476,27 @@ function streets(node,onPin,onNote,options={}){
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
  let vector=null,lastVectorProvider='',lastVectorTraffic=false
+ let nearbyRows=[]
+ const nearbyMarkers=new Map()
+ function nearby(rows){
+  nearbyRows=mwNearbyVehicles.normalize(rows).filter(row=>inside(row.point))
+  const refs=new Set(nearbyRows.map(row=>row.ref))
+  for(const [ref,marker] of nearbyMarkers)if(!refs.has(ref)){marker.remove();nearbyMarkers.delete(ref)}
+  for(const row of nearbyRows){
+   const title=mwNearbyVehicles.label(row),html=mwNearbyVehicles.html(row)
+   const badge=L.divIcon({className:'mw-nearby-driver',iconSize:[32,32],iconAnchor:[16,16],html})
+   let marker=nearbyMarkers.get(row.ref)
+   if(!marker){
+    marker=L.marker(row.point,{title,alt:title,icon:badge,zIndexOffset:100,keyboard:true,bubblingMouseEvents:false}).addTo(m)
+    nearbyMarkers.set(row.ref,marker)
+   }else{marker.setLatLng(row.point);marker.setIcon(badge)}
+   const element=marker.getElement()
+   if(element){element.title=title;element.setAttribute('aria-label',title);element.dataset.vehicle=String(row.vehicle);element.dataset.stationary=String(row.stationary);element.dataset.own=String(row.own)}
+   const tip=document.createElement('span');tip.textContent=title
+   marker.unbindTooltip().bindTooltip(tip,{direction:'top',offset:[row.offset[0],row.offset[1]-18],className:'mw-label mw-nearby-label'})
+  }
+  if(tripInfo)updateGuide()
+ }
  let trafficEnabled=true,legendOpen=false,selectingRoute=false,routeInitialized=false,wrongWayCount=0
  let trafficOverlayState={available:false,active:false,updatedAt:null,error:false,enabled:true}
  let navFlowLayer=null,navFlowTimer=0,navFlowCtrl=null,navFlowRide=null,previewTrafficBox=null
@@ -547,6 +628,23 @@ function streets(node,onPin,onNote,options={}){
   html:'<div style="background:'+color+'"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true">'+
    (text==='A'?'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/>':'<path d="M6 22V3h14l-4 5 4 5H6"/>')+'</svg></div>'
  }):L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
+ let bookingPath=null,bookingStops=''
+ function drawBookingPath(){
+  const style={interactive:false,smoothFactor:0,lineJoin:'round',lineCap:'round'}
+  link=L.layerGroup([
+   L.polyline(bookingPath,{...style,color:'#fff',weight:9}),
+   L.polyline(bookingPath,{...style,color:'#116552',weight:5})
+  ]).addTo(m)
+ }
+ function bookingRoad(coords){
+  link?.remove();link=null;bookingPath=null
+  if(!passenger||tripInfo||!edit||!bookingStops||!Array.isArray(coords)||coords.length<2||
+    !coords.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])&&Math.abs(p[0])<=180&&Math.abs(p[1])<=90))return false
+  bookingPath=coords.map(([lng,lat])=>[lat,lng])
+  drawBookingPath()
+  fitTrip([...JSON.parse(bookingStops),...bookingPath],{padding:[42,54],maxZoom:17,animate:false})
+  return true
+ }
  function show(a,b,pin,editable,force,destPin=null,location=null){
   edit=editable
   const fix=location?.fix
@@ -557,6 +655,8 @@ function streets(node,onPin,onNote,options={}){
    unbounded=outside
   }
   const start=missing?null:pin||stops[a],end=b===null?start:(destPin||stops[b])
+  const pair=passenger&&edit&&!tripInfo&&!outside&&b!==null&&start&&inside(start)&&inside(end)?JSON.stringify([start,end]):''
+  if(pair!==bookingStops){bookingRoad(null);bookingStops=pair}
   const k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin,fix])
   if(k===last&&!force){
    if(m.getSize().x!==node.clientWidth||m.getSize().y!==node.clientHeight)m.invalidateSize()
@@ -585,7 +685,7 @@ function streets(node,onPin,onNote,options={}){
   if(force||!last||tripInfo)previewMoved=false
   last=k
   pickup?.remove();dest?.remove();link?.remove()
-  link=L.polyline([start,end],{color:'#b5d94c',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
+  if(bookingPath)drawBookingPath()
   if(!location&&pin&&edit&&pinAccuracy>0){
    pinRing=L.circle(start,{radius:pinAccuracy,color:'#b5d94c',weight:1.5,fillColor:'#b5d94c',fillOpacity:.14,interactive:false}).addTo(m)
   }
@@ -602,8 +702,23 @@ function streets(node,onPin,onNote,options={}){
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
   else if(fix&&pin===fix.pos&&!previewMoved&&force!==true)m.setView(start,17,{animate:false})
-  else if(force!==false&&!previewMoved)fitTrip([start,end],{padding:[40,40],maxZoom:17,animate:false})
+  else if(force!==false&&!previewMoved)fitTrip([start,end,...(bookingPath||[])],{padding:[40,40],maxZoom:17,animate:false})
+  spaceStops()
  }
+ // Move only the letter badges. The location, drag anchor and fare stay exact.
+ function spaceStops(){
+  if(!passenger||!edit||tripInfo||!pickup||!dest||!m.getZoom())return
+  const a=pickup.getElement(),b=dest.getElement()
+  if(!a||!b)return
+  const d=m.latLngToLayerPoint(dest.getLatLng()).subtract(m.latLngToLayerPoint(pickup.getLatLng()))
+  const close=dest.options.opacity!==0&&Math.abs(d.x)<40&&Math.abs(d.y+(a.classList.contains('mw-pickup-anchor')?26:0))<40
+  const side=d.x<0?-1:1
+  for(const [el,sign] of [[a,-side],[b,side]]){
+   el.classList.toggle('mw-offset-stop',close)
+   el.style.setProperty('--stop-shift',sign*21+'px')
+  }
+ }
+ if(passenger)m.on('zoomend',spaceStops)
  m.on('click',e=>{
   if(!edit)return
   if(activePinMode==='b'&&typeof options.onDestPin==='function')chooseDest([e.latlng.lat,e.latlng.lng])
@@ -804,7 +919,7 @@ function streets(node,onPin,onNote,options={}){
    }
   }
   if(!tripInfo){
-   link?.setStyle({opacity:0})
+   bookingRoad(null)
    followPosition()
   }
   const arrow=car?.getElement()?.querySelector('.mw-heading-arrow')
@@ -1415,7 +1530,7 @@ function streets(node,onPin,onNote,options={}){
   }
   const passedPoints=road&&projection&&road.progress>0?[...road.points.slice(0,projection.index),projection.point]:[]
   const unselectedAlts=road?.alternatives?.filter(alt=>alt.index!==road.selectedIndex&&alt.points.length>=2)||[]
-  const renderVector=points=>vector?.update({start,end,points,passedPoints,alternatives:unselectedAlts,trafficSections,trafficEnabled,state:traffic.state,
+  const renderVector=points=>vector?.update({start,end,points,passedPoints,alternatives:unselectedAlts,trafficSections,trafficEnabled,state:traffic.state,nearby:nearbyRows,
    weak:!!road?.offRoute,position:displayPos,heading:displayHeading,offline:offlineNow,
    drive:!!cameraViewport&&goodGps&&cameraViewport.dataset.driveView!=='waiting',
    angle:cameraAngle,speed:localSpeed,distance:display?.nextDistance,theme:resolvedTheme()})
@@ -1664,6 +1779,12 @@ function streets(node,onPin,onNote,options={}){
   updateGuide()
  }
  m.on('resize',followPosition)
+ if(passenger)m.on('resize',()=>{
+  if(!edit||tripInfo||previewMoved||!pickup?.getElement()||!dest?.getElement()||!node.clientHeight||!node.clientWidth)return
+  const bounds=m.getBounds().pad(-.08)
+  const points=[pickup.getLatLng(),dest.getLatLng()]
+  if(points.some(p=>!bounds.contains(p)))fitTrip(points,{padding:[42,42],maxZoom:17,animate:false})
+ })
  let resizeRaf=0
  const resizeObserver=new ResizeObserver(()=>{
   if(resizeRaf)return
@@ -1672,7 +1793,15 @@ function streets(node,onPin,onNote,options={}){
  resizeObserver.observe(node);resizeObserver.observe(stage)
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
- return {guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
+ function fitPassengerSheet(){
+  if(!passenger||following||manualView||previewMoved||!pickup?.getElement()||!dest?.getElement())return
+  const points=[pickup.getLatLng(),dest.getLatLng(),...(bookingPath||[])]
+  if(tripInfo&&car?.getElement())points.push(car.getLatLng())
+  fitTrip(points,{padding:[42,42],maxZoom:17,animate:false})
+ }
+ return {fitPassengerSheet,bookingRoad,guide,show,choose,chooseDest,pinMode,track,nearby,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
+  for(const marker of nearbyMarkers.values())marker.remove()
+  nearbyMarkers.clear()
   for(const event of ['touchstart','click','dblclick'])node.removeEventListener(event,previewGesture,true)
   cancelAnimationFrame(resizeRaf);preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}

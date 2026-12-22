@@ -234,6 +234,8 @@ def pwa_session_reopen(browser):
                 })
             if op == "preview":
                 return route.fulfill(json={"available": None, "choices": [], "sponsored": [], "monthlyTopRated": []})
+            if op == "nearby":
+                return route.fulfill(json={"drivers": []})
             if op == "previous":
                 return route.fulfill(json={"drivers": []})
             assert op == "get", "Unexpected synthetic operation: " + op
@@ -325,8 +327,17 @@ def pwa_session_reopen(browser):
     page.goto(origin + "/")
     page.wait_for_function("()=>t?.role==='driver'")
     page.locator('#dock [aria-label="Profile"]').click()
-    page.locator("#sheet").get_by_role("button", name="Sign out", exact=True).click()
+    assert page.locator("#sheet .exit").count() == 1
+    button = page.locator("#sheet").get_by_role("button", name="Sign out", exact=True)
+    page.once("dialog", lambda d: d.dismiss())
+    button.click()
+    assert page.locator("#sheet").is_visible()
+    before = len(state["requests"])
+    page.once("dialog", lambda d: d.accept())
+    button.click()
     page.locator("#mobile").wait_for(state="visible")
+    assert [x for x in state["requests"][before:] if x[0].startswith("logout")] == [
+        ("logout", "passenger"), ("logout", "driver")]
     signed_out = ctx.storage_state()
     ctx.close()
     ctx = context(signed_out)
@@ -483,12 +494,13 @@ def run(engine, name):
                 held_previous.append((route, result))
             else:
                 route.fulfill(json=result)
-        elif body["op"] == "request":
+        elif body["op"] in ("request","requestTestRide"):
             if mode.get("reject_booking"):
                 route.fulfill(status=409, json={"error": "Driver unavailable. Select again."})
             else:
                 route.fulfill(json={**PASSENGER, "trip": {**body, "id": "synthetic-ride",
-                                   "s": 1, "fare": 85, "minutes": 7}})
+                                   "s": 1, "fare": 85, "minutes": 7,
+                                   **({"search":{"elapsed":42,"radius":3,"waiting":True}} if body.get("progressive") else {})}})
         else:
             route.fulfill(json=PASSENGER)
 
@@ -522,6 +534,8 @@ def run(engine, name):
     delayed.pop().continue_()
     p.wait_for_load_state("domcontentloaded")
     p.unroute("**/rides.js*")
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     assert p.locator("#sponsoredDrivers .featuredDriver").count() == 1
     assert p.locator("#monthlyDrivers .featuredDriver").count() == 2
@@ -622,8 +636,13 @@ def run(engine, name):
     with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "request") as any_booking:
         p.click("#anyDriver")
     assert any_booking.value.post_data_json["target"] is None
+    assert any_booking.value.post_data_json["progressive"] is True
+    p.locator("#selectionActions").get_by_text("Within 3 km").wait_for(timeout=4000)
+    assert p.locator("#cancel").inner_text().lower() == "cancel search"
     assert any_booking.value.post_data_json["pin"] == [6.9512637,126.2110057]
     p.reload()
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     # The same driver's earned/organic entry is not falsely labeled an ad.
     p.locator('#monthlyDrivers [data-driver-ref="paid-test"] button').click()
@@ -648,7 +667,22 @@ def run(engine, name):
     assert favorite_booking.value.post_data_json["favorite"] is True
     assert favorite_booking.value.post_data_json["priceQuote"]["version"] == "approved-1"
     mode["tariff"] = False
+    PASSENGER["controlledBooking"] = True
     p.reload()
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
+    p.locator("#sponsoredDrivers .featuredDriver").wait_for()
+    p.locator('#monthlyDrivers [data-driver-ref="paid-test"] button').click()
+    p.wait_for_function("confirmedCar?.ref === 'paid-test'")
+    assert "No payment" in p.locator("#rdPay").text_content()
+    assert p.locator("#methods button").count() == 0
+    with p.expect_request(lambda r: r.url.endswith("/api/pilot") and r.post_data_json.get("op") == "requestTestRide") as controlled:
+        p.click("#anyDriver")
+    assert controlled.value.post_data_json["method"] == "Test"
+    del PASSENGER["controlledBooking"]
+    p.reload()
+    p.click('#app[data-booking="0"] #go')
+    p.click('#app[data-booking="1"] #go')
     p.locator("#sponsoredDrivers .featuredDriver").wait_for()
     # A reopened previous-driver sheet cannot receive the prior passenger's history.
     mode["hold_previous"] = True

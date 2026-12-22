@@ -229,8 +229,7 @@ html[data-role=passenger] main:has(#app[data-stage="0"]:not([hidden])) > footer 
 #placeSearch .placeResults button strong { font-size: 15px; font-weight: 650; color: #f6f8f1; line-height: 1.3; }
 #placeSearch .placeResults button small { padding: 0; color: #b6c2b1; font-size: 12px; line-height: 1.35; }
 #placeSearch .placeResults button:is(:hover,:focus) { background: #374139; }
-#placeSearch .placeToolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; margin: 8px 0 4px; align-items: center; }
-#placeSearch .placeBarangay { width: 100%; min-width: 0; min-height: 44px; margin: 0; padding: 6px 8px; border: 1px solid #3c483a; border-radius: 12px; background: #161b17; color: #f5f6f7; font-size: 13px; }
+#placeSearch .placeToolbar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin: 8px 0 4px; align-items: center; }
 #placeSearch .placePinBtn, #placeSearch .placeFavBtn { width: auto; min-height: 44px; padding: 8px 10px; border: 1px solid #465441; border-radius: 12px; background: #263026; color: #e8f3cd; font-size: 12px; white-space: nowrap; }
 #placeSearch .placeQuick { display: grid; gap: 6px; margin: 4px 0 6px; padding: 6px 0; border-bottom: 1px solid #333b33; }
 #placeSearch .placeQuickTitle { display: block; font-size: 11px; font-weight: 650; color: #b9c8a6; margin-bottom: 4px; letter-spacing: .03em; }
@@ -325,7 +324,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
 
 /* One header and one route editor. Map controls, payment and driver details
    follow the booking area so they never cover a vehicle or the main action. */
-#ridePayment,#rideOptions,#rideAvailability {display:none}
+#rideOptions,#rideAvailability {display:none}
 @media screen {
  html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) main {
   --home-dock-space:calc(118px + env(safe-area-inset-bottom));
@@ -369,7 +368,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   & #explore #cars img {width:82%;height:42px;object-fit:contain;margin:0;filter:none}
   & #rideAvailability {display:block;order:-3;text-align:center;font-size:13px;color:#c9d1d4;line-height:1.4;padding:7px 0}
   & #explore .routeOptions {order:-2;display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:0;margin:0 0 12px;background:#24272b;border-radius:14px}
-  & #ridePayment,& #explore .routeOptions #n,& #rideOptions:not([hidden]) {
+  & #explore .routeOptions #n,& #rideOptions:not([hidden]) {
    display:block;min-width:0;width:100%;min-height:46px;padding:4px;background:none;
    color:#f5f6f8;border:0;margin:0;font:600 clamp(12px,3.5vw,15px) system-ui;text-align:center;
   }
@@ -422,9 +421,6 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   & #placeSearch .placeTabs button+button:before {content:'●'}
   & #placeSearch .placeTabs button[aria-pressed=true] {color:var(--lime)}
   & #placeSearch input[type=search] {font-size:16px;min-height:48px;background:#1e2023;color:white}
-  & #placeSearch:not(.filtering) .placeBarangay {display:none}
-  & #placeSearch.filtering .placeBarangay {grid-column:1/-1}
-  & #placeSearch .placeToolbar {grid-template-columns:1fr auto auto}
   & #placeSearch .placeToolbar button {white-space:normal;padding:6px 9px;background:#222428;color:white;min-height:44px;border:1px solid #383a3e;border-radius:12px}
   & #placeSearch .placeQuickTitle {font-size:18px;color:white;margin:12px 0 6px}
   & #placeSearch .placeQuickChips {display:block}
@@ -443,3 +439,460 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
 }
 #form #placeFieldA small { white-space:normal; line-height:1.3; color:#becdc2 }
 #tools #gps:focus-visible { outline:2px solid #a4c9ed; outline-offset:2px }
+
+/* Passenger booking surface. Keep native type and text scaling, including offline. */
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
+ --ink:#101416;--card:#1b2023;--line:#343a3d;--lime:#c3e455;
+ font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;
+ background:var(--ink);color:#f7f9f9;font-variant-numeric:tabular-nums;
+ & main:has(#app.mapBooking:not([hidden])), & main>header {background:var(--ink)}
+ & :is(button,input,select){font-family:inherit}
+ & main>header strong {margin-inline:auto;font-size:21px;font-style:italic;letter-spacing:-.9px}
+ & main>header small{font-size:11px}
+ & :is(.bookingHeading,.bookingProgress,.rideDecision) h2 {font-size:clamp(21px,5.8vw,25px);line-height:1.22;letter-spacing:-.75px;margin:0;font-weight:740}
+ & #app.mapBooking[data-stage="0"]:not([hidden]){
+  --lime:#c3e455;
+  & .bookingHeading:not([hidden]){display:flex;gap:10px;align-items:center;order:-6;min-height:60px;padding:10px 0 4px}
+  & #bookingBack{width:42px;min-height:42px;margin:0;border-radius:50%;padding:0;font-size:25px;background:var(--card);color:white}
+  & #form{order:-4;background:transparent;padding:0;margin:0}
+  & #form .routeFields{padding:3px 10px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+  & #form .placeField strong{font-size:15px;letter-spacing:-.22px}
+  & #form .placeField small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  & .bookingSummary{order:-4;font-size:15px;padding:14px 4px;color:#dae2df}
+  & .bookingQuick{order:-4}
+  &:not([data-booking="0"]) .bookingQuick{display:none}
+  & .quickRow{display:flex;gap:8px;margin-block:10px}
+  & .quickRow button{background:var(--card);border:1px solid var(--line);min-height:44px;flex:auto;margin:0;padding:8px;font-size:14px;border-radius:13px}
+  & .bookingQuick>button{display:block;width:100%;text-align:left;min-height:44px;background:none;border-radius:0;border-bottom:1px solid var(--line);padding:8px;margin:0;font-weight:500}
+  & .bookingQuick>button:after{content:'›';float:right;color:#bcc5c8}
+  & #explore #cars{grid-template-columns:1fr;gap:7px;order:-3}
+  & #explore #cars button{display:grid;grid-template-columns:23% minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:9px;align-content:center;text-align:left;background:var(--card);border-radius:15px;padding:7px 10px;color:white;min-height:69px;font:650 15px/1.2 system-ui}
+  & #explore #cars button.on{border-color:var(--lime);box-shadow:inset 0 0 0 1px var(--lime)}
+  & #explore #cars img{grid-row:1/3;grid-column:1;width:100%;height:47px}
+  & #cars .rideMeta{display:contents}
+  & #cars small{grid-area:2/2;color:#b8c3c7;font-size:12px}
+  & #cars .ridePrice{grid-area:1/3/3/4;font-size:14px}
+  & #cars button:nth-child(1){order:3}
+  &[data-booking="2"] #explore #cars{order:-5}
+  &[data-booking="2"] #explore .routeOptions{order:-5;margin:8px 0}
+  & #go{border-radius:14px;box-shadow:0 0 0 8px var(--ink);font-size:16px}
+  & #dock:not([hidden]){background:var(--ink)}
+  & #note:not(:empty){order:-4;font-size:13px;line-height:1.4}
+  & #rideAvailability{font-size:13px}
+ }
+ & #app:not([data-stage="0"]) .bookingQuick{display:none}
+ & #app:not([data-stage="0"]) #tripControls{padding:16px 12px;background:var(--ink);border-radius:24px}
+ & #app:not([data-stage="0"]) :is(#ridebox,#tracking,#pay){background:var(--card)!important;border:1px solid var(--line)!important;border-radius:16px}
+ & #app:not([data-stage="0"]) #go:disabled{display:none}
+ & #app #cancel, & .rideDecision .danger{background:transparent;color:#ff8282;border:1px solid #544041}
+ & .bookingProgress{line-height:1.65;overflow-wrap:anywhere;font-size:14px}
+ & .bookingProgress h2{margin-bottom:8px}
+ & .bookingProgress progress{width:100%;height:9px;accent-color:var(--lime)}
+ & dialog:is(.rideDecision,#rideDetails,#sheet[data-page=complete]){
+  color:#f7f9f9;background:var(--ink);border:1px solid var(--line);margin:auto auto 0;
+  border-radius:25px 25px 0 0;width:min(100%,520px);max-width:100%;
+  padding:22px 18px calc(20px + env(safe-area-inset-bottom));height:auto;max-height:88dvh;overflow:auto
+ }
+ & dialog::backdrop{background:#04090c88}
+ & .rideDecision fieldset{padding:0;border:0;margin:12px 0}
+ & .rideDecision legend{color:#bcc5c8;font-size:13px}
+ & .rideDecision label{display:flex;align-items:center;gap:12px;min-height:48px;border-bottom:1px solid var(--line);font-size:15px}
+ & .rideDecision input{width:19px;height:19px;accent-color:var(--lime);margin:0}
+ & :is(.rideDecision,#sheet[data-page=complete]) .primary,& #rideDetails #rdBook{background:var(--lime);color:#101416;border-radius:14px}
+ & .paidTotal{display:block;text-align:center;font-size:34px;letter-spacing:-1px}
+ & .rideStars{display:flex}
+ & .rideStars button{font-size:28px;color:var(--lime);background:none;padding:4px}
+ & #rideDetails{
+  padding:0;
+  & .rdLayout{min-height:0}
+  & .rdTop{padding:12px 16px;background:var(--ink);color:white}
+  & .rdTop button{background:var(--card);color:var(--lime)}
+  & .rdStage{min-height:120px;flex:none;padding:6px 14px 46px}
+  & .rdStage:before{display:none}
+  & #rdPhoto{height:112px;max-width:90%;object-fit:contain;filter:none}
+  & .rdStage>div{bottom:1px;background:var(--card)}
+  & .rdStage button{color:white}
+  & :is(.rdInfo,.rdBottom){background:var(--ink);color:white;box-shadow:none;padding:12px 18px}
+  & .rdInfo h2{font-size:20px;letter-spacing:-.4px}
+  & :is(.rdStats>div,.rdFacts>div,#driverInfo,#photoNotice,#rdRefresh,#anyDriver){background:var(--card);color:#e4eae8}
+  & :is(small,p,#rdRoute,#rdFareBreakdown){color:#bfc9cc}
+  & .rdBottom{padding-bottom:calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+  & #rdCost{color:var(--lime);font-size:22px}
+ }
+ @media(max-width:767px){
+  & #app.mapBooking[data-stage="0"]:not([hidden]) .bookingHeading{margin:0;padding:12px 0 2px;background:var(--ink);border-radius:22px 22px 0 0;position:relative;z-index:2}
+ }
+}
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
+ & #app #title:not([hidden]){font-size:22px;margin:12px 0 4px}
+ & #app #tripControls .bookingProgress{margin-bottom:8px}
+ & #app #tripControls .bookingProgress progress{display:block;margin:4px 0}
+ & #app #tripControls .bookingProgress progress[hidden]{display:none}
+ & dialog:is(.rideDecision,#sheet[data-page=complete]){height:fit-content;min-height:0;inset:auto 0 0}
+ & .rideDecision input[type=radio]{appearance:auto;min-height:0;min-width:0;padding:0;flex:none}
+ & .rideDecision .danger{margin-top:10px}
+ & #sheet[data-page=complete] .paidTotal:before{content:"✓";display:block;margin:10px auto;color:var(--lime);font-size:30px}
+ & #sheet[data-page=complete] .paidTotal+p{text-align:center}
+ & #rideDetails :is(.rdStats,.rdFacts) strong{color:white;font-size:14px}
+ & #rideDetails .rdStats svg{stroke:var(--lime)}
+ & #rideDetails #rdPhoto{background:transparent}
+ & #rideDetails .actualPhotoLabel{background:#17191cec;color:white}
+ & #rideDetails .rdInfo{display:flex;flex-direction:column}
+ & #rideDetails #rdVehicleDetails,& #rideDetails #rdAlternatives,& #rideDetails #rdRefresh{order:2}
+ & #rideDetails .rdInfo>small:first-child{display:none}
+ & #rideDetails .rdBottom{border-radius:0}
+ & #rideDetails .rdStats>div{padding:8px;min-width:0;overflow-wrap:anywhere}
+ & #rideDetails .rdTop{position:sticky;top:0;z-index:5}
+ @media(max-width:767px) and (min-height:550px){
+  & #app #mapStage[data-navigation]:not(:has(.big)){height:calc(56dvh + 112px)}
+  & #app[data-stage="1"] #mapStage:not(:has(.big)){height:40dvh}
+ }
+}
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
+ /* The service polygon is not a coastline. Leave roads and water visible. */
+ & #app #mapStage:not([data-navigation]) .mw-city-boundary{fill:none;stroke:none}
+ & #app #mapStage:not([data-navigation]) .leaflet-control-zoom a{background:#22292e!important;color:white!important}
+ & #app #mapStage[data-navigation] .leaflet-top.leaflet-left{right:68px;bottom:27px}
+ & #rideDetails .rdAlternative small{color:#495344}
+ & #rideDetails .rdLayout{display:grid;grid-template-columns:minmax(0,1fr)}
+ & #rideDetails .rdStage{display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:76px;padding:0 18px}
+ & #rideDetails .rdStage>div{position:static}
+ & #rideDetails #rdPhoto{height:80px}
+ & #rideDetails .rdInfo>h3{display:none}
+ & #rideDetails .rdStats{margin-top:8px}
+ & #rideDetails .rdInfo{padding-block:6px}
+ & #rideDetails #rdVehicleDetails{padding:0;margin:0}
+ & #rideDetails .rdFacts{gap:5px}
+ & #rideDetails .rdFacts>div{padding:7px}
+ & #rideDetails .rdBottom{padding-top:10px}
+ & #rideDetails .rdBottom button{margin-top:8px}
+}
+
+/* Each route step has its own panel. Keep the map-free fallback usable. */
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
+ & #app.mapBooking[data-stage="0"]:not([hidden]){
+  &:is([data-booking="0"],[data-booking="1"]):not(:has(#mapStage[hidden])) :is(#cars,.routeOptions,#feature,#choices,#homeMore,#rideAvailability,#pay,#ridebox){display:none!important}
+  & .bookingHeading:not([hidden]){padding:16px 0 4px}
+  & #form .placeField{min-height:52px}
+  & #form .placeField strong{font-size:16px}
+  & .quickRow button{display:flex;align-items:center;justify-content:center;gap:9px}
+  & .quickRow svg{width:18px;height:18px;stroke:var(--lime);stroke-width:1.65;fill:none}
+  & .bookingSummary:not([hidden]):not(:empty){margin:10px 0;padding:14px;background:var(--card);border-radius:15px;text-align:center;font-weight:600}
+  @media(max-width:767px){
+   & .bookingHeading:not([hidden]){margin:0 -14px;padding:16px 16px 4px;border-radius:24px 24px 0 0;box-shadow:0 -1px 0 #343a3d}
+   & .bookingHeading:before{content:"";position:absolute;top:7px;left:calc(50% - 20px);width:40px;height:4px;background:#53595a;border-radius:4px}
+  }
+ }
+ & #rideDetails .rdLayout{background:var(--ink)}
+ & #rideDetails .rdBottom{position:static;padding-bottom:12px}
+ & #rideDetails #rdVehicleDetails,& #rideDetails #rdAlternatives{padding:0 18px 16px}
+ & #rideDetails .rdTop{padding-block:8px}
+ & #rideDetails .rdStage{min-height:60px}
+ & #rideDetails #rdPhoto{height:64px}
+}
+@media(max-width:767px){
+ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
+  & main>header{position:relative;justify-content:center}
+  & main>header strong{font-size:23px}
+  & main>header small{position:absolute;right:12px}
+  & #app.mapBooking[data-stage="0"]:not([hidden]) #form .routeFields{
+   padding:0;background:transparent;border:0;gap:6px;
+   & hr{display:none}
+   & label{display:block;position:relative;margin:0 0 7px 22px;padding:7px 12px 4px;border:1px solid #394045;border-radius:12px;background:#1e2428;font-size:11px;line-height:1.2}
+   & label:before{left:-22px;top:24px;box-sizing:border-box;width:11px;height:11px}
+   & label:first-child:before{background:var(--lime);border:2px solid white}
+   & label:first-child:after{left:-17px;top:35px;height:calc(100% - 2px);border-left:1px solid #acb5b9}
+   & .placeField{min-height:38px;padding-block:1px;background:transparent}
+   & .placeField small{white-space:nowrap}
+  }
+  & #app.mapBooking:not([data-stage="0"]) #dock:not([hidden]){
+   display:flex;position:fixed;inset-inline:0;transform:none;margin:auto;width:min(100%,540px);
+   bottom:0;padding:3px 8px calc(4px + env(safe-area-inset-bottom));border-radius:0;
+   background:var(--ink);border:none;gap:2px;box-shadow:none;
+   & button{min-width:0;flex:1;height:48px;min-height:48px;gap:2px;background:transparent;color:#aeb6bc;font-size:clamp(10px,2.8vw,12px)}
+   & button.sel{color:var(--lime)}
+   & svg{height:21px;width:21px}
+  }
+  & #app[data-stage="1"] #mapStage:not(:has(.big)){margin-inline:-15px;border:0;border-radius:0}
+  & #app[data-stage="1"] .bookingProgress progress{width:100%;accent-color:var(--lime)}
+ }
+}
+
+/* Keep route edits on the route step, with a compact chooser on short screens. */
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
+ & main>header:has(.mw-bell)>small{display:none}
+ & main>header:has(.mw-bell){flex-wrap:nowrap}
+ & #mapStage:not([data-navigation]) .mw-offset-stop div{transform:translateX(var(--stop-shift));box-shadow:0 0 0 2px white}
+ & #mapStage .mw-offset-stop:not(.mw-pickup-anchor):before{content:"";position:absolute;left:11px;top:11px;width:6px;height:6px;border-radius:50%;background:white;box-shadow:0 0 0 1px #131719}
+ & #app.mapBooking[data-stage="0"]:not([hidden]){
+  & :is(#ridebox,.duplicateFix,.bookingSummary:empty,#rideAvailability[hidden],.homeFeatureFoot>div){display:none!important}
+  &[data-booking="0"] #pickupNoteBox{display:none}
+  &[data-booking="2"]:not(:has(#mapStage[hidden])) :is(#form:not(:has(#placeSearch[open])),#pickupNoteBox){display:none}
+  & #explore .routeOptions{grid-template-columns:1fr 1fr;background:var(--card)}
+  &.rideGroup #explore .routeOptions{grid-template-columns:1fr}
+  & #explore .routeOptions #n{border-left:0}
+  & #explore #feature[data-state=empty]{display:none}
+  & #feature .homeFeatureFoot{justify-content:flex-end}
+  & #rideAvailability:not([hidden]){display:block;order:-5;padding:8px 0 0}
+  &.roadFare #cars .ridePrice{color:var(--lime);font-size:19px}
+  & #pay,& #feature{background:var(--card);border-color:var(--line)}
+  & #pay :is(select,#partyMode){background:var(--ink);color:white}
+  @media(max-width:767px) and (min-height:500px){
+   &[data-booking="2"] #mapStage:not(:has(#map.big)){height:clamp(146px, min(44dvh - 46px, 100dvh - 476px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),530px)}
+   &[data-booking="2"] .bookingHeading:not([hidden]){min-height:52px;padding:10px 14px 0}
+   &[data-booking="2"] #explore #cars{margin-top:6px;gap:6px}
+   &[data-booking="2"] #explore #cars button{min-height:60px;padding:5px 10px}
+   &[data-booking="2"] #explore #cars img{height:42px}
+  }
+ }
+}
+
+/* Booking map and trip preferences */
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBooking[data-stage="0"]:not([hidden]){
+ & #mapStage:not([data-navigation]) #map{background:#ecefe9}
+ & #mapStage:has(#map.big){height:max(155px,100dvh - 246px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:0}
+ & #mapStage #map.big{height:100%}
+ @media(max-width:767px){
+  &:not([data-booking="2"]) #mapStage:not(:has(#map.big)){
+   height:clamp(165px,min(44.5dvh - 46px,100dvh - 435px - env(safe-area-inset-bottom) - env(safe-area-inset-top)),500px)
+  }
+ }
+ & #tools:not([hidden]){
+  order:-6;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:0;gap:0;background:var(--ink);border:0;border-radius:0
+ }
+ & #tools button:not([hidden]){
+  color:#d3dadc;min-width:0;min-height:46px;border:0;padding:3px 1px;gap:3px;font-size:11px;font-weight:550;line-height:1.15;
+  background:none;border-radius:10px
+ }
+ & #tools button:active{background:var(--card)}
+ & #tools button:before{height:17px;width:17px}
+ & #tools #gps{color:var(--lime)}
+ & #rideAvailability:not([hidden]){font-size:13px;line-height:1.45;text-align:left;padding:10px 2px 2px;color:#c6cfd1}
+ & #explore .routeOptions{
+  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);padding:0 12px;gap:0;margin:10px 0;
+  background:var(--card);border:1px solid var(--line);border-radius:18px;min-width:0
+ }
+ & #explore .routeOptions :is(.rideCount,#rideOptions:not([hidden])){
+  position:relative;display:flex;align-items:center;justify-content:center;min-width:0;gap:8px;min-height:52px;
+  font-size:14px;font-weight:600;margin:0;background:none;border:0;padding:0;color:#f3f6f6
+ }
+ & #explore .routeOptions svg{flex:none;width:18px;height:18px;color:var(--lime)}
+ & #explore .routeOptions #n{
+  width:auto;max-width:calc(100% - 58px);font:inherit;color:inherit;appearance:none;padding:0;margin:0;min-height:46px;
+  border:0;text-align:left;text-align-last:left;background:transparent
+ }
+ & #explore .routeOptions .rideCount{justify-content:flex-start}
+ & #explore .routeOptions .rideCount:after,& #rideOptions:after,& #pay label:has(select):after{
+  content:'';width:6px;height:6px;flex:none;border:solid #aebabb;border-width:0 1.6px 1.6px 0;transform:rotate(45deg);pointer-events:none
+ }
+ & #explore .routeOptions #rideOptions:not([hidden]){border-radius:0;color:var(--lime);justify-content:flex-end}
+ & #rideOptions:before{content:'';height:22px;width:1px;position:absolute;left:0;background:var(--line)}
+ & #rideOptions:after{transform:rotate(-45deg);margin-right:4px}
+ &.rideGroup #explore .routeOptions{grid-template-columns:1fr}
+ & #explore .routeOptions #pay{
+  grid-column:1/-1;display:flex;flex-direction:column;gap:8px;border:0;border-top:1px solid var(--line);
+  background:transparent;border-radius:0;margin:0;min-width:0;padding:9px 0 12px
+ }
+ & #explore .routeOptions #pay label:has(select){
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(144px,49%);align-items:center;position:relative;
+  gap:5px;margin:0;font-size:13px;color:#d6ddde;line-height:1.35;min-width:0
+ }
+ & #pay label:has(select):after{position:absolute;right:10px;top:17px}
+ & #explore .routeOptions #pay label select{
+  appearance:none;min-width:0;width:100%;min-height:44px;margin:0;padding:6px 24px 6px 8px;
+  background:#121719;color:white;font-size:14px;font-weight:600;border:1px solid #343b3f;border-radius:11px;text-overflow:ellipsis
+ }
+ & #pay label small{grid-column:1/-1}
+ & #pay #methods:empty{display:none}
+ & #pay #methods:not(:empty){display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));margin:0}
+ & #explore .routeOptions #pay.testOnly>strong{
+  order:1;display:flex;align-items:center;gap:7px;font-size:13px;font-weight:500;color:#c1cbcd
+ }
+ & #pay.testOnly>strong:before{content:'';width:7px;height:7px;background:var(--lime);border-radius:50%}
+ @media(min-width:768px) and (min-height:550px){
+  &:has(#mapStage:not([hidden]) #map:not(.big)){
+   --preview-height:clamp(300px,100dvh - 246px,660px);
+   & > #mapStage{height:var(--preview-height);min-height:0}
+   & > #tools:not([hidden]){grid-area:1/2/span 48/3;position:sticky;top:calc(var(--preview-height) + 10px);margin-top:var(--preview-height);z-index:3}
+  }
+ }
+ @media(max-height:620px) and (max-width:767px){
+  &[data-booking="2"] .bookingHeading:not([hidden]){min-height:44px;padding:2px 12px 0}
+  &[data-booking="2"] .bookingHeading:before{display:none}
+  &[data-booking="2"] #bookingBack{min-height:40px;width:40px}
+  &[data-booking="2"] #explore #cars button{min-height:46px;padding-block:2px}
+  &[data-booking="2"] #explore #cars img{height:36px}
+  &[data-booking="2"] #explore #cars{gap:4px;margin-top:4px}
+ }
+ @media(max-width:370px){
+  & #explore .routeOptions #n{max-width:calc(100% - 47px)}
+  & #explore .routeOptions{padding-inline:9px}
+  & #explore .routeOptions :is(.rideCount,#rideOptions:not([hidden])){font-size:13px;gap:5px}
+  & #explore .routeOptions #pay label:has(select){grid-template-columns:1fr}
+  & #pay label:has(select):after{top:39px}
+ }
+}
+
+/* Let the sheet own scrolling, including favorites and search results. */
+#placeSearch[open] .placeResults {max-height:none;overflow:visible}
+#placeSearch .placeResults h3 {margin:18px 0 3px;font-size:13px;color:#bfd69a;letter-spacing:.025em}
+#placeSearch .placeResults button.placeRow {
+ grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center;
+ padding:13px 2px;border-bottom:1px solid #303336;min-height:58px;
+}
+#placeSearch .placeRow strong,#placeSearch .placeRow small {grid-column:1;white-space:normal}
+#placeSearch .placeRow span {grid-column:2;grid-row:1/3;color:#d3dbcf;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#placeSearch .placeResults button.placeMore {color:#c1df7c;justify-content:center;padding:16px 4px}
+
+/* The map stays mounted under a viewport-fixed passenger sheet. */
+#rideGrip,#routePill{display:none}
+@media screen {
+ html[data-role=passenger] body:has(#app.mapBooking:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])){
+  overflow:hidden;min-height:100dvh;margin:0;
+  & main{
+   --safe:env(safe-area-inset-bottom,0px);
+   --head:calc(10px + env(safe-area-inset-top,0px));
+   --panel:min(100vw,540px);
+   --foot:calc(62px + var(--safe));
+   --rest:min(42dvh,380px);
+   --size:min(var(--rest),calc(100dvh - 156px - var(--head)));
+   --deck:var(--drag,var(--size));
+   --route:0px;
+   position:static!important;margin:0!important;max-width:none!important;width:100%!important;
+   height:100dvh!important;padding:0!important;overflow:visible!important;background:transparent!important;
+   & #rideScroll{
+    position:fixed;inset:auto auto var(--foot) 50%;margin:0 0 0 calc(var(--panel) / -2);
+    width:var(--panel);height:max(2px,calc(var(--deck) - var(--foot) - 32px));
+    box-sizing:border-box;padding:0 14px 18px;overflow:auto;z-index:2;
+    scrollbar-width:none;overscroll-behavior:contain;scroll-padding:6px;
+    display:flex;flex-direction:column;align-items:stretch;gap:0;
+    & > *{flex:none;min-width:0}
+    & > header{
+     order:8;display:grid;grid-template-columns:minmax(0,1fr) auto;
+     align-items:center;gap:2px 12px;padding:12px 0 10px;margin:0;
+     & > strong{grid-area:1/1;font-size:19px;gap:5px;line-height:1.2}
+     & > strong svg{width:36px;height:22px}
+     & > small{grid-area:2/1;display:flex;align-items:center;gap:6px;color:#b7c0bd;line-height:1.4}
+     & > small::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--l)}
+     & > .mw-bell{
+      grid-area:1/2/3/3;justify-self:end;min-width:44px;min-height:44px;
+      background:#222829;border:1px solid #394041;color:#e3e9e6;
+      & > span:not([hidden]){top:-4px;right:-2px;padding-inline:4px;box-sizing:border-box}
+     }
+    }
+    & > footer{
+     order:9;margin:0;line-height:1.5;text-wrap:pretty;
+     & .releaseVersion{margin:0 0 3px;font-size:11px;color:#aab4b1}
+    }
+    & > .mw-preview-traffic:not([hidden]){order:2;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px;padding:4px;background:#191f1c;border-radius:16px}
+    & > .mw-preview-traffic button{padding:4px;min-width:0;min-height:44px;font-size:12px;overflow-wrap:anywhere}
+    & > :is(#alert,#feedback){order:-9}
+    & > :is(#alert,#feedback):empty{display:none}
+   }
+   &:has(#app[data-stage="0"]){--foot:calc(124px + var(--safe));--route:98px;--rest:clamp(316px,43dvh,398px)}
+   &:has(#app[data-stage="0"][data-booking="2"]){--route:48px;--rest:clamp(410px,51dvh,490px);--size:min(var(--rest),calc(100dvh - 130px - var(--head)))}
+   &[data-lift="high"]{--size:calc(100dvh - var(--head) - var(--route) - 12px)!important}
+   &[data-lift="low"],&:has(#map.big){--size:calc(var(--foot) + 34px)!important}
+   &:before,#rideGrip{
+    position:fixed;left:calc((100vw - var(--panel))/2);width:var(--panel);
+    top:calc(100dvh - var(--deck));border-radius:26px 26px 0 0;
+   }
+   &:before{content:"";height:var(--deck);background:#171b1e;box-shadow:0 -6px 30px #08121533;z-index:1;pointer-events:none}
+   & #rideGrip{display:grid;place-items:center;touch-action:none;cursor:ns-resize;margin:0;padding:0;
+    min-height:32px;height:32px;z-index:1100;border:0;background:transparent}
+   & #rideGrip:after{content:"";width:46px;height:5px;background:#899298;border-radius:5px}
+   &[data-lift="low"] #app.mapBooking:not([hidden]) #tools:not([hidden]), &:has(#map.big) #app.mapBooking:not([hidden]) #tools:not([hidden]){
+    position:fixed!important;left:50%;transform:translateX(-50%);bottom:calc(var(--deck) + 28px);width:min(280px,88vw);z-index:990
+   }
+   &[data-lift="low"] #app.mapBooking:not([hidden]) #mapStage #bookingRoad{bottom:calc(var(--deck) + 85px)!important}
+   &:has(#map.big) #app.mapBooking #tools:not([hidden]){margin-top:0!important}
+   & #rideGrip:focus-visible:after,& #rideGrip:active:after{background:#c3e455}
+   & #app.mapBooking:not([hidden]){
+    display:flex!important;flex-direction:column;align-items:stretch;gap:0!important;
+    width:100%;height:100dvh!important;max-height:none!important;padding:0!important;box-sizing:border-box;background:transparent!important;overflow:visible!important;position:static!important;
+    & > *{flex-shrink:0;min-width:0}
+    & #mapStage{
+     position:fixed!important;inset:0!important;margin:0!important;width:100vw!important;height:100dvh!important;
+     max-height:none!important;min-height:0!important;border:0!important;border-radius:0!important;z-index:0!important;
+    }
+    & #mapStage #map{width:100%!important;height:100%!important;margin:0!important;border-radius:0!important}
+    & #mapStage #nearbyDrivers{top:calc(var(--head) + var(--route) + 6px)}
+    & #mapStage[data-navigation]{grid-template:100% / 100%}
+    & #mapStage[data-navigation] .credit{bottom:calc(var(--deck) + 82px)}
+    & #mapStage .mw-navfooter{position:absolute;bottom:var(--deck);left:0;right:0;max-height:25dvh;overflow:auto;z-index:1001}
+    & #mapStage[data-navigation] .leaflet-top.leaflet-left{bottom:calc(var(--deck) + 88px)}
+    & #mapStage .credit{bottom:var(--deck);right:0;font-size:9px}
+    & #mapStage:not([data-navigation]) .leaflet-top.leaflet-left{top:calc(var(--head) + var(--route) + 4px)!important;left:6px!important;right:auto!important;bottom:auto!important}
+    &[data-stage="0"] #mapStage #safetyShield{top:calc(var(--head) + var(--route) + 10px)!important;bottom:auto!important;right:10px!important}
+    & #mapStage #bookingRoad{bottom:calc(var(--deck) + 23px)!important;max-width:calc(100vw - 148px)!important;font-size:12px;white-space:normal}
+    & #tools:not([hidden]){position:static!important;order:-6;margin:0!important;border-radius:15px;background:#22292d}
+    & #tools button{min-height:44px}
+    &[data-booking="2"] #tools:not([hidden]){order:-4;margin-top:8px!important}
+    & .bookingHeading:not([hidden]){order:-8!important;min-height:44px!important;padding:0 2px 4px!important;margin:0!important;box-shadow:none!important;background:none!important}
+    & .bookingHeading:before{display:none}
+    & .bookingHeading h2{font-size:20px}
+    & #rideAvailability{order:-3!important}
+    &[data-booking="2"] #explore #cars{order:-7!important;margin-top:4px;gap:5px}
+    &[data-booking="2"] #tools:not([hidden]){order:-6}
+    @media(max-height:740px){
+     &[data-booking="2"] #explore #cars button{padding:3px 8px;min-height:54px}
+     &[data-booking="2"] #explore #cars img{height:38px}
+    }
+    & #dock:not([hidden]),&[data-stage="0"] #go{
+     position:fixed!important;left:50%!important;right:auto!important;transform:translateX(-50%)!important;
+     margin:0!important;box-sizing:border-box;z-index:1050;
+    }
+    & #dock:not([hidden]){bottom:0!important;width:var(--panel)!important;display:flex!important;
+     padding:3px 6px var(--safe)!important;background:#171b1e!important;height:calc(58px + var(--safe));border-radius:0!important}
+    & #dock button{min-width:0;flex:1;min-height:44px;height:48px;padding:2px}
+    &[data-stage="0"] #go{width:calc(var(--panel) - 28px)!important;bottom:calc(62px + var(--safe))!important;min-height:50px}
+    &[data-stage="0"] #form{position:fixed;inset:var(--head) 0 auto;width:min(480px,calc(100vw - 24px));margin:auto;height:98px;z-index:1020}
+    &[data-stage="0"] :is(.routeFields,#routePill){
+     position:fixed;top:var(--head);left:50%;transform:translateX(-50%);z-index:1010;
+     width:min(480px,calc(100vw - 24px));padding:4px 12px!important;margin:0;
+     border:1px solid #ffffff21!important;border-radius:20px!important;background:#171d20f7!important;
+     box-sizing:border-box;box-shadow:0 5px 22px #08121738;color:white;gap:6px;
+    }
+    &[data-stage="0"] .routeFields{
+     & > div{min-width:0}
+     & hr{display:none}
+     & label{display:grid!important;grid-template-columns:74px minmax(0,1fr)!important;align-items:center;
+      margin:0!important;padding:0 0 0 15px!important;background:none!important;border:0!important;font-size:11px!important}
+     & label+hr+label{border-top:1px solid #ffffff21!important}
+     & label:before{left:0!important;top:18px!important;width:8px!important;height:8px!important}
+     & label:after{display:none}
+     & .placeField{min-height:44px!important;padding:2px!important;margin:0!important;min-width:0}
+     & .placeField strong{font-size:14px!important}
+    }
+    &[data-stage="0"][data-booking="2"] #routePill{display:block;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:46px;font-size:14px}
+    & #placeSearch[open]{position:fixed!important;inset:0!important;display:block;z-index:4000;background:#101416;max-width:720px;margin:auto;padding:var(--head) 16px calc(20px + var(--safe));overflow:auto}
+   }
+   &[data-lift="low"] #rideScroll,&:has(#map.big) #rideScroll{padding-block:0;visibility:hidden}
+   &:has(#placeSearch[open]) :is(#rideGrip,#dock,#go,.routeFields,#routePill){visibility:hidden}
+   @media(max-height:650px) and (max-width:659px){
+    & #app #mapStage .leaflet-control-zoom a{height:34px!important;line-height:34px!important}
+    & #app.mapBooking:not([hidden]) #mapStage #bookingRoad{bottom:calc(var(--deck) + 17px)!important;padding:4px!important}
+   }
+   @media(min-width:900px),(min-width:660px) and (max-height:540px){
+    --panel:clamp(320px,36vw,416px);--side:12px;--mapLeft:calc(var(--panel) + 24px);
+    --size:calc(100dvh - var(--route) - var(--head) - 14px)!important;
+    & #rideScroll{left:var(--side);margin:0}
+    &:before,& #rideGrip{left:var(--side)}
+    & #app.mapBooking:not([hidden]){
+     & #dock:not([hidden]),&[data-stage="0"] #go,&[data-stage="0"] :is(.routeFields,#routePill){
+      left:calc(var(--side) + var(--panel)/2)!important;width:var(--panel)!important
+     }
+     &[data-stage="0"] #go{width:calc(var(--panel) - 24px)!important}
+     & #mapStage:not([data-navigation]) .leaflet-top.leaflet-left{top:var(--head)!important;left:var(--mapLeft)!important}
+     & #mapStage #nearbyDrivers{top:var(--head);left:calc(var(--mapLeft) + 60px);right:68px}
+     & #mapStage :is(.credit,.mw-navfooter){bottom:0;left:var(--mapLeft)}
+     & #mapStage .mw-navhead{margin-left:var(--mapLeft);max-width:calc(100vw - var(--mapLeft) - 138px)}
+     & #mapStage[data-navigation] .leaflet-top.leaflet-left{bottom:94px}
+     &[data-stage="0"] #form{left:var(--side);width:var(--panel);right:auto}
+     & #mapStage #bookingRoad{bottom:32px!important;left:calc(50% + var(--mapLeft)/2)!important}
+    }
+   }
+  }
+  & #rideDetails[open],& #sheet[data-page=complete][open]{position:fixed;inset:auto 0 0;margin:auto;width:min(100%,540px);max-height:88dvh;border-radius:24px 24px 0 0;overflow:auto}
+ }
+}

@@ -5,6 +5,8 @@ import {runInNewContext} from 'node:vm'
 import {validateStyleMin} from '@maplibre/maplibre-gl-style-spec'
 
 const source=readFileSync(new URL('../web/vector-map.js',import.meta.url),'utf8')
+const streetSource=readFileSync(new URL('../web/streets.js',import.meta.url),'utf8')
+const nearbySource=streetSource.slice(streetSource.indexOf('const mwNearbyVehicles='),streetSource.indexOf('function streets('))
 const flush=()=>new Promise(resolve=>setImmediate(resolve))
 const trip={drive:true,position:[6.95,126.21],start:[6.95,126.21],end:[6.96,126.22],
  points:[[6.95,126.21],[6.96,126.22]],angle:30,heading:30,speed:20,distance:1000}
@@ -121,6 +123,33 @@ for(const order of ['tile before load','load before tile'])test('retains Leaflet
  map.emit('load');h.tile(map)
  assert.equal(h.leaflet.removals,1)
  assert.equal(h.markers.length,3)
+})
+
+test('nearby vehicle markers survive navigation updates and retire independently of the matched driver',async t=>{
+ const clock={now:Date.now(),tick:0},h=harness({clock})
+ t.after(()=>h.mount.remove())
+ h.window.mwNearbyVehicles=runInNewContext(nearbySource+'\nmwNearbyVehicles',{Date:class extends Date{static now(){return clock.now}}})
+ await flush();h.ready()
+ const nearby=[0,1,2].map(vehicle=>({ref:'driver-'+vehicle,vehicle,point:[6.951+vehicle*.001,126.211],
+  locationAt:clock.now,availableUntil:clock.now+3600000,stationary:vehicle===1,status:vehicle===2?'busy':'available'}))
+ h.mount.update({...trip,nearby});h.draw()
+ assert.equal(h.markers.length,6)
+ for(const [i,marker] of h.markers.slice(3).entries()){
+  assert.equal(marker.element.isConnected,true)
+  assert.equal(marker.element.dataset.vehicle,String(i))
+  assert.deepEqual(Array.from(marker.position),[nearby[i].point[1],nearby[i].point[0]])
+  assert.match(marker.element.innerHTML,/mw-nearby-pin/)
+ }
+ assert.match(h.markers[4].element.attributes['aria-label'],/Last confirmed location/)
+ assert.match(h.markers[5].element.attributes['aria-label'],/Busy/)
+ h.mount.update({...trip,nearby:nearby.slice(1),points:[[6.95,126.21],[6.955,126.214]]});h.draw()
+ assert.equal(h.markers[3].element.isConnected,false)
+ assert.equal(h.markers[4].element.isConnected,true)
+ assert.equal(h.markers[2].element.isConnected,true)
+ clock.now+=3600000
+ h.mount.update({...trip,nearby});h.draw()
+ for(const marker of h.markers.slice(3))assert.equal(marker.element.isConnected,false)
+ assert.equal(h.markers[2].element.isConnected,true)
 })
 
 test('route layers pass the installed MapLibre style specification',async t=>{

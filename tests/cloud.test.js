@@ -129,7 +129,9 @@ test("Preview aliases cannot access the pilot database", async () => {
   }
 });
 
-test("Pages Worker and persistent D1", async (t) => {
+test("Progressive dispatch on isolated D1", t=>exercisePilot(t,true));
+test("Pages Worker and persistent D1", t=>exercisePilot(t,false));
+async function exercisePilot(t,dispatchOnly) {
   const dir = await mkdtemp(join(tmpdir(), "mw-"));
   let mf, db, admin;
   async function start() {
@@ -272,6 +274,69 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.deepEqual((await d("get")).matchingPoint, [6.95012,126.21707]);
     assert.equal((await api(pk, passenger, "get", {})).matchingPoint, undefined);
   });
+  if(dispatchOnly){
+    const book=(op,data,status)=>api(pk,passenger,op,data,status);
+    const request={...route,progressive:true,method:"Cash"};
+    const fix=pos=>({pos,time:Date.now(),accuracy:8});
+    const due=()=>db.prepare("UPDATE idempotency_keys SET response=json_set(response,'$.search.next',0) WHERE op='dispatch'").run();
+    await t.test("Decline releases driver, excludes repeat offer and allows cancellation",async()=>{
+      const {trip}=await book("request",request);
+      assert.equal(trip.search.radius,1);
+      assert.ok(trip.offerUntil-Date.now()<=20000);
+      await d("skip",{id:trip.id});
+      await due();
+      const next=await book("get");
+      assert.equal(next.trip.id,trip.id);
+      assert.equal(next.trip.search.waiting,true);
+      assert.ok(!(await d("get")).trip);
+      await book("cancel",{id:trip.id,s:1});
+      assert.ok(!(await book("get")).trip);
+    });
+    await t.test("A driver coming online during a search receives the offer",async()=>{
+      await d("offline");
+      const {trip}=await book("request",request);
+      assert.ok(trip.search.waiting);
+      await book("request",request,409);
+      await d("online",{zone:0});
+      await due();
+      assert.equal((await book("get")).trip.search.waiting,false);
+      assert.equal((await d("get")).trip.id,trip.id);
+      await book("cancel",{id:trip.id,s:1});
+    });
+    const samples=JSON.parse(await readFile("tests/mati-points.json","utf8"));
+    await t.test("Rural search reaches 8 km only at 90s and expires without a second offer",async()=>{
+      const pin=samples.Bobon;
+      await d("online",{zone:0,matchingFix:fix([6.9239,126.2726])});
+      const {trip}=await book("request",{...request,pin});
+      assert.ok(trip.search.waiting);
+      for(const seconds of [20,40,60,90]){
+        await db.prepare("UPDATE idempotency_keys SET response=json_set(response,'$.search.next',0,'$.search.started',?) WHERE op='dispatch'").bind(Date.now()-seconds*1000).run();
+        const state=await book("get");
+        assert.equal(state.trip.search.waiting,seconds<90);
+      }
+      await db.prepare("UPDATE rides SET data=json_set(data,'$.expires',0) WHERE id=?").bind(trip.id).run();
+      assert.ok(!(await book("get")).trip);
+      assert.ok(!(await d("get")).trip);
+    });
+    for(const [name,pos] of Object.entries(samples)){
+      await t.test(name+" GPS booking through settlement",async()=>{
+        await d("online",{zone:0,matchingFix:fix(pos)});
+        const {trip}=await book("request",{...request,pin:pos,destPin:[pos[0]+0.001,pos[1]]});
+        const id=trip.id;
+        assert.equal(trip.search.waiting,false);
+        assert.equal((await d("get")).trip.confirmLocation,true);
+        await d("accept",{id,matchingFix:{...fix(pos),accuracy:51}},409);
+        await d("accept",{id,matchingFix:fix(pos)});
+        for(const s of [2,3,4])await d("advance",{id,s});
+        await book("offerPayment",{id});
+        await d("confirmPayment",{id});
+        const receipt=(await book("get")).history[0];
+        assert.equal(receipt.s,6);
+        assert.equal(receipt.fare,trip.fare);
+      });
+    }
+    return;
+  }
   await t.test("Expanded locations use stable indices and compatible drivers", async () => {
     const {points,pin} = await import("../cloud/ride-rules.js");
     const count = points.length;
@@ -369,7 +434,7 @@ test("Pages Worker and persistent D1", async (t) => {
     await owner("coverage",{rev:saved.serviceArea.rev,paused:[]});
     await d("online",{zone:0});
   });
-  await t.test("GPS matching uses fresh coordinates without exposing them to passengers", async () => {
+  await t.test("GPS matching retains the confirmed point for one hour without fabricating GPS freshness", async () => {
     const point = [6.951, 126.216], now = Date.now();
     const fix = { pos: point, accuracy: 12, time: now };
     await d("online", { zone: 4, matchingFix: { ...fix, accuracy: 500 } }, 409);
@@ -388,8 +453,10 @@ test("Pages Worker and persistent D1", async (t) => {
     try {
       const stale = {...old, matchingAt: Date.now()-61000, matchingWrittenAt:Date.now()-61000, seen:Date.now()};
       await db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(stale),driverId).run();
-      assert.equal((await d("get")).matchingReady,false);
-      assert.equal((await api(pk, passenger, "preview", route)).available,null);
+      const retained=await d("get");
+      assert.equal(retained.matchingReady,true);
+      assert.equal(retained.matchingAt,stale.matchingAt);
+      assert.equal((await api(pk, passenger, "preview", route)).available.stationary,true);
       state=await d("get",{matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
       assert.equal(state.matchingReady,true);
       assert.deepEqual(state.matchingPoint,[6.952,126.215]);
@@ -398,11 +465,11 @@ test("Pages Worker and persistent D1", async (t) => {
     }finally{await d("offline");await d("online",{zone:0});}
     assert.equal((await d("get")).matchingSource,"manual");
   });
-  await t.test("Closing the driver browser preserves online intent without matching stale devices", async () => {
+  await t.test("Closing the driver browser expires discovery after one hour and foreground confirmation restores it", async () => {
     const parked = async () => {
       const ago = Date.now() - 3600000;
-      await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?) WHERE id=?")
-        .bind(ago,ago,ago,driverId).run();
+      await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingAt',?,'$.matchingWrittenAt',?,'$.availableUntil',?,'$.shiftUntil',?) WHERE id=?")
+        .bind(ago,ago,ago,Date.now()-1,Date.now()-1,driverId).run();
       const admin = (await owner("list")).drivers.find(row => row.id === driverId);
       assert.equal(admin.online,true);
       assert.equal(admin.reachable,false);
@@ -416,19 +483,41 @@ test("Pages Worker and persistent D1", async (t) => {
       assert.equal(reopened.matchingSource,"gps");
       assert.equal(reopened.matchingReady,false);
       assert.equal((await api(pk,passenger,"preview",route)).available,null);
-      const restored = await d("get",{matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
+      const restored = await d("get",{foreground:true,push:false,matchingFix:{pos:[6.952,126.215],accuracy:10,time:Date.now()}});
       assert.equal(restored.matchingReady,true);
       assert.ok((await api(pk,passenger,"preview",route)).available);
       await d("offline");
       assert.equal((await d("get")).online,false);
       await d("online",{zone:0});
       await parked();
-      const fixed = await d("get");
+      const fixed = await d("get",{foreground:true,push:false});
       assert.equal(fixed.online,true);
       assert.equal(fixed.matchingSource,"manual");
       assert.equal(fixed.matchingReady,true);
       assert.ok((await api(pk,passenger,"preview",route)).available);
     } finally { await d("offline"); await d("online",{zone:0}); }
+  });
+  await t.test("a retained fixed-location driver explicitly confirms the waiting point before accepting",async()=>{
+    const {points}=await import("../cloud/ride-rules.js");
+    await d("online",{zone:0,foreground:true,push:false});
+    const waiting=(await d("get")).matchingPoint;
+    const ago=Date.now()-180000;
+    await db.prepare("UPDATE accounts SET profile=json_set(profile,'$.seen',?,'$.matchingConfirmedAt',?) WHERE id=?")
+      .bind(ago,ago,driverId).run();
+    const offered=(await api(pk,passenger,"request",route)).trip;
+    try{
+      const pending=await d("get");
+      assert.equal(pending.trip.confirmLocation,true);
+      assert.deepEqual(pending.matchingPoint,waiting);
+      await d("accept",{id:offered.id},409);
+      await d("accept",{id:offered.id,confirmWaitingPoint:points[4]},409);
+      const accepted=await d("accept",{id:offered.id,confirmWaitingPoint:waiting});
+      assert.equal(accepted.trip.s,2);
+    }finally{
+      const current=(await api(pk,passenger,"get")).trip;
+      if(current)await api(pk,passenger,"cancel",{id:current.id,s:current.s});
+      await d("online",{zone:0});
+    }
   });
   await t.test("Discovery groups enforce month evidence, ad expiry and booking eligibility", async () => {
     const original = (await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(driverId).first()).profile;
@@ -462,7 +551,7 @@ test("Pages Worker and persistent D1", async (t) => {
       await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "pending" } });
       assert.equal((await api(pk, passenger, "preview", route)).sponsored.length, 0);
       for (const changes of [
-        { online: false }, { seen: at - 91000 }, { balance: 0 }, { disabled: true },
+        { online: false }, { seen: at - 3600001,availableUntil:at-1,shiftUntil:at-1 }, { balance: 0 }, { disabled: true },
         { vehicle: 1 }, { zone: 4 },
         { check: { ...profile.check, state: "suspended" } },
         { check: { ...profile.check, expires: at - 1 } },
@@ -496,8 +585,12 @@ test("Pages Worker and persistent D1", async (t) => {
     const put = (id, profile) => db.prepare("UPDATE accounts SET profile=? WHERE id=?").bind(JSON.stringify(profile), id).run();
     const cancel = async (ride) => { rides.push(ride.id); await api(pk, passenger, "cancel", { id: ride.id, s: 1 }); };
     try {
-      for (const fixture of fixtures) await db.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,'driver',?,?,?,?)")
-        .bind(fixture.id, "synthetic-" + fixture.id, random(), random(), JSON.stringify(fixture.profile)).run();
+      for (const fixture of fixtures) {
+        fixture.profile.shiftSession=random();
+        await db.prepare("INSERT INTO accounts(id,role,phone,salt,verifier,profile) VALUES(?,'driver',?,?,?,?)")
+          .bind(fixture.id, "synthetic-" + fixture.id, random(), random(), JSON.stringify(fixture.profile)).run();
+        await db.prepare("INSERT INTO sessions VALUES(?,?,?)").bind(fixture.profile.shiftSession,fixture.id,at+DAY).run();
+      }
       await put(driverId, { ...base, lastOfferedAt: 100, seen: at, ratingTimeline: reviews });
       const first = await api(pk, passenger, "preview", route);
       assert.equal(first.available.ref, base.ref);
@@ -539,6 +632,7 @@ test("Pages Worker and persistent D1", async (t) => {
       for (const id of rides) await db.prepare("DELETE FROM rides WHERE id=?").bind(id).run();
       for (const fixture of fixtures) {
         await db.prepare("DELETE FROM rides WHERE d=?").bind(fixture.id).run();
+        await db.prepare("DELETE FROM sessions WHERE owner=?").bind(fixture.id).run();
         await db.prepare("DELETE FROM accounts WHERE id=?").bind(fixture.id).run();
       }
       await put(driverId, JSON.parse(original));
@@ -1108,6 +1202,7 @@ test("Pages Worker and persistent D1", async (t) => {
     const login = {op:"signin",role:"auto",choice:passenger,phone:"09000000008",password,browserSession:true};
     const tab = await send(login);
     assert.match(tab.data.token,/^mwt\.[a-f0-9]{32}$/);
+    assert.match(tab.cookies[0],/^__Host-mw-notice-.*; Max-Age=2592000$/);
     assert.match(tab.cookies.at(-1),/^__Host-mw-[a-f0-9]{32}=/);
     assert.doesNotMatch(tab.cookies.at(-1),/Max-Age/);
     const legacy = await send({...login,remember:true});
@@ -1157,10 +1252,6 @@ test("Pages Worker and persistent D1", async (t) => {
     const countNotices = async () => (await db.prepare(
       "SELECT count(*) AS n FROM alerts WHERE kind='security' AND title='New sign-in'").first()).n;
     const beforeRepeat = await countNotices();
-    const once = await send({...login,remember:false},"",marker);
-    assert.equal(await countNotices(),beforeRepeat);
-    assert.equal(once.cookies.some(c=>c.startsWith("__Host-mw-notice-")),false);
-    await send({op:"logout"},once.data.token,once.cookie);
     const repeated = await send({...login,remember:true,trustedDays:30},"",marker);
     assert.equal(await countNotices(),beforeRepeat);
     await send({op:"logout"},repeated.data.token,repeated.cookie);
@@ -1171,7 +1262,7 @@ test("Pages Worker and persistent D1", async (t) => {
     await db.prepare("UPDATE sessions SET expires=0").run();
     await send({op:"get"},tab.data.token,tab.cookie,401);
   });
-});
+}
 
 test("Immutable cache paths match public asset bytes and exclude private content", async () => {
   const {createHash} = await import("node:crypto");
@@ -1182,7 +1273,12 @@ test("Immutable cache paths match public asset bytes and exclude private content
   for(const path of ["index.html","driver/index.html"]){
     const html = await readFile("out/pages/"+path,"utf8");
     const refs = [...html.matchAll(/"\/static\/([a-f0-9]{24})\/([a-z-]+\.(?:css|js))"/g)];
-    assert.ok(refs.some(ref=>ref[2]==="pilot.js"));
+    for(const asset of ["pilot.js","leaf.js","leaf.css"])
+      assert.ok(refs.some(ref=>ref[2]===asset), asset);
+    if(path==="index.html"){
+      assert.ok(refs.some(ref=>ref[2]==="place-directory.js"));
+      assert.ok(html.indexOf("/sessions.js")>=0 && html.indexOf("/sessions.js")<html.indexOf("/leaf.js"));
+    }
     for(const [,hash,name] of refs){
       const bytes = await readFile("out/pages/static/"+hash+"/"+name);
       assert.equal(createHash("sha256").update(bytes).digest("hex").slice(0,24),hash);
@@ -1256,7 +1352,7 @@ test("real D1 outbox, encrypted admin Web Push and Android decision ticket with 
   await call("driver",driver,"park",{},409)
   await go()
   const parked=await call("driver",driver,"park")
-  assert.ok(parked.availableUntil>Date.now() && parked.availableUntil<=Date.now()+1800000)
+  assert.ok(parked.availableUntil>Date.now() && parked.availableUntil<=Date.now()+3600000)
   await idle()
   const ride=(await call("passenger",passenger,"request",route)).trip
   await job("offer")
@@ -1271,7 +1367,7 @@ test("real D1 outbox, encrypted admin Web Push and Android decision ticket with 
    assert.match(offer.body,/Mati Baywalk.*Mati Public Market.*₱100/)
    await resolve(j.ticket,secret,410)
   }
-  await call("driver",driver,"accept",{id:ride.id})
+  await call("driver",driver,"accept",{id:ride.id,matchingFix:{pos:[6.951,126.216],accuracy:12,time:Date.now()}})
   const profile=JSON.parse((await db.prepare("SELECT profile FROM accounts WHERE id=?").bind(row.id).first()).profile)
   assert.equal(profile.availableUntil,undefined)
  })

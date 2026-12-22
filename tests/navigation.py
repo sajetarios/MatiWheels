@@ -775,24 +775,43 @@ def exercise_layout(browser, name, base):
             page.evaluate("scrollTo(0,0);view.resize()")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, role, width, "overflow")
             map_box = page.locator("#map").bounding_box()
-            assert map_box and map_box["height"] >= height * .55, (name, role, width, map_box)
+            driver_home = role == "driver" and page.locator("body.mw-driver-home").count()
+            if driver_home:
+                # The floating driver panel reserves space above the dock.
+                page.wait_for_function("""() => {
+                    const frame=document.querySelector('#mapStage').getBoundingClientRect()
+                    const panel=document.querySelector('#driverPanel').getBoundingClientRect()
+                    return frame.height >= 132 && (frame.bottom <= panel.top+1 || frame.left >= panel.right-1)
+                }""")
+                map_box = page.locator("#map").bounding_box()
+                frame = page.locator("#mapStage").bounding_box()
+                controls = page.locator(".mw-navfooter").bounding_box()
+                assert map_box and map_box["height"] >= max(44, frame["height"] - controls["height"] - 2), (name, width, map_box, frame, controls)
+            else:
+                assert map_box and map_box["height"] >= height * .55, (name, role, width, map_box)
             assert map_box["width"] <= width
             assert page.locator("#dock [aria-label=Messages]").is_visible()
             shield = page.locator("#mapStage > #safetyShield")
             shield.click(trial=True)
             assert shield.evaluate("""button => {
                 const box=button.getBoundingClientRect(), map=button.parentElement.getBoundingClientRect();
-                return box.width>=44 && box.height>=44 && box.top>=map.top &&
-                    box.right<=map.right && map.right-box.right<18 && box.top-map.top<18 &&
+                return box.width>=44 && box.height>=44 && (button.closest('.mw-driver-home') ?
+                    box.top>=0 && box.bottom<=innerHeight && box.right<=innerWidth && innerWidth-box.right<20 :
+                    box.top>=map.top && box.right<=map.right && map.right-box.right<18 && box.top-map.top<18) &&
                     [...button.parentElement.querySelectorAll('.mw-navhead,.mw-speed,.mw-dim-toggle,.mw-map-actions')].every(el=>{
                         const r=el.getBoundingClientRect();
                         return !r.width || !r.height || r.right<=box.left || r.left>=box.right || r.bottom<=box.top || r.top>=box.bottom;
                     })
-            }"""), (role,width,height,"Shield overlaps navigation")
+            }"""), (role,width,height,"Shield overlaps navigation",shield.evaluate("""el => [el,...el.parentElement.querySelectorAll('.mw-navhead,.mw-speed,.mw-dim-toggle,.mw-map-actions')].map(n=>[n.className,n.getBoundingClientRect().toJSON()])"""))
             assert page.locator("#map .credit").is_visible()
             assert "invert" not in page.locator(".leaflet-tile-pane").evaluate("e=>getComputedStyle(e).filter")
             if width < height:
-                main = page.locator("main").bounding_box()
+                # Passenger map spans the viewport. Only the scrolling controls
+                # must end above the fixed dock, including during an active trip.
+                main = page.locator("#rideScroll" if role == "passenger" else "#driverPanel" if driver_home else "main").bounding_box()
+                if role == "passenger":
+                    assert map_box["height"] >= height - 1
+                    assert not page.locator("#rideScroll #dock, #rideScroll #mapStage").count()
                 dock = page.locator("#dock").bounding_box()
                 assert main["y"] + main["height"] <= dock["y"], (role, main, dock)
             if role == "driver":

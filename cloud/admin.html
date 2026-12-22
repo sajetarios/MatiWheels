@@ -6,6 +6,11 @@
   />
   <title>MatiWheels · Super Admin</title>
   <style>
+    html.locked:not(.sessionChecked) #adminLogin {display:none}
+    html.sessionChecked #sessionCheck,html:not(.locked) #sessionCheck {display:none}
+    #sessionCheck {padding:24px;text-align:center}
+    #adminLogin a {color:#365400;text-align:center;font-weight:700}
+
 .revPanel{overflow-wrap:anywhere;min-width:0}
 .revPanel p{color:#c5cdc3;font-size:14px;line-height:1.5;margin:7px 0}
 .revPanel [role=status]:empty{display:none}.revPanel [role=status]{color:#b5d94c}
@@ -377,6 +382,7 @@ html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-rad
 
   </style>
   <h1 id="opsTitle">Pilot operations</h1>
+  <div id="sessionCheck" role="status">Checking your session…</div>
   <form id="adminLogin">
     <small>Super Admin</small><h2>Welcome back</h2>
     <label for="key"><span>Super Admin key</span><input
@@ -514,7 +520,8 @@ html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-rad
     .adminSync small { color:#a8b1a4; }
     .adminSession { width:auto; padding:0!important; border:0!important; margin:0!important; background:transparent!important; position:relative; }
     .adminSession > summary { min-height:40px; padding:8px 10px!important; border:1px solid #464d43; border-radius:9px; font-size:14px; color:#e5eadf; }
-    .adminSession > button { position:absolute; top:calc(100% + 6px); right:0; width:210px; z-index:5; padding:12px; box-shadow:0 8px 28px #0009; }
+    .adminSession[open] { display:flex; flex-direction:column; gap:6px; max-width:100%; }
+    .adminSession[open] > :is(button,a) { position:static; display:block; width:min(210px,100%); padding:12px; overflow-wrap:anywhere; }
     .adminContent h2 { font-size:23px; letter-spacing:-.5px; line-height:1.25; }
     .adminHeading { margin:2px 0 12px; }
     .adminHeading h2 { margin:0; }
@@ -724,7 +731,43 @@ html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-rad
     .recAuditRow strong { display:block; font-size:13px; color:#e6ede1; overflow-wrap:anywhere; }
     .recAuditRow small { display:block; font-size:12px; color:#aebaa8; overflow-wrap:anywhere; }
     @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; } }
-  </style>
+    .adminRecord .reviewBody, .adminRecord .reviewBody div { min-width:0 }
+    .reviewFields { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:14px 20px;padding:16px;margin:14px 0;background:#121712;border:1px solid #354032;border-radius:12px }
+    .reviewFields dt { font-size:12px;color:#b4bfaf }
+    .reviewFields dd { margin:4px 0 0;font-size:15px;font-weight:600;overflow-wrap:anywhere }
+    .reviewHeading,.reviewActions,.reviewConfirm { display:flex;align-items:center;gap:10px;flex-wrap:wrap }
+    .reviewHeading { justify-content:space-between;font-size:15px }
+    .reviewHeading button { background:transparent;color:#d8e4cd;font-size:13px;text-decoration:underline }
+    .reviewProgress { display:block;width:100%;height:6px;accent-color:#b5d94c;margin:6px 0 16px;border:0;background:#394235;border-radius:8px;overflow:hidden }
+    .reviewProgress::-webkit-progress-bar { background:#394235 }
+    .reviewProgress::-webkit-progress-value { background:#b5d94c }
+    .reviewPhotos { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:8px;align-items:start }
+    .reviewPhoto { border:1px solid #424b40;background:#232923;border-radius:10px;overflow:hidden }
+    .reviewPhoto[open] { grid-column:1/-1;padding-bottom:10px }
+    .reviewPhoto summary { display:flex;align-items:center;gap:9px;min-height:50px;padding:10px 13px;color:#f5f6f4;font-size:14px;font-weight:550;list-style:none }
+    .reviewPhoto summary::before { content:"";width:7px;height:7px;flex:none;border:solid #bdcbb5;border-width:2px 2px 0 0;transform:rotate(45deg);margin:0 5px 0 0 }
+    .reviewPhoto[open] summary::before { transform:rotate(135deg) }
+    .reviewPhoto summary:hover { background:#303b2b }
+    .reviewPhoto summary:focus-visible { outline:2px solid #b5d94c;outline-offset:-3px }
+    .reviewBadge { margin-left:auto;padding:4px 9px;color:#e0e4dc;background:#373e35;border-radius:20px;font-size:12px;white-space:nowrap }
+    .seen .reviewBadge { background:#324421;color:#caeb85 }
+    .reviewPhoto img { max-width:950px;margin:auto }
+    .reviewPhoto button { margin:0 12px 12px }
+    .reviewConfirm { margin-top:16px;background:#262f21;padding:14px;border-radius:12px;border:1px solid #49583e }
+    .reviewConfirm label { display:flex;align-items:center;flex:1 1 260px;font-size:14px;line-height:1.5;gap:6px }
+    .reviewConfirm input { flex:none;accent-color:#b5d94c }
+    .reviewConfirm button { min-width:155px }
+    .reviewHint:not(:empty) { display:block;padding:8px 0 }
+    .reviewActions { padding-top:8px }
+    .reviewActions .reviewReject { background:transparent;color:#ffb7a8;border:1px solid #945948;margin-left:auto }
+    .decisionStatus:not(:empty) { color:#f2deb3;padding:8px 0 }
+    html:not(.locked) #notice[data-success]:not(:empty) { color:#dcf5af;background:#253419;border-color:#617d40 }
+    @media(max-width:620px){
+      .reviewConfirm button,.reviewActions button { width:100% }
+      .reviewFields { grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:12px }
+      .reviewFields dd { font-size:14px }
+    }
+</style>
   <script src="/coverage.js?v=53"></script>
   <script src="/locations.js?v=53"></script>
   <script src="/tariff-preview.js?v=27"></script>

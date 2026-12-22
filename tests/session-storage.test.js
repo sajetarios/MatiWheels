@@ -157,3 +157,48 @@ test("admin lock sends the browser marker and cannot report a 403 as success",as
   assert.equal(init.headers["X-MW-Browser"],"1");
   assert.equal(JSON.parse(init.body).op,"lock");
 });
+
+test("client logout ends both client sessions, preserves Admin and can retry a partial failure", async () => {
+  for (const first of ["passenger", "driver"]) {
+    const window = new EventTarget(), calls = [];
+    const tokens = { passenger, driver, admin: "mwa." + "a".repeat(32) };
+    const other = first === "driver" ? "passenger" : "driver";
+    let offline = true;
+    const sessions = script.runInNewContext({
+      window, AbortSignal, localStorage:storage(), sessionStorage:storage(),
+      fetch:async (path, init) => {
+        assert.equal(path,"/api/pilot");
+        const {op,role} = JSON.parse(init.body);
+        assert.equal(op,"logout");
+        assert.equal(init.headers.Authorization,"Bearer "+tokens[role]);
+        calls.push(role);
+        return new Response(null,{status:offline?503:200});
+      }
+    });
+    for (const [role,token] of Object.entries(tokens)) sessions.put(role,token);
+    await assert.rejects(sessions.endClients(first,tokens[first]));
+    assert.equal(sessions.read(first),tokens[first]);
+    assert.equal(sessions.read(other),tokens[other]);
+    offline = false;
+    await sessions.endClients(first,tokens[first]);
+    assert.deepEqual(calls,[other,other,first]);
+    assert.equal(sessions.read("admin"),tokens.admin);
+    assert.equal(sessions.read("driver"),"");
+    assert.equal(sessions.read("passenger"),"");
+  }
+});
+
+test("unified entry selects Driver before map startup while preserving explicit routes", () => {
+  for (const path of ["/", "/?login=1", "/?profile=passenger", "/#alert=123", "/passenger/"]) {
+    const localStorage = storage();
+    localStorage.setItem("mw.remember.driver", driver);
+    const redirects = [];
+    const location = new URL(path, "https://matiwheels.test");
+    location.replace = url => redirects.push(url);
+    script.runInNewContext({
+      document: {documentElement: {dataset: {role: "passenger"}}},
+      location, localStorage, sessionStorage: storage(), URLSearchParams,
+    });
+    assert.deepEqual(redirects, path === "/" ? ["/driver/"] : []);
+  }
+});

@@ -28,13 +28,19 @@ const scheduleTile=(()=>{
 })()
 const homePath=appRole?'/'+appRole+'/':'/pilot'
 const sessionName=appRole?'mwPilot:'+appRole:'mwPilot'
-const forApp=payload=>appRole?{...payload,role:appRole}:payload
+const forApp=payload=>{
+ const fields=appRole?{...payload,role:appRole}:payload
+ return fields.op==='request'&&t?.controlledBooking?{...fields,op:'requestTestRide',method:'Test'}:fields
+}
 if(navigator.standalone&&$('install'))$('install').hidden=true
 const explicitLogin=new URLSearchParams(location.search).has('login')
 const launchRole=portalSessions.launchRole(appRole)
 const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
-if(redirectingSession)location.replace(launchRole==='driver'?'/driver/':'/')
+if(redirectingSession&&!portalSessions.earlyDriver)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
+ clearNearbyDrivers()
+ if(appRole==='driver')resetDriverLocation()
+ releaseWaitLock(true)
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
  portalSessions.remove(appRole,token)
@@ -64,10 +70,109 @@ function readablePinAddress(pos){
 }
 function resetPickup(){
  draft=gpsPin=destDraft=null;pickup?.reset();pickupNotice='';pickupNoteValue='';stamp++
+ if(appRole==='driver')resetDriverLocation()
  if($('pickupNote'))$('pickupNote').value=''
 }
 let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
 const pickup = appRole==='passenger' ? new PassengerPickup() : null
+// Map browsing is shared by both portals and is independent of booking filters.
+let nearbyRequest=null,nearbyTimer=0,nearbyExpiryTimer=0,nearbyRevision=0,nearbyFetchedAt=0,nearbyCenter=null,nearbySnapshot=[]
+function nearbyMapPoint(){
+ const trip=t?.trip
+ let point
+ if(trip){
+  const local=driver&&typeof localNavigationFix==='function'?localNavigationFix():null
+  point=local?.pos||trip.live?.pos||trip.pin||trip.pickupPos||stops[trip.a]
+ }else point=driver?(t.online?t.matchingPoint:driverOfflinePoint()):draft||
+  (pickup&&pickup.mode!=='manual'&&pickup.mode!=='gps'?null:stops[+$('a').value])
+ return Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&inside(point)?point.slice():null
+}
+function renderNearbyDrivers(state='ready'){
+ const rows=globalThis.mwNearbyVehicles?.normalize(nearbySnapshot)||[]
+ view?.nearby?.(rows)
+ clearTimeout(nearbyExpiryTimer);nearbyExpiryTimer=0
+ const now=Date.now(),expiry=Math.min(...rows.map(row=>row.availableUntil))
+ if(Number.isFinite(expiry))nearbyExpiryTimer=setTimeout(()=>{nearbyExpiryTimer=0;renderNearbyDrivers()},Math.max(1,expiry-now))
+ const stage=$('mapStage')||$('map')?.parentElement
+ if(!stage)return
+ let legend=$('nearbyDrivers')
+ if(!legend){
+  legend=document.createElement('details');legend.id='nearbyDrivers';legend.className='mw-nearby-key'
+  legend.setAttribute('aria-label','Nearby vehicles')
+  legend.innerHTML='<summary><span class="mw-nearby-pill"><span data-nearby-short aria-hidden="true"></span><span data-nearby-count role="status" aria-live="polite"></span></span></summary>'+
+   '<div><strong>All vehicles · 5 km</strong>'+[0,1,2].map(vehicle=>
+   '<span class="mw-nearby-key-item mw-nearby-v'+vehicle+'">'+globalThis.mwNearbyVehicles.icon(vehicle)+'<span>'+globalThis.mwNearbyVehicles.names[vehicle]+'</span></span>').join('')+'</div>'
+  // Native toggle events are queued. Handle dismissal even immediately after opening.
+  document.addEventListener('pointerdown',event=>{
+   if(legend.open&&!legend.contains(event.target))legend.open=false
+  },true)
+  document.addEventListener('keydown',event=>{
+   if(legend.open&&event.key==='Escape'){
+    legend.open=false
+    legend.querySelector('summary').focus({preventScroll:true})
+   }
+  },true)
+  stage.append(legend)
+ }
+ legend.hidden=state==='hidden'
+ if(legend.hidden)legend.open=false
+ legend.dataset.state=state
+ const count=rows.filter(row=>!row.own).length
+ const message=state==='loading'?'Checking nearby drivers…':state==='error'?'Nearby drivers unavailable · Reconnecting':
+  count+' nearby '+(count===1?'driver':'drivers')+' · All vehicles · 5 km'
+ const short=legend.querySelector('[data-nearby-short]')
+ const label=state==='loading'?'Checking…':state==='error'?'Reconnecting…':count+(count===1?' driver':' drivers')
+ if(short.textContent!==label)short.textContent=label
+ const status=legend.querySelector('[data-nearby-count]')
+ if(status.textContent!==message)status.textContent=message
+}
+function clearNearbyDrivers(){
+ nearbyRevision++
+ clearTimeout(nearbyTimer);nearbyTimer=0
+ clearTimeout(nearbyExpiryTimer);nearbyExpiryTimer=0
+ nearbyRequest?.abort();nearbyRequest=null
+ nearbyCenter=null;nearbyFetchedAt=0;nearbySnapshot=[]
+ view?.nearby?.([])
+ const legend=$('nearbyDrivers')
+ if(legend){legend.open=false;legend.hidden=true}
+}
+function scheduleNearbyDrivers(){
+ clearTimeout(nearbyTimer)
+ nearbyTimer=setTimeout(()=>{nearbyTimer=0;renderNearbyDrivers();syncNearbyDrivers(true)},15000)
+}
+async function syncNearbyDrivers(force=false){
+ const point=nearbyMapPoint()
+ if(!token||!t?.approved||!view||document.hidden||navigator.onLine===false||$('map')?.hidden||!point){clearNearbyDrivers();return}
+ const moved=!nearbyCenter||mwNavigation.distance(point,nearbyCenter)>=40
+ if(!force&&!moved&&(nearbyRequest||Date.now()-nearbyFetchedAt<15000))return
+ clearTimeout(nearbyTimer);nearbyTimer=0
+ nearbyRequest?.abort()
+ const revision=++nearbyRevision,session=token,controller=nearbyRequest=new AbortController()
+ nearbyCenter=point
+ if(moved){nearbySnapshot=[];renderNearbyDrivers('loading')}
+ const timeout=setTimeout(()=>controller.abort(),10000)
+ try{
+  const response=await fetch('/api/pilot',{method:'POST',headers:{Authorization:'Bearer '+session,'Content-Type':'application/json'},
+   body:JSON.stringify(forApp({op:'nearby',point})),signal:controller.signal,cache:'no-store'})
+  if(!response.ok)throw Error('Nearby drivers unavailable')
+  const data=await response.json()
+  if(revision!==nearbyRevision||session!==token||document.hidden)return
+  nearbySnapshot=globalThis.mwNearbyVehicles.normalize(data.drivers)
+  nearbyFetchedAt=Date.now()
+  renderNearbyDrivers()
+ }catch{
+  if(revision!==nearbyRevision||session!==token||document.hidden)return
+  nearbySnapshot=[];renderNearbyDrivers('error')
+ }finally{
+  clearTimeout(timeout)
+  if(revision===nearbyRevision){nearbyRequest=null;scheduleNearbyDrivers()}
+ }
+}
+document.addEventListener('visibilitychange',()=>document.hidden?clearNearbyDrivers():syncNearbyDrivers(true))
+window.addEventListener('pagehide',clearNearbyDrivers)
+window.addEventListener('pageshow',()=>syncNearbyDrivers(true))
+window.addEventListener('offline',clearNearbyDrivers)
+window.addEventListener('online',()=>syncNearbyDrivers(true))
 function pickupActive(){
  return !!(pickup && token && t?.approved && !t.trip && !driver && !document.hidden)
 }
@@ -126,14 +231,16 @@ function applyLocationDelta(overrides){
  if(globalThis.matiPlaceSearch){
   globalThis.mwLocationIndex=globalThis.matiPlaceSearch.create(globalThis.matiLocations||[],{overrides})
  }
+ const selects=['a','b','zone'].map(id=>$(id)).filter(Boolean).map(sel=>({
+  sel,byId:new Map(Array.from(sel.options).filter(opt=>opt.value!=='').map(opt=>[Number(opt.value),opt]))
+ }))
  for(const item of overrides){
   if(!item||!Number.isInteger(item.id)||item.active===false)continue
   places[item.id]=item.name
   if(typeof stops!=='undefined')stops[item.id]=[item.lat,item.lon]
-  for(const selId of ['a','b','zone']){
-   const sel=$(selId);if(!sel)continue
-   let opt=[...sel.options].find(o=>Number(o.value)===item.id)
-   if(!opt){opt=new Option(item.name,item.id);sel.add(opt)}
+  for(const {sel,byId} of selects){
+   let opt=byId.get(item.id)
+   if(!opt){opt=new Option(item.name,item.id);sel.add(opt);byId.set(item.id,opt)}
    else opt.text=item.name
   }
  }
@@ -141,19 +248,25 @@ function applyLocationDelta(overrides){
  globalThis.refreshPlaceFields?.()
 }
 function syncOfflineLocations(){
+ let applied=null
  try{
   const cached=JSON.parse(localStorage.getItem('mwLocationsCache')||'null')
-  if(Array.isArray(cached?.overrides))applyLocationDelta(cached.overrides)
+  if(Array.isArray(cached?.overrides)&&cached.overrides.length){
+   applyLocationDelta(cached.overrides)
+   applied=JSON.stringify(cached.overrides)
+  }
  }catch{}
  if(typeof fetch!=='function')return
- fetch('/api/locations',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{
-  if(!data||!Array.isArray(data.overrides))return
+ fetch('/api/locations',{priority:'low'}).then(r=>r.ok?r.json():null).then(data=>{
+  if(!data||!Array.isArray(data.overrides)||JSON.stringify(data.overrides)===applied)return
   try{localStorage.setItem('mwLocationsCache',JSON.stringify(data))}catch{}
-  applyLocationDelta(data.overrides)
+  if(data.overrides.length||applied||!globalThis.mwLocationIndex)applyLocationDelta(data.overrides)
  }).catch(()=>{})
 }
 portalSessions.watch(appRole,()=>token,next=>{
  if(!token&&explicitLogin)return
+ clearNearbyDrivers()
+ if(appRole==='driver')resetDriverLocation()
  stopMatchingWatch();stopSharing()
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
@@ -174,11 +287,100 @@ function claimGPS(kind){
 }
 let matchingRelease=null,claiming=false
 let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGeneration=0,matchingReading=false,matchingStarting=false
+let driverGpsFix=null,driverGpsMessage='',driverGpsReading=false,driverGpsRequest=0,driverGpsAttempted=false
+function driverOffline(){return !!(token&&t?.role==='driver'&&t.approved&&!t.online&&!t.trip&&!document.hidden&&!$('app').hidden)}
+function cancelDriverLocationRead(){
+ driverGpsRequest++;driverGpsReading=false
+ if(matchingStarting){matchingGeneration++;matchingStarting=false}
+}
+function resetDriverLocation(){
+ cancelDriverLocationRead();driverGpsFix=null;driverGpsMessage='';driverGpsAttempted=false;manualMatching=false;draft=gpsPin=null
+ if($('zone'))$('zone').value='-1'
+ if($('driverFixedLocation'))$('driverFixedLocation').open=false
+}
+function driverSelectedPoint(){
+ if(!manualMatching)return null
+ if(Array.isArray(draft)&&inside(draft))return draft
+ const value=$('zone').value
+ const zone=value!==''?Number(value):-1
+ return Number.isInteger(zone)&&zone>=0&&Array.isArray(stops[zone])&&inside(stops[zone])?stops[zone]:null
+}
+function driverOfflinePoint(){return driverSelectedPoint()||(!manualMatching?driverGpsFix?.pos:null)||null}
+function driverZoneFor(point){
+ let nearest=0,distance=Infinity
+ for(let i=0;i<stops.length;i++){
+  if(!Array.isArray(stops[i]))continue
+  const d=(stops[i][0]-point[0])**2+(stops[i][1]-point[1])**2
+  if(d<distance){nearest=i;distance=d}
+ }
+ return nearest
+}
+function driverGpsProblem(position,error){
+ if(error?.code===1)return 'Location permission is off. Allow precise location, then try Go online again. You are still offline.'
+ if(error?.code===3)return 'GPS timed out. Move to a clearer area and retry. You are still offline.'
+ if(position){
+  const point=[position.coords.latitude,position.coords.longitude]
+  if(!inside(point))return 'Your GPS location is outside the Mati service area. You are still offline.'
+  const area=globalThis.matiArea?.locate?.(point)
+  if(t?.pausedBarangays?.includes(area))return 'Matching is paused in this barangay. You are still offline.'
+  const accuracy=position.coords.accuracy
+  if(!Number.isFinite(accuracy)||accuracy<=0||accuracy>50)return 'GPS is not precise enough. Enable precise location and retry; accuracy must be within 50 m. You are still offline.'
+  if(!matchingSampleFrom(position))return 'This GPS reading is too old. Retry for a fresh location. You are still offline.'
+ }
+ return 'Current location is unavailable. Check location access and retry. You are still offline.'
+}
+function driverLocationContext(){
+ const fix=manualMatching?null:driverGpsFix
+ const point=t?.online?t.matchingPoint:fix?.pos
+ return {location:point?readablePinAddress(point):'',gpsTime:fix?.time||0,gpsReading:driverGpsReading,gpsMessage:driverGpsMessage}
+}
+function updateDriverLocationControls(){
+ const point=driverSelectedPoint(),fixed=$('driverFixedLocation')
+ if($('manualOnline'))$('manualOnline').disabled=!point||matchingStarting
+ if($('driverFixedPoint'))$('driverFixedPoint').textContent=point?'Chosen waiting point · '+(draft?(readablePinAddress(point)||point.join(', ')):places[+$('zone').value]):'No fixed waiting point selected.'
+ if(point&&fixed){fixed.open=true;if($('driverOptions'))$('driverOptions').open=true}
+ if($('gps'))$('gps').textContent='Use current location'
+}
+async function readDriverLocation(publish=false){
+ if(!driverOffline())return
+ cancelDriverLocationRead()
+ const request=driverGpsRequest,session=token
+ manualMatching=false;draft=null;gpsPin=null;driverGpsFix=null;$('zone').value='-1'
+ if($('driverFixedLocation'))$('driverFixedLocation').open=false
+ driverGpsAttempted=true;driverGpsReading=true;matchingStarting=publish
+ driverGpsMessage=publish?'Getting fresh GPS before going online…':'Finding your current location…'
+ paint(false)
+ const valid=()=>request===driverGpsRequest&&session===token&&driverOffline()
+ const done=async(position,error)=>{
+  if(!valid())return
+  driverGpsReading=false;matchingStarting=false
+  const fix=position?matchingSampleFrom(position):null
+  const area=fix&&globalThis.matiArea?.locate?.(fix.pos)
+  if(!fix||t.pausedBarangays?.includes(area)){
+   driverGpsMessage=driverGpsProblem(position,error);paint(false);return
+  }
+  driverGpsFix=fix;driverGpsMessage='';stamp++
+  paint(true)
+  if(publish&&valid())await call('online',{locationCount:places.length,zone:driverZoneFor(fix.pos),matchingFix:fix})
+ }
+ if(!navigator.geolocation?.getCurrentPosition){await done(null);return}
+ try{navigator.geolocation.getCurrentPosition(p=>done(p),error=>done(null,error),{enableHighAccuracy:true,maximumAge:0,timeout:10000})}
+ catch(error){await done(null,error)}
+}
+function previewDriverLocation(){
+ if(!driverOffline()||driverGpsAttempted||manualMatching||!navigator.permissions?.query)return
+ driverGpsAttempted=true
+ const request=driverGpsRequest,session=token
+ Promise.resolve().then(()=>navigator.permissions.query({name:'geolocation'})).then(permission=>{
+  if(permission.state==='granted'&&request===driverGpsRequest&&session===token&&driverOffline()&&!manualMatching&&!matchingStarting)readDriverLocation()
+ }).catch(()=>{})
+}
+if(appRole==='driver')new MutationObserver(()=>{if($('app').hidden){resetDriverLocation();$('go').disabled=false}}).observe($('app'),{attributes:true,attributeFilter:['hidden']})
 function matchingSampleFrom(p){
  const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
  const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
- if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<0||accuracy>100||!Number.isFinite(time)||Date.now()-time>30000||time-Date.now()>5000)return null
- return {pos:rounded(pos),accuracy:Math.ceil(accuracy),time,speed:p.coords.speed}
+ if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<=0||accuracy>50||!Number.isFinite(time)||Date.now()-time>20000||time-Date.now()>2000)return null
+ return {pos:pos.map(x=>Math.round(x*1e5)/1e5),accuracy:Math.ceil(accuracy),time,speed:p.coords.speed}
 }
 function stopMatchingWatch(){
  matchingRelease?.();matchingRelease=null
@@ -230,40 +432,43 @@ function syncMatchingWatch(){
 }
 function matchingFields(){
  syncMatchingWatch()
- return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=30000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
+ return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=20000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
 }
 async function selectedMatching(){
- if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(confirm('Use the selected map pin or landmark as a fixed matching location? It will not follow your movement. With phone notifications on, you can receive requests here for up to one hour after leaving the app. Go offline before leaving.')){
-  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft,fixedShift:true})
- }
+ if(busy||matchingStarting||!driverOffline())return
+ const point=driverSelectedPoint()
+ if(!point){driverGpsMessage='Choose a fixed waiting point in Driver options first, or use Go online for current GPS.';paint(false);return}
+ const chosen=point.slice(),session=token,request=driverGpsRequest
+ const label=draft?(readablePinAddress(chosen)||chosen.join(', ')):places[+$('zone').value]
+ if(!confirm('Are you at '+label+'? Confirm this fixed waiting point to go online here for up to 1 hour, even if you switch apps or lock your phone. It will not follow your vehicle. Go offline before leaving.'))return
+ if(session!==token||request!==driverGpsRequest||!driverOffline())return
+ await call('online',{locationCount:places.length,zone:driverZoneFor(chosen),pin:chosen,fixedShift:true})
 }
 async function goOnlineGPS(){
- if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(manualMatching)return selectedMatching()
- if(!confirm('Go online using GPS? With notifications enabled, you can receive requests at your last stop for up to one hour away. Native apps can update your location in the background. Go offline before leaving if GPS is paused.'))return
- const g=++matchingGeneration,session=token
- matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
- const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
- const done=async fix=>{
-  if(!valid())return
-  matchingStarting=false;$('go').disabled=false
-  if(fix){manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,matchingFix:fix});return}
-  note('No accurate current GPS. Retry or explicitly use a fixed matching location.')
-  await selectedMatching()
- }
- if(!navigator.geolocation?.getCurrentPosition||document.hidden){await done(null);return}
- navigator.geolocation.getCurrentPosition(p=>done(matchingSampleFrom(p)),()=>done(null),{enableHighAccuracy:true,maximumAge:0,timeout:10000})
+ if(busy||matchingStarting||!driverOffline())return
+ if(!confirm('Go online using GPS? TomTom may use your location to estimate pickup time. You stay visible at your last confirmed location for up to 1 hour, even if you switch apps or lock your phone. Go offline before moving if GPS is paused. Enable ride alerts to hear new requests in the background.'))return
+ await readDriverLocation(true)
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMatchingWatch();if(t?.role==='driver'&&!t.trip&&!t.online)$('go').disabled=false}else syncMatchingWatch()})
-window.addEventListener('pagehide',stopMatchingWatch)
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMatchingWatch();if(t?.role==='driver'&&!t.trip&&!t.online){resetPickup();$('go').disabled=false}}else{syncMatchingWatch();if(driverOffline())paint(false)}})
+window.addEventListener('pagehide',()=>{stopMatchingWatch();if(appRole==='driver')resetDriverLocation()})
 const note=s=>$('note').textContent=s
 // A late tile error must not replace a blocking pickup or coverage message.
 function mapNotice(message){
  const problem=pickupActive()?pickupProblem():''
  note(problem||message)
 }
-for(let id of ['a','b']){places.forEach((x,i)=>$(id).add(new Option(x,i)));$(id).onchange=()=>paint()}
+// Populate each select in one insertion without changing persisted place IDs.
+function populateStops(){
+ const options=document.createDocumentFragment()
+ places.forEach((x,i)=>options.append(new Option(x,i)))
+ for(const id of ['a','b']){
+  $(id).append(options.cloneNode(true))
+  $(id).onchange=()=>paint()
+ }
+ if(appRole==='driver')$('zone').append(new Option('Choose a landmark or tap the map','-1',true,true))
+ $('zone').append(options)
+}
+populateStops()
 $('b').value=1
 const seatLimit=[6,1,5]
 let carSeats=0,payMode='group',pedicab='shared'
@@ -289,6 +494,7 @@ function selection(type=v){
 }
 function partySummary(ride,receipt=false){
  const {v,n,fare,payMode}=ride
+ if(ride.testRide)return n+' passenger'+(n===1?'':'s')+' · No payment'
  if(v===1||!n)return ''
  if(v===2&&n<2)return ride.pedicab==='exclusive'?'Exclusive · All five seats reserved':ride.pedicab==='shared'?'Shared · Other riders may join':''
  const cents=Math.round(fare*100),low=Math.floor(cents/n),extra=cents%n
@@ -301,7 +507,6 @@ function partySummary(ride,receipt=false){
  const mode=ride.pedicab==='exclusive'?'Exclusive · ':ride.pedicab==='shared'?'Shared · ':''
  return mode+(payMode==='each'?'Pay each · '+shares+(receipt?'':' · Confirm once after everyone pays'):'Pay as group · One payment of '+money(fare))
 }
-places.forEach((x,i)=>$('zone').add(new Option(x,i)))
 syncOfflineLocations()
 function show(id,visible){$(id).hidden=!visible}
 function logout(){window.mwAlerts?.reset();stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
@@ -310,12 +515,12 @@ const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
 const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
 const costs=rows=>rows.filter(h=>h.s===6).reduce((sum,h)=>sum+commission(h),0)
 function idemKey(){return 'mw_'+keyForGps()}
-function methodLabel(m){return m==='Cash'||m==='QRPh'?m:m+' QR'}
+function methodLabel(m){return t?.controlledBooking||m==='Test'?'Test ride · No payment':m==='Cash'||m==='QRPh'?m:m+' QR'}
 function paymentPanel(edit,tr){
  const panel=$('pay');panel.replaceChildren();panel.hidden=!edit&&!tr
- const prod=!!t?.productionMode
+ const prod=!!t?.productionMode&&!t.controlledBooking
  if(edit){
-  panel.innerHTML='<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Unavailable')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'No money is collected.')+'</small>'
+  panel.innerHTML=t.controlledBooking?'<strong>Test ride · No payment</strong><div id=methods></div>':'<div class=split><strong>Payment</strong><b>'+(prod?'Pay your driver':'Unavailable')+'</b></div><div id=methods></div><small>'+(prod?'Your driver confirms payment after the ride.':'No money is collected.')+'</small>'
   const n=+$('n').value
   if(n>6){
    panel.replaceChildren()
@@ -331,15 +536,15 @@ function paymentPanel(edit,tr){
    label.textContent='Pedicab ride'
    const rideType=document.createElement('select')
    rideType.id='pedicabMode'
-   rideType.add(new Option('Shared · Pay per rider','shared'))
+   rideType.add(new Option('Shared · Reserve seats','shared'))
    rideType.add(new Option('Exclusive · Reserve 5 seats','exclusive'))
    rideType.value=pedicab
    rideType.onchange=()=>{pedicab=rideType.value;paint(true)}
    label.append(rideType)
-   part(label,'small','',pedicab==='shared'?'Other riders may join. Choose a named pickup and destination.':'Private ride. Your group pays for all five seats.')
+   part(label,'small','',pedicab==='shared'?'Other riders may join. Choose a named pickup and destination.':'Private ride. All five seats are reserved.')
    panel.insertBefore(label,$('methods'))
   }
-  if(v===0||v===2&&n>1){
+  if(v===0||v===2&&n>1&&!t.controlledBooking){
    const label=document.createElement('label')
    label.textContent=v===0?'Exclusive car · One fare':'Pedicab payment'
    const select=document.createElement('select')
@@ -354,12 +559,13 @@ function paymentPanel(edit,tr){
    }
    label.append(select);panel.insertBefore(label,$('methods'))
   }
-  for(const option of ['Cash','GCash','Maya','QRPh']){
+  if(!t.controlledBooking)for(const option of ['Cash','GCash','Maya','QRPh']){
    const choice=add($('methods'),methodLabel(option),()=>{method=option;paymentPanel(true,null)})
    choice.disabled=v===2&&payMode==='each'&&option!=='Cash'
    choice.className=option===method?'on':'';choice.setAttribute('aria-pressed',String(option===method))
   }
  }else if(tr){
+  if(tr.testRide){panel.textContent='Test ride · Do not pay or collect money.';return}
   const due=tr.s===5
   panel.innerHTML='<div class=split><strong>'+methodLabel(tr.method)+'</strong><b>'+(prod?'Verified':'Unavailable')+'</b></div>'
   if(partySummary(tr))add(panel,partySummary(tr))
@@ -384,7 +590,12 @@ function paymentPanel(edit,tr){
   }
   add(panel,tr.offered?driver?'Passenger marked this payment sent. Confirm only after checking the '+(prod?'received':'sample')+' amount.':'Waiting for the driver to confirm receipt.':driver?'Waiting for the passenger to mark payment sent.':'Mark the '+(prod?'':'sample ')+'payment sent to continue.')
   $('go').disabled=driver?!tr.offered:!!tr.offered
-  $('go').hidden=false; $('go').textContent=driver?(tr.offered?(prod?'Confirm receipt':'Confirm test receipt'):'Waiting for passenger'):(tr.offered?'Waiting for driver':(prod?'Mark payment sent':'Mark test payment sent'))
+  if(t.controlledBooking){
+  if(driver){button[1]='Accept test ride';button[4]='Finish test ride'}
+  else button[0]='Find a test ride'
+  $('detail').textContent+=' · Test ride only. No payment.'
+ }
+ $('go').hidden=false; $('go').textContent=driver?(tr.offered?(prod?'Confirm receipt':'Confirm test receipt'):'Waiting for passenger'):(tr.offered?'Waiting for driver':(prod?'Mark payment sent':'Mark test payment sent'))
  }
 }
 function cardName(c){return c.color+' '+c.model+' · '+c.year+' · '+c.seats+' seat'+(c.seats===1?'':'s')}
@@ -728,6 +939,81 @@ function editExterior(){
  }
 }
 
+// Keep an explicitly online driver reachable while waiting on this screen.
+// Keeping the screen awake is optional; discoverability uses the server's
+// one-hour confirmed-location window, independently of notification permissions.
+let waitLock=null, waitLockPending=false, waitAwake=false, waitGeneration=0
+function waitingHere(){
+ return !!(token&&t?.role==='driver'&&t.approved&&t.online&&!t.trip&&!document.hidden)
+}
+function releaseWaitLock(reset=false){
+ if(reset)waitAwake=false
+ waitGeneration++
+ const old=waitLock
+ waitLock=null
+ old?.release().catch(()=>{})
+}
+async function syncWaitLock(){
+ if(!waitingHere()){releaseWaitLock(!t?.online||!!t?.trip||!token);return}
+ if(!waitAwake||!navigator.wakeLock||waitLock||waitLockPending)return
+ const generation=waitGeneration,session=token
+ waitLockPending=true
+ try{
+  const lock=await navigator.wakeLock.request('screen')
+  if(session!==token||generation!==waitGeneration||!waitingHere()||!waitAwake){await lock.release();return}
+  waitLock=lock
+  lock.addEventListener('release',()=>{
+   if(waitLock!==lock)return
+   waitLock=null
+   if(!document.hidden)waitAwake=false
+   paintAwake()
+  },{once:true})
+ }catch{if(generation===waitGeneration)waitAwake=false}
+ finally{waitLockPending=false;paintAwake()}
+}
+function paintAwake(){
+ const b=$('waitAwake')
+ if(!b)return
+ b.textContent=waitLock?'Screen stays on · Turn off':'Keep screen awake'
+ b.setAttribute('aria-pressed',String(!!waitLock))
+}
+function waitingControls(host){
+ const bg=t.availableUntil>Date.now()
+ const alerts=window.mwAlerts?.ready?.(token)
+ const text=part(host,'p','',bg?'Visible until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+
+  ' — up to 1 hour at your last confirmed location, even if you switch apps or lock your phone. Go offline before leaving without live GPS.':
+  'Confirm your location to stay visible for up to 1 hour, including while the app is in the background or your phone is locked.')
+ text.style.cssText='font-size:14px;line-height:1.45;margin:10px 0'
+ if(!alerts)part(host,'small','','Enable ride alerts to hear new requests while the app is in the background.')
+ const actions=part(host,'div','')
+ actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px'
+ if(!alerts&&t.alertsAvailable&&window.mwAlerts?.verificationSettings)
+  add(actions,'Set up ride alerts',()=>window.mwAlerts.verificationSettings())
+ if(navigator.wakeLock){
+  const control=add(actions,'Keep screen awake',async()=>{
+   if(!waitingHere())return
+   if(waitLock||waitAwake){releaseWaitLock(true);paintAwake();return}
+   waitAwake=true
+   await syncWaitLock()
+   if(!waitLock&&control.isConnected&&waitingHere())control.textContent='Screen lock unavailable · Retry'
+  })
+  control.id='waitAwake'
+  paintAwake()
+ }
+ for(const b of actions.children){b.type='button';b.style.cssText='flex:1 1 130px;min-height:44px;font-size:14px;padding:10px;white-space:normal'}
+}
+document.addEventListener('visibilitychange',()=>{
+ if(appRole!=='driver')return
+ if(document.hidden)releaseWaitLock()
+ else if(waitingHere()){
+  syncWaitLock()
+  if(Date.now()-lastAccountRead>30000){
+   $('alert').dataset.syncError='1'
+   showReconnecting()
+  }
+ }
+})
+window.addEventListener('pagehide',()=>releaseWaitLock())
 function showReconnecting(){
  $('conn').textContent='Reconnecting…'
  $('alert').textContent=''
@@ -748,14 +1034,15 @@ function paint(force){
  document.body.classList.toggle('mw-driver-navigation',navigation&&driver)
  document.body.classList.toggle('mw-passenger-trip',navigation&&!driver)
  $('app').dataset.stage=String(s)
- if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
+ if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){($('rideScroll')||$('app').closest('main')).scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
- if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small')||$('out'),async(a,intent)=>{
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,driver&&t.approved&&window.mwDriverHome?$('driverNotificationAnchor'):navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
  const current=token
  if(callInFlight)await callInFlight.done
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
  $('sheet').close()
- if(['decision','account','security','expiry'].includes(a.kind)){
+ if(a.kind==='security')return openSecuritySettings()
+ if(['decision','account','expiry'].includes(a.kind)){
    if(!t.approved)return $('pending').scrollIntoView()
    return profilePage(sheet('Profile'))
  }
@@ -776,7 +1063,7 @@ function paint(force){
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
- if(!t.approved){if(pickup)resetPickup();clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
+ if(!t.approved){clearNearbyDrivers();if(pickup||driver)resetPickup();clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
  window.mwSecurity?.syncEmailReminderBanner?.(t,()=>openSecuritySettings())
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
@@ -801,7 +1088,7 @@ function paint(force){
    })
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{stamp++;manualPickup(p);if(driver)manualMatching=true;paint(false)},mapNotice,{passenger:!driver,onDestPin:p=>{stamp++;destDraft=p;paint(false)},mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+ if(!view&&window.L)view=streets($('map'),p=>{if(driver&&!driverOffline())return;stamp++;manualPickup(p);if(driver){cancelDriverLocationRead();driverGpsMessage='';manualMatching=true;$('zone').value='-1'}paint(false)},mapNotice,{passenger:!driver,onDestPin:p=>{stamp++;destDraft=p;paint(false)},mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
   if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
@@ -811,22 +1098,23 @@ function paint(force){
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
- const pin=s?(tr.pin||tr.pickupPos):draft
+ const pin=s?(tr.pin||tr.pickupPos):driver?driverOfflinePoint():draft
  const dPin=s?(tr.destPin||tr.destPos||null):destDraft
  $('title').textContent=(!s?driver?t.online?(t.coveragePaused?'Online · Matching paused':t.matchingReady===false?'Online · Waiting for GPS':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
  const waiting=driver&&!s&&t.online
  if(waiting&&!t.coveragePaused){
    const ready=t.availableUntil>Date.now()
-   const live=t.matchingSource==='gps'&&t.matchingAt>Date.now()-60000
-   $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady?'Online · Fixed location':'Location update required'
+   const live=t.matchingReady&&t.matchingSource==='gps'&&t.matchingAt>Date.now()-30000
+   $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady&&t.matchingSource!=='gps'?'Online · Fixed location':'Matching paused · Check location'
  }
  const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
  safetyControls(tr,displayMap)
  view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap),{trafficOverlay:t?.trafficOverlay===true})
- if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
+ if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,station?{fix:manualMatching?null:driverGpsFix,selected:!!pin}:edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
+ syncNearbyDrivers()
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){
    $('base').before($('title'),$('card'),$('go'))
@@ -840,7 +1128,7 @@ function paint(force){
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
   if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.availableUntil>Date.now()?'Background availability until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · Last confirmed stop while GPS is paused.':t.matchingSource==='gps'?(t.matchingReady?'GPS accuracy ±'+t.matchingAccuracy+' m · Keep this screen open until background availability starts.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupProblem()||(!navigator.onLine?'Offline · Reconnect before booking.':'')||pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
+ note(pending?'Pickup details appear after acceptance.':station?(driverGpsMessage||'Go online uses your current GPS location. A fixed waiting point is optional.'):waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.availableUntil>Date.now()?'Background availability until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · Last confirmed location while GPS is paused.':t.matchingSource==='gps'?(t.matchingReady?'GPS accuracy ±'+t.matchingAccuracy+' m · Confirm your location to start one-hour availability.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupProblem()||(!navigator.onLine?'Offline · Reconnect before booking.':'')||pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
  if($('a').options[$('a').selectedIndex])$('a').options[$('a').selectedIndex].text=draft?pickupLabel():places[+$('a').value]
  if(previousPickup!==$('a').selectedIndex&&$('a').options[previousPickup]){$('a').options[previousPickup].text=places[+$('a').options[previousPickup].value];previousPickup=$('a').selectedIndex}
  globalThis.refreshPlaceFields?.()
@@ -850,14 +1138,19 @@ function paint(force){
 
  const fromCoord=pin||stops[a]
  const toCoord=dPin||stops[b]
- const q=s?tr:(pin||dPin)?customFare(fromCoord,dPin?toCoord:b,v,+$('n').value):quote(a,b,v,+$('n').value)
+ const q=driver&&!s?{}:s?tr:(pin||dPin)?customFare(fromCoord,dPin?toCoord:b,v,+$('n').value):quote(a,b,v,+$('n').value)
  const official=edit&&t.tariffVehicles?.includes(v)
  $('quote').textContent=official?'Check fare':edit||s?'₱'+q.fare:''
  $('estimate').textContent=official?'Road distance · Approved tariff':edit||s?q.minutes+' min · '+(q.tariff?'Approved test fare':'Test estimate'):''
  const pickupName=tr?(tr.pickupLabel||(tr.custom?'Custom pickup':places[a])):places[a]
  const destName=tr?(tr.destLabel||(tr.destPin?'Custom destination':places[b])):places[b]
- $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.coveragePaused?'Move to an active barangay to receive requests.':t.matchingReady===false?'Matching resumes with a fresh location.':'Passenger browsing is private. '+(t.availableUntil>Date.now()?'Go offline before moving without live GPS.':'Enable phone notifications in the bell for background requests.')):(pending?tr.km+' km to pickup':pickupName)+' → '+destName+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(tr.pickupNote&&s>=2&&s<=3?' · Note: '+tr.pickupNote:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':' · Request expires after 10 minutes.'):'')
+ $('detail').textContent=edit?'':station?'Current location (GPS) is the default. Choose a fixed waiting point only if you are there.':!s?(t.coveragePaused?'Move to an active barangay to receive requests.':t.matchingReady===false?'Matching resumes with a fresh location.':'Passenger browsing is private. '+(t.availableUntil>Date.now()?'Go offline before moving without live GPS.':'Enable phone notifications in the bell for background requests.')):(pending?tr.km+' km to pickup':pickupName)+' → '+destName+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(tr.pickupNote&&s>=2&&s<=3?' · Note: '+tr.pickupNote:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':tr.search?' · Searching up to 2 minutes.':' · Request expires after 10 minutes.'):'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
+ if(t.controlledBooking){
+  if(driver){button[1]='Accept test ride';button[4]='Finish test ride'}
+  else button[0]='Find a test ride'
+  $('detail').textContent+=' · Test ride only. No payment.'
+ }
  $('go').hidden=false; $('go').textContent=driver&&!s&&t.online?'Go offline':button[s]
  $('go').disabled=driver?s===5||matchingStarting:s===0?!!pickupProblem()||!navigator.onLine||(!pin&&!dPin&&a===b):s!==5
  show('cancel',s>0&&s<=3);$('cancel').textContent=pending?'Decline offer':'Cancel ride'
@@ -871,8 +1164,13 @@ function paint(force){
  }
  dispatchPanel(tr,edit)
  const completed=t.history.filter(x=>x.s===6)
- $('total').textContent=completed.length+' settled · ₱'+completed.reduce((sum,h)=>sum+h.fare,0)
+ $('total').textContent=completed.length+ (t.controlledBooking?' test rides · Simulated ₱':' settled · ₱')+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.pickupLabel||(h.custom?'Custom pickup':places[h.a]))+' → '+(h.destLabel||places[h.b])+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
+ if(driver){
+  updateDriverLocationControls()
+  window.mwDriverHome?.render(t,{view,...driverLocationContext()})
+  if(station)queueMicrotask(previewDriverLocation)
+ }
 }
 async function requestRouting(payload,{signal}={}){
  const session=token,ride=t?.trip
@@ -908,6 +1206,7 @@ let lastAccountRead=0
 let lastInteraction=Date.now(),lastSync=0,syncFailures=0
 for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true})
 function syncDelay(state,idle,failures){
+ if(!state&&failures)return Math.min(60000,5000*2**Math.min(4,failures-1))
  if(state?.trip&&[2,3,4].includes(state.trip.s))return 3000
  const active=state?.trip||state?.online||!state?.approved
  if(active)return 5000
@@ -953,6 +1252,8 @@ function completeStartup(){
  window.mwBootComplete?.()
 }
 function expirePortalSession(){
+ clearNearbyDrivers()
+ releaseWaitLock(true)
  window.mwAlerts?.reset()
  clearSafety()
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
@@ -981,8 +1282,14 @@ async function call(op,extra={}){
      navigator.geolocation.getCurrentPosition(p=>resolve(matchingSampleFrom(p)),()=>resolve(null),{enableHighAccuracy:true,timeout:9000,maximumAge:0})
    })
    if(owner!==token||extra.id!==t?.trip?.id)return
-   if(!fix){$('alert').textContent='Allow precise location to accept this request.';return}
-   extra={...extra,matchingFix:fix}
+   if(fix)extra={...extra,matchingFix:fix}
+   else if(t.matchingSource==='manual'&&inside(t.matchingPoint)){
+    const where=readablePinAddress(t.matchingPoint)||'your selected waiting point'
+    if(!confirm('Are you still at '+where+'? Confirm your current location before accepting this request.')){
+     $('alert').textContent='Location not confirmed. You can decline this request.';return
+    }
+    extra={...extra,confirmWaitingPoint:t.matchingPoint.slice()}
+   }else{$('alert').textContent='Allow precise location to accept this request.';return}
  }
  if(driver&&!document.hidden&&(op==='get'||op==='online')){
    extra={...extra,foreground:true,push:window.mwAlerts?.ready?.(token)}
@@ -1006,7 +1313,7 @@ async function call(op,extra={}){
   restoreStatus()
   restoreTimer=setTimeout(()=>abort.abort(),12000)
  }
- const send=()=>fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
+ const send=()=>fetch('/api/pilot',{method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
  let r=await send()
  let data=await r.json()
  // Give the browser cookie jar one chance to finish restoring. Never
@@ -1033,9 +1340,25 @@ async function call(op,extra={}){
  if(!portalSessions.read(appRole))portalSessions.put(appRole,token)
  if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
  if(recovered||JSON.stringify(t)!==JSON.stringify(data)){
-   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
-   $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
+   const ended=!driver&&op==='get'&&t?.trip?.s===1&&!data.trip&&(t.trip.search||t.trip.favorite)?t.trip:null
+   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'||data.role==='driver'&&(t?.online!==data.online||t?.approved!==data.approved)){resetPickup()}
+   $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?data.history[0].testRide?'Test ride complete. No payment due.':'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
+   const completedRide=!driver&&t?.trip&&!data.trip&&data.history?.find(h=>h.s===6&&h.id===t.trip.id)
    t=data;paint();refreshLive()
+   if(completedRide)window.mwTripComplete?.(completedRide)
+   if(ended){
+    $('feedback').replaceChildren()
+    const prompt=ended.favorite?'Your favorite driver did not accept. Review this trip and find another driver?':'Search ended. Review the fare and continue searching?'
+    const again=add($('feedback'),prompt,()=>{
+     if(token!==requestToken||t?.trip)return
+     $('a').value=ended.a;$('b').value=ended.b;v=ended.v
+     capacity();$('n').value=ended.n
+     manualPickup(ended.pin||null);destDraft=ended.destPin||null
+     pickupNoteValue=ended.pickupNote||'';$('pickupNote').value=pickupNoteValue
+     paint(true);openChoice(v)
+    })
+    again.type='button'
+   }
  }
  if(op==='get'&&window.mwSecurity?.openPostSignupVerifyModal){
    let stashed=null
@@ -1046,6 +1369,7 @@ async function call(op,extra={}){
  }
  syncMatchingWatch()
  syncShift()
+ if(driver)syncWaitLock()
  return true
  }catch(e){
   if(op==='get')syncFailures++
@@ -1209,9 +1533,29 @@ $('auth').onsubmit=async event=>{
  }catch(e){$('authError').textContent=e.message}
  finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
 }
-$('out').onclick=async()=>{if(busy)return;stopMatchingWatch();stopSharing();busy=true
- try{await portalSessions.end(appRole,token);logout()}
- catch{busy=false;alert('Could not confirm sign out. Check your connection and retry.')}}
+async function signOutClient(everywhere=false){
+ if(busy&&callInFlight)await callInFlight.done
+ if(busy||!token)return
+ const label=appRole==='driver'?'Driver':'Passenger'
+ if(!confirm(everywhere
+  ? 'Sign out of your '+label+' account on every device, including this one?'
+  : 'Sign out of Passenger and Driver in this app or browser? Driver location sharing will stop.'))return
+ busy=true
+ try{
+  if(everywhere){
+   const response=await fetch('/api/pilot',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({op:'logoutAll',role:appRole}),redirect:'error',signal:AbortSignal.timeout(12000)})
+   if(!response.ok)throw Error()
+  }else{
+   await portalSessions.endClients(appRole,token)
+  }
+  logout()
+ }catch{
+  busy=false
+  alert(everywhere?'Could not confirm sign-out on all devices. Check your connection and retry.':'Some sessions may still be active. Check your connection and retry signing out.')
+ }
+}
+$('out').onclick=()=>signOutClient()
 
 $('go').onclick=()=>{
  const r=t.trip
@@ -1220,7 +1564,7 @@ $('go').onclick=()=>{
  if(!r){if(!draft||confirm('Share the pickup with the driver who accepts?'))call('request',{...selection(),pin:draft,method});return}
  if(r.s===1&&r.direct&&r.extra)return
  if(r.s===5){
-  const prod=!!t?.productionMode
+  const prod=!!t?.productionMode&&!t.controlledBooking
   const refEl=$('paymentRefInput')
   const paymentRef=refEl?refEl.value.trim():''
   if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+methodLabel(r.method)+(prod?'?':' in test mode? No money will move.')))call(driver?'confirmPayment':'offerPayment',{id:r.id,idempotencyKey:idemKey(),...(paymentRef?{paymentRef}:{})})
@@ -1232,9 +1576,10 @@ $('cancel').onclick=async()=>{
  const trip=t?.trip,session=token,role=t?.role
  if(cancelPending||!trip||![1,2,3].includes(trip.s))return
  const intent={id:trip.id,s:trip.s,op:driver&&trip.s===1?'skip':'cancel'}
- if(!confirm($('cancel').textContent+'?'))return
  cancelPending=intent;$('cancel').disabled=true
  try{
+  if(driver || !window.mwCancelRide){if(!confirm($('cancel').textContent+'?'))return}
+  else if(!await window.mwCancelRide(trip))return
   // A background refresh must not consume a confirmed cancellation tap.
   // Its existing request timeout bounds this wait; mutations are never queued.
   const pending=callInFlight
@@ -1246,16 +1591,17 @@ $('cancel').onclick=async()=>{
   await call(intent.op,{id:intent.id,s:intent.s})
  }finally{if(cancelPending===intent){cancelPending=null;$('cancel').disabled=false}}
 }
-$('zone').onchange=()=>{draft=null;manualMatching=true;stamp++;paint(true)}
+$('zone').onchange=()=>{if(driver&&!driverOffline())return;cancelDriverLocationRead();driverGpsMessage='';draft=null;manualMatching=$('zone').value!==''&&+$('zone').value>=0;stamp++;paint(true)}
 $('a').onchange=()=>{manualPickup();manualMatching=false;stamp++;paint(true)}
 $('b').onchange=()=>{destDraft=null;stamp++;paint(true)}
-$('clear').onclick=()=>{pickup?.reset();pickupNotice='';draft=gpsPin=destDraft=null;manualMatching=false;stamp++;view?.pinMode?.('a');paint(true)}
+$('clear').onclick=()=>{pickup?.reset();pickupNotice='';draft=gpsPin=destDraft=null;manualMatching=false;if(driver){resetDriverLocation();driverGpsAttempted=true}stamp++;view?.pinMode?.('a');paint(true)}
 if($('manualOnline'))$('manualOnline').onclick=selectedMatching
 $('fit').onclick=()=>paint(true)
 $('swap').onclick=()=>{pickupNotice='';stamp++;let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
 $('gps').onclick=locatePickup
 function locatePickup(){
  if(pickup)return refreshPickup()
+ if(driver){if(driverOffline())readDriverLocation();return}
  const ticket=++stamp
  const failed=()=>{if(ticket===stamp)note('Location unavailable. Choose a stop or tap the map.')}
  if(!navigator.geolocation)return failed()
@@ -1612,7 +1958,7 @@ $('centerCar').onclick=()=>view?.focusCar()
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&sharing&&!sharing.native)stopSharing('Sharing paused. Tap Share live GPS to restart.');else if(!document.hidden&&t&&!editingApplication)call('get')})
 window.addEventListener('pagehide',()=>{if(sharing)stopSharing()})
 const artwork=['data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQ4LDk0KSBzY2FsZSgwLjkpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTE5LDk2KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjA0LDg3KSBzY2FsZSgwLjg1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxwYXRoIGZpbGw9InVybCgjc2lsdmVyKSIgZD0iTTEwIDk3TDE0IDcyUTE5IDYyIDYyIDU0TDEwMyAzMFExMjcgMjEgMTY3IDI2UTE4MSAyNyAyMDkgNDdMMjI5IDUxTDIzMyA3NEwyMjYgOTFMMjIzIDkxUTIyMCA2MiAyMDUgNjVRMTg1IDY2IDE4NCA5NEwxNDUgMTAyUTE0NCA3MSAxMjEgNzBROTUgNzIgOTMgMTA3TDIzIDEwNVoiLz4KPHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik03MCA1NEwxMDYgMzJRMTI0IDI3IDE1NCAzMEwxMjQgNTRaTTEzMiA1NEwxNTkgMzBMMTY3IDMxTDE3NCA1MFpNMTc4IDUwTDE3MiAzMkwyMDEgNDdaIi8+CjxwYXRoIGZpbGw9IiMxNTE5MWQiIGQ9Ik0xNSA3OEw3MCA3OUw1NSA5NkwyNCA5NVpNNjkgODdMODggNzlMODIgOTlMNjMgMTAyWk0xMiA5OEw5NCAxMDFMODkgMTA2TDIwIDEwNFoiLz4KPHBhdGggZmlsbD0iI2U3ZmRmZiIgc3Ryb2tlPSIjNTY2MDY3IiBkPSJNNjUgNzVMOTggNjVMODkgNzZMNjUgODBaTTEzIDcwTDI1IDc2TDE0IDc2WiIvPgo8cGF0aCBzdHJva2U9IiM2ODZlNzEiIGZpbGw9Im5vbmUiIGQ9Ik0xNDUgOTVMMTg4IDg3TTEzNiA1N0wxNDcgOTJNMTc2IDUyTDE3NyA4OE0xNDIgNjFMMTU0IDYwTTE4MyA1N0wxOTEgNTYiLz48cGF0aCBmaWxsPSIjMTAxNTE5IiBkPSJNMTI4IDU3TDEzMCA0N0wxNDcgNDVMMTQ1IDU0WiIvPjxwYXRoIGZpbGw9IiNiZjNiMzUiIGQ9Ik0yMTUgNTdMMjMxIDU0TDIzMiA2MUwyMjIgNjNaIi8+PHBhdGggc3Ryb2tlPSJ3aGl0ZSIgZD0iTTI4IDgzSDU3TTMxIDg3SDU0TTM2IDkxSDQ5TTI0IDY2TDkyIDYxIi8+PC9zdmc+', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDYwLDk5KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTc1LDk1KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PHBhdGggc3Ryb2tlPSIjOTM5YmExIiBzdHJva2Utd2lkdGg9IjYiIGQ9Ik02MCA5OUw4NSAzN00xMzAgODhMMTc1IDk1Ii8+PHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik02MyA2MUw3NyAyN0wxMTEgMjRMOTUgNzBMMTIzIDgyTDEzOSA1M0wyMDkgNDNMMTczIDc4TDE1MSAxMDJMOTQgOTlaIi8+PHBhdGggZmlsbD0idXJsKCNvcmFuZ2UpIiBkPSJNMzIgOTBRNDggNjIgODMgODJMODEgOTBRNjIgNzcgMzIgOTBNNTQgMzdMNzQgMjRMOTcgMzFMNzkgNzZMNTUgNjdaTTEyOCA3M0wxNDAgNTRMMjEwIDQ0TDE4MyA2NkwxNDAgODZMOTYgODVMODMgNjRMMTA1IDc4WiIvPjxwYXRoIGZpbGw9IiNkN2ZhZmYiIGQ9Ik01OSA0M0w4MCA0OEw2OCA2MUw1OCA1NVoiLz48cGF0aCBzdHJva2U9IiM4NTg5OGMiIHN0cm9rZS13aWR0aD0iNCIgZD0iTTcxIDMxTDUyIDlNOTMgMzJMMTE1IDExTTcyIDMwTDExOCAzNiIvPjxwYXRoIGZpbGw9IiMxODE5MWIiIGQ9Ik00MSA0SDU3TDYwIDE1SDQ1Wk0xMDggNUgxMjlMMTI2IDE0SDEwOVpNMTI2IDQ3TDE2MSA0NkwxODkgMzhMMjExIDQwTDIwMyA0OEwxMzkgNThaIi8+PHBhdGggZmlsbD0idXJsKCNzaWx2ZXIpIiBkPSJNMTMxIDk0TDE4OCA4M0wxODMgOTVMMTMzIDEwM1oiLz48L3N2Zz4=', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDY0LDk5KSBzY2FsZSgwLjk1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE4OCw5MCkgc2NhbGUoMC45KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEzNiwxMDIpIHNjYWxlKDEuMCkiPjxjaXJjbGUgcj0iMjEiIGZpbGw9IiMwYjBkMGUiIHN0cm9rZT0iIzQ4NDk0YyIvPjxjaXJjbGUgcj0iMTQiIGZpbGw9IiMyMTIzMjQiIHN0cm9rZT0idXJsKCNzaWx2ZXIpIiBzdHJva2Utd2lkdGg9IjIiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg0NSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDkwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTM1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjI1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjcwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMzE1KSIvPjxjaXJjbGUgcj0iNSIgZmlsbD0iIzVjNjE2NCIvPjwvZz48cGF0aCBmaWxsPSJ1cmwoI2phZGUpIiBkPSJNMjIgODhMMzUgMjRMNTIgMTZMMTgyIDEyTDIxMyAyMkwyMTcgNzdMMjA3IDkyUTE5OSA1NyAxNzQgNzdMMTY0IDk3TDE2MSAxMDFMMTE0IDEwMkw4NyA5OVE3OCA3MCA0NCA4MkwzOSA5N1oiLz48cGF0aCBmaWxsPSJ1cmwoI2dsYXNzKSIgZD0iTTMyIDYyTDQyIDI4SDExMkwxMDggNjJaTTExOCA2MkwxMjIgMjhIMTU4TDE2MSA1OVpNMTY4IDI2TDIwMSAyNEwyMDUgNTdMMTY5IDU5WiIvPjxwYXRoIGZpbGw9IiMxMzE1MTYiIGQ9Ik0xNjYgNjVMMTkyIDYzTDE2MiA5MlpNMjUgMjlMMzkgMTZMMTg0IDEwTDIyMCAyMUwyMTQgMjZMMTU2IDIzTDEyMyAyOVoiLz48cGF0aCBmaWxsPSJ1cmwoI3NpbHZlcikiIGQ9Ik0yNSA2OEgxMDNMOTQgNzZMMjYgNzVaTTEyNyA1NkgxMzlMMTQzIDk5SDEzNVpNMjAgODlINDBWOTVIMjBaIi8+PHBhdGggZmlsbD0iI2VkZmZmOSIgZD0iTTMwIDY5SDQ0Vjc2SDMwWk03NyA2OUg5M1Y3Nkg3N1oiLz48cGF0aCBzdHJva2U9IiNiYmIiIHN0cm9rZS13aWR0aD0iMyIgZD0iTTEyNSA1MUwxMTEgNDRNMTM1IDU1TDE1NyA0NE03MCAzMEw2NSA2MSIvPjxwYXRoIGZpbGw9InVybCgjamFkZSkiIGQ9Ik0xMTAgOTRRMTIyIDY0IDE1MyA4MUwxNTggOTFRMTMwIDgwIDExMCA5NFoiLz48L3N2Zz4='],symbols={'home': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg>', 'clock': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 .01 0M12 6V12L16 15"/></svg>', 'heart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 21L3 12C-3 3 8 0 12 7C16 0 27 3 21 12Z"/></svg>', 'user': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3a4 4 0 1 0 .01 0M4 21Q4 14 12 14T20 21"/></svg>', 'car': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L6 4H18L21 10V19H3ZM3 10H21M6 14H8M16 14H18M6 19V21M18 19V21"/></svg>', 'chart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 20V12M12 20V4M19 20V9"/></svg>', 'wallet': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 6L17 2V6M3 6H21V20H3ZM21 11H15V15H21"/></svg>', 'grid': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z"/></svg>', 'key': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 13a6 6 0 1 0 -1 -1L2 18V22H6V19H9Z"/></svg>', 'list': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 3H20V21H4ZM8 8H16M8 12H16M8 16H13"/></svg>'}
-function progress(s){return '<div class="track">'+['Request','Accept','Pickup','Trip','Payment','Settled'].map((x,i)=>'<span class="'+(i<s?'done':'')+'"><i>'+(i+1<s||s===6?'✓':i+1)+'</i>'+x+'</span>').join('')+'</div>'}
+function progress(s){return '<div class="track">'+(t?.controlledBooking?['Request','Accept','Pickup','Trip','Finish']:['Request','Accept','Pickup','Trip','Payment','Settled']).map((x,i)=>'<span class="'+(i<s?'done':'')+'"><i>'+(i+1<s||s===6?'✓':i+1)+'</i>'+x+'</span>').join('')+'</div>'}
 const money=n=>'₱'+n.toLocaleString('en-PH',{maximumFractionDigits:2})
 const localDay=ms=>new Date(ms+28800000).toISOString().slice(0,10)
 let saved=[],lastTripId
@@ -1806,6 +2152,12 @@ function tripActions(s,tr){
   }})
  }
  box.dataset.offer=offer
+ if(s===1&&!driver&&tr.search){
+  const {elapsed,radius,waiting}=tr.search
+  const status=add(box,(waiting?'Looking for available drivers':'Waiting for a driver to accept')+' · Within '+radius+' km · '+elapsed+' of 120 seconds')
+  status.setAttribute('role','status')
+  $('cancel').textContent='Cancel search'
+ }
  if(s===1&&tr.direct){
   $('title').textContent=tr.extra?(driver?'Awaiting approval':'Review pickup charge'):(driver?'Direct request':'Waiting for '+(tr.partner||'your driver'))
   if(tr.pendingCar)add(box,'Requested '+tr.partner+' · '+cardName(tr.pendingCar))
@@ -1829,7 +2181,7 @@ function tripActions(s,tr){
     }).className='primary'
     $('cancel').textContent='Decline fee & cancel request'
    }
-  }else if(driver&&tr.canQuote)add(box,'Propose extra pickup fee',()=>{
+  }else if(driver&&!tr.testRide&&tr.canQuote)add(box,'Propose extra pickup fee',()=>{
    const amount=Number(prompt('Extra test pesos for pickup over 5 km (1–100)'))
    if(!amount)return
    if(!Number.isInteger(amount)||amount<1||amount>100)return alert('Enter whole pesos from 1 to 100.')
@@ -1839,7 +2191,8 @@ function tripActions(s,tr){
  if(!driver&&!s){
   const last=t.history.find(h=>h.s===6&&!h.stars&&!h.invoice)
   if(last)add(box,'Rate your last ride',()=>rateRide(last)).className='lastRideRating'
-  $('go').after(box)
+  if($('go').parentNode===$('app'))$('tripControls').append(box)
+  else $('go').after(box)
  }else if(!driver){
   $('go').before(box)
  }
@@ -1856,8 +2209,13 @@ function renderExtras(s,edit,tr){
  $('card').innerHTML=driver?'<section><div class=split><div><small>Today’s test earnings</small><div class=amount>'+money(fees(today)-costs(today))+'</div><small>'+today.length+' settled · last 10 rides</small></div><img class=vehicle alt="" src="'+artwork[t.vehicle]+'"></div><hr><div class=split><strong></strong><b>'+vehicles[t.vehicle]+'</b></div></section>':tr?'<section class=split><img style="width:32%" alt="" src="'+artwork[tr.v]+'"><div><strong></strong><small>'+vehicles[tr.v]+' · '+steps[s]+'</small></div></section>':''
  if(driver){
   const balance=part($('card').querySelector('section'),'div','shift')
-  part(balance,'span','',s?'●  On assignment':t.online?'●  Online':'○  Offline')
-  part(balance,'span','',(t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
+  part(balance,'span','',s?'●  On assignment':!t.online?'○  Offline':t.matchingReady===false?'○  Matching paused':t.availableUntil>Date.now()?'●  Online':'●  Online · App open')
+  part(balance,'span','',(t.controlledBooking?'Test credits  ':t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
+ }
+ if(driver&&t.online&&!s){
+  const controls=part($('card').querySelector('section'),'div','')
+  controls.id='waitControls'
+  waitingControls(controls)
  }
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
@@ -1873,7 +2231,7 @@ function renderExtras(s,edit,tr){
    vehiclePicture(box,c.photoTag,tr.id)
   }
  }
- $('stage').innerHTML=s?(driver?'<hr><div class=split><small>You earn · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
+ $('stage').innerHTML=s?(driver?'<hr><div class=split><small>'+(tr.testRide?'Simulated net':'You earn')+' · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!pickupProblem()&&!destDraft&&!draft&&$('a').value!==$('b').value)
  const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
  const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
@@ -1900,7 +2258,7 @@ function renderExtras(s,edit,tr){
   }
   if(!i){
    const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'
-   $('app').closest('main').scrollTo({top:0,behavior})
+   ;($('rideScroll')||$('app').closest('main')).scrollTo({top:0,behavior})
    window.scrollTo({top:0,behavior});return
   }
   const body=sheet(labels[i])
@@ -1946,14 +2304,14 @@ function refreshSession(){if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t
 // Keep booking and live ride latency independent of the previous idle interval.
 setInterval(()=>{
  const now=Date.now()
- if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures))refreshSession()
+ if((t||navigator.onLine!==false)&&now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures))refreshSession()
 },1000)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return
  lastInteraction=Date.now()
  if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
  refreshSession()
- if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions()
+ if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions(true)
 })
 window.addEventListener('online',refreshSession)
 window.addEventListener('pageshow',event=>{
@@ -1985,7 +2343,7 @@ function dispatchPanel(tr,edit){
    }
    part(box,'p','',tr.s===5?'Confirm cash for this car only. The invoice is ready when all drivers confirm.':'The map and messages show the selected car above.')
   }else{
-   part(box,'small','','Collect '+money(tr.fare)+' · MatiWheels credits '+money(tr.discountCents/100)+' at settlement.')
+   part(box,'small','',tr.testRide?'Test ride · Collect no money.':'Collect '+money(tr.fare)+' · MatiWheels credits '+money(tr.discountCents/100)+' at settlement.')
   }
   if(tr.waiting){
    part(box,'p','',tr.waiting+' driver(s) still to accept. All must accept within two minutes.')
@@ -1997,7 +2355,7 @@ function dispatchPanel(tr,edit){
   part(box,'strong','','Shared pedicab · '+tr.occupied+' of '+tr.capacity+' seats reserved')
   if(!driver)return
   for(const line of tr.manifest)part(box,'small','',line.ref+' · '+line.n+' riders · '+money(line.fare)+' · '+(line.offered?'Payment sent':steps[line.s]))
-  if(tr.s===4){
+  if(tr.s===4&&!tr.testRide){
    const previous=tr.roadside||0
    part(box,'p','',previous+' roadside · Same destination only. Collect directly outside the app.')
    const row=part(box,'div','row')
