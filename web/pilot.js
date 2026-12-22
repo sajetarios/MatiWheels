@@ -830,9 +830,9 @@ function paint(force){
  document.body.classList.toggle('mw-driver-navigation',navigation&&driver)
  document.body.classList.toggle('mw-passenger-trip',navigation&&!driver)
  $('app').dataset.stage=String(s)
- if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){$('app').closest('main').scrollTop=0;window.scrollTo(0,0)}})
+ if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){($('rideScroll')||$('app').closest('main')).scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
- if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small')||$('out'),async(a,intent)=>{
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
  const current=token
  if(callInFlight)await callInFlight.done
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
@@ -1972,7 +1972,8 @@ function tripActions(s,tr){
  if(!driver&&!s){
   const last=t.history.find(h=>h.s===6&&!h.stars&&!h.invoice)
   if(last)add(box,'Rate your last ride',()=>rateRide(last)).className='lastRideRating'
-  $('go').after(box)
+  if($('go').parentNode===$('app'))$('tripControls').append(box)
+  else $('go').after(box)
  }else if(!driver){
   $('go').before(box)
  }
@@ -2034,7 +2035,7 @@ function renderExtras(s,edit,tr){
   }
   if(!i){
    const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'
-   $('app').closest('main').scrollTo({top:0,behavior})
+   ;($('rideScroll')||$('app').closest('main')).scrollTo({top:0,behavior})
    window.scrollTo({top:0,behavior});return
   }
   const body=sheet(labels[i])
