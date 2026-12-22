@@ -1490,6 +1490,26 @@ function holdStationary(s,p,now){
  const [lat,lon]=s.delivered.pos
  return Math.hypot((p.pos[0]-lat)*111000,(p.pos[1]-lon)*110400)<5
 }
+function reportWeakGPS(s,time){
+ const now=Date.now()
+ if(s!==sharing||!s.started||!Number.isFinite(time)||time<now-24000||time>now+3000||time<=s.sent)return
+ s.qualityAt=Math.max(s.qualityAt||0,time)
+ if(s.qualityPromise||s.weakReported&&!s.uploadPromise)return s.qualityPromise
+ s.weakReported=true;s.qualityRecovery=true
+ const previous=s.uploadPromise
+ const pending=(async()=>{
+  // Quality changes share the upload order. A fix already in flight finishes
+  // first; a recovered fix waits for this report before it can restore live GPS.
+  if(previous)await previous
+  if(s!==sharing||!s.started||time<=s.sent)return false
+  s.weakReported=true
+  await sendLive(s,'liveCheck',{weak:true,qualityTime:time})
+  return true
+ })().catch(()=>{if(sharing===s)s.weakReported=false;return false})
+  .finally(()=>{if(s.qualityPromise===pending)s.qualityPromise=null})
+ s.qualityPromise=pending
+ return pending
+}
 async function stream(s,force=false){
  if(s!==sharing||!s.started)return false
  if(s.native){
@@ -1503,6 +1523,10 @@ async function stream(s,force=false){
   }
   return false
  }
+ if(s.qualityPromise){
+  await s.qualityPromise
+  if(s!==sharing||!s.started)return false
+ }
  if(s.uploadPromise){
   await s.uploadPromise
   return force?stream(s,true):false
@@ -1512,12 +1536,18 @@ async function stream(s,force=false){
  if(p.time<=s.sent)return true
  const moving=movingFix(p,s.delivered)
  const cadence=moving?3000:8000
- if(!force&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
+ if(!force&&!s.qualityRecovery&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
+ s.qualityRecovery=false
  s.sending=true;s.last=Date.now()
  s.uploadPromise=(async()=>{try{
-  await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
+  // Preserve measured motion for the shared route and passenger marker.
+  // Missing sensor values stay absent; zero speed is a real stationary fix.
+  const observation={pos:p.pos,time:p.time,accuracy:p.accuracy}
+  if(Number.isFinite(p.speed)&&p.speed>=0&&p.speed<=45)observation.speed=p.speed
+  if(Number.isFinite(p.heading)&&p.heading>=0&&p.heading<360)observation.heading=p.heading
+  await sendLive(s,'liveFix',observation)
   if(sharing!==s)return
-  s.delivered=p;s.sent=p.time;s.weakReported=false
+  s.delivered=p;s.sent=p.time;s.weakReported=(s.qualityAt||0)>p.time
   if(s.fix)liveMsg='Sharing GPS · '+(typeof gpsQualityLabel==='function'?gpsQualityLabel(p.accuracy):'±'+Math.round(p.accuracy)+' m')
   renderLive()
   return true
@@ -1582,20 +1612,19 @@ async function startLiveNavigation(){
   const accept=p=>{
    if(sharing!==s)return
    const pos=[p.coords.latitude,p.coords.longitude]
+   // Preserve observation order across quality events as well as coordinates.
+   const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+   if(Number.isFinite(time)&&time<=Math.max(s.fix?.time||0,s.qualityAt||0))return
    if(!inside(pos)||!Number.isFinite(p.coords.accuracy)||p.coords.accuracy<0||p.coords.accuracy>100){
     s.fix=null
     const weak=p.coords.accuracy>100
     liveMsg=weak?'Location too imprecise (±'+Math.ceil(p.coords.accuracy)+' m). Use a phone with precise location enabled. Required: ±100 m or better.':
       !inside(pos)?'Outside Mati City':'Waiting for better accuracy…'
-    if(weak&&!s.weakReported&&!s.sending){
-     s.weakReported=true
-     sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
-    }
+    if(weak)reportWeakGPS(s,time)
     refreshLive();return
    }
    // Some WebKit location providers return epoch microseconds. Keep the
    // original fix time and let the API enforce its freshness window.
-   const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
    if(!Number.isFinite(time)||time>Date.now()+3000||Date.now()-time>24000){
     s.fix=null;liveMsg='Waiting for fresh GPS…';refreshLive();return
    }

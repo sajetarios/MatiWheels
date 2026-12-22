@@ -186,13 +186,13 @@ const mwNavigation=(()=>{
   if(!road.trafficAware||now>=road.freshUntil)return {state:'stale',fresh:false,source:road.trafficSource||'live',severe:false,updatedAt:road.trafficUpdatedAt||road.generatedAt||null,text:'TomTom estimate · Traffic update pending'}
   const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
   const updatedAt=road.trafficUpdatedAt||road.generatedAt||null
-  // Report an explicit zero even if no street sections were returned.
-  // Keep the map neutral because street-level coverage is unknown.
-  if(delay===0&&!road.traffic)return {state:'unknown',label:'No reported delay',fresh:true,source:'live',severe:false,updatedAt,text:'TomTom traffic ETA · Street data unavailable'}
+  // An empty incident list cannot establish measured free flow on every road.
+  // The route summary may be current while street-level coverage is unknown.
+  if(delay===0&&!sections.length)return {state:'unknown',label:'No reported delay',fresh:true,source:'live',severe:false,updatedAt,text:'TomTom traffic ETA · No reported delay · Street coverage unknown'}
   // The trip delay is a route-wide estimate. Never assign it to a street.
   const delayLevel=delay>=300||delay>=120&&delay>=road.duration*.3?3:delay>=120?2:delay>0?1:0
   const level=Math.max(severity,delayLevel)
-  const state=level>=3?'major':level===2?'moderate':level===1?'minor':sections.length||delay===null||!road.traffic?'unknown':'clear'
+  const state=level>=3?'major':level===2?'moderate':level===1?'minor':'unknown'
   const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0&&road.traffic?'No reported delay':'Delay data unavailable'
   const label=severity===4?'Closure / indefinite delay':({major:'Heavy traffic',moderate:'Moderate traffic',minor:'Minor delay',clear:'No reported delay',unknown:'Traffic unavailable'})[state]
   return {state,label,fresh:true,source:'live',severe:severity===4,updatedAt,text:'TomTom traffic ETA · '+note}
@@ -417,6 +417,7 @@ function streets(node,onPin,onNote,options={}){
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
  let vector=null,lastVectorProvider='',lastVectorTraffic=false
  let trafficEnabled=true,legendOpen=false,selectingRoute=false,routeInitialized=false,wrongWayCount=0
+ let requireRoutePolicy=false,retiredRouteAt=-Infinity,retiredRouteRevision=null
  let trafficOverlayState={available:false,active:false,updatedAt:null,error:false,enabled:true}
  let navFlowLayer=null,navFlowTimer=0,navFlowCtrl=null,navFlowRide=null,previewTrafficBox=null
  const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
@@ -1003,10 +1004,10 @@ function streets(node,onPin,onNote,options={}){
   delete stage.dataset.tracking
   delete stage.dataset.navigation
   delete stage.dataset.arrived
-  panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
+  panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0;requireRoutePolicy=false;retiredRouteAt=-Infinity;retiredRouteRevision=null
   stage.querySelector('.mw-route-credit')?.remove()
  }
- const trafficLegendMarkup='<strong class="mw-legend-title">Road traffic conditions</strong><div class="mw-legend-items"><span data-level="clear">Free-flowing</span><span data-level="1">Moderate</span><span data-level="2">Slow</span><span data-level="3">Heavy</span><span data-level="4">Severe congestion</span><span data-level="0">Traffic data unavailable</span></div><small class="mw-legend-note">Live traffic comes from TomTom when available. Historical or neutral blue routes do not show live congestion.</small>'
+ const trafficLegendMarkup='<strong class="mw-legend-title">Road traffic conditions</strong><div class="mw-legend-items"><span data-level="clear">Free-flowing</span><span data-level="1">Moderate</span><span data-level="2">Slow</span><span data-level="3">Heavy</span><span data-level="4">Severe congestion</span><span data-level="0">Traffic data unavailable</span></div><small class="mw-legend-note">Traffic colors come from TomTom road data when available. Blue marks your route and does not indicate traffic conditions. Gray means traffic data is unavailable.</small>'
  let navTheme=(()=>{try{return localStorage.getItem('mwNavTheme')||'auto'}catch{return 'auto'}})()
  let arrivalSpokenLeg=''
  function resolvedTheme(){
@@ -1306,7 +1307,7 @@ function streets(node,onPin,onNote,options={}){
    else if(!hasGps)detail=passenger?'Waiting for a fresh driver location':'Start navigation to share GPS and get directions'
    else if(!goodGps)detail='Precise GPS needed · Accuracy within 35 m'
    else if(reason==='route-pending'||reason==='request-throttled')detail='Waiting for a road route update'
-   else if(['provider-retry-compact','provider-invalid-route','provider-timeout','provider-unavailable','provider-request-rejected','provider-cooldown','usage-storage-unavailable','fresh-gps-required','ride-changed'].includes(reason))detail=routingMessage(routingState)
+   else if(['provider-retry-compact','provider-invalid-route','provider-timeout','provider-unavailable','provider-request-rejected','provider-cooldown','usage-storage-unavailable','fresh-gps-required','ride-changed','route-refresh-required','no-valid-route'].includes(reason))detail=routingMessage(routingState)
    else if(failures&&message)detail=message
    else if(passenger)detail='Driver location live · Road route unavailable'
    else detail=consentLeg!==leg?'Enable road guidance for turns and ETA':'Waiting for road directions'
@@ -1441,8 +1442,9 @@ function streets(node,onPin,onNote,options={}){
   for(const alt of unselectedAlts){
    L.polyline(alt.points,{color:'#94a3b8',weight:6,dashArray:'8 8',interactive:false,smoothFactor:0,className:'mw-alt-route',opacity:offlineNow?.4:.72}).addTo(routeLayer)
   }
-  // Green only for verified live free-flowing traffic when traffic display is ON; neutral blue otherwise.
-  if(road)for(const [color,weight] of [['#132b47',14],[trafficEnabled&&traffic.state==='clear'?'#22c55e':'#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
+  // Route-wide delay cannot color unobserved streets as free-flowing. Provider
+  // road tiles and bounded incident segments carry their own traffic evidence.
+  if(road)for(const [color,weight] of [['#132b47',14],['#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
   for(const section of trafficSections){
    const color=['#64748b','#eab308','#f97316','#ff3048','#991b1b'][section.magnitude]
    const opts={color,weight:10,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
@@ -1473,6 +1475,8 @@ function streets(node,onPin,onNote,options={}){
   if(reason==='provider-request-rejected')return 'Provider could not route this trip'
   if(reason==='provider-timeout')return 'Road request timed out'
   if(reason==='provider-invalid-route')return 'Provider returned an unusable route'
+  if(reason==='route-refresh-required')return 'The previous route needs a fresh road check. Waiting for updated directions.'
+  if(reason==='no-valid-route')return 'No accessible road route could be verified. Review the pickup or destination before continuing.'
   if(reason==='usage-storage-unavailable')return 'Route storage unavailable'
   if(reason==='provider-cooldown')return 'Routing service paused'
   if(reason==='ride-changed')return 'Ride changed · Syncing the current trip'
@@ -1486,10 +1490,23 @@ function streets(node,onPin,onNote,options={}){
  function acceptRouting(state){
   if(!state||!tripInfo||state.tripId&&state.tripId!==tripInfo.id||state.stage!=null&&state.stage!==tripInfo.s)return false
   if(state.status!=='ready'){
+   if(road&&['route-refresh-required','no-valid-route'].includes(state.reason)&&Number.isFinite(state.invalidatedAt)&&state.invalidatedAt<road.generatedAt)return true
    routingState=state
+   if(['route-refresh-required','no-valid-route'].includes(state.reason)){
+    // Explicitly retired or prohibited geometry must not survive as the usual
+    // temporary-offline fallback, including its maneuver speech and alternatives.
+    if(road){retiredRouteAt=Math.max(retiredRouteAt,road.generatedAt);retiredRouteRevision=road.revision}
+    if(Number.isFinite(state.invalidatedAt))retiredRouteAt=Math.max(retiredRouteAt,state.invalidatedAt)
+    stopSpeech();road=null;spokenCues.clear();lastSpeechAt=-Infinity;routeInitialized=false;wrongWayCount=0;requireRoutePolicy=true
+    stage.querySelector('.mw-route-credit')?.remove()
+    if(state.reason==='route-refresh-required')nextRequestAt=0
+   }
    if(!request)message=routingMessage(state)
    return false
   }
+  // An older in-flight poll cannot restore a cache that the server retired.
+  if(requireRoutePolicy&&(!Number.isSafeInteger(state.routePolicyVersion)||state.routePolicyVersion<1))return false
+  if(state.generatedAt<=retiredRouteAt||retiredRouteRevision!==null&&String(state.revision)===retiredRouteRevision)return false
   if(road&&state.generatedAt<road.generatedAt)return true
   if(road&&String(state.revision)===road.revision){
    routingState=state

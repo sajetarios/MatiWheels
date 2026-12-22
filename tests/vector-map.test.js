@@ -411,10 +411,27 @@ test('hybrid OpenFreeMap basemap renders TomTom traffic flow tiles, respects ON/
  assert.equal(h.stage.dataset.vector,'on')
  assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0)
 
- // Route with alternatives + verified clear state passes MapLibre style spec
+ // A legacy route-wide clear state does not prove measured traffic on its roads.
  h.mount.update({...trip,state:'clear',trafficEnabled:true,alternatives:[{points:[[6.95,126.21],[6.953,126.214],[6.954,126.21]]}]})
  h.draw()
  const data=map.getSource('mw-path').data
  assert.ok(data.features.some(f=>f.properties.kind==='alt'))
- assert.ok(data.features.some(f=>f.properties.kind==='route'&&f.properties.color==='#22c55e'))
+ assert.ok(data.features.some(f=>f.properties.kind==='route'&&f.properties.color==='#219aff'))
+})
+
+test('route geometry stays neutral while only observed traffic sections receive severity colors',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
+ const map=h.maps[0]
+ const sections=[0,1,2,3,4].map(magnitude=>({magnitude,points:[[6.95,126.21],[6.951,126.211]]}))
+ for(const state of ['clear','unknown','historical','stale','major']){
+  h.mount.update({...trip,state,trafficEnabled:true,trafficSections:sections});h.draw()
+  const features=map.getSource('mw-path').data.features
+  assert.equal(features.find(f=>f.properties.kind==='route').properties.color,'#219aff')
+  assert.deepEqual(Array.from(features.filter(f=>f.properties.kind==='incident'),f=>f.properties.color),
+   ['#64748b','#eab308','#f97316','#ff3048','#991b1b'])
+ }
+ h.mount.update({...trip,state:'clear',trafficEnabled:false,trafficSections:sections});h.draw()
+ const hidden=map.getSource('mw-path').data.features
+ assert.equal(hidden.some(f=>f.properties.kind==='incident'),false)
+ assert.equal(hidden.find(f=>f.properties.kind==='route').properties.color,'#219aff')
 })

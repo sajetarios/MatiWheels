@@ -801,6 +801,118 @@ async function exercisePilot(t,dispatchOnly) {
     assert.equal((await p("get")).trip.contact, "");
     await d("shareNumber", { id, text: "09000000001" });
   });
+  await t.test("Live GPS keeps optional motion canonical and accepts older clients", async () => {
+    const share = { id: ride, sid: random().slice(0, 32) };
+    let time = Date.now();
+    await d("liveStart", share);
+    try {
+      for (const [motion, expected] of [
+        [{}, {}],
+        [{speed: null, heading: null}, {}],
+        [{speed: 0, heading: 0}, {speed: 0, heading: 0}],
+        [{speed: 0.4, heading: 359.96}, {speed: 0.4, heading: 0}],
+        [{heading: 360}, {heading: 0}],
+        [{speed: 45}, {speed: 45}],
+        [{speed: -1, heading: -1}, {}],
+        [{speed: 45.01, heading: 361}, {}],
+        [{speed: "4", heading: "90"}, {}],
+      ]) {
+        time = Math.max(Date.now(), time + 1);
+        const fix = {...share, pos: [6.95, 126.21], accuracy: 9, time, ...motion};
+        await d("liveFix", fix);
+        const actual = (await p("get")).trip.live;
+        assert.deepEqual(actual.pos, fix.pos);
+        assert.equal(actual.time, time);
+        assert.equal(actual.speed, expected.speed);
+        assert.equal(actual.heading, expected.heading);
+      }
+      // Optional metadata must never make a replay acceptable.
+      await d("liveFix", {...share, pos: [6.95,126.21], accuracy: 9, time, speed: 0, heading: 0}, 409);
+    } finally {
+      await d("liveStop", share);
+    }
+  });
+  await t.test("Weak GPS withdraws the live claim and preserves the observation until a valid recovery", async () => {
+    const share = {id: ride, sid: random().slice(0, 32)};
+    const observation = {...share, pos: [6.95,126.21], accuracy: 9, time: Date.now()};
+    await d("liveStart", share);
+    try {
+      await d("liveFix", observation);
+      assert.equal((await p("get")).trip.gpsState, "live");
+      await d("liveCheck", {...share, weak: true});
+      const weak = (await p("get")).trip;
+      assert.equal(weak.gpsState, "weak");
+      assert.equal(weak.live, undefined);
+      assert.equal((await owner("safety")).rides.find(r => r.id === ride).gps, undefined);
+      const saved = JSON.parse((await db.prepare("SELECT data FROM rides WHERE id=?").bind(ride).first()).data);
+      assert.equal(saved.weakGps, true);
+      assert.equal(saved.lastFix, observation.time);
+      assert.deepEqual(saved.live.pos, observation.pos);
+      assert.equal(saved.live.time, observation.time);
+      // A status heartbeat and a rejected fix cannot erase the weak signal.
+      await d("liveCheck", share);
+      await d("liveFix", {...observation, time: Math.max(Date.now(), observation.time + 1), accuracy: 101}, 409);
+      assert.equal((await p("get")).trip.gpsState, "weak");
+      assert.equal((await p("get")).trip.live, undefined);
+      const recovered = {...observation, time: Math.max(Date.now(), observation.time + 1), speed: 0, heading: 0};
+      await d("liveFix", recovered);
+      const resumed = (await p("get")).trip;
+      assert.equal(resumed.gpsState, "live");
+      assert.equal(resumed.live.time, recovered.time);
+      assert.equal(resumed.live.speed, 0);
+      assert.equal(resumed.live.heading, 0);
+      assert.deepEqual((await owner("safety")).rides.find(r => r.id === ride).gps.pos, recovered.pos);
+    } finally {
+      await d("liveStop", share);
+    }
+  });
+  await t.test("Timestamped GPS quality reports cannot hide a newer fix or revive an older observation", async () => {
+    let share = {id: ride, sid: random().slice(0,32)};
+    const first = {...share, pos: [6.95,126.21], accuracy: 9, time: Date.now()-1000};
+    await d("liveStart", share);
+    try {
+      await d("liveFix", first);
+      const qualityTime = first.time+1;
+      await d("liveCheck", {...share, weak: true, qualityTime});
+      assert.equal((await p("get")).trip.gpsState, "weak");
+      const recovered = {...first, time: qualityTime+1, speed: 0, heading: 0};
+      await d("liveFix", recovered);
+      // Model a request whose response was lost, then arrived after recovery.
+      for (const delayed of [qualityTime, recovered.time]) {
+        await d("liveCheck", {...share, weak: true, qualityTime: delayed});
+        const current = (await p("get")).trip;
+        assert.equal(current.gpsState, "live");
+        assert.equal(current.live.time, recovered.time);
+      }
+      for (const invalid of [null, "123", Date.now()+6000, Date.now()-31000])
+        await d("liveCheck", {...share, weak: true, qualityTime: invalid}, 409);
+      assert.equal((await p("get")).trip.gpsState, "live");
+      const newerWeak = recovered.time+2;
+      await d("liveCheck", {...share, weak: true, qualityTime: newerWeak});
+      const weak = (await p("get")).trip;
+      assert.equal(weak.gpsState, "weak");
+      assert.equal(weak.weakGpsTime, undefined, "The ordering watermark stays internal");
+      await d("liveFix", {...first, time: recovered.time+1}, 409);
+      assert.equal((await p("get")).trip.gpsState, "weak");
+      await d("liveFix", {...first, time: newerWeak+1});
+      assert.equal((await p("get")).trip.gpsState, "live");
+      const saved = JSON.parse((await db.prepare("SELECT data FROM rides WHERE id=?").bind(ride).first()).data);
+      assert.equal(saved.weakGpsTime, undefined);
+      await d("liveCheck", {...share, weak: true, qualityTime: newerWeak+2});
+      await d("liveStop", share);
+      const stopped = JSON.parse((await db.prepare("SELECT data FROM rides WHERE id=?").bind(ride).first()).data);
+      assert.equal(stopped.weakGpsTime, undefined);
+      await d("liveStart", share);
+      await d("liveCheck", {...share, weak: true, qualityTime: newerWeak+3});
+      share = {id: ride, sid: random().slice(0,32)};
+      await d("liveStart", share);
+      const restarted = JSON.parse((await db.prepare("SELECT data FROM rides WHERE id=?").bind(ride).first()).data);
+      assert.equal(restarted.weakGpsTime, undefined);
+      assert.equal(restarted.weakGps, undefined);
+    } finally {
+      await d("liveStop", share);
+    }
+  });
   await t.test(
     "Worker restart, private SOS, fresh GPS only in safety console, none in general reports or closed records",
     async () => {
@@ -878,7 +990,7 @@ async function exercisePilot(t,dispatchOnly) {
       assert.equal(usage.storageReady, true);
       assert.equal(usage.primaryConfigured, false);
       assert.equal(usage.providers[0].dailyUsed, 0);
-      const at = Date.now(), shared = { status: "ready", provider: "tomtom", tripId: ride, stage: 2,
+      const at = Date.now(), shared = { status: "ready", routePolicyVersion: 1, provider: "tomtom", tripId: ride, stage: 2,
         revision: "synthetic-shared-route", generatedAt: at, freshUntil: at + 90000, expiresAt: at + 600000,
         route: { code: "Ok", routes: [{ geometry: { coordinates: [[126.21,6.95],[126.21707,6.95012]] } }] } };
       await db.prepare("INSERT INTO routing_routes(ride,stage,sharing,generated_at,expires_at,data) VALUES(?,?,?,?,?,?)")
@@ -903,9 +1015,16 @@ async function exercisePilot(t,dispatchOnly) {
       await d("advance", { id: ride, s: 2 });
       assert.equal((await db.prepare("SELECT count(*) AS n FROM routing_routes WHERE ride=?").bind(ride).first()).n, 0);
       assert.equal((await db.prepare("SELECT count(*) AS n FROM routing_jobs WHERE ride=?").bind(ride).first()).n, 0);
-      for (const s of [3, 4]) await d("advance", { id: ride, s });
+      await d("advance", { id: ride, s: 3 });
+      const completionQualityTime = Date.now()+2;
+      await d("liveCheck", {...fix, weak: true, qualityTime: completionQualityTime});
+      assert.equal((await p("get")).trip.gpsState, "weak");
+      await d("advance", { id: ride, s: 4 });
       const state = await p("get");
       assert(!state.trip.live && state.trip.qr.length === 33);
+      assert.equal(state.trip.weakGpsTime, undefined);
+      const completed = JSON.parse((await db.prepare("SELECT data FROM rides WHERE id=?").bind(ride).first()).data);
+      assert.equal(completed.weakGpsTime, undefined);
     },
   );
   await t.test(

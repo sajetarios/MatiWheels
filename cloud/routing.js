@@ -6,6 +6,9 @@ import { loadNavConfig, loadNavTelemetry, recordNavTelemetry } from "./locations
 const DAY = 86400000;
 export const ROUTE_FRESH_MS = 90000;
 export const ROUTE_RETENTION_MS = 600000;
+// Older snapshots did not retain restriction evidence after route selection.
+// They must be refreshed once rather than treated as reviewed legal routes.
+const ROUTE_POLICY_VERSION = 1;
 const REQUEST_GAP_MS = 30000;
 const DEVIATION_GAP_MS = 3000;
 const LEASE_MS = 20000;
@@ -311,6 +314,21 @@ function buildAlternativeSummary(candidate, index, baseDuration, baseDistance, r
   };
 }
 
+function noValidRoute() {
+  return Object.assign(Error("No accessible road route could be verified"), { code: "NO_VALID_ROUTE" });
+}
+function prohibitedRoute(candidate) {
+  return candidate?._restricted === true || candidate?.restricted === true ||
+    candidate?._closed === true || candidate?.hasClosure === true ||
+    (Array.isArray(candidate?.trafficSections) && candidate.trafficSections.some(section =>
+      section?.magnitudeOfDelay === 4 || section?.simpleCategory === "ROAD_CLOSURE"));
+}
+function reviewedSnapshot(value) {
+  return value?.routePolicyVersion === ROUTE_POLICY_VERSION && !!value.route?.routes?.[0] &&
+    !prohibitedRoute(value) && (!Array.isArray(value.alternatives) ||
+      value.alternatives.every(alt => !!alt?.route?.routes?.[0] && !prohibitedRoute(alt)));
+}
+
 // Select the fairest practical road route for booking fare quotes.
 // Rejects closed/restricted segments and prevents long highway/diversion bypasses
 // (e.g. Mati Diversion Road) from inflating passenger fares for marginal time savings.
@@ -331,9 +349,9 @@ export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
     };
   });
   const viable = clean.filter((c) => !c.hasClosure && !c.restricted);
-  const pool = viable.length ? viable : clean;
-  const minDistance = Math.min(...pool.map((c) => c.distance));
-  const scored = clean.map((c) => {
+  if (!viable.length) throw noValidRoute();
+  const minDistance = Math.min(...viable.map((c) => c.distance));
+  const scored = viable.map((c) => {
     // Blend no-traffic baseline with 50% of live delay for corridor choice so
     // brief congestion does not push fare quotes onto multi-km bypass detours,
     // while requiring >=140s saved per extra km to justify charging more distance.
@@ -341,9 +359,7 @@ export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
       ? c.baseDuration + (c.duration - c.baseDuration) * 0.5
       : c.duration;
     const extraMeters = Math.max(0, c.distance - minDistance);
-    let score = travelCost + extraMeters * 0.14;
-    if (c.hasClosure) score += 3600;
-    if (c.restricted) score += 1800;
+    const score = travelCost + extraMeters * 0.14;
     return { ...c, score };
   });
   scored.sort((a, b) => a.score - b.score || a.distance - b.distance || a.duration - b.duration);
@@ -357,26 +373,24 @@ export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
 export function selectFastestRoute(candidates, { previousRoute = null, reason = "start", vehicle = null } = {}) {
   if (!Array.isArray(candidates) || !candidates.length) throw Error("Invalid route");
   const clean = candidates.map((c) => {
-    const { _restricted, ...pub } = c;
+    const { _restricted, _closed, ...pub } = c;
     const r = pub.route.routes[0];
-    const hasClosure = Array.isArray(pub.trafficSections) && pub.trafficSections.some((s) => s.magnitudeOfDelay === 4);
+    const hasClosure = _closed === true || (Array.isArray(pub.trafficSections) && pub.trafficSections.some((s) => s.magnitudeOfDelay === 4));
     const uturns = countUturns(pub.route);
     const turns = countTurns(pub.route);
     const effectiveDuration = vehicle === 2 ? Math.max(r.duration, pedicabMinDuration(r.distance)) : r.duration;
     return { pub, distance: r.distance, duration: r.duration, effectiveDuration, hasClosure, restricted: !!_restricted, uturns, turns };
   });
   const viable = clean.filter((c) => !c.hasClosure && !c.restricted);
-  const pool = viable.length ? viable : clean;
-  const minDistance = Math.min(...pool.map((c) => c.distance));
-  const minUturns = Math.min(...pool.map((c) => c.uturns));
-  const minTurns = Math.min(...pool.map((c) => c.turns));
-  const scored = clean.map((c, idx) => {
+  if (!viable.length) throw noValidRoute();
+  const minDistance = Math.min(...viable.map((c) => c.distance));
+  const minUturns = Math.min(...viable.map((c) => c.uturns));
+  const minTurns = Math.min(...viable.map((c) => c.turns));
+  const scored = viable.map((c, idx) => {
     const extraMeters = Math.max(0, c.distance - minDistance);
     // Require ~90s saved per extra km to beat a shorter clear road, preventing
     // unnecessary highway/diversion detours while still routing around real jams.
     let score = c.effectiveDuration + extraMeters * 0.09;
-    if (c.hasClosure) score += 3600;
-    if (c.restricted) score += 1800;
     score += 35 * Math.max(0, c.uturns - minUturns);
     score += Math.min(36, 4 * Math.max(0, c.turns - minTurns));
     return { ...c, score, originalIndex: idx };
@@ -644,6 +658,12 @@ function hasRestrictedTomTomSection(sections) {
     section?.sectionType === "FERRY" ||
     (section?.sectionType === "TRAVEL_MODE" && section?.travelMode === "other"));
 }
+function hasClosedTomTomSection(sections) {
+  // Safety evidence is independent of optional display indices. A malformed
+  // overlay cannot erase a reported closure and make the road selectable.
+  return Array.isArray(sections) && sections.some(section =>
+    section?.simpleCategory === "ROAD_CLOSURE" || section?.magnitudeOfDelay === 4);
+}
 
 function normalizeTomTomRoute(source, allowPartial = false) {
   const summary = source?.summary;
@@ -737,7 +757,8 @@ function roadResult(source, coordinates, distance, duration, steps) {
     historicDuration: nonnegative(historic) ? historic : null,
     trafficSource,
     trafficOptimized: trafficSource === "live",
-    _restricted: hasRestrictedTomTomSection(source.sections) };
+    _restricted: hasRestrictedTomTomSection(source.sections),
+    _closed: hasClosedTomTomSection(source.sections) };
 }
 
 function normalizeOSRMRoute(row) {
@@ -782,7 +803,7 @@ function positionOnRoute(route, point, maximum = Infinity, minimum = 0, heading 
   for (let i = 1; i < coordinates.length; i++) {
     const a = coordinates[i - 1], b = coordinates[i], ax = a[0] * factor, ay = a[1];
     const dx = b[0] * factor - ax, dy = b[1] - ay;
-    const length = Math.hypot(dx,dy) * 111195;
+    const length = haversineM([a[1], a[0]], [b[1], b[0]]);
     if (along > maximum) break;
     if (along+length < minimum) {along += length;continue;}
     let part = length ? Math.max(0, (minimum-along)/length, Math.min(1, (maximum-along)/length,
@@ -803,32 +824,102 @@ export function distanceFromRoute(route, point) {
   return positionOnRoute(route,point)?.away ?? Infinity;
 }
 
+// Mirror the shipped browser navigator's geometry and maneuver timing contract.
+// Provider distance need not equal polyline length; slow downstream segments
+// must retain their own duration instead of inheriting a route-average speed.
+// Parity tests execute web/streets.js on the same route and GPS observations.
+function navigationMetrics(route) {
+  const path = route?.routes?.[0];
+  let coordinates = path?.geometry?.coordinates;
+  if (!path || !nonnegative(path.distance) || !nonnegative(path.duration) ||
+      !Array.isArray(coordinates) || coordinates.length < 2 || !coordinates.every(coordinate) ||
+      !Array.isArray(path.legs) || !path.legs.length ||
+      !path.legs.every(leg => Array.isArray(leg?.steps) && leg.steps.length)) throw Error("Invalid route");
+  const rawSteps = path.legs.flatMap(leg => leg.steps), parts = rawSteps.map(step => step?.geometry?.coordinates);
+  const distance = (a, b) => haversineM([a[1], a[0]], [b[1], b[0]]);
+  let starts = null;
+  if (parts.every(part => Array.isArray(part) && part.length)) {
+    const street = [], indices = [];
+    for (const part of parts) {
+      indices.push(Math.max(0, street.length - 1));
+      for (const [i, point] of part.entries()) {
+        if (!coordinate(point) || (!i && street.length && distance(street.at(-1), point) > 3))
+          throw Error("Invalid geometry");
+        if (!street.length || distance(street.at(-1), point) > .01) street.push(point);
+      }
+    }
+    if (street.length >= 2 && distance(coordinates[0], street[0]) < 3 &&
+        distance(coordinates.at(-1), street.at(-1)) < 3) {
+      coordinates = street; starts = indices;
+    }
+  }
+  const cumulative = [0];
+  for (let i = 1; i < coordinates.length; i++)
+    cumulative.push(cumulative[i - 1] + distance(coordinates[i - 1], coordinates[i]));
+  let at = 0;
+  const steps = rawSteps.map((step, i) => {
+    if (!nonnegative(step.distance) || !nonnegative(step.duration)) throw Error("Invalid route");
+    const result = { at, distance: step.distance, duration: step.duration,
+      type: step.maneuver?.type, geometryAt: starts ? cumulative[starts[i]] : null };
+    at += step.distance;
+    return result;
+  });
+  return { distance: path.distance, length: cumulative.at(-1), steps,
+    route: { routes: [{ geometry: { coordinates } }] } };
+}
+function remainingMetrics(metrics, progress) {
+  const { length, steps, distance } = metrics;
+  let passed = distance * (length ? Math.min(1, progress / length) : 1);
+  const geometryIndex = steps[0].geometryAt == null || !length ? -1 : steps.findIndex((step, i) =>
+    i === steps.length - 1 || steps[i + 1].geometryAt > progress);
+  if (geometryIndex >= 0) {
+    const step = steps[geometryIndex], end = steps[geometryIndex + 1]?.geometryAt ?? length;
+    const span = end - step.geometryAt;
+    passed = Math.min(distance, step.at + (span > 0 ? step.distance * (progress - step.geometryAt) / span : 0));
+  }
+  const index = Math.max(0, steps.findIndex((step, i) => {
+    if (i === steps.length - 1) return true;
+    const next = steps[i + 1];
+    if (passed <= 2 && step.type === "depart" && step.distance === 0 && next.type !== "arrive" && next.at <= 2) return true;
+    return next.at > passed + 2;
+  }));
+  const current = steps[index];
+  const fraction = current.distance ? Math.max(0, Math.min(1, 1 - (passed - current.at) / current.distance)) : 0;
+  return { meters: Math.max(0, distance - passed),
+    seconds: current.duration * fraction + steps.slice(index + 1).reduce((sum, step) => sum + step.duration, 0) };
+}
+
 // Only the Worker calls this after validating a liveFix's timestamp, precise
 // coordinates and jump limit. Store numeric progress with the ephemeral fix,
 // never a location history. Ending sharing already removes this entire value.
 export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
   if (![2,4].includes(trip.s) || !trip.sid || !within(fix.pos) || !nonnegative(fix.accuracy) ||
       !Number.isFinite(fix.time) || fix.time <= now-30000 || fix.time > now+5000) return null;
-  if (fix.accuracy > 35) return trip.live?.routeProgress ? {...trip.live.routeProgress,reverse:0} : null;
   try {
     const saved = await sql(db,"SELECT data FROM routing_routes WHERE ride=? AND stage=? AND sharing=? AND expires_at>?",
       trip.id,trip.s,trip.sid,now).first();
     if (!saved) return null;
     const route = JSON.parse(saved.data), old = trip.live?.routeProgress;
+    if (!reviewedSnapshot(route)) return null;
     const same = old?.revision === route.revision && old.stage === trip.s && Number.isFinite(old.highWater);
+    if (fix.accuracy > 35) return same ? { ...old, reverse: 0 } : null;
+    const metrics = navigationMetrics(route.route), matchingRoute = metrics.route;
     const previous = same ? old.highWater : 0;
     const movement = within(trip.live?.pos) ? Math.hypot((trip.live.pos[0]-fix.pos[0])*111195,
       (trip.live.pos[1]-fix.pos[1])*110400) : 0;
-    const heading = validHeading(fix.heading) ?? validHeading(fix.course);
+    // A measured stationary course is unstable. Preserve the observation, but
+    // do not let it move progress onto an adjacent road or a return leg.
+    const heading = Number.isFinite(fix.speed) && fix.speed < 1.5 ? null :
+      validHeading(fix.heading) ?? validHeading(fix.course);
     // Existing sessions can acquire progress metadata well into a cached
     // route after an app update or reconnect. Bootstrap from the whole road;
     // only later fixes use a bounded forward window to avoid crossing jumps.
-    const forward = positionOnRoute(route.route,fix.pos,same?previous+Math.max(250,movement*2+fix.accuracy*2):Infinity,
+    const forward = positionOnRoute(matchingRoute,fix.pos,same?previous+Math.max(250,movement*2+fix.accuracy*2):Infinity,
       same?Math.max(0,previous-30):0, heading);
     const threshold = Math.max(22,fix.accuracy*1.6), onForward = forward && forward.away <= threshold;
     // A planned U-turn or return leg can occupy a road already travelled.
     // Prefer the nearby forward continuation before diagnosing backtracking.
-    const matched = onForward ? forward : positionOnRoute(route.route,fix.pos,same?previous:Infinity);
+    const matched = onForward ? forward : positionOnRoute(matchingRoute,fix.pos,same?previous:Infinity);
     if (!matched) return null;
     const onRoad = matched.away <= threshold;
     const wrongWayHeading = onRoad && heading !== null && matched.bearing !== null &&
@@ -838,12 +929,8 @@ export async function routeProgressForFix(db, trip, fix, now = Date.now()) {
       (wrongWayHeading && (!onForward || matched.along <= previous + 5));
     const consecutive = same && old.fixTime === trip.live.time && trip.live.accuracy <= 35 &&
       old.fixTime < fix.time && fix.time-old.fixTime < 30000;
-    const path=route.route.routes[0], coords=path.geometry.coordinates;
-    let length=0;
-    for(let i=1;i<coords.length;i++)length+=Math.hypot((coords[i][0]-coords[i-1][0])*Math.cos(fix.pos[0]*Math.PI/180),coords[i][1]-coords[i-1][1])*111195;
-    const fraction=length>0?Math.max(0,1-matched.along/length):1;
-    return {revision:route.revision,stage:trip.s,fixTime:fix.time,away:onForward?forward.away:distanceFromRoute(route.route,fix.pos),
-      ...(onForward && !wrongWayHeading && matched.away<=30 && length>0 ? {meters:path.distance*fraction,seconds:path.duration*fraction,gap:matched.away}:{}),
+    return {revision:route.revision,stage:trip.s,fixTime:fix.time,away:onForward?forward.away:distanceFromRoute(matchingRoute,fix.pos),
+      ...(onForward && !wrongWayHeading && matched.away<=30 && metrics.length>0 ? {...remainingMetrics(metrics,matched.along),gap:matched.away}:{}),
       highWater:onForward&&!wrongWayHeading?Math.max(previous,matched.along):previous,
       reverse:reverse?Math.min(2,(consecutive?old.reverse||0:0)+1):0};
   } catch { return null; }
@@ -854,6 +941,33 @@ function envelope(config, reason, retryAfterMs = REQUEST_GAP_MS) {
     trafficAware: false, trafficDelaySeconds: null, trafficSource: "unavailable", trafficOptimized: false,
     reason, retryAfterMs,
     primaryConfigured: config.primaryConfigured, fallbackConfigured: config.fallbackConfigured };
+}
+function isRouteInvalidation(value) {
+  return value?.routePolicyVersion === ROUTE_POLICY_VERSION && value.route === null &&
+    ["route-refresh-required", "no-valid-route"].includes(value.reason) &&
+    Number.isFinite(value.invalidatedAt) && value.invalidatedAt > 0;
+}
+function invalidatedRoute(config, trip, reason, at, provider = null) {
+  return { ...envelope(config, reason, reason === "route-refresh-required" ? 0 : REQUEST_GAP_MS),
+    status: reason === "no-valid-route" ? "unavailable" : "waiting",
+    routePolicyVersion: ROUTE_POLICY_VERSION, tripId: trip.id, stage: trip.s,
+    invalidatedAt: at, expiresAt: at + ROUTE_RETENTION_MS,
+    ...(reason === "no-valid-route" ? { invalidationProvider: provider } : {}) };
+}
+async function retireSnapshot(db, config, env, trip, row, now) {
+  const value = invalidatedRoute(config, trip, "route-refresh-required", now);
+  // Replace geometry with a bounded metadata-only tombstone. A newer route
+  // must not be overwritten by a read of the older cache revision.
+  try {
+    const result = await sql(db,
+      "UPDATE routing_routes SET generated_at=?,expires_at=?,data=? WHERE ride=? AND stage=? AND sharing=? AND data=?",
+      now, value.expiresAt, JSON.stringify(value), trip.id, trip.s, trip.sid, row.data).run();
+    return result.meta?.changes === 0 ? await routingSnapshot(db, env, trip, now) : value;
+  } catch {
+    // The response must still retire the known unsafe client geometry if
+    // storage fails; a subsequent request rechecks the unreviewed row.
+    return { ...value, refreshReason: "usage-storage-unavailable", retryAfterMs: REQUEST_GAP_MS };
+  }
 }
 function freshen(value, now) {
   const isLiveTomTom = value.provider === "tomtom" && value.trafficSource !== "historical";
@@ -869,12 +983,24 @@ export async function routingSnapshot(db, env, trip, now = Date.now()) {
   if (!trip.sid) return envelope(config, "start-navigation");
   try {
     const row = await sql(db,
-      "SELECT data,expires_at FROM routing_routes WHERE ride=? AND stage=? AND sharing=?",
+      `SELECT data,expires_at,EXISTS(SELECT 1 FROM rides r
+        WHERE r.id=routing_routes.ride AND r.stage=routing_routes.stage AND r.stage IN (2,4)
+          AND json_extract(r.data,'$.sid')=routing_routes.sharing) AS active_leg
+        FROM routing_routes WHERE ride=? AND stage=? AND sharing=?`,
       trip.id, trip.s, trip.sid).first();
     const job = await sql(db, "SELECT lease,reason,next_at,until_ms FROM routing_jobs WHERE ride=? AND stage=? AND sharing=?",
       trip.id, trip.s, trip.sid).first();
-    if (row?.expires_at > now) {
-      const value = freshen(JSON.parse(row.data), now);
+    const saved = row ? JSON.parse(row.data) : null;
+    // Known prohibition is pinned to the active leg until its source
+    // revalidates it. Expiry makes only orphaned metadata eligible for cleanup;
+    // it cannot turn an unverified secondary provider into clearance evidence.
+    const pinned = row?.active_leg && isRouteInvalidation(saved) && saved.reason === "no-valid-route";
+    if (row?.expires_at > now || pinned) {
+      if (isRouteInvalidation(saved)) return { ...saved,
+        refreshReason: job?.reason || saved.reason,
+        retryAfterMs: Math.max(0, (job?.next_at || saved.invalidatedAt) - now) };
+      if (!reviewedSnapshot(saved)) return retireSnapshot(db, config, env, trip, row, now);
+      const value = freshen(saved, now);
       // Keep the last route available while a later refresh is pending or has
       // failed. Its job owns the retry reason and delay, including compact
       // guidance retries and provider cooldowns; it cannot renew this route.
@@ -1029,10 +1155,11 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
     url.searchParams.append("avoid", "ferries");
     url.searchParams.append("avoid", "tollRoads");
     if (trip.v === 2) url.searchParams.set("vehicleMaxSpeed", "35");
+    // TomTom Calculate Route v1 documents summaryOnly as omitting points,
+    // not sections. Retain safety sections for fares and compact retries too.
+    // https://docs.tomtom.com/routing-api/documentation/tomtom-maps/v1/calculate-route
+    for (const type of ["travelMode", "ferry", "pedestrian"]) url.searchParams.append("sectionType", type);
     if (!compact && !context.quote) {
-      url.searchParams.append("sectionType", "travelMode");
-      url.searchParams.append("sectionType", "ferry");
-      url.searchParams.append("sectionType", "pedestrian");
       if (heading !== null) url.searchParams.set("vehicleHeading", String(heading));
       url.searchParams.set("maxAlternatives", "2");
       url.searchParams.set("alternativeType", "anyRoute");
@@ -1043,7 +1170,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       url.searchParams.set("instructionsType", "coded");
     }
     if (context.quote) {
-      for (const name of ["instructionsType","sectionType","language"]) url.searchParams.delete(name);
+      for (const name of ["instructionsType","language"]) url.searchParams.delete(name);
       url.searchParams.set("routeRepresentation","summaryOnly");
       if (straightM >= 250) {
         url.searchParams.set("maxAlternatives", "2");
@@ -1115,7 +1242,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       for (const r of (data?.routes || []).slice(0, 3)) {
         const s = r?.summary;
         if (nonnegative(s?.lengthInMeters) && nonnegative(s?.travelTimeInSeconds)) {
-          const hasClosure = Array.isArray(r.sections) && r.sections.some((sec) => sec?.simpleCategory === "ROAD_CLOSURE" || sec?.magnitudeOfDelay === 4);
+          const hasClosure = hasClosedTomTomSection(r.sections);
           quoteCandidates.push({
             distance: s.lengthInMeters,
             duration: s.travelTimeInSeconds,
@@ -1179,6 +1306,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
 }
 
 function failureCategory(error) {
+  if (error?.code === "NO_VALID_ROUTE") return "no-valid-route";
   if (error?.status === 429) return "provider-cooldown";
   if ([401,403].includes(error?.status)) return "provider-configuration-required";
   if ([400,404,422].includes(error?.status)) return "provider-request-rejected";
@@ -1200,19 +1328,22 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
   const routeTarget = trip.s === 2
     ? (trip.pin || trip.pickupPos || stops[trip.a])
     : (trip.destPin || trip.destPos || stops[trip.b]);
+  const cached = await routingSnapshot(db, env, trip, now);
+  if (cached?.reason === "usage-storage-unavailable") return { routing: cached };
   if (!within(trip.live?.pos) || !nonnegative(trip.live.accuracy) || trip.live.accuracy > maxNavAcc ||
       !Number.isFinite(trip.live.at) || trip.live.at <= now - 30000 || trip.live.at > now + 5000 ||
       !Number.isFinite(trip.live.time) || trip.live.time <= now - 30000 || trip.live.time > now + 5000 ||
       !within(routeTarget))
-    return { routing: envelope(config, "fresh-gps-required", 2000) };
-  const cached = await routingSnapshot(db, env, trip, now);
-  if (cached?.reason === "usage-storage-unavailable") return { routing: cached };
+    return { routing: isRouteInvalidation(cached)
+      ? { ...cached, refreshReason: "fresh-gps-required", retryAfterMs: 2000 }
+      : envelope(config, "fresh-gps-required", 2000) };
   // Match the shared navigator's deviation threshold. A different parallel
   // road must not leave guidance paused while a stricter server returns the
   // unchanged route. Accuracy-aware distance plus the 3s interval still bounds
   // noise; the client requires successive off-route fixes before requesting.
   const progress = trip.live.routeProgress;
-  const matchedNow = cached?.route ? positionOnRoute(cached.route, trip.live.pos) : null;
+  const matchingRoute = cached?.route ? navigationMetrics(cached.route).route : null;
+  const matchedNow = matchingRoute ? positionOnRoute(matchingRoute, trip.live.pos) : null;
   const reverseByDistance = cached?.route && progress?.revision === cached.revision && progress.stage === trip.s &&
     progress.fixTime === trip.live.time && progress.reverse >= 2 && Number.isFinite(progress.highWater) &&
     progress.highWater - (matchedNow?.along ?? Infinity) > Math.max(45, trip.live.accuracy * 2);
@@ -1221,7 +1352,7 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
     (validHeading(context.heading) ?? validHeading(trip.live?.heading) ?? validHeading(trip.live?.course)) !== null &&
     angleDiff(validHeading(context.heading) ?? validHeading(trip.live?.heading) ?? validHeading(trip.live?.course), matchedNow.bearing) > 130;
   const reverse = reverseByDistance || reverseByHeading;
-  const offRoute = cached?.route && (reverse || distanceFromRoute(cached.route, trip.live.pos) >
+  const offRoute = cached?.route && (reverse || distanceFromRoute(matchingRoute, trip.live.pos) >
     Math.max(22, trip.live.accuracy * 1.6));
   if (cached?.route && cached.freshUntil > now && !(reason === "off-route" && offRoute && now - cached.generatedAt >= DEVIATION_GAP_MS))
     return { routing: cached };
@@ -1231,7 +1362,12 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
       activeGuard(db, context, now),
       // Physical deletion is opportunistic on routing activity, in addition to
       // immediate deletes on stop/logout/stage change/end. No location archive.
-      sql(db, "DELETE FROM routing_routes WHERE expires_at<=?", now),
+      sql(db, `DELETE FROM routing_routes WHERE expires_at<=? AND NOT (
+        coalesce(json_extract(data,'$.routePolicyVersion'),0)=? AND json_type(data,'$.route')='null'
+        AND coalesce(json_extract(data,'$.reason'),'')='no-valid-route'
+        AND EXISTS(SELECT 1 FROM rides r WHERE r.id=routing_routes.ride
+          AND r.stage=routing_routes.stage AND r.stage IN (2,4)
+          AND json_extract(r.data,'$.sid')=routing_routes.sharing))`, now, ROUTE_POLICY_VERSION),
       sql(db, "DELETE FROM routing_jobs WHERE next_at<?", now - DAY),
       sql(db, `INSERT INTO routing_jobs(ride,stage,sharing,lease,until_ms,next_at,reason) VALUES(?,?,?,?,?,?,?)
         ON CONFLICT(ride) DO UPDATE SET stage=excluded.stage,sharing=excluded.sharing,lease=excluded.lease,
@@ -1241,15 +1377,19 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
       guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=?", trip.id, lease),
     ]);
   } catch (error) {
+    if (isRouteInvalidation(cached)) return { routing: { ...cached,
+      refreshReason: /routing_precondition/.test(String(error?.message)) ? "route-pending" : "usage-storage-unavailable",
+      retryAfterMs: 2000 } };
     return { routing: /routing_precondition/.test(String(error?.message))
       ? cached?.route ? { ...cached, reason: "request-throttled" } : envelope(config, "route-pending", 2000)
       : { ...envelope(config, "usage-storage-unavailable"), status: "unavailable" } };
   }
   const routeContext = { ...context, target: routeTarget, previousRoute: cached?.route || null };
-  const activeProviders = providerOrder(config, true, navConfig);
+  const activeProviders = providerOrder(config, true, navConfig).filter(provider =>
+    cached?.reason !== "no-valid-route" || provider === cached.invalidationProvider);
   const adaptiveRefreshMs = Math.max(30000, Math.min(300000, (navConfig.trafficRefreshMovingS || 90) * 1000));
   const idleRefreshMs = Math.max(60000, Math.min(600000, (navConfig.trafficRefreshIdleS || 240) * 1000));
-  let failure = "provider-not-configured", attempted = false;
+  let failure = "provider-not-configured", attempted = false, noValidReported = false, invalidatedAt = 0, invalidationProvider = null;
   for (const provider of activeProviders) {
     const at = Math.max(now, Date.now());
     const blocked = await reserveProvider(db, provider, config, routeContext, lease, at);
@@ -1260,13 +1400,13 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
     }
     attempted = true;
     let answered = false;
-    const compact = provider === "tomtom" && ["provider-request-rejected","provider-invalid-route","provider-retry-compact"].includes(cached?.reason);
+    const compact = provider === "tomtom" && ["provider-request-rejected","provider-invalid-route","provider-retry-compact"].includes(cached?.refreshReason || cached?.reason);
     try {
       const result = await providerRequest(provider, env, routeContext, fetcher, compact);
-      const generatedAt = Math.max(now, Date.now());
+      const generatedAt = Math.max(now, Date.now(), (cached?.invalidatedAt || 0) + 1);
       const trafficSource = provider === "tomtom" ? (result.trafficSource || "unavailable") : "unavailable";
       const trafficOptimized = provider === "tomtom" && trafficSource === "live";
-      const value = { status: "ready", ...result, provider, trafficAware: provider === "tomtom" && trafficSource !== "historical",
+      const value = { status: "ready", ...result, routePolicyVersion: ROUTE_POLICY_VERSION, provider, trafficAware: provider === "tomtom" && trafficSource !== "historical",
         trafficSource, trafficOptimized,
         trafficUpdatedAt: trafficSource === "live" ? generatedAt : null,
         tripId: trip.id, stage: trip.s,
@@ -1317,11 +1457,34 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
       failure = failureCategory(error);
       if (failure === "provider-request-rejected" && error.status === 400 && provider === "tomtom" && !compact)
         failure = "provider-retry-compact";
+      noValidReported = failure === "no-valid-route";
+      if (noValidReported) { invalidatedAt = Math.max(now, Date.now()); invalidationProvider = provider; }
       await recordNavTelemetry(db, "route_fail", `${provider}:${failure}`, at);
-      try { await outcome(db, provider, false, at, cooldown, failure); }
-      catch { failure = "usage-storage-unavailable"; break; }
+      try {
+        if (noValidReported) {
+          // New closure/restriction evidence cannot leave an older cached road
+          // drawable. The metadata tombstone also orders delayed responses.
+          const retired = invalidatedRoute(config, trip, failure, invalidatedAt, provider);
+          await db.batch([
+            activeGuard(db, routeContext, invalidatedAt),
+            guard(db, "SELECT 1 FROM routing_jobs WHERE ride=? AND lease=? AND until_ms>?", trip.id, lease, invalidatedAt),
+            sql(db, `INSERT INTO routing_routes(ride,stage,sharing,generated_at,expires_at,data) VALUES(?,?,?,?,?,?)
+              ON CONFLICT(ride) DO UPDATE SET stage=excluded.stage,sharing=excluded.sharing,
+              generated_at=excluded.generated_at,expires_at=excluded.expires_at,data=excluded.data`,
+              trip.id, trip.s, trip.sid, invalidatedAt, retired.expiresAt, JSON.stringify(retired)),
+          ]);
+        }
+        await outcome(db, provider, false, at, cooldown, failure);
+      } catch (error) {
+        failure = /routing_precondition/.test(String(error?.message)) ? "ride-changed" : "usage-storage-unavailable";
+        break;
+      }
+      // A different provider cannot clear explicit prohibition evidence until
+      // the exclusions can be transferred and verified on its candidate roads.
+      if (noValidReported) break;
     }
   }
+  if (noValidReported && !["ride-changed", "usage-storage-unavailable"].includes(failure)) failure = "no-valid-route";
   if (!attempted && failure !== "ride-changed") await recordNavTelemetry(db, "route_fail", failure, now);
   let retryAfterMs = !attempted && failure === "request-throttled" ? 1500 : REQUEST_GAP_MS;
   if (["provider-cooldown","provider-configuration-required"].includes(failure)) {
@@ -1334,7 +1497,11 @@ export async function requestRoute(db, env, context, now = Date.now(), fetcher =
     failure, Math.max(now, Date.now()) + retryAfterMs, trip.id, lease).run(); }
   catch { failure = "usage-storage-unavailable"; }
   const current = await routingSnapshot(db, env, trip, now);
-  return { routing: current?.route && failure !== "ride-changed" ? { ...current, reason: failure, retryAfterMs } :
+  if (noValidReported && failure !== "ride-changed")
+    return { routing: { ...invalidatedRoute(config, trip, "no-valid-route", invalidatedAt, invalidationProvider), retryAfterMs } };
+  if (isRouteInvalidation(current) && failure !== "ride-changed")
+    return { routing: { ...current, refreshReason: failure, retryAfterMs } };
+  return { routing: current?.route && !noValidReported && failure !== "ride-changed" ? { ...current, reason: failure, retryAfterMs } :
     { ...envelope(config, failure, retryAfterMs), status: failure === "route-pending" ? "waiting" : "unavailable" } };
 }
 
@@ -1347,10 +1514,13 @@ export async function selectAlternativeRoute(db, env, context, now = Date.now())
     Number.isInteger(index) && index >= 0 && index < 3, "Select a valid route option.", 409);
   if (!config.enabled) return { routing: envelope(config, "routing-disabled") };
   const row = await sql(db,
-    "SELECT data,expires_at FROM routing_routes WHERE ride=? AND stage=? AND sharing=? AND expires_at>?",
-    trip.id, trip.s, trip.sid, now).first().catch(() => null);
+    "SELECT data,expires_at FROM routing_routes WHERE ride=? AND stage=? AND sharing=?",
+    trip.id, trip.s, trip.sid).first().catch(() => null);
   check(row, "Current route has expired. Refresh to load routes.", 409);
   const saved = JSON.parse(row.data);
+  if (isRouteInvalidation(saved)) return { routing: await routingSnapshot(db, env, trip, now) };
+  check(row.expires_at > now, "Current route has expired. Refresh to load routes.", 409);
+  if (!reviewedSnapshot(saved)) return { routing: await retireSnapshot(db, config, env, trip, row, now) };
   if (revision != null && String(revision) !== String(saved.revision)) {
     return { routing: freshen(saved, now) };
   }
@@ -1373,15 +1543,20 @@ export async function selectAlternativeRoute(db, env, context, now = Date.now())
   };
   const serialized = JSON.stringify(updated);
   check(serialized.length <= 600000, "Route too large.", 409);
-  await db.batch([
+  try { await db.batch([
     guard(db,
       `SELECT 1 FROM rides r JOIN sessions s ON s.owner=r.d
        WHERE r.id=? AND r.d=? AND r.stage=? AND s.digest=? AND s.expires>?
          AND json_extract(r.data,'$.sid')=?`,
       trip.id, driver.id, trip.s, session, now, trip.sid),
+    guard(db, "SELECT 1 FROM routing_routes WHERE ride=? AND stage=? AND sharing=? AND expires_at>? AND data=?",
+      trip.id, trip.s, trip.sid, now, row.data),
     sql(db, "UPDATE routing_routes SET data=? WHERE ride=? AND stage=? AND sharing=? AND expires_at>?",
       serialized, trip.id, trip.s, trip.sid, now),
-  ]);
+  ]); } catch (error) {
+    check(!/routing_precondition/.test(String(error?.message)), "The route changed. Refresh before selecting an alternative.", 409);
+    throw error;
+  }
   return { routing: freshen(updated, now) };
 }
 
@@ -1463,42 +1638,96 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   const destKey = staticDestIdx >= 0 ? String(staticDestIdx) : `${to[0].toFixed(4)},${to[1].toFixed(4)}`;
   const context={quote:true,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
   const useCache = env.MW_ENABLE_FARE_CACHE === "true" || order.some((p) => V2_PROVIDERS.has(p));
-  const cacheKey = `${from[0].toFixed(4)},${from[1].toFixed(4)}:${destKey}:${vehicle}`;
-  if (useCache) {
+  const cacheKey = `route-policy-${ROUTE_POLICY_VERSION}:${from[0].toFixed(4)},${from[1].toFixed(4)}:${destKey}:${vehicle}`;
+  // Reuse the existing expiring operation store for evidence, not the positive
+  // distance cache. Its key is signed and its body contains no coordinates or
+  // passenger identifier. A shared namespace prevents another passenger from
+  // bypassing the same known prohibition when the source is at its quota.
+  const safetyKey = await sign(env.MW_PEPPER, "maps-fare-prohibition:" + cacheKey);
+  let prohibition = null;
+  try {
+    check(await sql(db, `SELECT 1 FROM sessions s JOIN accounts a ON a.id=s.owner
+      WHERE s.digest=? AND s.owner=? AND s.expires>? AND a.role='passenger'
+        AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
+        AND NOT EXISTS(SELECT 1 FROM rides WHERE p=a.id AND stage<6)`, session, owner, now).first(),
+      "Sign in as the passenger before checking a road fare.", 403);
+    const evidence = await sql(db, `SELECT response FROM idempotency_keys
+      WHERE owner='maps-routing' AND op='fare-prohibition-v1' AND idem_key=? AND expires_at>?`, safetyKey, now).first();
+    if (evidence) {
+      prohibition = JSON.parse(evidence.response);
+      if (!prohibition || typeof prohibition.provider !== "string" || !Number.isFinite(prohibition.invalidatedAt))
+        throw Error("Invalid road access evidence");
+    }
+  } catch (error) {
+    if (error instanceof Response) throw error;
+    check(false, "Cannot verify road access right now. No booking was made.", 503);
+  }
+  if (useCache && !prohibition) {
     try {
-      const hit = await sql(db, "SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?", cacheKey, now).first();
+      const hit = await sql(db, `SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?
+        AND NOT EXISTS(SELECT 1 FROM idempotency_keys WHERE owner='maps-routing' AND op='fare-prohibition-v1'
+          AND idem_key=? AND expires_at>?)`, cacheKey, now, safetyKey, now).first();
       if (hit) return { meters: hit.meters, minutes: hit.minutes };
-    } catch {}
+    } catch { check(false, "Cannot verify road access right now. No booking was made.", 503); }
   }
   let lastBlocked = null, lastError = null;
-  for (const provider of order) {
+  for (const provider of order.filter(provider => !prohibition || provider === prohibition.provider)) {
     const blocked = await reserveProvider(db, provider, config, context, null, now);
     if (blocked) {
       lastBlocked = { provider, blocked };
       if (blocked === "usage-storage-unavailable") break;
       continue;
     }
+    const startedAt = Math.max(now, Date.now());
+    let answered = false;
     try {
       const result = await providerRequest(provider, env, context, fetcher);
       const road = result.route.routes[0];
       if (!(road.distance > 0 && road.distance <= 200000 && road.duration >= 0 && road.duration <= 86400)) throw Error("Invalid road length");
+      answered = true;
       await outcome(db, provider, true, now);
       const out = { meters: Math.max(1, Math.round(road.distance)), minutes: Math.max(1, Math.ceil(road.duration / 60)) };
-      if (useCache) {
-        await db.batch([
+      // Do not let an in-flight success overwrite newer prohibition evidence.
+      // Only a request started after that evidence, at its source, can clear it.
+      await db.batch([
+        guard(db, `SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM idempotency_keys
+          WHERE owner='maps-routing' AND op='fare-prohibition-v1' AND idem_key=? AND expires_at>?
+            AND (json_extract(response,'$.provider')<>? OR created_at>=?))`, safetyKey, now, provider, startedAt),
+        sql(db, `DELETE FROM idempotency_keys WHERE owner='maps-routing' AND op='fare-prohibition-v1'
+          AND (expires_at<=? OR (idem_key=? AND json_extract(response,'$.provider')=? AND created_at<?))`,
+          now, safetyKey, provider, startedAt),
+        ...(useCache ? [
           sql(db, "DELETE FROM fare_distance_cache WHERE expires_at<=?", now),
           sql(db, "INSERT INTO fare_distance_cache(cache_key,provider,meters,minutes,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET provider=excluded.provider,meters=excluded.meters,minutes=excluded.minutes,expires_at=excluded.expires_at",
             cacheKey, provider, out.meters, out.minutes, now + 300000),
-        ]).catch(() => {});
-      }
+        ] : []),
+      ]);
       return out;
     } catch (error) {
+      if (/routing_precondition/.test(String(error?.message))) { lastError = noValidRoute(); break; }
+      if (answered) check(false, "Cannot verify road access right now. No booking was made.", 503);
       lastError = error;
+      if (error?.code === "NO_VALID_ROUTE") {
+        const invalidatedAt = Math.max(now, Date.now());
+        prohibition = { provider, invalidatedAt };
+        await db.batch([
+          sql(db, `DELETE FROM fare_distance_cache WHERE cache_key=?`, cacheKey),
+          sql(db, `DELETE FROM idempotency_keys WHERE owner='maps-routing' AND op='fare-prohibition-v1' AND expires_at<=?`, now),
+          sql(db, `INSERT INTO idempotency_keys(owner,op,idem_key,status,response,created_at,expires_at)
+            VALUES('maps-routing','fare-prohibition-v1',?,503,?,?,?)
+            ON CONFLICT(owner,op,idem_key) DO UPDATE SET status=excluded.status,response=excluded.response,
+              created_at=excluded.created_at,expires_at=excluded.expires_at
+            WHERE idempotency_keys.created_at<=excluded.created_at`,
+            safetyKey, JSON.stringify(prohibition), invalidatedAt, invalidatedAt + ROUTE_RETENTION_MS),
+        ]);
+      }
       const cooldown = error?.status === 429 ? now + (error.retryMs || 300000) : [401, 403].includes(error?.status) ? now + DAY : now + 30000;
       await recordNavTelemetry(db, "route_fail", `fare:${provider}:${failureCategory(error)}`, now);
       await outcome(db, provider, false, now, cooldown, failureCategory(error));
+      if (error?.code === "NO_VALID_ROUTE") break;
     }
   }
+  if (prohibition || lastError?.code === "NO_VALID_ROUTE") check(false, "No accessible road route could be verified. Review the pickup or destination. No booking was made.", 503);
   if (lastError) check(false, "Could not calculate the road fare. No booking was made.", 503);
   if (lastBlocked?.blocked === "provider-cooldown") {
     const usage = await providerUsage(db, lastBlocked.provider, config[lastBlocked.provider], now);

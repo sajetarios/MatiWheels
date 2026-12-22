@@ -272,6 +272,7 @@ export class Pilot {
     );
   }
   store(t) {
+    if (!t.weakGps) delete t.weakGpsTime;
     const { id, p, d, rev, s, ...data } = t;
     this.guard("SELECT 1 FROM rides WHERE id=? AND rev=?", id, rev);
     this.add(
@@ -868,6 +869,7 @@ export class Pilot {
         sid,
         lastFix,
         weakGps,
+        weakGpsTime,
         expires,
         rotate,
         skipped,
@@ -906,7 +908,9 @@ export class Pilot {
       // A delayed upload must not restart the freshness of an old observation.
       // Keep the existing response fields; clients already honor remaining.
       const remaining = liveDeadline(live) - Date.now();
-      if (remaining > 0 && t.s >= 2 && t.s <= 4) {
+      // A reported loss of accuracy withdraws the live claim immediately.
+      // Retain the stored observation for jump/replay checks until expiry.
+      if (!weakGps && remaining > 0 && t.s >= 2 && t.s <= 4) {
         const {routeProgress, watch, course, ...position} = live;
         view.live = { ...position, remaining };
         if (!driver) view.gpsState = "live";
@@ -1933,7 +1937,8 @@ export class Pilot {
                 Number.isFinite(q.time) &&
                 q.time >= now - 30000 &&
                 q.time <= now + 5000 &&
-                q.time > t.lastFix,
+                q.time > t.lastFix &&
+                (!Number.isFinite(t.weakGpsTime) || q.time > t.weakGpsTime),
             );
             const roundedPos = q.pos.map((coord) => Math.round(coord * 100000) / 100000);
             let derivedCourse = null;
@@ -1950,7 +1955,7 @@ export class Pilot {
                 const dLon = (roundedPos[1] - t.live.pos[1]) * Math.PI / 180;
                 const y = Math.sin(dLon) * Math.cos(lat2);
                 const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-                derivedCourse = Math.round(((Math.atan2(y, x) * 180 / Math.PI + 360) % 360) * 10) / 10;
+                derivedCourse = (Math.round(((Math.atan2(y, x) * 180 / Math.PI + 360) % 360) * 10) / 10) % 360;
               }
             }
             const nextFix = {
@@ -1960,7 +1965,7 @@ export class Pilot {
               at: now,
             };
             if (Number.isFinite(q.heading) && q.heading >= 0 && q.heading <= 360)
-              nextFix.heading = Math.round(q.heading * 10) / 10;
+              nextFix.heading = (Math.round(q.heading * 10) / 10) % 360;
             else if (derivedCourse !== null)
               nextFix.course = derivedCourse;
             if (Number.isFinite(q.speed) && q.speed >= 0 && q.speed <= 45)
@@ -1976,12 +1981,23 @@ export class Pilot {
             await recordNavTelemetry(this.db, "gps", q.accuracy <= 15 ? "strong" : q.accuracy <= 35 ? "good" : "weak", now);
           } else {
             check(op === "liveCheck");
-            if (q.weak !== true || t.weakGps) return {};
+            if (q.weak !== true) return {};
+            // New clients order quality observations with GPS timestamps.
+            // Older clients may omit this field and retain their existing API.
+            if (q.qualityTime !== undefined) {
+              const now = Date.now();
+              check(Number.isFinite(q.qualityTime) && q.qualityTime >= now - 30000 &&
+                q.qualityTime <= now + 5000, "Fresh GPS quality observation required.");
+              if (q.qualityTime <= t.lastFix) return {};
+            }
+            if (t.weakGps && (q.qualityTime === undefined || q.qualityTime <= (t.weakGpsTime || 0))) return {};
+            const firstWeak = !t.weakGps;
             // Only a quality flag. No inaccurate coordinates are uploaded.
             t.weakGps = true;
+            if (q.qualityTime !== undefined) t.weakGpsTime = q.qualityTime;
             this.store(t);
             await this.commit();
-            await recordNavTelemetry(this.db, "gps", "weak_flag", Date.now());
+            if (firstWeak) await recordNavTelemetry(this.db, "gps", "weak_flag", Date.now());
             return {};
           }
         }

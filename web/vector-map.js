@@ -50,8 +50,9 @@ window.mwVectorMap = (() => {
   }
   if(s.passedPoints?.length>=2)segment(s.passedPoints,'#5b6675','passed')
   const showTraffic=s.trafficEnabled!==false
-  // Green only for verified free-flowing live traffic; blue when traffic is unavailable or toggled off.
-  segment(s.points,s.weak?'#8492a2':showTraffic&&s.state==='clear'?'#22c55e':'#219aff','route')
+  // A route-wide clear/zero-delay summary does not establish road-level flow.
+  // Keep the navigation path neutral; only provider road data colors traffic.
+  segment(s.points,s.weak?'#8492a2':'#219aff','route')
   if(showTraffic){
    for(const section of (s.trafficSections||[]))segment(section.points,colors[section.magnitude]||colors[0],'incident')
   }

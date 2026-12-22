@@ -255,7 +255,8 @@ test('route-wide delay levels do not fabricate street incidents or imply clear r
   route:routeData(),revision:1,generatedAt:now-1000,freshUntil:now+89000,expiresAt:now+599000
  },now)
  const flow=road=>nav.trafficIndicator(road,now,false,true)
- assert.equal(flow(sample(0)).state,'clear')
+ assert.equal(flow(sample(0)).state,'unknown')
+ assert.equal(flow(sample(0)).label,'No reported delay')
  assert.equal(flow(sample(0,null)).state,'unknown')
  assert.equal(flow(sample(0,null)).label,'No reported delay')
  assert.equal(flow(sample(null,null)).label,'Traffic unavailable')
@@ -270,6 +271,24 @@ test('route-wide delay levels do not fabricate street incidents or imply clear r
  assert.match(flow(closure).label,/Closure/)
  assert.equal(flow({...closure,offRoute:2}).state,'pending')
  assert.equal(nav.trafficIndicator(closure,now,true,false).state,'stale')
+})
+
+test('zero route delay never establishes free-flow coverage on streets without observed segments',()=>{
+ const now=2000000
+ const base={status:'ready',provider:'tomtom',trafficAware:true,trafficSource:'live',trafficDelaySeconds:0,
+  route:routeData(),revision:1,generatedAt:now-1000,freshUntil:now+89000,expiresAt:now+599000}
+ for(const trafficSections of [[],null,undefined]){
+  const road=nav.snapshot({...base,trafficSections},now)
+  const status=nav.trafficIndicator(road,now,false,false)
+  assert.equal(status.state,'unknown')
+  assert.equal(status.label,'No reported delay')
+  assert.equal(status.fresh,true,'the route summary can be current while street coverage is unknown')
+  assert.equal(nav.remainingTraffic(road).length,0)
+ }
+ const road=nav.snapshot({...base,trafficSections:[{startPointIndex:0,endPointIndex:1,magnitudeOfDelay:0}]},now)
+ assert.equal(nav.trafficIndicator(road,now,false,false).state,'unknown','unknown incident magnitude is not free flow')
+ road.progress=road.length
+ assert.equal(nav.trafficIndicator(road,now,false,false).state,'unknown','passing the last incident does not verify remaining roads')
 })
 
 test('deviation requests a route update without claiming a stale traffic feed',()=>{

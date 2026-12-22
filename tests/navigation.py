@@ -419,9 +419,100 @@ def run(engine, name, base):
         exercise_basemap_recovery(browser, name, base)
         exercise_native_bridge(browser, name, base)
         exercise_traffic_and_alternatives(browser, name, base)
+        exercise_route_policy_retirement(browser, name, base)
         exercise_layout(browser, name, base)
     finally:
         browser.close()
+
+
+def exercise_route_policy_retirement(browser, name, base):
+    """Retired routes lose geometry, speech and alternatives, then recover safely."""
+    for passenger in [False, True]:
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        ctx.add_init_script("(" + SPEECH + ")()")
+        ctx.route("https://**", lambda route: route.abort())
+        ctx.route(base + "/route-policy.html", lambda route: route.fulfill(content_type="text/html", body="""
+            <!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
+            <style>#mapStage{height:620px}#map{height:100%}</style>
+            <div id="mapStage" class="mw-mapstage"><div id="map"><div class="credit">Map data attribution</div></div></div>
+            <script src="/leaf.js"></script><script src="/coverage.js"></script><script src="/streets.js"></script></html>"""))
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            page.goto(base + "/route-policy.html")
+            now = page.evaluate("Date.now()")
+            ready = routing_payload([6.95, 126.21], [6.9568, 126.20755], "policy-fixture", 4, now)
+            ready.update({"trafficDelaySeconds": 0, "trafficSections": [], "routePolicyVersion": 1})
+            ready["alternatives"] = [
+                {"index": index, "route": ready["route"], "duration": 240 + index * 60,
+                 "distance": 1000, "label": "Synthetic route " + str(index + 1)}
+                for index in range(2)
+            ]
+            ready["selectedIndex"] = 0
+            page.evaluate("""({ready,passenger,now})=>{
+                window.policyReady=ready;window.policyPassenger=passenger;window.policyNow=now;Date.now=()=>policyNow;
+                window.policyTrip={id:'policy-fixture',s:4,a:0,b:1,v:0,routing:ready};
+                window.view=streets(document.querySelector('#map'),()=>{},()=>{},{passenger,
+                    requestRoute:async()=>({routing:{status:'waiting',reason:'route-refresh-required'}}),
+                    selectRoute:async()=>({routing:ready})});
+                view.guide(policyTrip,passenger);view.show(0,1,null,passenger,true);
+                view.track({pos:[6.95,126.21],accuracy:10,at:now,remaining:30000},4);
+            }""", {"ready": ready, "passenger": passenger, "now": now})
+            assert page.locator(".mw-steps").is_visible()
+            assert page.locator(".mw-traffic-status").get_attribute("data-traffic") == "unknown"
+            assert page.locator(".mw-signal").inner_text() == "No reported delay"
+            assert page.locator('path[stroke="#229bff"]').count() > 0
+            assert page.locator('path[stroke="#22c55e"]').count() == 0
+            if not passenger:
+                assert page.locator(".mw-alt-pill:visible").count() == 2
+            for reason, notice in [("route-refresh-required", "fresh road check"), ("no-valid-route", "No accessible road route")]:
+                cancels = page.evaluate("tts.cancels")
+                page.evaluate("""reason=>{
+                    window.policyPrevious=policyTrip.routing;policyNow+=1000;
+                    policyTrip.routing={status:'waiting',tripId:policyTrip.id,stage:4,route:null,reason,invalidatedAt:policyNow};
+                    view.guide(policyTrip,policyPassenger);
+                }""", reason)
+                assert page.locator(".mw-steps").is_hidden()
+                assert page.locator(".mw-repeat").is_hidden()
+                if not passenger:
+                    assert page.locator(".mw-repeat").is_disabled()
+                assert page.locator(".mw-alt-pill:visible").count() == 0
+                assert page.locator(".mw-alt-route").count() == 0
+                assert page.locator('path[stroke="#229bff"]').count() == 0
+                assert "No road ETA" in page.locator(".mw-distance").inner_text()
+                # The detailed notice is inside closed navigation options;
+                # the same explanation must also be visible on the map card.
+                assert notice in page.locator(".mw-navnotice").text_content()
+                visible_notice = page.locator(".mw-flow-detail")
+                assert visible_notice.is_visible()
+                assert notice in visible_notice.inner_text(), (name, passenger, reason, visible_notice.inner_text())
+                assert page.evaluate("tts.cancels") > cancels
+                # Neither a reviewed v1 response nor a legacy/older unseen poll
+                # can restore geometry after the server's invalidation event.
+                for replay in ["reviewed", "legacy", "older-unseen"]:
+                    page.evaluate("""replay=>{
+                        const old={...policyPrevious};
+                        if(replay==='legacy')delete old.routePolicyVersion;
+                        if(replay==='older-unseen'){old.revision='late-other';old.generatedAt=policyNow-1;}
+                        policyTrip.routing=old;view.guide(policyTrip,policyPassenger);
+                    }""", replay)
+                    assert page.locator(".mw-steps").is_hidden(), replay
+                    assert page.locator('path[stroke="#229bff"]').count() == 0, replay
+                # A newly checked route restores guidance through the same API.
+                page.evaluate("""()=>{
+                    policyNow+=1000;
+                    policyTrip.routing={...policyReady,routePolicyVersion:1,revision:'checked-'+policyNow,
+                        generatedAt:policyNow,freshUntil:policyNow+90000,expiresAt:policyNow+600000};
+                    view.guide(policyTrip,policyPassenger);
+                }""")
+                assert page.locator(".mw-steps").is_visible()
+                assert page.locator('path[stroke="#229bff"]').count() > 0
+            assert not errors, errors
+        finally:
+            ctx.close()
+    print(name, "route safety retirement, neutral traffic and checked recovery PASS")
 
 
 def exercise_preview_sync(page, passenger):
@@ -932,7 +1023,8 @@ def exercise_local_gps(page, account, requests):
     page.locator("#go").click(trial=True)
     page.set_viewport_size({"width": 390, "height": 844})
     sent = next(request for request in requests if request["op"] == "liveFix")
-    assert "heading" not in sent and "speed" not in sent, "Local guidance details are not added to shared GPS payloads"
+    assert sent["heading"] == 90 and sent["speed"] == 5, "Measured motion must reach the authorized trip API"
+    assert "routeProgress" not in sent and "course" not in sent, "Derived navigation state remains server-controlled"
 
     # After arrival, starting the ride continues the same consented guidance
     # automatically, including when no fresh watch event accompanies the stage.
@@ -970,7 +1062,12 @@ def exercise_local_gps(page, account, requests):
     assert page.locator(".mw-repeat").is_disabled()
     gps()
     assert page.locator(".mw-repeat").is_enabled()
+    recovered_at = page.evaluate("sharing.fix.time")
     gps(age=25000)
+    assert page.evaluate("sharing.fix.time") == recovered_at, "A reordered observation cannot replace the current good fix"
+    assert page.locator(".mw-navstatus").text_content() == "Guidance ready"
+    # The current good observation still expires normally when it actually ages.
+    page.evaluate("testNow+=25001;refreshLive()")
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
     assert page.evaluate("tts.active===null")
 

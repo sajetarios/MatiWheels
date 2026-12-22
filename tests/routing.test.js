@@ -302,16 +302,19 @@ test("TomTom traffic sections preserve exact bounded indices without raw metadat
   route.sections=[{sectionType:"TRAFFIC",startPointIndex:0,endPointIndex:1,
     magnitudeOfDelay:2,simpleCategory:"JAM",raw:secret},
     {sectionType:"TRAFFIC",startPointIndex:2,endPointIndex:2,
-    magnitudeOfDelay:0,simpleCategory:"ROAD_CLOSURE"}];
+    magnitudeOfDelay:0,simpleCategory:"OTHER"}];
   const result=normalizeTomTom(data);
   assert.deepEqual(result.trafficSections,[
     {startPointIndex:0,endPointIndex:1,magnitudeOfDelay:2},
-    {startPointIndex:2,endPointIndex:2,magnitudeOfDelay:4}]);
+    {startPointIndex:2,endPointIndex:2,magnitudeOfDelay:0}]);
   assert.ok(!JSON.stringify(result).includes(secret));
   route.sections[0].endPointIndex=999;
   assert.equal(normalizeTomTom(data).trafficSections,null);
   delete route.summary.trafficDelayInSeconds;
   assert.equal(normalizeTomTom(data).trafficDelaySeconds,null);
+  route.sections[1].simpleCategory="ROAD_CLOSURE";
+  assert.throws(()=>normalizeTomTom(data),error=>error?.code==="NO_VALID_ROUTE",
+    "A closure remains a hard exclusion even when other display indices are invalid");
 });
 
 test("Fare distance shares the TomTom budget, requires a passenger session, and stores no route geometry",async t=>{

@@ -666,7 +666,9 @@ async function dispatchFixture(t,vehicles){
     };
   }
   for(const v of [0,2]){
-    const key=dispatchStops[0].map(x=>x.toFixed(4)).join(",")+":1:"+v;
+    // These synthetic road distances have passed the current selection policy.
+    // Legacy unreviewed cache entries are rejected by the foundation regressions.
+    const key="route-policy-1:"+dispatchStops[0].map(x=>x.toFixed(4)).join(",")+":1:"+v;
     db.sqlite.prepare("INSERT INTO fare_distance_cache VALUES(?,?,?,?,?)").run(key,"ors",5000,10,now+120000);
   }
   const book=async(user,fields,status=200)=>{
@@ -897,6 +899,7 @@ test("Opt-in production push keeps paired matching and phone tests private",asyn
  assert.equal((await read()).status,200);
  assert.equal((await read()).status,410);
  const quote=await rider("fareQuote",{...route,consent:true});
+ assert.equal(quote.status,200,JSON.stringify(quote.data.error));
  const booking=await rider("request",{...route,priceQuote:quote.data.priceQuote});
  assert.equal(booking.status,200);
  assert.equal(db.sqlite.prepare("SELECT d FROM rides").get().d,"d1");
