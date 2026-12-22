@@ -1206,6 +1206,74 @@ async function groupQuote(){
    }
   }
  }
+ // The existing main scrollport is the sheet. Keep map, forms and active trip nodes mounted.
+ const grip=button('rideGrip','')
+ grip.setAttribute('aria-controls','app')
+ grip.setAttribute('aria-label','Collapse booking panel')
+ grip.setAttribute('aria-expanded','true')
+ main.append(grip)
+ const pill=button('routePill','')
+ pill.onclick=()=>setStep(1)
+ app.append(pill)
+ function syncPill(){
+  const text=['A','B'].map(key=>$('placeField'+key).querySelector('strong').textContent).join('   →   ')
+  if(pill.textContent!==text)pill.textContent=text
+  pill.setAttribute('aria-label','Edit route: '+text)
+ }
+ const endpoints=new MutationObserver(syncPill)
+ for(const key of ['A','B'])endpoints.observe($('placeField'+key),{childList:true,subtree:true})
+ syncPill()
+ let gesture=null,ignoreTap=false,fitFrame=0
+ function settle(lift){
+  main.style.removeProperty('--drag')
+  main.dataset.lift=lift
+  grip.setAttribute('aria-expanded',String(lift!=='low'))
+  grip.setAttribute('aria-label',lift==='low'?'Open booking panel':'Collapse booking panel')
+  if(lift!=='low')main.scrollTop=0
+ }
+ grip.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0)return
+  ignoreTap=false
+  gesture={y:e.clientY,start:innerHeight-grip.getBoundingClientRect().top}
+  grip.setPointerCapture(e.pointerId)
+ }
+ grip.onpointermove=e=>{
+  if(!gesture||!e.isPrimary)return
+  const dy=gesture.y-e.clientY
+  if(Math.abs(dy)>5)ignoreTap=true
+  if(ignoreTap){
+   const floor=innerHeight-main.getBoundingClientRect().bottom+34
+   main.style.setProperty('--drag',Math.max(floor,Math.min(innerHeight-64,gesture.start+dy))+'px')
+  }
+ }
+ grip.onpointercancel=()=>{gesture=null;main.style.removeProperty('--drag')}
+ grip.onpointerup=e=>{
+  if(!gesture||!e.isPrimary)return
+  const delta=gesture.y-e.clientY
+  gesture=null
+  if(!ignoreTap)return
+  if($('map').classList.contains('big'))$('expand').click()
+  const state=main.dataset.lift
+  settle(Math.abs(delta)<24?state||'rest':delta>0?(state==='low'?'rest':'high'):(state==='high'?'rest':'low'))
+ }
+ grip.onclick=e=>{
+  if(ignoreTap&&e.detail){ignoreTap=false;return}
+  if($('map').classList.contains('big'))$('expand').click()
+  settle(main.dataset.lift==='low'?'rest':'low')
+ }
+ grip.onkeydown=e=>{
+  if(['ArrowUp','ArrowDown','Escape'].includes(e.key)){
+   e.preventDefault();settle(e.key==='ArrowUp'?'high':e.key==='ArrowDown'?'low':'rest')
+  }
+ }
+ $('expand').addEventListener('click',()=>settle($('map').classList.contains('big')?'low':'rest'))
+ new MutationObserver(records=>{if(records.some(r=>r.oldValue!==app.getAttribute(r.attributeName)))settle('rest')}).observe(app,{attributes:true,attributeFilter:['hidden','data-stage','data-booking'],attributeOldValue:true})
+ const panelSize=new ResizeObserver(()=>{
+  cancelAnimationFrame(fitFrame)
+  fitFrame=requestAnimationFrame(()=>{if(!gesture&&grip.offsetHeight)view?.fitPassengerSheet?.()})
+ })
+ panelSize.observe(main)
+
  const observer=new MutationObserver(()=>{render();bookingView()})
  for(const id of ['cars','pay','fareTime','note','placeFieldA','placeFieldB']){
   observer.observe($(id),{childList:true,subtree:id!=='cars'})
