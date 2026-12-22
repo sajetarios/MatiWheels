@@ -210,12 +210,17 @@ def run(engine, name, index):
         get(d)
         d.wait_for_selector("#app")
         check_emergency_call(d)
+        if d.locator("#driverOptions").count():
+            d.locator("#driverOptions > summary").click()
+            d.locator("#driverVehicle > summary").click()
         d.get_by_text("Add vehicle photo", exact=True).click()
         d.locator("input[type=file]").set_input_files(
             str(Path(__file__).resolve().parents[1] / "web/passenger/cityride.webp")
         )
         d.get_by_text("Share vehicle photo", exact=True).click()
         d.wait_for_function("() => !!t.photoTag")
+        if d.locator("#driverOptions:not([open])").count():
+            d.locator("#driverOptions > summary").click()
         d.get_by_text("Go online using selected location", exact=True).click()
         d.wait_for_function("() => t.online")
         assert d.locator("#map").is_visible()
