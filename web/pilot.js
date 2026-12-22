@@ -95,17 +95,35 @@ function renderNearbyDrivers(state='ready'){
  if(!stage)return
  let legend=$('nearbyDrivers')
  if(!legend){
-  legend=document.createElement('div');legend.id='nearbyDrivers';legend.className='mw-nearby-key'
+  legend=document.createElement('details');legend.id='nearbyDrivers';legend.className='mw-nearby-key'
   legend.setAttribute('aria-label','Nearby vehicles')
-  legend.innerHTML='<span data-nearby-count role="status" aria-live="polite"></span><div>'+[0,1,2].map(vehicle=>
+  legend.innerHTML='<summary><span class="mw-nearby-pill"><span data-nearby-short aria-hidden="true"></span><span data-nearby-count role="status" aria-live="polite"></span></span></summary>'+
+   '<div><strong>All vehicles · 5 km</strong>'+[0,1,2].map(vehicle=>
    '<span class="mw-nearby-key-item mw-nearby-v'+vehicle+'">'+globalThis.mwNearbyVehicles.icon(vehicle)+'<span>'+globalThis.mwNearbyVehicles.names[vehicle]+'</span></span>').join('')+'</div>'
+  let listeners
+  legend.addEventListener('toggle',()=>{
+   listeners?.abort()
+   if(!legend.open)return
+   listeners=new AbortController()
+   const close=()=>{legend.open=false;listeners.abort()}
+   document.addEventListener('pointerdown',event=>{
+    if(!legend.contains(event.target))close()
+   },{capture:true,signal:listeners.signal})
+   document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){close();legend.querySelector('summary').focus({preventScroll:true})}
+   },{signal:listeners.signal})
+  })
   stage.append(legend)
  }
  legend.hidden=state==='hidden'
+ if(legend.hidden)legend.open=false
  legend.dataset.state=state
  const count=rows.filter(row=>!row.own).length
  const message=state==='loading'?'Checking nearby drivers…':state==='error'?'Nearby drivers unavailable · Reconnecting':
   count+' nearby '+(count===1?'driver':'drivers')+' · All vehicles · 5 km'
+ const short=legend.querySelector('[data-nearby-short]')
+ const label=state==='loading'?'Checking…':state==='error'?'Reconnecting…':count+(count===1?' driver':' drivers')
+ if(short.textContent!==label)short.textContent=label
  const status=legend.querySelector('[data-nearby-count]')
  if(status.textContent!==message)status.textContent=message
 }
@@ -116,7 +134,8 @@ function clearNearbyDrivers(){
  nearbyRequest?.abort();nearbyRequest=null
  nearbyCenter=null;nearbyFetchedAt=0;nearbySnapshot=[]
  view?.nearby?.([])
- if($('nearbyDrivers'))$('nearbyDrivers').hidden=true
+ const legend=$('nearbyDrivers')
+ if(legend){legend.open=false;legend.hidden=true}
 }
 function scheduleNearbyDrivers(){
  clearTimeout(nearbyTimer)
