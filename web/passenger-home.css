@@ -443,3 +443,14 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
 }
 #form #placeFieldA small { white-space:normal; line-height:1.3; color:#becdc2 }
 #tools #gps:focus-visible { outline:2px solid #a4c9ed; outline-offset:2px }
+
+/* Let the sheet own scrolling, including favorites and search results. */
+#placeSearch[open] .placeResults {max-height:none;overflow:visible}
+#placeSearch .placeResults h3 {margin:18px 0 3px;font-size:13px;color:#bfd69a;letter-spacing:.025em}
+#placeSearch .placeResults button.placeRow {
+ grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center;
+ padding:13px 2px;border-bottom:1px solid #303336;min-height:58px;
+}
+#placeSearch .placeRow strong,#placeSearch .placeRow small {grid-column:1;white-space:normal}
+#placeSearch .placeRow span {grid-column:2;grid-row:1/3;color:#d3dbcf;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#placeSearch .placeResults button.placeMore {color:#c1df7c;justify-content:center;padding:16px 4px}
