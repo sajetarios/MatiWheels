@@ -39,7 +39,7 @@ const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 export default {
  async fetch(request,env,ctx) {
   const url=new URL(request.url);
-  if(url.pathname==='/admin'||url.pathname.startsWith('/admin/'))return serveOwner(request,url);
+  if(url.pathname==='/admin'||url.pathname.startsWith('/admin/'))return retiredAdmin(request,url);
   if(url.pathname!=='/api/fare-rates')return env.ASSETS.fetch(request);
   if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}});
   if(url.search)return new Response(null,{status:400,headers});
@@ -66,57 +66,17 @@ export default {
  }
 };
 
-// Fixed upstream. The official backend authenticates every console operation.
-const consoleOrigin = 'https://app.matiwheels.com';
-const sharedScripts = new Set(['alerts.js','coverage.js','locations.js','tariff-preview.js','sessions.js']);
-const consoleScripts = new Set(['owner-login.js','admin.js','revenue-ui.js','simulation.js']);
-async function serveOwner(request,url) {
-  const headers = new Headers({
-    'Cache-Control':'private, no-store',
-    'Referrer-Policy':'no-referrer',
-    'X-Content-Type-Options':'nosniff',
-    'X-Frame-Options':'DENY',
-    'X-Robots-Tag':'noindex, nofollow',
-    'Content-Security-Policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-  });
-  const deny = status => new Response('Unavailable',{status,headers});
-  if(url.origin!=='https://matiwheels.com') return deny(404);
-  const h=request.headers;
-  const path=url.pathname;
-  const name=path.slice('/admin/'.length);
-  const action=path==='/admin/placements';
-  const page=path==='/admin/' || path==='/admin';
-  const script=sharedScripts.has(name)||consoleScripts.has(name);
-  if(!page && !action && !script) return deny(404);
-  if(request.method!==(action?'POST':'GET')) return deny(405);
-  if(h.has('Origin') && h.get('Origin')!==url.origin) return deny(403);
-  const upstream=new Headers({'X-MW-Console':'apex'});
-  if(action){
-    if(h.get('Origin')!==url.origin || h.get('X-MW-Browser')!=='1' ||
-       !/^application\/json(?:;|$)/i.test(h.get('Content-Type')||'')) return deny(403);
-    const auth=h.get('Authorization')||'';
-    const ownerCookies=(h.get('Cookie')||'').split(';').map(s=>s.trim())
-      .filter(s=>/^__Host-mw-admin-[a-f0-9]{32}=[a-f0-9]{32}$/.test(s));
-    upstream.set('Cookie',ownerCookies.join('; '));
-    upstream.set('Authorization',auth);
-    upstream.set('X-MW-Browser','1');
-    upstream.set('Origin',consoleOrigin);
-    upstream.set('Content-Type','application/json');
-  }
-  const target='/api/owner/'+(page?'':name);
-  try {
-    const res=await fetch(consoleOrigin+target,{method:request.method,headers:upstream,
-      body:action?request.body:undefined,redirect:'manual',cache:'no-store'});
-    const mime=res.headers.get('Content-Type')||'';
-    if(res.status>=300 && res.status<400) return deny(403);
-    if(!(page?/^text\/html\b/i:script?/^(text|application)\/javascript\b/i:/^application\/json\b/i).test(mime))
-      return deny(res.status===403?403:502);
-    headers.set('Content-Type',mime);
-    if(action) for(const cookie of res.headers.getSetCookie()){
-      if(/^__Host-mw-admin-[a-f0-9]{32}=(?:[a-f0-9]{32})?; Path=\/; HttpOnly; Secure; SameSite=Strict(?:; Max-Age=0)?$/.test(cookie))
-        headers.append('Set-Cookie',cookie);
-    }
-    const body=page?(await res.text()).replace(/src="\/(?:static\/[a-f0-9]+\/)?(alerts|coverage|locations|tariff-preview|sessions)\.js/g,'src="/admin/$1.js').replace('</html>','<script src="/admin/owner-login.js"></script></html>'):res.body;
-    return new Response(body,{status:res.status,headers});
-  } catch {return deny(502)}
+// Final cutover only. Never forward request data or reflect path/query/fragment.
+function retiredAdmin(request,url) {
+  const secure={...headers,'X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer',
+    'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"};
+  if(url.origin!=='https://matiwheels.com'||!['/admin','/admin/'].includes(url.pathname))
+    return new Response(null,{status:404,headers:secure});
+  if(!['GET','HEAD'].includes(request.method))
+    return new Response(null,{status:405,headers:{...secure,Allow:'GET, HEAD'}});
+  if(request.headers.has('Authorization')||request.headers.has('Proxy-Authorization')||
+     (request.headers.has('Sec-Fetch-Mode') && request.headers.get('Sec-Fetch-Mode')!=='navigate'))
+    return new Response(null,{status:403,headers:secure});
+  // Explicit empty fragment stops browsers inheriting a legacy enrollment fragment.
+  return new Response(null,{status:302,headers:{...secure,Location:'https://admin.matiwheels.com/#'}});
 }
