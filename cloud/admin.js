@@ -1,3 +1,4 @@
+const privateConsole = location.origin === "https://admin.matiwheels.com";
 const $ = (s) => document.querySelector(s),
   shell = $("main"),
   form = $("form");
@@ -19,18 +20,28 @@ let main = shell,
 async function safetyRequest(op,fields={}){
  const session=key
  if(!session)throw Error()
- const res=await fetch('/admin/placements',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session,'X-MW-Browser':location.protocol==='https:'?'1':'0'},body:JSON.stringify({op,...fields}),signal:AbortSignal.timeout(9000)})
+ const countCheck=privateConsole && op==='safetyCount'
+ const res=await fetch(countCheck?'/session':'/admin/placements',{method:'POST',cache:'no-store',redirect:'error',
+  headers:{'Content-Type':'application/json',...(countCheck?{}:{Authorization:'Bearer '+session}),'X-MW-Browser':location.protocol==='https:'?'1':'0'},
+  body:JSON.stringify({op,...fields,...(countCheck?{sessionProof:session}:{})}),signal:AbortSignal.timeout(9000)})
  const data=await res.json()
  if(key!==session)throw Error()
  if(res.status===403)closeConsole()
  if(!res.ok)throw Error()
  return data
 }
+let safetyFailures=0
 function safetyNotice(n){
  const node=main.querySelector('.safetyNotice')
  if(!node)return
- node.hidden=!n
- node.textContent=n>0?n+' safety alerts awaiting review · Open':n?'Safety updates unavailable · Retry':''
+ const count=n<0 ? latestData?.safetyPending : n
+ const stale=n<0
+ const message=(count>0 ? count+' safety alerts awaiting review · Open' : '')+
+   (stale ? (count>0 ? ' · Last known count' : 'Safety updates delayed · Open Safety') : '')
+ node.hidden=!message
+ node.style.background=count>0?'#9f1835':'#49412b'
+ node.setAttribute('aria-live',count>0?'assertive':'polite')
+ if(node.textContent!==message)node.textContent=message
 }
 let checkingSafety=false,refreshSafety
 setInterval(async()=>{
@@ -40,9 +51,11 @@ setInterval(async()=>{
  const session=key
  try{
   const {count}=await safetyRequest('safetyCount')
+  if(!Number.isInteger(count)||count<0)throw Error()
+  safetyFailures=0
   if(latestData)latestData.safetyPending=count
   safetyNotice(count)
- }catch{if(session===key)safetyNotice(-1)}
+ }catch{if(session===key && ++safetyFailures>=2)safetyNotice(-1)}
  finally{checkingSafety=false}
 },5000)
 function mountSafety(host,history){
@@ -173,6 +186,13 @@ function renderEmailQuotaPanel(host, eu) {
     `${eu.provider || "Resend (Free tier · $0/mo)"} · Sender: ${eu.sender || "security@matiwheels.com"} · Verified user emails: ${eu.verifiedEmails || 0} (${eu.pendingEmails || 0} pending)`,
     "overviewNote",
   );
+  if (eu.threshold) {
+    const note = eu.threshold >= 95 ? "Very little capacity remains. Check recovery demand."
+      : eu.threshold >= 85 ? "Optional device emails are paused to protect recovery codes."
+      : "Review email usage before optional alerts pause at 85%.";
+    el(panel, "p", `${eu.threshold}% of a safety limit reached. ${note}`, "adminWarning")
+      .setAttribute("role", "status");
+  }
   const grid = el(panel, "div", "", "recQuotaGrid");
   for (const [label, bucket, providerCap, period] of [
     ["Daily free quota (UTC)", eu.daily, eu.providerLimits?.daily || 100, eu.utcDay || "today"],
@@ -199,6 +219,15 @@ function renderEmailQuotaPanel(host, eu) {
     "Strict zero-cost policy: paid SMS OTP, paid upgrades, and automatic overages are disabled. Sending stops automatically below Resend's free quota.",
     "adminHelp",
   );
+  if (eu.byPurpose?.length) {
+    const usage = disclosure(panel, "Sent this month by purpose (UTC)", "rec-purpose", "adminRecordDetail");
+    const table = overviewTable(usage, ["Purpose", "Emails"]);
+    for (const item of eu.byPurpose) {
+      const row = table.insertRow();
+      el(row, "td", readableKey(item.kind));
+      el(row, "td", String(item.total));
+    }
+  }
   const recent = Array.isArray(eu.recent) ? eu.recent : [];
   const logBox = disclosure(panel, `Recent email deliveries (${recent.length})`, "rec-email-log", "adminRecordDetail");
   if (!recent.length) {
@@ -745,6 +774,16 @@ function closeConsole() {
   clearRoutingReading();
   location.reload();
 }
+// Refresh can finish between pointerdown and click. Keep the original Lock
+// target mounted through the click, even on touch browsers with delayed clicks.
+let pressingLock = false, preserveLockUntil = 0;
+function releaseLockTarget() {
+  if (!pressingLock) return;
+  pressingLock = false;
+  preserveLockUntil = performance.now() + 400;
+}
+for (const event of ["pointerup", "pointercancel", "blur"])
+  window.addEventListener(event, releaseLockTarget, true);
 async function lock() {
   window.mwAlerts?.reset();
   const session = key;
@@ -835,16 +874,30 @@ function verificationTools(row,info,d) {
   el(review,"small","Review on a private screen. Check the person, vehicle, identifiers, ownership, applicable permits and valid dates against the originals. Return unclear or incomplete submissions.");
   const replacements=new Set();
   const privateBox=el(review,"div","");
+  let generation=0;
   const open=button(review,"Open private documents",async()=>{
-    const session=key;
+    const session=key, request=++generation;
+    const current=()=>request===generation && review.isConnected && review.open && key===session && !document.hidden;
     open.disabled=true;
     privateBox.replaceChildren();
     try{
-      const res=await fetch("/admin/placements",{method:"POST",headers:{Authorization:"Bearer "+session,"Content-Type":"application/json","X-MW-Browser":location.protocol==="https:"?"1":"0"},
-        body:JSON.stringify({op:"readReview",id,revision}),signal:AbortSignal.timeout(30000)});
+      const res=await fetch(privateConsole?"/session":"/admin/placements",{
+        method:"POST",credentials:"same-origin",cache:"no-store",redirect:"manual",
+        referrerPolicy:"same-origin",
+        headers:{...(privateConsole?{}:{Authorization:"Bearer "+session}),
+          "Content-Type":"application/json","X-MW-Browser":location.protocol==="https:"?"1":"0"},
+        body:JSON.stringify({op:"readReview",id,revision,...(privateConsole?{sessionProof:session}:{})}),
+        signal:AbortSignal.timeout(30000)
+      });
+      if(res.type==="opaqueredirect" || res.status===401 || res.status===403 ||
+         res.headers.get("content-type")?.includes("text/html"))
+        throw Error("Sign in again to open private documents.");
+      if(res.status>=500)throw Error("Document service unavailable. Try again shortly.");
       const data=await res.json();
-      if(!review.isConnected || !review.open || key!==session || document.hidden)return;
+      if(!current())return;
       if(!res.ok)throw Error(data.error||"Refresh the list and try again.");
+      if(!data?.proof || !data.fields || !data.images || !Object.keys(data.images).length)
+        throw Error("Incomplete document response. Refresh the list and try again.");
       el(privateBox,"p","Open each photo below before approving. If any details do not match, return the application for corrections.");
       for(const [label,value] of Object.entries(data.fields))el(privateBox,"p",label+" · "+value);
       const inspected=new Set();
@@ -899,10 +952,14 @@ function verificationTools(row,info,d) {
       updateApproval();
       open.hidden=true;
       button(privateBox,"Hide documents",clear);
-    }catch(e){if(key===session)privateBox.textContent=e.message}
+    }catch(e){
+      if(current())privateBox.textContent=["TypeError","AbortError","TimeoutError","SyntaxError"].includes(e.name)
+        ?"Could not load documents. Check your connection and try again. If this continues, sign in again."
+        :e.message;
+    }
     finally{open.disabled=false}
   });
-  function clear(){privateBox.replaceChildren();open.hidden=false}
+  function clear(){generation++;privateBox.replaceChildren();open.hidden=false}
   privateBox.dataset.privateReview="";
   review.addEventListener("toggle",()=>{if(!review.open)clear()});
   privateBox.addEventListener("clearReview",clear);
@@ -965,19 +1022,60 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   }
   let readSucceeded = false;
   const notice = $("#notice");
+  const signingIn = privateConsole && op === "unlock";
+  const submit = signingIn && form.querySelector("button:not([type=button])");
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = "Signing in…";
+  }
   notice.textContent = "";
   try {
-    const res = await fetch("/admin/placements", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + key,
-        "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ op, ...fields }),
-      signal: AbortSignal.timeout(12000),
-    });
-    let data = await res.json();
+    let res, data;
+    const opening = privateConsole && isRead && !latestData;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const sessionRequest = signingIn || (privateConsole && op === "list");
+        res = await fetch(sessionRequest ? "/session" : "/admin/placements", {
+          method: "POST",
+          ...(sessionRequest || opening ? {
+            credentials: "same-origin", redirect: "manual", cache: "no-store",
+            referrerPolicy: "same-origin",
+          } : {}),
+          headers: {
+            ...(sessionRequest ? {} : { Authorization: "Bearer " + key }),
+            "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ op, ...fields, ...(sessionRequest ? { sessionProof: requestSession } : {}) }),
+          signal: AbortSignal.timeout(12000),
+        });
+        if ((signingIn || opening) && (res.type === "opaqueredirect" ||
+            res.headers.get("content-type")?.includes("text/html"))) {
+          if (key === requestSession) {
+            if (signingIn) key = "";
+            location.replace("/");
+          }
+          return;
+        }
+        data = await res.json();
+        break;
+      } catch (error) {
+        if (key !== requestSession) return;
+        const interrupted = ["TypeError", "AbortError", "TimeoutError"].includes(error.name);
+        // Retry only the initial dashboard read. Never replay a key or decision.
+        if (opening && interrupted && !attempt && navigator.onLine !== false) continue;
+        if (!signingIn && !opening) throw error;
+        if (signingIn) key = "";
+        notice.textContent = navigator.onLine === false
+          ? "You’re offline. Reconnect, then restart sign-in. "
+          : "Couldn’t reach Super Admin. Check your connection or renew access. ";
+        const restart = document.createElement("a");
+        restart.href = "/";
+        restart.textContent = "Restart sign-in";
+        notice.append(restart);
+        return;
+      }
+    }
     if (key !== requestSession) return;
     if (!res.ok) {
       if (res.status === 403) {
@@ -997,6 +1095,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     }
     if (op === "unlock") {
       clearRoutingReading();
+      if (privateConsole && (typeof data?.token !== "string" || !data.token))
+        throw Error("Sign-in could not be confirmed. Reload the page and try again.");
       key = data.token;
       portalSessions.put("admin",key);
       deadline = 0;
@@ -1014,7 +1114,10 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
         routingReadFailed = false;
       } else routingReadFailed = true;
     }
+    if (isRead && !focusNext && document.querySelector("#lock") &&
+        (pressingLock || performance.now() < preserveLockUntil)) return;
     if (op === "routingUsage") data = { ...latestData, ...data };
+    if(Number.isInteger(data.safetyPending))safetyFailures=0;
     latestData = data;
     form.style.display = "none";
     document.documentElement.classList.remove("locked");
@@ -1026,6 +1129,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin(({safety:"Safety",finance:"Revenue",incident:"Accounts",service:"Routing & usage"})[a.kind]||"Drivers",a.target));
     readSucceeded = op === "list";
   } catch (e) {
+    if (signingIn && key === requestSession) key = "";
     if (key && key === requestSession && isRead) routingReadFailed = true;
     notice.textContent = e.name === "TimeoutError" || e.name === "AbortError"
       ? isRead ? "The update took too long. Use Refresh to try again." : "The connection took too long. Refresh to check whether your change was saved before trying again."
@@ -1036,6 +1140,10 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       if (message) message.textContent = e.message + " Refresh eligibility before retrying.";
     }
   } finally {
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = "Unlock";
+    }
     if (key === requestSession && isRead) routingReadPending = false;
     updateRoutingFreshness();
     busy = false;
@@ -1048,15 +1156,26 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
       $("#notice").textContent = "Approval was not sent because the refresh failed. Refresh and confirm again.";
   }
 }
-if(location.origin==="https://matiwheels.com"){
+if(["https://matiwheels.com","https://admin.matiwheels.com"].includes(location.origin)){
   window.addEventListener("mw-owner-unlock",async event=>{
     if(busy || !document.documentElement.classList.contains("locked"))return;
     key="";
     await run("unlock",event.detail);
   });
 }
+if (location.origin === "https://matiwheels-official-app.pages.dev") {
+  const note = form.querySelector("p");
+  if (note) {
+    const primary = document.createElement("a");
+    primary.href = "https://admin.matiwheels.com/";
+    primary.referrerPolicy = "no-referrer";
+    primary.textContent = "Sign in with Face ID, fingerprint or device PIN";
+    note.replaceChildren(primary, " · This page is for recovery.");
+  }
+}
 form.onsubmit = (e) => {
   e.preventDefault();
+  if (privateConsole && busy) return;
   key = $("#key").value;
   form.reset();
   run("unlock");
@@ -1831,22 +1950,41 @@ function draw(data, preserveInputs = true) {
   });
   refresh.id = "refresh";
   refresh.dataset.routingFocus = "refresh";
-  button(actions, "Lock", lock).id = "lock";
+  const lockButton = button(actions, "Lock", lock);
+  lockButton.id = "lock";
+  lockButton.onpointerdown = () => { pressingLock = true; };
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
-  if(location.origin==="https://matiwheels-official-app.pages.dev"){
-    button(sessionActions,"Set up Face ID",async()=>{
+  if((privateConsole && form.dataset.passkey === "none") || location.origin==="https://matiwheels-official-app.pages.dev"){
+    el(sessionActions,"p","Use Face ID, fingerprint or your device PIN for Super Admin.");
+    button(sessionActions,"Set up a passkey",async()=>{
       try {
         const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json","X-MW-Browser":"1",Authorization:"Bearer "+key},body:JSON.stringify({op:"ownerPair"})});
         const result=await res.json();
         if(!res.ok || !/^[a-f0-9]{32}$/.test(result.code))throw Error(result.error || "Setup is unavailable.");
+        if (privateConsole) {
+          // Close the current session before enrollment. The one-use code stays
+          // in the fragment, and registration requires the key again.
+          await portalSessions.end("admin", key);
+          key = "";
+          location.replace("/?setup=1#pair=" + result.code);
+          return;
+        }
         const link=el(sessionActions,"a","Continue on this device within 5 minutes");
-        link.href="https://matiwheels.com/admin/#pair="+result.code;
+        link.href="https://admin.matiwheels.com/#pair="+result.code;
         link.referrerPolicy="no-referrer";
         link.focus();
       }catch(error){$("#notice").textContent=error.message}
     });
   }
-  button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
+  if(privateConsole){
+    button(sessionActions,"Sign out",async()=>{
+      try {
+        await portalSessions.end("admin",key);
+        shell.replaceChildren();
+        location.replace("/cdn-cgi/access/logout");
+      } catch { $("#notice").textContent="Sign-out failed. Check your connection and try again."; }
+    });
+  } else button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   refreshSafety=null;
   refreshRecovery=null;
   if(tab!=="Safety"){
@@ -1865,6 +2003,15 @@ function draw(data, preserveInputs = true) {
     return;
   }
   if (tab === "Revenue") {
+    if (privateConsole) {
+      refresh.hidden = true;
+      const panel = el(main, "section", "", "overviewPanel");
+      el(panel, "h2", "Revenue");
+      el(panel, "p", "Paid rides, payments and monetization are disabled.");
+      el(panel, "p", "Settled rides · " + data.totals[0]);
+      button(panel, "View ledger and exports", () => selectTab("Wallet"));
+      return;
+    }
     const host=el(main,"div","","revPanel"), session=key;
     async function request(fields){
       if (!session || session!==key || !host.isConnected) throw Error("Session changed.");
@@ -2020,7 +2167,7 @@ function draw(data, preserveInputs = true) {
       }
     });
   } else if (tab === "Wallet") {
-    heading("Test credits", "Latest 60 pilot credit entries. These balances do not represent money. Paid service credits are in Revenue.");
+    heading("Test credits", privateConsole ? "Read-only history. Paid service credits are disabled." : "Latest 60 pilot credit entries. These balances do not represent money. Paid service credits are in Revenue.");
     const exportTools = el(main, "div", "", "adminExport");
     const exportBtn = el(exportTools, "button", "Export fare payments (CSV)");
     exportBtn.id = "export-fares";
@@ -2239,8 +2386,8 @@ function draw(data, preserveInputs = true) {
           );
           if (op === "approve") {
             control.dataset.approvePlacement = id;
-            control.disabled = capacity?.eligibility?.canApprove !== true;
-            control.title = control.disabled ? "Resolve the eligibility checks above, then refresh." : "Approve and activate · ₱25 test credits";
+            control.disabled = privateConsole || capacity?.eligibility?.canApprove !== true;
+            control.title = privateConsole ? "Paid placements are disabled." : control.disabled ? "Resolve the eligibility checks above, then refresh." : "Approve and activate · ₱25 test credits";
             control.setAttribute("aria-label", control.disabled ? "approve (eligibility blocked)" : "approve");
             if (control.disabled) control.setAttribute("aria-describedby", "eligibility-" + id);
             const review = info.querySelector("[data-eligibility-review]");
@@ -2273,7 +2420,7 @@ function draw(data, preserveInputs = true) {
         }
       }
       verificationTools(row,info,d);
-      if(!c.privateReview && c.state!=="registered" && !c.legacy){
+      if(!privateConsole && !c.privateReview && c.state!=="registered" && !c.legacy){
       const creditTools = disclosure(row, "Test credit", "driver-credit-" + id, "adminRecordDetail");
       el(creditTools, "small", "Pilot credit only. Paid service credits are managed in Revenue.");
       button(creditTools, "Add test credit", () => {
@@ -3005,5 +3152,12 @@ function drawTariffManagement(workspace, data) {
 
 portalSessions.watch("admin",()=>key,closeConsole);
 key=portalSessions.read("admin");
-if (key) run();
+const pairing = privateConsole && /^\#pair=[a-f0-9]{32}$/.test(location.hash);
+if (pairing) key = "";
+function sessionChecked() {
+  document.documentElement.classList.add("sessionChecked");
+}
+if (key) run().finally(sessionChecked);
+else sessionChecked();
+
 addEventListener("pageshow",event=>{if(event.persisted)refreshVisible()});

@@ -14,7 +14,7 @@ export const DEFAULT_NAV_CONFIG = Object.freeze({
   trafficRefreshIdleS: 240,
   gpsMaxAccuracyM: 35,
   navMaxAccuracyM: 35,
-  datasetVersion: "v0.53-osm-2026-12-20",
+  datasetVersion: "mati-700-osm-2026-12-20",
   rev: 0,
   updatedAt: 0,
 });
