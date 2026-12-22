@@ -748,7 +748,7 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
 #rideGrip,#routePill{display:none}
 @media screen {
  html[data-role=passenger] body:has(#app.mapBooking:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])){
-  overflow:hidden;
+  overflow:hidden;min-height:100dvh;margin:0;
   & main{
    --safe:env(safe-area-inset-bottom,0px);
    --head:calc(10px + env(safe-area-inset-top,0px));
@@ -784,7 +784,7 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
    &[data-lift="low"] #app.mapBooking:not([hidden]) #tools:not([hidden]), &:has(#map.big) #app.mapBooking:not([hidden]) #tools:not([hidden]){
     position:fixed!important;left:50%;transform:translateX(-50%);bottom:calc(var(--deck) + 28px);width:min(280px,88vw);z-index:990
    }
-   &[data-lift="low"] #app #mapStage #bookingRoad{bottom:calc(var(--deck) + 85px)!important}
+   &[data-lift="low"] #app.mapBooking:not([hidden]) #mapStage #bookingRoad{bottom:calc(var(--deck) + 85px)!important}
    &:has(#map.big) #app.mapBooking #tools:not([hidden]){margin-top:0!important}
    & #rideGrip:focus-visible:after,& #rideGrip:active:after{background:#c3e455}
    & #app.mapBooking:not([hidden]){
@@ -811,6 +811,12 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
     & .bookingHeading:before{display:none}
     & .bookingHeading h2{font-size:20px}
     & #rideAvailability{order:-3!important}
+    &[data-booking="2"] #explore #cars{order:-7!important;margin-top:4px;gap:5px}
+    &[data-booking="2"] #tools:not([hidden]){order:-6}
+    @media(max-height:740px){
+     &[data-booking="2"] #explore #cars button{padding:3px 8px;min-height:54px}
+     &[data-booking="2"] #explore #cars img{height:38px}
+    }
     & #dock:not([hidden]),&[data-stage="0"] #go{
      position:fixed!important;left:50%!important;right:auto!important;transform:translateX(-50%)!important;
      margin:0!important;box-sizing:border-box;z-index:1050;
