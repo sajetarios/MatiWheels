@@ -794,7 +794,7 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
    & #rideGrip:focus-visible:after,& #rideGrip:active:after{background:#c3e455}
    & #app.mapBooking:not([hidden]){
     display:flex!important;flex-direction:column;align-items:stretch;gap:0!important;
-    width:100%;padding:0!important;box-sizing:border-box;background:transparent!important;overflow:visible!important;position:static!important;
+    width:100%;height:100dvh!important;max-height:none!important;padding:0!important;box-sizing:border-box;background:transparent!important;overflow:visible!important;position:static!important;
     & > *{flex-shrink:0;min-width:0}
     & #mapStage{
      position:fixed!important;inset:0!important;margin:0!important;width:100vw!important;height:100dvh!important;
