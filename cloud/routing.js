@@ -1453,7 +1453,7 @@ export async function routingUsage(db, env, now = Date.now()) {
 
  // Explicit passenger fare checks share the exact same daily, monthly, rolling and
  // provider pacing budget as navigation. No road geometry or coordinates are stored.
-export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null},now=Date.now(),fetcher=fetch) {
+export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null,includePath=false},now=Date.now(),fetcher=fetch) {
   const config=routingConfig(env);
   const navConfig = await loadNavConfig(db);
   const order=providerOrder(config, false, navConfig);
@@ -1464,7 +1464,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   const context={quote:true,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
   const useCache = env.MW_ENABLE_FARE_CACHE === "true" || order.some((p) => V2_PROVIDERS.has(p));
   const cacheKey = `${from[0].toFixed(4)},${from[1].toFixed(4)}:${destKey}:${vehicle}`;
-  if (useCache) {
+  if (useCache && !includePath) {
     try {
       const hit = await sql(db, "SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?", cacheKey, now).first();
       if (hit) return { meters: hit.meters, minutes: hit.minutes };
@@ -1491,7 +1491,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
             cacheKey, provider, out.meters, out.minutes, now + 300000),
         ]).catch(() => {});
       }
-      return out;
+      return includePath ? {...out, roadPath:road.geometry.coordinates} : out;
     } catch (error) {
       lastError = error;
       const cooldown = error?.status === 429 ? now + (error.retryMs || 300000) : [401, 403].includes(error?.status) ? now + DAY : now + 30000;
@@ -1507,4 +1507,25 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   check(lastBlocked?.blocked !== "free-limit-protected", "The free routing allowance has been reached. Fares are paused.", 429);
   check(lastBlocked?.blocked !== "usage-storage-unavailable", "Cannot verify road fare usage right now. Try again later.", 503);
   check(false, "Please wait a minute before checking this fare again.", 429);
+}
+
+// Only the two leading candidates are compared, once per automatic search.
+// Use the same atomic daily/monthly and cooldown guards as navigation.
+export async function pickupSeconds(db,env,owner,session,from,to,v,fetcher=fetch) {
+  const cfg=routingConfig(env);
+  if(!cfg.enabled||!cfg.tomtomConfigured||!within(from)||!within(to)||
+     !providerOrder(cfg,true,await loadNavConfig(db)).includes("tomtom"))return null;
+  const now=Date.now();
+  const context={quote:true,owner,session,target:to,bucket:await sign(env.MW_PEPPER,"pickup-eta:"+owner),
+    trip:{s:2,v,live:{pos:from},pin:to,a:0}};
+  if(await reserveProvider(db,"tomtom",cfg,context,null,now))return null;
+  try {
+    const result=await providerRequest("tomtom",env,context,(url,opts)=>
+      fetcher(url,{...opts,signal:AbortSignal.timeout(2400)}));
+    await outcome(db,"tomtom",true,now);
+    return result.route.routes[0].duration;
+  }catch(e){
+    await outcome(db,"tomtom",false,now,now+(e.status===429?300000:30000),"pickup-unavailable");
+    return null;
+  }
 }

@@ -118,6 +118,22 @@ const portalSessions = (() => {
     if (!response.ok && (admin || response.status !== 401)) throw Error('Sign out failed')
     remove(role, value)
   }
+  async function endClients(role, value) {
+    if (!['driver','passenger'].includes(role) || !value) throw Error('No active client')
+    // End the sibling first so a failed request leaves a visible retry path.
+    const other = role === 'driver' ? 'passenger' : 'driver'
+    const key = 'mwPilot:' + other
+    const sibling = read(other) || tab.getItem(key)
+    if (sibling) {
+      await end(other, sibling)
+      if (tab.getItem(key) === sibling) tab.removeItem(key)
+      if (other === 'driver') {
+        window.mwIOS?.shift('shiftOff',sibling)
+        window.mwAndroid?.logout(other,sibling)
+      }
+    }
+    await end(role, value)
+  }
   async function endAll(role, value, finish) {
     if (!confirm('Sign out of Driver, Passenger and Admin in this browser? This also stops driver location sharing.')) return
     try {
@@ -127,5 +143,5 @@ const portalSessions = (() => {
       finish()
     } catch { alert('Some sessions may still be active. Check your connection and retry signing out.') }
   }
-  return {read,put,remove,watch,end,endAll,tab,activate,launchRole}
+  return {read,put,remove,watch,end,endClients,endAll,tab,activate,launchRole}
 })()
