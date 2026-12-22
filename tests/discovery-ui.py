@@ -234,6 +234,8 @@ def pwa_session_reopen(browser):
                 })
             if op == "preview":
                 return route.fulfill(json={"available": None, "choices": [], "sponsored": [], "monthlyTopRated": []})
+            if op == "nearby":
+                return route.fulfill(json={"drivers": []})
             if op == "previous":
                 return route.fulfill(json={"drivers": []})
             assert op == "get", "Unexpected synthetic operation: " + op

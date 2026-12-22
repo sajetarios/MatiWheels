@@ -187,3 +187,18 @@ test("client logout ends both client sessions, preserves Admin and can retry a p
     assert.equal(sessions.read("passenger"),"");
   }
 });
+
+test("unified entry selects Driver before map startup while preserving explicit routes", () => {
+  for (const path of ["/", "/?login=1", "/?profile=passenger", "/#alert=123", "/passenger/"]) {
+    const localStorage = storage();
+    localStorage.setItem("mw.remember.driver", driver);
+    const redirects = [];
+    const location = new URL(path, "https://matiwheels.test");
+    location.replace = url => redirects.push(url);
+    script.runInNewContext({
+      document: {documentElement: {dataset: {role: "passenger"}}},
+      location, localStorage, sessionStorage: storage(), URLSearchParams,
+    });
+    assert.deepEqual(redirects, path === "/" ? ["/driver/"] : []);
+  }
+});

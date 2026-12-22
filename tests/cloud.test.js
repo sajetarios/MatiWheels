@@ -1273,7 +1273,12 @@ test("Immutable cache paths match public asset bytes and exclude private content
   for(const path of ["index.html","driver/index.html"]){
     const html = await readFile("out/pages/"+path,"utf8");
     const refs = [...html.matchAll(/"\/static\/([a-f0-9]{24})\/([a-z-]+\.(?:css|js))"/g)];
-    assert.ok(refs.some(ref=>ref[2]==="pilot.js"));
+    for(const asset of ["pilot.js","leaf.js","leaf.css"])
+      assert.ok(refs.some(ref=>ref[2]===asset), asset);
+    if(path==="index.html"){
+      assert.ok(refs.some(ref=>ref[2]==="place-directory.js"));
+      assert.ok(html.indexOf("/sessions.js")>=0 && html.indexOf("/sessions.js")<html.indexOf("/leaf.js"));
+    }
     for(const [,hash,name] of refs){
       const bytes = await readFile("out/pages/static/"+hash+"/"+name);
       assert.equal(createHash("sha256").update(bytes).digest("hex").slice(0,24),hash);
