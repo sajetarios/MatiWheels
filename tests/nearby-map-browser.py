@@ -91,9 +91,21 @@ def exercise(engine, engine_name):
                 page.wait_for_function("document.querySelectorAll('#map .mw-nearby-driver').length === 3")
                 for vehicle in range(3):
                     assert page.locator('#map .mw-nearby-driver[data-vehicle="' + str(vehicle) + '"]').count() == 1
+                toggle = page.locator("#nearbyDrivers summary")
+                panel = page.locator("#nearbyDrivers > div")
+                assert not panel.is_visible()
+                toggle.tap()
+                panel.wait_for(state="visible")
                 key = page.locator("#nearbyDrivers").inner_text()
                 for label in ("Car", "Motorcycle", "Pedicab"):
                     assert label in key, (role, key)
+                assert "5 km" in key
+                page.keyboard.press("Escape")
+                assert not panel.is_visible()
+                toggle.tap()
+                panel.wait_for(state="visible")
+                page.locator("#map").dispatch_event("pointerdown")
+                assert not panel.is_visible()
                 assert all("v" not in r and "carSeats" not in r and "n" not in r
                            for r in requests if r.get("op") == "nearby")
                 labels = page.locator("#map .mw-nearby-driver").evaluate_all(

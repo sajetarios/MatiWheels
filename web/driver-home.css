@@ -101,7 +101,7 @@ body.mw-driver-home #driverStatus[data-state=online]::before { background: #b5d9
 body.mw-driver-home #driverStatus[data-state=trip]::before { background: #b6d9ed; }
 body.mw-driver-home #driverStatus:is([data-state=paused], [data-state=checking])::before { background: #edbc74; }
 body.mw-driver-home #driverStatusRow #conn { font-size: 10px; padding: 5px 7px; border-radius: 7px; color: #344e40; background: #f3f7efeb; }
-html[data-role=driver] body.mw-driver-home #nearbyDrivers { top: calc(121px + env(safe-area-inset-top)); right: 64px; left: 16px; width: fit-content; max-width: calc(100% - 90px); margin: 0; text-align: left; border-radius: 11px; padding: 6px 8px; }
+html[data-role=driver] body.mw-driver-home #nearbyDrivers { top: calc(121px + env(safe-area-inset-top)); right: 64px; left: 16px; width: fit-content; max-width: calc(100% - 90px); margin: 0; text-align: left; border-radius: 11px; padding: 0; }
 body.mw-driver-home #nearbyDrivers > div { justify-content: flex-start; }
 html[data-role=driver] body.mw-driver-home #mapStage:not([data-navigation]) .leaflet-top.leaflet-left { top: auto; bottom: calc(var(--driver-panel-height) + var(--driver-dock) - var(--driver-map-inset, 110px) + 24px); left: auto; right: 12px; }
 html[data-role=driver] body.mw-driver-home #mapStage:not([data-navigation]) :is(.leaflet-bottom, .credit) { bottom: calc(var(--driver-panel-height) + var(--driver-dock) - var(--driver-map-inset, 110px)); }

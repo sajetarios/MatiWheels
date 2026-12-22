@@ -169,3 +169,37 @@ test('a fixed waiting point requires explicit reconfirmation when GPS cannot ver
  const fresh=await accept({...context,navigator:{geolocation:{getCurrentPosition:success=>success(fix)}},confirm:()=>{throw Error('No manual confirmation for fresh GPS')}})
  assert.deepEqual(fresh,{id:'ride',matchingFix:fix})
 })
+
+test('compact legend keeps the count on refresh and dismisses outside or on Escape',async()=>{
+ for(const role of ['passenger','driver']){
+  const {ctx}=controller(async()=>response([row('a'),row('b',1,{own:role==='driver'})]))
+  ctx.driver=role==='driver'
+  ctx.t={role,approved:true,online:true,matchingPoint:point}
+  const status={},short={},doc=new EventTarget(),lookup=ctx.$
+  let legend,focused=false
+  ctx.$=id=>id==='nearbyDrivers'?legend:lookup(id)
+  lookup('mapStage').append=node=>{legend=node}
+  ctx.document=doc
+  doc.createElement=tag=>{
+   assert.equal(tag,'details')
+   return Object.assign(new EventTarget(),{dataset:{},setAttribute(){},open:false,contains:node=>node===legend,
+    querySelector:q=>q==='summary'?{focus:()=>{focused=true}}:q==='[data-nearby-short]'?short:status})
+  }
+  await ctx.syncNearbyDrivers()
+  assert.equal(legend.open,false)
+  assert.equal(short.textContent,ctx.driver?'1 driver':'2 drivers')
+  assert.match(status.textContent,/All vehicles · 5 km/)
+  const expand=()=>{legend.open=true;legend.dispatchEvent(new Event('toggle'))}
+  expand()
+  ctx.renderNearbyDrivers()
+  assert.equal(legend.open,true)
+  doc.dispatchEvent(new Event('pointerdown'))
+  assert.equal(legend.open,false)
+  expand()
+  doc.dispatchEvent(Object.assign(new Event('keydown'),{key:'Escape'}))
+  assert.ok(focused&&!legend.open)
+  expand()
+  ctx.clearNearbyDrivers()
+  assert.ok(legend.hidden&&!legend.open)
+ }
+})
