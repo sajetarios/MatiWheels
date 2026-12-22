@@ -1052,7 +1052,9 @@ async function call(op,extra={}){
    const ended=!driver&&op==='get'&&t?.trip?.s===1&&!data.trip&&(t.trip.search||t.trip.favorite)?t.trip:null
    if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?data.history[0].testRide?'Test ride complete. No payment due.':'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
+   const completedRide=!driver&&t?.trip&&!data.trip&&data.history?.find(h=>h.s===6&&h.id===t.trip.id)
    t=data;paint();refreshLive()
+   if(completedRide)window.mwTripComplete?.(completedRide)
    if(ended){
     $('feedback').replaceChildren()
     const prompt=ended.favorite?'Your favorite driver did not accept. Review this trip and find another driver?':'Search ended. Review the fare and continue searching?'
@@ -1282,7 +1284,8 @@ $('cancel').onclick=async()=>{
  const trip=t?.trip,session=token,role=t?.role
  if(cancelPending||!trip||![1,2,3].includes(trip.s))return
  const intent={id:trip.id,s:trip.s,op:driver&&trip.s===1?'skip':'cancel'}
- if(!confirm($('cancel').textContent+'?'))return
+ if(driver || !window.mwCancelRide){if(!confirm($('cancel').textContent+'?'))return}
+ else if(!await window.mwCancelRide(trip))return
  cancelPending=intent;$('cancel').disabled=true
  try{
   // A background refresh must not consume a confirmed cancellation tap.

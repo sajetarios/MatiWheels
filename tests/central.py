@@ -140,6 +140,13 @@ def run(engine, name, index):
         p.wait_for_function("() => !busy")
         p.evaluate("async()=>{await call('get')}")
 
+    def review(p):
+        for stage in ["0","1"]:
+            if p.locator("#app").get_attribute("data-booking")==stage:
+                p.click("#go")
+        assert p.locator("#app").get_attribute("data-booking")=="2"
+        go(p)
+
     def go(p):
         p.wait_for_function("""() => {
             const action = document.querySelector('#go')
@@ -293,7 +300,7 @@ def run(engine, name, index):
         assert "30 consecutive days" in monthly_rules
         p.locator("#discoveryRules summary").click()
         p.click("#methods button:nth-child(2)")
-        go(p)
+        review(p)
         p.wait_for_function('() => confirmedCar?.driver==="Mika"')
         p.wait_for_function("() => document.querySelector('#rdPhoto').naturalWidth>0")
         assert p.locator("#rdVehicleDetails").is_visible()
@@ -535,6 +542,7 @@ def run(engine, name, index):
         api(dk, 409, role="driver", op="confirmPayment", id=ride)
         get(p)
         p.wait_for_function("() => !t.trip")
+        p.locator('#sheet[data-page="complete"] #close').click()
         d.locator("#dock [aria-label=Earnings]").click()
         assert "Net" in d.locator(".journey").first.inner_text()
         d.click("#close")
@@ -572,7 +580,7 @@ def run(engine, name, index):
         p.bring_to_front()
         # A fresh booking restores GPS, even after a manually selected pickup.
         p.wait_for_function("() => draft?.[0]===6.95126 && draft?.[1]===126.21101")
-        p.click("#go")
+        review(p)
         p.wait_for_function("() => document.querySelector('#rideDetails').dataset.availability==='empty'")
         assert not p.locator("#rdVehicleDetails").is_visible()
         assert not p.locator("#rdPhoto").is_visible()
@@ -608,6 +616,7 @@ def run(engine, name, index):
                 action.click()
                 return true
             }""")
+            p.get_by_text("Confirm cancellation",exact=True).click()
         p.wait_for_function("() => !t.trip")
         p.locator("#dock [aria-label=History]").click()
         assert not p.locator(".journey").first.get_by_text("View Receipt").count()

@@ -103,13 +103,39 @@ function installPlaceSearch(){
   favBtn.textContent=saved?'★ Saved':'☆ Save'
   favBtn.setAttribute('aria-pressed',String(saved))
  }
+ const shortcutBox=part($('app'),'div','bookingQuick')
+ function shortcuts(){
+  shortcutBox.replaceChildren()
+  const row=part(shortcutBox,'div','quickRow')
+  for(const name of ['Home','Work']){
+   const key='mw.stop.'+name
+   const stored=portalSessions.tab.getItem(key)
+   const stop=stored!==null?index.get(+stored):null
+   const b=add(row,name,()=>{
+    if(stop)return selectEntry(stop,'b')
+    if(destDraft||!confirm('Save '+places[+$('b').value]+' as '+name+' in this tab?')){
+     openField('b');return
+    }
+    portalSessions.tab.setItem(key,$('b').value);shortcuts()
+   })
+   b.title=stop?.name||'Save current destination'
+   if(stop){
+    b.setAttribute('aria-label',name+' · '+stop.name)
+    add(row,'×',()=>{portalSessions.tab.removeItem(key);shortcuts()}).setAttribute('aria-label','Remove '+name)
+   }
+  }
+  const recent=recents.map(id=>index.get(id)).filter(Boolean).slice(0,2)
+  if(recent.length)part(shortcutBox,'small','','Recent')
+  for(const entry of recent)add(shortcutBox,entry.name,()=>selectEntry(entry,'b'))
+ }
+ shortcuts()
  function selectEntry(entry,targetField=field){
   if(t?.trip||driver||!targetField)return
   if(targetField==='b')destDraft=null
   $(targetField).value=entry.id
   $(targetField).dispatchEvent(new Event('change',{bubbles:true}))
   recents=[entry.id,...recents.filter(x=>x!==entry.id)].slice(0,6)
-  saveIds(RECENT_KEY,recents)
+  saveIds(RECENT_KEY,recents);shortcuts()
   refresh();box.open=false
   fields[targetField].focus({preventScroll:true})
   $('form').scrollIntoView({block:'center'})
@@ -745,7 +771,7 @@ async function updateAvailable(j,count){
   }
   setDetailState('available');$('anyDriver').hidden=false
   confirmedCar=car;$('rdBook').disabled=!!fareVersion&&!currentFare();$('rdBook').firstElementChild.textContent='Request '+car.driver
-  $('rideHeading').textContent=requestedFavorite?'Request your favorite':'Vehicle details'
+  $('rideHeading').textContent=requestedFavorite?'Request your favorite':'Review ride'
   $('rdName').textContent=car.make&&car.model&&!car.model.toLowerCase().startsWith(car.make.toLowerCase())?car.make+' '+car.model:car.model
   $('rdMake').textContent=car.make||'Not provided'
   $('rdModel').textContent=car.model||'Not provided'
@@ -794,7 +820,7 @@ function displayRide(i){
  $('rdHeart').textContent=fav()===j?'♥':'♡'
  $('rdHeart').setAttribute('aria-pressed',fav()===j)
  $('rdBook').firstElementChild.textContent=t?.approved?'Continue to booking':'Sign in to book'
- if(!$('rideDetails').open)$('rideDetails').showModal()
+ if(!$('rideDetails').open){$('rideDetails').showModal();$('rideDetails').scrollTop=0}
  updateAvailable(j,count)
 }
 $('rdPrev').onclick=()=>openChoice(choice-1)
@@ -946,7 +972,72 @@ async function groupQuote(){
    go.textContent=label+' · '+vehicles[v]
   }
  }
- const observer=new MutationObserver(render)
+ const heading=part(app,'div','bookingHeading')
+ const back=button('bookingBack','‹')
+ back.setAttribute('aria-label','Previous booking step')
+ const title=part(heading,'h2','')
+ heading.prepend(back)
+ const summaryLine=part(app,'div','bookingSummary')
+ const stages=['Where to?','Confirm route','Choose a ride']
+ let step=0
+ function setStep(i){
+  step=i;render();bookingView();main.scrollTop=0
+ }
+ back.onclick=()=>setStep(Math.max(0,step-1))
+ $('dock').addEventListener('click',e=>{
+  if(e.target.closest('[aria-label="Home"]')&&!t?.trip)setStep(0)
+ })
+ $('go').addEventListener('click',e=>{
+  if(t?.trip||step===2||$('go').disabled)return
+  e.stopImmediatePropagation()
+  setStep(step+1)
+ },true)
+ $('b').addEventListener('change',()=>{if(!t?.trip)setStep(1)})
+ const progress=part($('tripControls'),'div','bookingProgress')
+ const rideLine=part(progress,'div','')
+ const timer=part(progress,'progress','')
+ timer.max=120;timer.setAttribute('aria-label','Search time elapsed')
+ const clock=part(progress,'small','')
+ $('tripControls').prepend(progress)
+ function bookingView(){
+  const tr=t?.trip
+  progress.hidden=!tr
+  heading.hidden=summaryLine.hidden=!!tr
+  if(tr){
+   step=0
+   if(tr.s===2)$('title').textContent='Driver arriving'
+   rideLine.textContent=[tr.partner,vehicles[tr.v],methodLabel(tr.method),Number.isFinite(tr.fare)?money(tr.fare):''].filter(Boolean).join(' · ')
+   timer.hidden=clock.hidden=!(tr.s===1&&tr.search)
+   if(!timer.hidden){
+    timer.value=tr.search.elapsed
+    const left=Math.max(0,120-timer.value)
+    clock.textContent=Math.floor(left/60)+':'+String(left%60).padStart(2,'0')+' remaining'
+   }
+   return
+  }
+  if(!t?.approved||app.hidden)return
+  app.dataset.booking=step
+  back.hidden=!step
+  title.textContent=stages[step]
+  summaryLine.hidden=step!==1
+  summaryLine.textContent=$('fareTime').textContent
+  if(step<2)$('go').textContent=step?'Choose a ride':'Confirm route'
+  for(const [i,el] of Array.from($('cars').children).entries()){
+   el.setAttribute('aria-label',vehicles[i])
+   if(el.querySelector('.rideMeta'))continue
+   const info=part(el,'span','rideMeta')
+   part(info,'small','',i===0?'4 or 6 seats':seatLimit[i]+' seat'+(i===1?'':'s'))
+   const price=part(el,'strong','ridePrice')
+   if(el.disabled)price.textContent='Too small'
+   else if(t.tariffVehicles?.includes(i))price.textContent='Check fare'
+   else if(!pickupProblem()){
+    const {a,b,n}=selection(i)
+    const q=draft||destDraft?customFare(draft||stops[a],destDraft||b,i,n):quote(a,b,i,n)
+    price.textContent='≈ '+money(q.fare)
+   }
+  }
+ }
+ const observer=new MutationObserver(()=>{render();bookingView()})
  for(const id of ['cars','pay','fareTime','placeFieldA','placeFieldB']){
   observer.observe($(id),{childList:true,subtree:id!=='cars'})
  }
@@ -954,3 +1045,47 @@ async function groupQuote(){
  observer.observe(app,{attributes:true,attributeFilter:['data-stage','hidden']})
  render()
 })()
+
+// Keep the final cancellation bound to the ride and session captured by pilot.js.
+window.mwCancelRide=trip=>new Promise(resolve=>{
+ const panel=part(document.body,'dialog','rideDecision')
+ panel.setAttribute('aria-label','Cancel ride')
+ part(panel,'h2','',$('cancel').textContent+'?')
+ const list=part(panel,'fieldset','')
+ part(list,'legend','','Reason (optional, stays on this screen)')
+ for(const reason of ['Driver is too far','Driver asked me to cancel','Changed my plans','Waiting too long','I feel unsafe','Other']){
+  const label=part(list,'label','')
+  const radio=part(label,'input','')
+  radio.type='radio';radio.name='reason';radio.value=reason
+  label.append(reason)
+ }
+ add(panel,'Keep my ride',()=>panel.close('keep')).className='primary'
+ add(panel,'Confirm cancellation',()=>panel.close('cancel')).className='danger'
+ panel.onclose=()=>{panel.remove();resolve(panel.returnValue==='cancel'&&t?.trip?.id===trip.id&&t.trip.s===trip.s)}
+ panel.showModal()
+})
+window.mwTripComplete=h=>{
+ if(document.querySelector('dialog[open]'))return
+ const box=sheet('Trip complete')
+ $('sheet').dataset.page='complete'
+ part(box,'strong','paidTotal',money(h.fare))
+ part(box,'p','',h.testRide?'Test ride · No payment':methodLabel(h.method))
+ itinerary(box,h)
+ if(!h.invoice&&!h.stars){
+  part(box,'p','','Rate your ride')
+  const stars=part(box,'div','rideStars')
+  for(let i=1;i<=5;i++)add(stars,'☆',()=>accountAction('reviewRide',{id:h.id,stars:i})).setAttribute('aria-label',i+' stars')
+ }
+ add(box,h.invoice?'View invoice':'View receipt',()=>receiptPage(h))
+ add(box,'Book again',()=>{
+  if(t?.trip)return
+  $('sheet').close()
+  if(!h.custom&&!h.destPin&&places[h.a]&&places[h.b]){
+   manualPickup();destDraft=null;stamp++
+   $('a').value=h.a;$('b').value=h.b
+   v=h.v;$('n').value=h.n||1;capacity()
+   $('b').dispatchEvent(new Event('change'))
+  }else $('placeFieldB').click()
+  paint(true)
+ }).className='primary'
+}

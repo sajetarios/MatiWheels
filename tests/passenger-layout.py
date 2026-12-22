@@ -390,6 +390,9 @@ def run(engine, name, origin):
         assert page.locator("#a").input_value() == "0"
         assert page.locator("#b").input_value() == "1"
 
+        assert page.locator('.bookingHeading h2').inner_text() == 'Confirm route'
+        page.click('#go')
+        assert page.locator('.bookingHeading h2').inner_text() == 'Choose a ride'
         for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
@@ -409,8 +412,8 @@ def run(engine, name, origin):
                     const box = selector => document.querySelector(selector).getBoundingClientRect()
                     const rows = Array.from(document.querySelectorAll('#cars button'), b => b.getBoundingClientRect())
                     return {
-                        count: rows.length, aligned: rows.every(r => Math.abs(r.top - rows[0].top) < 1),
-                        visible: rows.every(r => r.top >= 0 && r.bottom <= box('#go').top && r.height >= 44),
+                        count: rows.length, aligned: rows.every(r => Math.abs(r.left - rows[0].left) < 1 && rows.every(b => b===r || b.bottom<=r.top || r.bottom<=b.top)),
+                        visible: rows.every(r => r.top >= 0 && r.height >= 44) && rows.some(r => r.bottom <= box("#go").top),
                         separate: box('#go').bottom <= box('#dock').top,
                         headers: document.querySelectorAll('main > header .mwMark, #rideMenu').length,
                         bike: document.querySelector('#cars button:nth-child(2) img').src.startsWith('data:image/svg+xml'),
@@ -419,6 +422,8 @@ def run(engine, name, origin):
                 }""")
                 assert layout["count"] == 3 and layout["headers"] == 1, (name, width, layout)
                 assert all(layout[k] for k in ["aligned","visible","separate","bike"]), (name, width, layout)
+            for ride in range(3):
+                reachable(page, "#cars button:nth-child("+str(ride+1)+")")
             for selector in ["#placeFieldB", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
                 reachable(page, selector)
             for button in page.locator("#dock button").all():
@@ -555,6 +560,11 @@ def run(engine, name, origin):
         hold_refresh()
         before_cancel = len(cancellations())
         page.locator("#cancel").click()
+        page.get_by_text("Keep my ride",exact=True).click()
+        assert len(cancellations()) == before_cancel
+        page.locator("#cancel").click()
+        page.get_by_text("Waiting too long",exact=True).click()
+        page.get_by_text("Confirm cancellation",exact=True).click()
         # A second tap while waiting must not create a second mutation.
         page.locator("#cancel").evaluate("button => button.click()")
         assert len(cancellations()) == before_cancel
@@ -572,6 +582,7 @@ def run(engine, name, origin):
             hold_refresh()
             before_cancel = len(cancellations())
             page.locator("#cancel").click()
+            page.get_by_text("Confirm cancellation",exact=True).click()
             if change == "trip":
                 account["trip"] = {**account["trip"], "id": "replacement-trip"}
             elif change == "stage":
