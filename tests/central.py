@@ -320,6 +320,9 @@ def run(engine, name, index):
         assert p.locator("#rdColor").inner_text() == p.evaluate("confirmedCar.color")
         assert p.locator("#rdYear").inner_text() == str(p.evaluate("confirmedCar.year"))
         assert "Mika" in p.locator("#driverInfo").inner_text()
+        # Pending offers retain the driver's own waiting point only.
+        waiting_point = d.evaluate("t.matchingPoint")
+        assert len(waiting_point) == 2
         p.click("#rdBook")
         p.wait_for_function("() => t.trip?.s===1")
         get(d)
@@ -327,7 +330,8 @@ def run(engine, name, index):
         assert not d.locator("#map").is_visible()
         check_emergency_call(d, on_map=False)
         check_emergency_call(p)
-        assert d.evaluate("!t.matchingPoint && !t.trip.pin && t.trip.a===undefined")
+        assert d.evaluate("t.matchingPoint") == waiting_point
+        assert d.evaluate("!t.trip.pin && t.trip.a===undefined")
         for client in [p, d]:
             assert client.locator("#dock button").count() == 5
             client.click("#messagesTab")
