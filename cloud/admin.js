@@ -746,6 +746,16 @@ function closeConsole() {
   clearRoutingReading();
   location.reload();
 }
+// Refresh can finish between pointerdown and click. Keep the original Lock
+// target mounted through the click, even on touch browsers with delayed clicks.
+let pressingLock = false, preserveLockUntil = 0;
+function releaseLockTarget() {
+  if (!pressingLock) return;
+  pressingLock = false;
+  preserveLockUntil = performance.now() + 400;
+}
+for (const event of ["pointerup", "pointercancel", "blur"])
+  window.addEventListener(event, releaseLockTarget, true);
 async function lock() {
   window.mwAlerts?.reset();
   const session = key;
@@ -1021,6 +1031,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
         routingReadFailed = false;
       } else routingReadFailed = true;
     }
+    if (isRead && !focusNext && document.querySelector("#lock") &&
+        (pressingLock || performance.now() < preserveLockUntil)) return;
     if (op === "routingUsage") data = { ...latestData, ...data };
     latestData = data;
     form.style.display = "none";
@@ -1844,7 +1856,9 @@ function draw(data, preserveInputs = true) {
   });
   refresh.id = "refresh";
   refresh.dataset.routingFocus = "refresh";
-  button(actions, "Lock", lock).id = "lock";
+  const lockButton = button(actions, "Lock", lock);
+  lockButton.id = "lock";
+  lockButton.onpointerdown = () => { pressingLock = true; };
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
   if((privateConsole && form.dataset.passkey === "none") || location.origin==="https://matiwheels-official-app.pages.dev"){
     button(sessionActions,"Set up a passkey",async()=>{

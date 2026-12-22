@@ -475,6 +475,15 @@ def exercise_width(browser, name, origin, width):
     assert not held_reads
     bounded_layout(page, width, "Service status after an Overview read")
 
+    # A poll completing while the user presses Lock must keep the click target.
+    lock = page.locator("#lock").element_handle()
+    lock.dispatch_event("pointerdown")
+    before_lock = len(requests)
+    page.evaluate("() => run('list')")
+    assert len(requests) > before_lock
+    assert lock.evaluate("node => node.isConnected && document.querySelector('#lock') === node")
+    lock.dispatch_event("pointerup")
+
     assert not errors, errors
     assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
     content = page.locator("body").inner_text()
