@@ -143,6 +143,16 @@ def exercise(engine, engine_name):
                     assert page.locator("#map .mw-nearby-driver").count() == 3
 
                 # Session loss must clear retained locations immediately, including DOM markers.
+                # WebKit can stall on an intercepted HTTP authentication challenge.
+                # Deliver the same 401 JSON at the fetch boundary for that engine.
+                if engine_name == "webkit":
+                    page.evaluate("""() => {
+                        const realFetch = window.fetch.bind(window)
+                        window.fetch = (url, options) =>
+                            new URL(url, location.href).pathname === '/api/app'
+                            ? Promise.resolve(Response.json({error:'Synthetic session ended'}, {status:401}))
+                            : realFetch(url, options)
+                    }""")
                 access["valid"] = False
                 page.evaluate("""async () => {
                     if (busy && callInFlight) await callInFlight.done
