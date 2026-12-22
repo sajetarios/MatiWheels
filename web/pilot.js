@@ -920,7 +920,7 @@ function paint(force){
  $('app').dataset.stage=String(s)
  if(layoutChanged)requestAnimationFrame(()=>{view?.resize();if(navigation){($('rideScroll')||$('app').closest('main')).scrollTop=0;window.scrollTo(0,0)}})
  show('login',false);show('bar',true)
- if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
+ if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,driver&&t.approved&&window.mwDriverHome?$('driverNotificationAnchor'):navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
  const current=token
  if(callInFlight)await callInFlight.done
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
@@ -1050,6 +1050,7 @@ function paint(force){
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+ (t.controlledBooking?' test rides · Simulated ₱':' settled · ₱')+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.pickupLabel||(h.custom?'Custom pickup':places[h.a]))+' → '+(h.destLabel||places[h.b])+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
+ if(driver)window.mwDriverHome?.render(t,{view,location:readablePinAddress(t.matchingPoint||draft||stops[+$('zone').value])})
 }
 async function requestRouting(payload,{signal}={}){
  const session=token,ride=t?.trip
@@ -2089,7 +2090,11 @@ function renderExtras(s,edit,tr){
   part(balance,'span','',s?'●  On assignment':!t.online?'○  Offline':t.matchingReady===false?'○  Matching paused':t.availableUntil>Date.now()?'●  Online':'●  Online · App open')
   part(balance,'span','',(t.controlledBooking?'Test credits  ':t.service?'Service  ':'Credit  ')+money((t.service?.cents??t.balance)/100))
  }
- if(driver&&t.online&&!s)waitingControls($('card').querySelector('section'))
+ if(driver&&t.online&&!s){
+  const controls=part($('card').querySelector('section'),'div','')
+  controls.id='waitControls'
+  waitingControls(controls)
+ }
  if(driver||tr)$('card').querySelector('strong').textContent=driver?t.name:tr.partner||'Matching nearby'
  if(!driver&&tr){
   const box=$('card').querySelector('section')
