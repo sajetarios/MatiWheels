@@ -836,7 +836,11 @@ globalThis.matiPlaceSearch = (() => {
       const name = display[raw] || base;
       const barangayId = matiArea ? matiArea.locate([lat, lon]) : null;
       const barangay = matiArea ? (matiArea.name([lat, lon]) || '') : '';
+      const initials = base.split(/[^A-Za-z0-9]+/).filter(Boolean).map(word => word[0]).join('');
       const combinedAliases = [
+        ...(initials.length >= 3 && /^(School|College|University|Hospital)/.test(category) ? [initials] : []),
+        ...(/^Saint /i.test(base) ? [base.replace(/^Saint /i, 'St ')] : []),
+        ...(base.includes(' ') ? [base.replace(/ +/g, '')] : []),
         ...(baseAliases[raw] || []),
         ...(raw === base ? [] : baseAliases[base] || []),
         ...(osmAliases[raw] || []),
@@ -893,7 +897,7 @@ globalThis.matiPlaceSearch = (() => {
         'Mati City',
       ].filter(Boolean).join(', ');
       entry.key = normalize([entry.raw, entry.name, entry.area, entry.detail, entry.barangay, brgyText,
-        entry.addressHint, entry.category, categoryWords(entry.category), ...entry.aliases,
+        entry.addressHint, entry.category.replace('Doityourself','DIY hardware'), categoryWords(entry.category), ...entry.aliases,
         'Mati City Davao Oriental'].join(' '));
       entry.tokens = entry.key.split(' ').filter(Boolean);
       entry.nameKeys = [entry.name, entry.raw, ...entry.aliases].map(normalize).filter(Boolean);
