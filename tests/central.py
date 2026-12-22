@@ -221,7 +221,8 @@ def run(engine, name, index):
         d.wait_for_function("() => !!t.photoTag")
         if d.locator("#driverOptions:not([open])").count():
             d.locator("#driverOptions > summary").click()
-        d.get_by_text("Go online using selected location", exact=True).click()
+        d.select_option("#zone", "0")
+        d.locator("#manualOnline").click()
         d.wait_for_function("() => t.online")
         assert d.locator("#map").is_visible()
         # A new document must recover the server shift without pressing Go online.
@@ -610,7 +611,7 @@ def run(engine, name, index):
         if d.locator("#driverOptions:not([open])").count():
             d.locator("#driverOptions > summary").click()
         d.select_option("#zone", "4")
-        go(d)
+        d.locator("#manualOnline").click()
         d.wait_for_function("() => t.online")
         p.click("#pastDrivers")
         p.get_by_text("Save as favorite").click()
