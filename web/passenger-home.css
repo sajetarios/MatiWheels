@@ -797,11 +797,12 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
     }
     & #mapStage #map{width:100%!important;height:100%!important;margin:0!important;border-radius:0!important}
     & #mapStage[data-navigation]{grid-template:100% / 100%}
+    & #mapStage[data-navigation] .credit{bottom:calc(var(--deck) + 82px)}
     & #mapStage .mw-navfooter{position:absolute;bottom:var(--deck);left:0;right:0;max-height:25dvh;overflow:auto;z-index:1001}
-    & #mapStage .mw-navhead{margin-top:var(--head)}
+    & #mapStage[data-navigation] .leaflet-top.leaflet-left{bottom:calc(var(--deck) + 88px)}
     & #mapStage .credit{bottom:var(--deck);right:0;font-size:9px}
-    & #mapStage .leaflet-top.leaflet-left{top:calc(var(--head) + var(--route) + 4px)!important;left:6px!important;right:auto!important;bottom:auto!important}
-    & #mapStage #safetyShield{top:calc(var(--head) + var(--route) + 10px)!important;bottom:auto!important;right:10px!important}
+    & #mapStage:not([data-navigation]) .leaflet-top.leaflet-left{top:calc(var(--head) + var(--route) + 4px)!important;left:6px!important;right:auto!important;bottom:auto!important}
+    &[data-stage="0"] #mapStage #safetyShield{top:calc(var(--head) + var(--route) + 10px)!important;bottom:auto!important;right:10px!important}
     & #mapStage #bookingRoad{bottom:calc(var(--deck) + 23px)!important;max-width:calc(100vw - 148px)!important;font-size:12px;white-space:normal}
     & #tools:not([hidden]){position:static!important;order:-6;margin:0!important;border-radius:15px;background:#22292d}
     & #tools button{min-height:44px}
@@ -818,6 +819,7 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
      padding:3px 6px var(--safe)!important;background:#171b1e!important;height:calc(58px + var(--safe));border-radius:0!important}
     & #dock button{min-width:0;flex:1;min-height:44px;height:48px;padding:2px}
     &[data-stage="0"] #go{width:calc(var(--panel) - 28px)!important;bottom:calc(62px + var(--safe))!important;min-height:50px}
+    &[data-stage="0"] #form{position:fixed;inset:var(--head) 0 auto;width:min(480px,calc(100vw - 24px));margin:auto;height:98px;z-index:1020}
     &[data-stage="0"] :is(.routeFields,#routePill){
      position:fixed;top:var(--head);left:50%;transform:translateX(-50%);z-index:1010;
      width:min(480px,calc(100vw - 24px));padding:4px 12px!important;margin:0;
@@ -853,9 +855,11 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
       left:calc(var(--side) + var(--panel)/2)!important;width:var(--panel)!important
      }
      &[data-stage="0"] #go{width:calc(var(--panel) - 24px)!important}
-     & #mapStage .leaflet-top.leaflet-left{top:var(--head)!important;left:var(--mapLeft)!important}
+     & #mapStage:not([data-navigation]) .leaflet-top.leaflet-left{top:var(--head)!important;left:var(--mapLeft)!important}
      & #mapStage :is(.credit,.mw-navfooter){bottom:0;left:var(--mapLeft)}
-     & #mapStage .mw-navhead{margin-left:var(--mapLeft)}
+     & #mapStage .mw-navhead{margin-left:var(--mapLeft);max-width:calc(100vw - var(--mapLeft) - 138px)}
+     & #mapStage[data-navigation] .leaflet-top.leaflet-left{bottom:94px}
+     &[data-stage="0"] #form{left:var(--side);width:var(--panel);right:auto}
      & #mapStage #bookingRoad{bottom:32px!important;left:calc(50% + var(--mapLeft)/2)!important}
     }
    }
