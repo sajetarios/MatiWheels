@@ -141,6 +141,16 @@ export async function sendAccountSecurityEmail(
       recipient = await openField(pilot.env.MW_MEDIA, EMAIL_DOMAIN, owner, row.email_encrypted);
     }
     if (!recipient) return { sent: false, skipped: true };
+    // Concurrent retries must not consume two slots. Never coalesce distinct
+    // credential changes, recovery operations or OTP deliveries.
+    if (["trusted_device", "suspicious_attempt", "sessions_revoked"].includes(event)) {
+      const key = await sign(pilot.env.MW_PEPPER, JSON.stringify(["mail", owner, event, deviceLabel]));
+      const claimed = await pilot.sql(
+        "INSERT INTO attempts(bucket,until_ms,hits) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET until_ms=excluded.until_ms WHERE attempts.until_ms<=?",
+        key, now + (event === "trusted_device" ? HOUR : 5 * 60000), now,
+      ).run();
+      if (!claimed.meta.changes) return { sent: false, skipped: true };
+    }
     const { subject, html, text } = buildSecurityNoticeEmail({
       event,
       role,
@@ -601,7 +611,7 @@ export async function handleForgotPasswordRequest(pilot, q, ip) {
   await checkRateBucket(pilot, `fp-acct-hr:${q.role}:${phoneHash}`, 5, HOUR, "Too many recovery requests for this account. Try again later.");
 
   // Check global email service readiness / free quota before revealing anything about an account.
-  const mailStatus = await emailMonitoringReport(pilot.db, pilot.env, now);
+  const mailStatus = await emailMonitoringReport(pilot.db, pilot.env, now, { summaryOnly: true });
   if (!mailStatus.configured && typeof pilot.env?.MW_EMAIL_TEST_SINK !== "function") {
     throw new Response(
       JSON.stringify({
