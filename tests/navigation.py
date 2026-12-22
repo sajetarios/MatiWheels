@@ -4,7 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import unquote, urlsplit
-import os, subprocess, sys, time
+import os, struct, subprocess, sys, time, zlib
 
 from playwright.sync_api import sync_playwright
 from navigation_recovery import exercise_cached_route_retry, exercise_gps_waiting_retry
@@ -417,6 +417,7 @@ def run(engine, name, base):
         exercise_cached_route_retry(browser, name, base, routing_payload)
         exercise_gps_waiting_retry(browser, name, base, routing_payload)
         exercise_basemap_recovery(browser, name, base)
+        exercise_traffic_source_suspension(browser, name, base)
         exercise_native_bridge(browser, name, base)
         exercise_traffic_and_alternatives(browser, name, base)
         exercise_route_policy_retirement(browser, name, base)
@@ -718,6 +719,131 @@ def exercise_basemap_recovery(browser, name, base):
     assert page.locator(".mw-vector,.mw-map-health,.mw-dim-toggle").count() == 0
     assert not errors, errors
     ctx.close()
+
+
+def exercise_traffic_source_suspension(browser, name, base):
+    """Installed MapLibre, real source removal and synthetic traffic requests only."""
+    def png_chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    png = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)) +
+           png_chunk(b"IDAT", zlib.compress(b"\x00\x40\x99\x70\xff")) + png_chunk(b"IEND", b""))
+    for provider in ("openfreemap", "tomtom"):
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        page, requests, errors, unexpected = ctx.new_page(), [], [], []
+        mode = {"limited": False}
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        ctx.route("https://**", lambda route: (unexpected.append(route.request.url), route.abort()))
+        def renderer_asset(route):
+            filename = urlsplit(route.request.url).path.rsplit("/", 1)[-1]
+            assert filename in ("maplibre-gl-csp.js", "maplibre-gl-csp-worker.js", "maplibre-gl.css")
+            content = (ROOT / "node_modules/maplibre-gl/dist" / filename).read_bytes()
+            if filename == "maplibre-gl-csp.js":
+                content += b"""\n;const TrafficFixtureMap=maplibregl.Map;
+                    maplibregl.Map=class extends TrafficFixtureMap{constructor(options){super(options);
+                    window.trafficMap=this;this.on('error',event=>trafficMapErrors.push({source:event.sourceId,message:event.error?.message}));
+                    this.on('sourcedata',event=>{if(event.sourceId===trafficSourceId&&event.tile?.state==='loaded')trafficDecoded++})}};"""
+            route.fulfill(content_type="text/css" if filename.endswith("css") else "application/javascript", body=content)
+        def basemap_resource(route):
+            if urlsplit(route.request.url).path == "/styles/liberty":
+                route.fulfill(json={"version": 8, "sources": {"fixture-streets": {"type": "raster", "tileSize": 512,
+                    "tiles": ["https://tiles.openfreemap.org/fixture/{z}/{x}/{y}.png"]}},
+                    "layers": [{"id": "fixture-streets", "type": "raster", "source": "fixture-streets"}]})
+            else:
+                assert urlsplit(route.request.url).path.startswith("/fixture/")
+                route.fulfill(content_type="image/png", body=png)
+        def traffic_resource(route):
+            raw = route.request.post_data
+            assert raw.startswith("https://api.tomtom.com/maps/orbis/")
+            is_flow = "/traffic/" in raw
+            if is_flow:
+                requests.append(raw)
+            if is_flow and mode["limited"]:
+                route.fulfill(status=429, body="Synthetic allowance reached")
+            else:
+                route.fulfill(content_type="image/png", headers={"Cache-Control": "private, no-store"}, body=png)
+        ctx.route(base + "/maplibre-5.24.2/**", renderer_asset)
+        ctx.route("https://tiles.openfreemap.org/**", basemap_resource)
+        ctx.route(base + "/traffic-suspension-resource", traffic_resource)
+        ctx.route(base + "/traffic-suspension.html", lambda route: route.fulfill(content_type="text/html", body="""
+            <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <link rel="stylesheet" href="/leaf.css"><link rel="stylesheet" href="/map.css">
+            <style>body{margin:0}#trafficStage{height:760px}#trafficLeaflet{height:100%}</style>
+            <div id="trafficStage" class="mw-mapstage"><div id="trafficLeaflet"></div></div>
+            <script src="/leaf.js"></script><script src="/vector-map.js"></script>"""))
+        try:
+            page.goto(base + "/traffic-suspension.html")
+            page.evaluate("""provider=>{
+                window.trafficMapErrors=[];window.trafficStates=[];window.trafficHeld=[];window.trafficDecoded=0;
+                window.trafficHold=false;window.trafficSourceId=provider==='tomtom'?'fixture-flow':'mw-traffic-flow';
+                window.trafficLeaf=L.map('trafficLeaflet',{zoomControl:false}).setView([6.95,126.21],16);
+                const fallback=L.gridLayer();fallback.createTile=()=>{const tile=document.createElement('canvas');tile.width=tile.height=256;return tile};fallback.addTo(trafficLeaf);
+                const style={version:8,sources:{
+                    'fixture-streets':{type:'raster',tileSize:512,tiles:['https://api.tomtom.com/maps/orbis/display/raster/tile/{z}/{x}/{y}']},
+                    'fixture-flow':{type:'raster',tileSize:512,tiles:['https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}']}},
+                    layers:[{id:'fixture-streets',type:'raster',source:'fixture-streets'},{id:'fixture-flow',type:'raster',source:'fixture-flow'}]};
+                const request=async(raw,signal)=>{
+                    if(raw==='style')return new Promise(resolve=>{window.finishTrafficStyle=()=>resolve({json:async()=>style})});
+                    const response=await fetch('/traffic-suspension-resource',{method:'POST',body:raw,signal});
+                    if(!response.ok)throw Error(response.status+' synthetic tile failure');
+                    if(raw.includes('/traffic/')&&trafficHold){
+                        const data=await response.arrayBuffer();
+                        return {headers:response.headers,arrayBuffer:()=>new Promise(resolve=>trafficHeld.push({signal,finish:()=>resolve(data)}))};
+                    }
+                    return response;
+                };
+                window.trafficMount=mwVectorMap(document.querySelector('#trafficStage'),trafficLeaf,fallback,request,
+                    {provider,trafficOverlay:true,trafficEnabled:provider==='tomtom',onTrafficState:state=>trafficStates.push(state)});
+                trafficMount.update({drive:false,start:[6.95,126.21],end:[6.96,126.22],points:[[6.95,126.21],[6.96,126.22]],angle:0});
+            }""", provider)
+            if provider == "tomtom":
+                page.wait_for_function("() => typeof finishTrafficStyle==='function'")
+                page.evaluate("trafficMount.setTraffic(false);finishTrafficStyle()")
+            page.wait_for_function("""() => document.querySelector('#trafficStage').dataset.vector==='on'||
+                document.querySelector('.mw-map-health').textContent.includes('3D unavailable')""", timeout=20000)
+            if page.locator("#trafficStage").get_attribute("data-vector") != "on":
+                assert "3D unavailable" in page.locator(".mw-map-health").text_content()
+                print(name, provider, "traffic source suspension NOT RUN: WebGL unavailable (fallback is not renderer evidence)")
+                continue
+            assert not requests, "Initial OFF (including delayed style completion) must not request traffic"
+            assert page.evaluate("!trafficMap.getSource(trafficSourceId)&&!!trafficMap.getSource('fixture-streets')")
+            page.evaluate("trafficMount.setTraffic(true)")
+            page.wait_for_function("() => trafficDecoded>0&&trafficStates.at(-1)?.active===true")
+            page.wait_for_function("() => trafficMap.loaded()")
+            page.evaluate("trafficHold=true;trafficLeaf.panTo([6.99,126.26],{animate:false})")
+            page.wait_for_function("() => trafficHeld.length>0")
+            page.evaluate("trafficMount.setTraffic(false)")
+            assert page.evaluate("!trafficMap.getSource(trafficSourceId)&&trafficHeld.every(item=>item.signal.aborted)")
+            off_count = len(requests)
+            page.evaluate("trafficLeaf.panTo([6.93,126.18],{animate:false})")
+            page.wait_for_timeout(350)
+            assert len(requests) == off_count, "Panning with traffic OFF must not start new traffic requests"
+            assert page.locator("#trafficStage").get_attribute("data-vector") == "on"
+            assert page.evaluate("!!trafficMap.getSource('fixture-streets')&&!!trafficMap.getSource('mw-path')")
+            page.evaluate("trafficHold=false;trafficMount.setTraffic(true)")
+            page.wait_for_function("() => trafficStates.at(-1)?.active===true&&trafficMap.loaded()")
+            assert len(requests) > off_count, "An eligible ON reloads actual installed renderer tiles"
+            page.evaluate("trafficHeld.splice(0).forEach(item=>item.finish())")
+            page.wait_for_timeout(150)
+            assert not page.evaluate("trafficMapErrors"), page.evaluate("trafficMapErrors")
+            assert page.evaluate("trafficStates.at(-1).active&&!trafficStates.at(-1).limited")
+            mode["limited"] = True
+            page.evaluate("trafficLeaf.panTo([6.97,126.30],{animate:false})")
+            page.wait_for_function("() => trafficStates.at(-1)?.limited===true&&!trafficMap.getSource(trafficSourceId)")
+            limit_count = len(requests)
+            page.evaluate("trafficMount.setTraffic(false);trafficMount.setTraffic(true);trafficLeaf.panTo([6.92,126.29],{animate:false})")
+            page.wait_for_timeout(350)
+            assert len(requests) == limit_count, "A terminal allowance error blocks ON and pan requests"
+            assert page.evaluate("!trafficMap.getSource(trafficSourceId)&&!trafficStates.at(-1).active&&trafficStates.at(-1).limited")
+            assert page.locator("#trafficStage").get_attribute("data-vector") == "on"
+            assert page.evaluate("!!trafficMap.getSource('fixture-streets')&&!!trafficMap.getSource('mw-path')")
+            assert all("429" in item["message"] for item in page.evaluate("trafficMapErrors")), page.evaluate("trafficMapErrors")
+            assert not errors, errors
+            assert not unexpected, unexpected
+            print(name, provider, "actual MapLibre traffic initial-OFF, OFF/pan/ON, late cancellation and 429/pan PASS")
+        finally:
+            if not page.is_closed():
+                page.evaluate("window.trafficMount?.remove();window.trafficLeaf?.remove()")
+            ctx.close()
 
 
 def exercise_native_bridge(browser, name, base):

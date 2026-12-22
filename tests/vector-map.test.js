@@ -16,7 +16,7 @@ const streetStyle={version:8,sources:{basemap:{type:'vector',tiles:['https://exa
 // Exercise the public MapLibre event lifecycle without a network provider or a
 // GPU. In 5.24.2 successful tile events have tile.state='loaded'; source metadata
 // and sourceDataType='content' alone do not prove that any tile was decoded.
-function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false,trafficOverlay=false,onTrafficState,clock}={}){
+function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false,trafficOverlay=false,trafficEnabled=true,onTrafficState,clock}={}){
  const maps=[],observers=[],markers=[],timeouts=new Map(),intervals=new Map(),frames=new Map(),protocols=new Map(),visibilityListeners=new Set()
  let serial=0
  class Element{
@@ -40,7 +40,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
    for(const [id,spec] of Object.entries(this.style.sources))this.sources.set(id,this.source(spec))
    maps.push(this)
   }
-  source(spec){return {...spec,setData(data){this.data=data},setTiles(tiles){this.tiles=tiles}}}
+  source(spec){return {...spec,reloads:0,setData(data){this.data=data},setTiles(tiles){this.tiles=tiles;this.reloads++},setUrl(url){this.url=url;this.reloads++}}}
   on(event,handler){const list=this.listeners.get(event)||[];list.push({handler});this.listeners.set(event,list);return this}
   once(event,handler){this.on(event,handler);this.listeners.get(event).at(-1).once=true;return this}
   off(event,handler){this.listeners.set(event,(this.listeners.get(event)||[]).filter(item=>item.handler!==handler));return this}
@@ -55,6 +55,8 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
   getLayer(id){return this.style.layers.find(layer=>layer.id===id)}
   addSource(id,spec){assert.ok(!this.sources.has(id),'a source is installed once');this.sources.set(id,this.source(spec));this.style.sources[id]=spec}
   addLayer(layer,beforeId){assert.ok(!this.getLayer(layer.id),'a layer is installed once');const idx=beforeId?this.style.layers.findIndex(l=>l.id===beforeId):-1;if(idx>=0)this.style.layers.splice(idx,0,layer);else this.style.layers.push(layer)}
+  removeLayer(id){assert.ok(this.getLayer(id),'only an existing layer can be removed');this.style.layers=this.style.layers.filter(layer=>layer.id!==id)}
+  removeSource(id){assert.ok(this.sources.has(id),'only an existing source can be removed');assert.ok(!this.style.layers.some(layer=>layer.source===id),'dependent layers must be removed first');this.sources.delete(id);delete this.style.sources[id]}
   getPaintProperty(id,key){return this.getLayer(id)?.paint?.[key]}
   setPaintProperty(id,key,value){const layer=this.getLayer(id);layer.paint||={};layer.paint[key]=value}
   jumpTo(camera){assert.equal(this.removeCalls,0);this.cameras.push(camera)}
@@ -87,7 +89,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
   setTimeout(callback,delay){const id=++serial;timeouts.set(id,{callback,delay});return id},clearTimeout:id=>timeouts.delete(id),
   setInterval(callback,delay){const id=++serial;intervals.set(id,{callback,delay});return id},clearInterval:id=>intervals.delete(id),
   requestAnimationFrame(callback){const id=++serial;frames.set(id,callback);return id},cancelAnimationFrame:id=>frames.delete(id)})
- const mount=window.mwVectorMap(stage,leaflet,tiles,request,{provider,archive,trafficOverlay,onTrafficState})
+ const mount=window.mwVectorMap(stage,leaflet,tiles,request,{provider,archive,trafficOverlay,trafficEnabled,onTrafficState})
  if(update)mount.update(trip)
  return {mount,maps,observers,markers,timeouts,intervals,frames,protocols,head,stage,leaflet,tiles,window,library,leafletListeners,visibilityListeners,
   status:()=>stage.children.find(node=>node.className==='mw-map-health'),
@@ -401,11 +403,14 @@ test('hybrid OpenFreeMap basemap renders TomTom traffic flow tiles, respects ON/
  assert.equal(statuses.at(-1).active,true)
  assert.ok(statuses.at(-1).updatedAt>0)
 
- // Turning traffic OFF hides flow tiles and traffic sections on route
+ // OFF unloads traffic; ON waits for a newly accepted tile/cache response.
  h.mount.setTraffic(false);h.draw()
- assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0)
+ assert.equal(map.getSource('mw-traffic-flow'),undefined)
+ assert.equal(map.getLayer('mw-traffic-flow-layer'),undefined)
  assert.equal(statuses.at(-1).active,false)
  h.mount.setTraffic(true);h.draw()
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0)
+ await handler({url:protoName+'://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/14/13936/7874?apiVersion=2&tileSize=512&style=light',type:'image'},new AbortController())
  assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0.88)
 
  // Traffic tile failure hides only flow overlay and keeps OpenFreeMap streets intact
@@ -545,4 +550,200 @@ test('cancellation during body reading rejects without repopulating the memory c
  const next=f.load();await flush();assert.equal(started,2)
  f.h.mount.remove();finish()
  await assert.rejects(next,/Cancelled/)
+})
+
+const trafficRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
+const trafficStyle={version:8,sources:{
+ streets:{type:'raster',tiles:['https://api.tomtom.com/maps/orbis/display/raster/tile/{z}/{x}/{y}']},
+ observedFlow:{type:'raster',tiles:[trafficRoot+'{z}/{x}/{y}']},
+ places:{type:'geojson',data:{type:'FeatureCollection',features:[]}},
+ otherFlow:{type:'raster',tiles:[trafficRoot+'{z}/{x}/{y}?style=light']}
+},layers:[{id:'streets',type:'raster',source:'streets'},
+ {id:'flow-under-labels',type:'raster',source:'observedFlow',paint:{'raster-opacity':0.6}},
+ {id:'places',type:'circle',source:'places'},
+ {id:'flow-over-labels',type:'raster',source:'otherFlow',paint:{'raster-opacity':0.8}},
+ {id:'flow-extra',type:'raster',source:'observedFlow',paint:{'raster-opacity':0.4}}]}
+const trafficResponse=()=>({headers:new Headers({'Cache-Control':'private, max-age=20, must-revalidate',Date:new Date().toUTCString(),Age:'0'}),
+ arrayBuffer:async()=>new Uint8Array(8).buffer})
+async function trafficHarness(t,{provider='openfreemap',trafficEnabled=true,request,style=trafficStyle,ready=true}={}){
+ const requests=[],statuses=[]
+ const h=harness({provider,trafficEnabled,trafficOverlay:true,onTrafficState:status=>statuses.push(status),request:async(raw,signal)=>{
+  if(raw==='style')return {json:async()=>structuredClone(style)}
+  requests.push({raw,signal})
+  return request?request(raw,signal,requests.length):trafficResponse()
+ }})
+ t.after(()=>h.mount.remove());await flush()
+ const map=h.maps[0]
+ if(ready){h.tile(map,provider==='tomtom'?'streets':'basemap');map.emit('load');h.draw()}
+ const [name,handler]=[...h.protocols][0]
+ const load=(index=0,abort=new AbortController())=>{
+  const raw=trafficRoot+'14/'+(13936+index)+'/7874?apiVersion=2&tileSize=512&style=light'
+  return handler({url:name+'://'+(provider==='tomtom'?encodeURIComponent(raw):raw.slice(8)),type:'image'},abort)
+ }
+ const flowIds=provider==='tomtom'?['observedFlow','otherFlow']:['mw-traffic-flow']
+ return {h,map,requests,statuses,load,flowIds,handler,name}
+}
+
+for(const provider of ['openfreemap','tomtom'])test('traffic suspension: initial OFF omits traffic sources and rejects queued tiles for '+provider,async t=>{
+ const f=await trafficHarness(t,{provider,trafficEnabled:false})
+ assert.ok(f.map.getSource(provider==='tomtom'?'streets':'basemap'))
+ for(const id of f.flowIds)assert.equal(f.map.getSource(id),undefined)
+ await assert.rejects(f.load(),/Cancelled/)
+ assert.equal(f.requests.length,0)
+ f.h.mount.setTraffic(true)
+ for(const id of f.flowIds)assert.ok(f.map.getSource(id))
+ assert.equal(f.statuses.at(-1).active,false,'ON awaits a permitted response')
+ await f.load();assert.equal(f.requests.length,1);assert.equal(f.statuses.at(-1).active,true)
+ assert.equal(f.map.options.maxTileCacheSize,undefined,'this is not a global renderer cache change')
+})
+
+for(const provider of ['openfreemap','tomtom'])test('traffic suspension: OFF removes only traffic, blocks cache hits and queued pan loads, then restores ordering for '+provider,async t=>{
+ const f=await trafficHarness(t,{provider})
+ await f.load()
+ const streetId=provider==='tomtom'?'streets':'basemap',streets=f.map.getSource(streetId),route=f.map.getSource('mw-path')
+ const order=f.map.getStyle().layers.map(layer=>layer.id),observed=f.statuses.at(-1).updatedAt
+ f.h.mount.setTraffic(false);f.h.draw()
+ for(const id of f.flowIds)assert.equal(f.map.getSource(id),undefined)
+ assert.ok(!f.map.getStyle().layers.some(layer=>f.flowIds.includes(layer.source)))
+ assert.equal(f.map.getSource(streetId),streets);assert.equal(f.map.getSource('mw-path'),route)
+ await assert.rejects(f.load(),/Cancelled/)
+ await assert.rejects(f.load(1),/Cancelled/)
+ f.map.emit('idle');f.map.emit('render')
+ for(const interval of f.h.intervals.values())interval.callback()
+ assert.equal(f.requests.length,1,'neither pan queues nor cache hits send work while OFF')
+ assert.equal(f.statuses.at(-1).active,false)
+ f.h.mount.setTraffic(true);f.h.mount.setTraffic(true)
+ assert.deepEqual(f.map.getStyle().layers.map(layer=>layer.id),order)
+ assert.equal(f.statuses.at(-1).active,false,'old decoded tiles do not restore live status')
+ await f.load();assert.equal(f.requests.length,1,'an independently permitted byte-cache hit remains allowed after ON')
+ assert.equal(f.statuses.at(-1).updatedAt,observed)
+ assert.equal(f.statuses.at(-1).active,true)
+ const intervals=[...f.h.intervals.values()]
+ assert.equal(intervals.length,1);assert.equal(intervals[0].delay,provider==='tomtom'?60000:90000)
+ for(const id of f.flowIds)assert.equal(f.map.getSource(id).reloads,0,'restoration does not immediately reload a newly added source twice')
+ intervals[0].callback()
+ for(const id of f.flowIds)assert.equal(f.map.getSource(id).reloads,1)
+})
+
+for(const phase of ['headers','body'])test('traffic suspension: OFF then ON aborts '+phase+' work and rejects late bytes before cache or live state',async t=>{
+ let finish
+ const f=await trafficHarness(t,{request:async(raw,signal,index)=>{
+  if(index>1)return trafficResponse()
+  if(phase==='headers')return new Promise(resolve=>{finish=()=>resolve(trafficResponse())})
+  return {...trafficResponse(),arrayBuffer:()=>new Promise(resolve=>{finish=()=>resolve(new Uint8Array(8).buffer)})}
+ }})
+ const pending=f.load();await flush()
+ f.h.mount.setTraffic(false)
+ assert.equal(f.requests[0].signal.aborted,true)
+ f.h.mount.setTraffic(true);finish()
+ await assert.rejects(pending,error=>error.name==='AbortError'&&/Cancelled/.test(error.message))
+ assert.equal(f.statuses.at(-1).active,false)
+ await f.load();assert.equal(f.requests.length,2,'a late body did not refill the cache')
+ assert.equal(f.statuses.at(-1).active,true)
+})
+
+test('traffic suspension: a late rejected request from the previous ON generation cannot impose a new limit',async t=>{
+ let reject
+ const f=await trafficHarness(t,{request:async(raw,signal,index)=>index===1?new Promise((_,no)=>{reject=no}):trafficResponse()})
+ const pending=f.load();await flush()
+ f.h.mount.setTraffic(false);f.h.mount.setTraffic(true)
+ reject(Error('429 late response'))
+ let cancelled
+ await assert.rejects(pending,error=>{cancelled=error;return error.name==='AbortError'})
+ f.map.emit('error',{sourceId:'mw-traffic-flow',error:cancelled})
+ assert.equal(f.statuses.at(-1).limited,false)
+ assert.equal(f.statuses.at(-1).active,false)
+ await f.load();assert.equal(f.statuses.at(-1).active,true)
+})
+
+for(const provider of ['openfreemap','tomtom'])test('traffic suspension: terminal 429 removes sources, aborts peers and blocks ON, pan and refresh for '+provider,async t=>{
+ let finish
+ const f=await trafficHarness(t,{provider,request:async(raw,signal,index)=>{
+  if(index===2)return new Promise(resolve=>{finish=()=>resolve(trafficResponse())})
+  if(index===3)throw Error('429 allowance reached')
+  return trafficResponse()
+ }})
+ await f.load()
+ const pending=f.load(1);await flush()
+ await assert.rejects(f.load(2),/429/)
+ assert.equal(f.requests[1].signal.aborted,true)
+ for(const id of f.flowIds)assert.equal(f.map.getSource(id),undefined)
+ assert.equal(f.statuses.at(-1).limited,true);assert.equal(f.statuses.at(-1).active,false)
+ f.h.mount.setTraffic(false);f.h.mount.setTraffic(true)
+ for(const interval of f.h.intervals.values())interval.callback()
+ await assert.rejects(f.load(),/Cancelled/)
+ await assert.rejects(f.load(3),/Cancelled/)
+ finish();await assert.rejects(pending,/Cancelled/)
+ f.map.emit('error',{sourceId:f.flowIds[0],error:Error('429 repeated source event')})
+ f.map.emit('idle')
+ assert.equal(f.requests.length,3,'no follow-up provider calls after the terminal limit')
+ assert.equal(f.statuses.at(-1).active,false);assert.equal(f.statuses.at(-1).limited,true)
+ for(const id of f.flowIds)assert.equal(f.map.getSource(id),undefined)
+ assert.ok(f.map.getSource('mw-path'))
+})
+
+test('traffic suspension: a source-wide 429 is terminal without a successful tile',async t=>{
+ const f=await trafficHarness(t)
+ f.map.emit('error',{sourceId:'mw-traffic-flow',error:Error('429 source allowance reached')})
+ f.h.mount.setTraffic(true)
+ await assert.rejects(f.load(),/Cancelled/)
+ assert.equal(f.requests.length,0);assert.equal(f.map.getSource('mw-traffic-flow'),undefined)
+ assert.equal(f.statuses.at(-1).limited,true)
+})
+
+test('traffic suspension: dispose aborts pending traffic and late results cannot emit state or restart requests',async t=>{
+ let finish
+ const f=await trafficHarness(t,{request:async()=>new Promise(resolve=>{finish=()=>resolve(trafficResponse())})})
+ const pending=f.load();await flush()
+ f.h.mount.remove()
+ const count=f.statuses.length
+ assert.equal(f.requests[0].signal.aborted,true)
+ finish();await assert.rejects(pending,/Cancelled/)
+ f.h.mount.setTraffic(true);f.map.emit('error',{sourceId:'mw-traffic-flow',error:Error('429 after disposal')})
+ await assert.rejects(f.load(1),/Cancelled/)
+ assert.equal(f.requests.length,1);assert.equal(f.statuses.length,count)
+ assert.equal(f.h.intervals.size,0);assert.equal(f.h.protocols.size,0)
+})
+
+test('traffic suspension: traffic TileJSON source metadata is omitted while OFF and restored without adding URL permissions',async t=>{
+ const style=structuredClone(trafficStyle)
+ style.sources.otherFlow={type:'raster',url:'https://api.tomtom.com/maps/orbis/traffic/flow/tilejson.json',attribution:'Fixture notice'}
+ const f=await trafficHarness(t,{provider:'tomtom',trafficEnabled:false,style})
+ assert.equal(f.map.getSource('otherFlow'),undefined)
+ assert.equal(f.map.options.style.sources.otherFlow,undefined,'initial source construction cannot request TileJSON while OFF')
+ f.h.mount.setTraffic(true)
+ assert.equal(f.map.getSource('otherFlow').url,style.sources.otherFlow.url)
+ assert.equal(f.map.getSource('otherFlow').attribution,'Fixture notice')
+ assert.equal(f.requests.length,0,'this source-lifecycle fixture never calls a provider or changes gateway URL allowlists')
+})
+
+test('traffic suspension: OFF before the initial style completes omits flow from the constructed renderer',async t=>{
+ let finish
+ const h=harness({provider:'tomtom',request:async resource=>{
+  assert.equal(resource,'style')
+  return new Promise(resolve=>{finish=()=>resolve({json:async()=>structuredClone(trafficStyle)})})
+ }})
+ t.after(()=>h.mount.remove());await flush()
+ h.mount.setTraffic(false);finish();await flush()
+ const map=h.maps[0]
+ assert.ok(map.options.style.sources.streets)
+ assert.equal(map.options.style.sources.observedFlow,undefined)
+ assert.equal(map.options.style.sources.otherFlow,undefined)
+ h.tile(map,'streets');map.emit('load');h.draw()
+ assert.equal(h.stage.dataset.vector,'on')
+ h.mount.setTraffic(true)
+ assert.ok(map.getSource('observedFlow'));assert.ok(map.getSource('otherFlow'))
+})
+
+test('traffic suspension: a cancelled early request cannot fail the basemap through an unscoped renderer error',async t=>{
+ let finish
+ const f=await trafficHarness(t,{provider:'tomtom',ready:false,request:async()=>new Promise(resolve=>{finish=()=>resolve(trafficResponse())})})
+ const pending=f.load();await flush()
+ f.h.mount.setTraffic(false);f.h.mount.setTraffic(true);finish()
+ let cancelled
+ await assert.rejects(pending,error=>{cancelled=error;return error.name==='AbortError'})
+ f.map.emit('error',{error:cancelled})
+ assert.equal(f.map.removeCalls,0)
+ f.h.tile(f.map,'streets');f.map.emit('load');f.h.draw()
+ assert.equal(f.h.stage.dataset.vector,'on')
 })
