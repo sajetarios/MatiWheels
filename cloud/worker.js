@@ -1,3 +1,5 @@
+import {limitFor, radius, progress, fastest, plausible} from "./search.js";
+import {pickupSeconds} from "./routing.js";
 import {pinned,issuePair,ownerBegin,ownerFinish} from "./owner-passkey.js";
 import { recognizeBrowser } from "./signin-notice.js";
 import {isolate,disabled as disabledOperations} from './isolation.js';
@@ -139,9 +141,9 @@ const liveDeadline = (fix) => fix && [fix.at, fix.time].every(Number.isFinite)
 const MATCH_WRITE = 15000;
 function matchingFix(value, now = Date.now()) {
   if (!value || !pin(value.pos) || !Number.isFinite(value.accuracy) ||
-      value.accuracy < 0 || value.accuracy > 100 ||
-      !Number.isFinite(value.time) || value.time < now - 30000 || value.time > now + 5000) return null;
-  return { pos: value.pos.map(x => Math.round(x * 10000) / 10000),
+      value.accuracy <= 0 || value.accuracy > 50 ||
+      !Number.isFinite(value.time) || value.time < now - 20000 || value.time > now + 2000) return null;
+  return { pos: value.pos.map(x => Math.round(x * 100000) / 100000),
     accuracy: Math.ceil(value.accuracy), time: value.time, moving: Number.isFinite(value.speed) && value.speed > 1.5 };
 }
 function clearMatching(u) {
@@ -190,9 +192,10 @@ const sponsorshipMessages = {
   pendingRequest: "This pending sponsorship request is no longer available. Refresh the queue.",
 };
 
-class Pilot {
+export class Pilot {
   constructor(env) {
     this.env = env;
+    this.controlled = !!env.OFFICIAL_DB;
     this.db = env.DB;
     this.jobs = [];
     this.actor = "admin";
@@ -399,6 +402,8 @@ class Pilot {
       this.add("INSERT OR REPLACE INTO account_recovery(owner,digest,expires) VALUES(?,?,?)",row.id,digest,Date.now()+365*DAY);
     }
     this.clearAuthFailures(bucket);
+    if (reset) notify(this, row.id, "security", row.id, "Password reset",
+      "Your password was reset using a recovery code.", null, Date.now()+DAY, id());
     this.audit(op,row.id);
     await this.commit();
     if (reset) {
@@ -431,7 +436,7 @@ class Pilot {
       const ipHash = (await sign(this.env.MW_PEPPER, "activity-ip:" + (ip || "local"))).slice(0, 16);
       stmts.push(this.sql(
         "INSERT INTO login_activity(id,owner,event,method,device_label,ip_hash,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
-        id(), owner, event, method, parseDeviceLabel(this.userAgent), ipHash, "success", now,
+        id(), owner, event, method, parseDeviceLabel(this.userAgent), ipHash, event === "signin_blocked" ? "failed" : "success", now,
       ));
       await this.db.batch(stmts);
     } catch {
@@ -471,7 +476,7 @@ class Pilot {
     await this.throttle(ip);
     const pepper = this.env.MW_PEPPER,
       phone = await sign(pepper, "phone:" + number);
-    const acctBucket = op === "signin" ? await this.throttleAccount(role, phone) : null;
+    const acctBucket = op === "signin" ? await this.throttleAccount("client-signin", phone) : null;
     if (role === "auto") {
       const rows = await this.all(
         "SELECT id,role,salt,verifier,rev,json_extract(profile,'$.disabled') AS disabled FROM accounts WHERE phone=? AND role IN ('driver','passenger')", phone);
@@ -488,12 +493,13 @@ class Pilot {
       }
       const usable = matches.filter(r => !r.disabled);
       check(usable.length, "Account suspended. Contact MatiWheels support.", 403);
-      this.clearAuthFailures(acctBucket);
       // A fresh sign-in authenticates a profile independently. Only switchMode
       // rotates an existing session and requires both profiles to be idle.
       if (usable.length === 2 && !q.choice) return { chooseMode: true };
       const selected = q.choice == null ? usable[0] : usable.find(r => r.role === q.choice);
       check(selected, "Check your sign-in details and selected profile.", 401);
+      await this.checkClientRisk(selected.id, selected.role, ip);
+      this.clearAuthFailures(acctBucket);
       this.actor = selected.id;
       for (const r of usable) this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",r.id,r.rev);
       return this.issueMode(selected,usable.find(r => r !== selected),Date.now()+(this.trusted ? TRUST_WINDOW : DAY),op,{ip,number});
@@ -547,6 +553,7 @@ class Pilot {
         await this.recordAuthFailure(acctBucket);
         check(false, "Check your sign-in details.", 401);
       }
+      await this.checkClientRisk(row.id, role, ip);
       this.clearAuthFailures(acctBucket);
       this.guard(
         "SELECT 1 FROM accounts WHERE id=? AND rev=?",
@@ -565,6 +572,7 @@ class Pilot {
     if(op==="signin")await this.signInNotice(this.actor);
     this.audit(op, this.actor);
     await this.commit();
+    if (this.pendingTrustNotice) await sendAccountSecurityEmail(this, { ...this.pendingTrustNotice, role });
     if (this.recordAuthEvent) {
       await this.recordAuthEvent(this.actor, op === "signup" ? "signup" : "signin_password", {
         method: op === "signup" ? "signup" : "password", ip, digest, trusted: !!this.trusted,
@@ -585,13 +593,33 @@ class Pilot {
   noTrip(a,b) {
     this.guard("SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM rides WHERE stage<6 AND (p IN (?,?) OR d IN (?,?)))",a,b,a,b);
   }
+  async checkClientRisk(owner, role, ip) {
+    if (!this.recentFailures) return;
+    // A valid password after repeated failures must not issue a session.
+    // Keep recovery and WebAuthn available even when email is at capacity.
+    const deviceLabel = parseDeviceLabel(this.userAgent);
+    notify(this, owner, "security", owner, "Sign-in blocked",
+      deviceLabel + ". Repeated attempts detected. Review your security settings.",
+      null, Date.now()+DAY, "risk-" + Math.floor(Date.now()/300000));
+    this.audit("blockedSignIn", owner);
+    await this.commit();
+    await this.recordAuthEvent(owner, "signin_blocked", {method:"password", ip});
+    await sendAccountSecurityEmail(this, {
+      owner, role, event: "suspicious_attempt", deviceLabel, critical: true,
+    });
+    check(false, "Sign-in paused after repeated attempts. Use your passkey or recover your account. You can retry after the security pause.", 403);
+  }
   async signInNotice(owner) {
+    let known = false;
     try {
-      if (this.browserSignIn && await recognizeBrowser(this, owner, NOTICE_WINDOW)) return;
+      if (this.browserSignIn) known = await recognizeBrowser(this, owner, NOTICE_WINDOW);
     } catch {
       // A recognition failure must never suppress a security notice.
     }
     const device = parseDeviceLabel(this.userAgent);
+    if (this.trusted && this.noticeCookie && !this.noticeRenewal && device !== "Unknown device")
+      this.pendingTrustNotice = { owner, deviceLabel: device, event: "trusted_device" };
+    if (known) return;
     notify(this, owner, "security", owner, "New sign-in",
       device + ". If this wasn’t you, review your active sessions.", null, Date.now()+DAY, id());
   }
@@ -606,6 +634,7 @@ class Pilot {
     this.audit(op,target.id);
     const proof = other ? await sign(this.env.MW_PEPPER,"mode:"+digest+":"+other.id) : undefined;
     await this.commit();
+    if (this.pendingTrustNotice) await sendAccountSecurityEmail(this, { ...this.pendingTrustNotice, role: target.role });
     await this.recordAuthEvent(
       target.id,
       op === "passkeySignin" ? "signin_passkey" : op === "switchMode" ? "switch_mode" : "signin_password",
@@ -746,6 +775,7 @@ class Pilot {
       mapArchive: this.env.MATI_MAPS ? "r2" : "local",
       trafficOverlay: navigationReady(this.env),
       productionMode: this.env.MW_PRODUCTION_MODE === "true",
+      controlledBooking: this.controlled,
       maskedMobile: u.maskedPhone || "",
     };
     try {
@@ -841,6 +871,7 @@ class Pilot {
         expires,
         rotate,
         skipped,
+        search,
         live,
         contacts,
         ...view
@@ -848,10 +879,11 @@ class Pilot {
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
       const car = driver ? u : await this.user(d);
       if (t.s === 1) {
+        if(!driver && search)view.search=progress(search);
         if(driver && needsFix(u)) view.confirmLocation=true;
         if(!driver)delete view.confirmLocation;
         view.offerUntil=t.direct?expires:Math.min(expires,rotate);
-        view.canQuote = driver && t.direct && !t.favorite && !t.tariff && t.km > 5 && !t.extra;
+        view.canQuote = !this.controlled && driver && t.direct && !t.favorite && !t.tariff && t.km > 5 && !t.extra;
         if (driver) {
           delete view.a;
           delete view.pin;
@@ -879,7 +911,7 @@ class Pilot {
         view.live = { ...position, remaining };
         if (!driver) view.gpsState = "live";
       }
-      if (t.s === 5) {
+      if (!this.controlled && t.s === 5) {
         const production = this.env.MW_PRODUCTION_MODE === "true";
         if (t.receiptCode) view.receiptCode = t.receiptCode;
         if (t.paymentRef) view.paymentRef = t.paymentRef;
@@ -911,6 +943,13 @@ class Pilot {
       if(t.s>=2 && t.s<=5)view.safety=await participant(this,t,u.role);
       out.trip = view;
     }
+    if(!driver&&!t){
+      const waiting=await this.pendingSearch(u.id);
+      if(waiting){
+        const {p,d,rev,search,skipped,expires,rotate,confirmLocation,...info}=waiting;
+        out.trip={...info,search:progress(search,true),offerUntil:expires};
+      }
+    }
     return out;
   }
   serves(point) {
@@ -920,7 +959,7 @@ class Pilot {
   guardArea() {
     this.guard("SELECT 1 WHERE COALESCE((SELECT rev FROM service_area WHERE id=1),0)=?",this.areaRev);
   }
-  async choices(u, q, price = quote(q), rate = this.rate) {
+  async choices(u, q, price = quote(q), rate = this.rate, range=5) {
     const fee = feeFor({...price,rate}),
       shared=q.pedicab==="shared",
       rows = await this.all(
@@ -940,13 +979,68 @@ class Pilot {
     // The private pair cannot enter the general pool, even during rotation,
     // direct selection, shared pedicab or group matching.
     const scoped=this.pair ? rows.filter(r=>(u.id===this.pair.passenger)===(r.id===this.pair.driver)) : rows;
-    const eligible=shared?await sharedAvailability(this,scoped,q,fee):scoped;
-    const choices=matchDrivers(eligible.map(checkedProfile),q,fee,price,paid)
+    // Older official schemas enforce one active ride per driver. Never
+    // migrate indexes in response to a booking.
+    const single=shared && this.controlled && await this.first("SELECT 1 FROM sqlite_master WHERE type='index' AND name='driver_active'");
+    const eligible=shared?await sharedAvailability(this,single?scoped.filter(r=>!r.busy):scoped,q,fee):scoped;
+    const choices=matchDrivers(eligible.map(checkedProfile),q,fee,price,paid,range)
       .filter(({d})=>this.serves(d.pin || points[d.zone]));
     if(q.pedicab==="exclusive")return choices.filter(x=>x.card.seats===5);
     return shared?choices.sort((a,b)=>Number(!!b.pool)-Number(!!a.pool)):choices;
   }
+  // A short-lived request has no driver until a real offer exists. Use the
+  // existing expiring key store so there is no schema change or fake account.
+  async pendingSearch(owner){
+    if(this.pendingOwner===owner)return this.waiting;
+    const row=await this.first("SELECT response FROM idempotency_keys WHERE owner=? AND op='dispatch' AND idem_key='pending' AND expires_at>?",owner,Date.now());
+    this.pendingOwner=owner;
+    return this.waiting=row && JSON.parse(row.response);
+  }
+  queueSearch(t){
+    this.pendingOwner=null;
+    t.search.next=Date.now()+9500;
+    this.add("DELETE FROM idempotency_keys WHERE owner=? AND op='dispatch' AND expires_at<=?",t.p,Date.now());
+    this.add("INSERT INTO idempotency_keys(owner,op,idem_key,status,response,created_at,expires_at) VALUES(?,'dispatch','pending',202,?,?,?)",t.p,json(t),Date.now(),t.expires);
+  }
+  removeSearch(t){
+    this.pendingOwner=null;
+    this.guard("SELECT 1 FROM idempotency_keys WHERE owner=? AND op='dispatch' AND idem_key='pending' AND json_extract(response,'$.id')=? AND json_extract(response,'$.search.next')=?",t.p,t.id,t.search.next);
+    this.add("DELETE FROM idempotency_keys WHERE owner=? AND op='dispatch' AND idem_key='pending'",t.p);
+  }
+  async selectPickup(list,q,search,owner){
+    if(!search)return list[0];
+    const eligible=list.filter(x=>x.km<=radius(search)&&!q.skipped?.includes(x.d.id));
+    if(search.compared||eligible.length<2||!this.session)return eligible[0];
+    search.compared=true;
+    const target=q.pin||q.pickupPos||points[q.a];
+    const pick=await fastest(eligible,x=>pickupSeconds(this.db,this.env,owner,this.session,
+      x.d.pin||points[x.d.zone],target,q.v));
+    return matchingReady(pick.d)?pick:null;
+  }
+  async resumeSearch(t){
+    const start=t.pin||t.pickupPos||points[t.a],end=t.destPin||t.destPos||points[t.b];
+    this.removeSearch(t);
+    if(!!t.testRide!==this.controlled||!this.serves(start)||!this.serves(end)||!!t.monetized!==!!this.enabled)return;
+    this.guardArea();
+    t.search.limit=Math.min(t.search.limit,limitFor(start,this.env));
+    const choices=await this.choices({id:t.p},t,t,t.rate,radius(t.search));
+    const pick=await this.selectPickup(choices,t,t.search,t.p);
+    const now=Date.now();
+    if(now>=t.expires)return;
+    if(!pick){this.queueSearch(t);return}
+    const {p,id,s,rev,d,...data}=t;
+    Object.assign(data,{km:pick.km,waived:pick.waived,confirmLocation:true,rotate:now+20000});
+    pick.d.lastOfferedAt=now;
+    this.save(pick.d);
+    this.add("INSERT INTO rides(id,p,d,stage,stamp,data,rev) VALUES(?,?,?,1,?,?,?)",id,p,pick.d.id,now,json(data),rev??0);
+    offer(this,{...data,id,d:pick.d.id});
+    this.audit("dispatch",id);
+  }
   async book(u, q) {
+    if(q.op==="request"){
+      this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM idempotency_keys WHERE owner=? AND op='dispatch' AND expires_at>?)",u.id,Date.now());
+      this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE p=? AND stage<6)",u.id);
+    }
     check(q.favorite == null || typeof q.favorite === "boolean");
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
     const pickupNote = typeof q.pickupNote === "string"
@@ -977,7 +1071,10 @@ class Pilot {
     check(pin(destPos), "Destination is outside Mati City.");
     check(this.serves(pickupPos),"Pickups are paused in this barangay. Choose another pickup.");
     check(this.serves(destPos),"Drop-offs are paused in this barangay. Choose another destination.");
-    if(q.op==="request")this.guardArea();
+    if(q.op==="request"){
+      this.guardArea();
+      if(this.controlled)check(q.method==="Test" && !this.enabled && this.roadFares,"Test booking unavailable.",403);
+    }
     if(group)check(!q.target&&!q.favorite&&!q.carSeats&&["fareQuote","request"].includes(q.op),"Check the Group Ride fare first.");
     if(q.pedicab==="shared")check(!q.pin,"Choose a named pickup for a shared pedicab.");
     check(!q.groupPlan||group);
@@ -991,7 +1088,7 @@ class Pilot {
     if (q.op === "fareQuote") {
       check(policy,"No approved tariff is active for this vehicle.");
       check(q.consent===true,"Confirm road-distance calculation first.");
-      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:pickupPos,to:destPos,vehicle:q.v,destId:q.b});
+      const road=await requestFareDistance(this.db,this.env,{owner:u.id,session:this.session,from:pickupPos,to:destPos,vehicle:q.v,destId:q.b,includePath:q.includePath===true&&!group});
       if(group){
         const {invoice}=await planGroup(this,u,q,policy,road);
         const groupPlan=JSON.stringify(invoice);
@@ -999,17 +1096,18 @@ class Pilot {
         return {invoice,groupPlan,priceQuote};
       }
       const offer=await makeFareOffer(this.env.MW_PEPPER,this.session,q,policy,this.settingRev,road.meters,road.minutes);
-      return {...priceFor(policy,road.meters,q.pedicab==="exclusive"?5:q.n,this.rate,road.minutes),priceQuote:offer};
+      return {...priceFor(policy,road.meters,q.pedicab==="exclusive"?5:q.n,this.rate,road.minutes),priceQuote:offer,roadPath:road.roadPath};
     }
     const reading=q.op==="preview"||q.op==="discover";
     const price=policy ? reading ? {...legacy,feeCents:0,tariffPending:true} :
       await verifyFareOffer(this.env.MW_PEPPER,this.session,q,policy,this.settingRev,this.rate) : legacy;
     check(reading || policy || q.priceQuote==null,"Fare rules changed. Check the fare again.");
     if(group){
-      check(policy&&q.method==="Cash"&&typeof q.groupPlan==="string","Use cash for each car on one invoice.");
+      check(policy&&q.method===(this.controlled?"Test":"Cash")&&typeof q.groupPlan==="string","Use cash for each car on one invoice.");
       const {invoice,legs}=await planGroup(this,u,q,policy,q.priceQuote);
       check(JSON.stringify(invoice)===q.groupPlan,"Available cars changed. Review the new price before booking.");
-      await prepareDispatch(this);
+      if(this.controlled)check(await this.first("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='protect_assignment_0'"),"Multiple cars are unavailable. Book one vehicle at a time.");
+      else await prepareDispatch(this);
       const groupId=id(),now=Date.now();
       this.guardFare(q,policy,saved);
       for(const [carIndex,{car,pick,price:standard}] of legs.entries()){
@@ -1017,13 +1115,13 @@ class Pilot {
         const data={...standard,groupId,carIndex,carCount:legs.length,groupPercent:invoice.percent,
           fullCents:standard.tariff.fareCents,discountCents:car.subsidy,fare,
           a:q.a,b:q.b,v:0,n:car.passengers,carSeats:car.size,exclusive:true,
-          method:"Cash",pin:q.pin||null,custom:!!q.pin,
+          method:q.method,...(this.controlled?{testRide:true}:{}),pin:q.pin||null,custom:!!q.pin,
           ...(q.destPin ? { destPin: q.destPin } : {}),
           ...(resolvedA && !q.pin ? { pickupPos: resolvedA.point, pickupLabel: resolvedA.name } : {}),
           ...(resolvedB && !q.destPin ? { destPos: resolvedB.point, destLabel: resolvedB.name } : {}),
           ...(pickupNote ? { pickupNote } : {}),
-          rate:this.rate,km:pick.km,confirmLocation:needsFix(pick.d),
-          receiptCode:await receiptCodeFor(this.env.MW_PEPPER,tid,fare,"Cash"),
+          rate:this.rate,km:pick.km,confirmLocation:this.controlled||needsFix(pick.d),
+          receiptCode:this.controlled?undefined:await receiptCodeFor(this.env.MW_PEPPER,tid,fare,"Cash"),
           ...(this.enabled?{monetized:true,waived:pick.waived}:{}),direct:true,expires:now+120000};
         pick.d.lastOfferedAt=now;
         this.save(pick.d);
@@ -1033,8 +1131,11 @@ class Pilot {
       this.audit("groupRequest",groupId,invoice);
       return this.finishBooking(u,q);
     }
-    const choices = await this.choices(u, q, price),
-      pick = choices.find((x) => q.target == null || x.card.ref === q.target);
+    const search=q.op==="request" && q.progressive===true && q.target==null && q.pedicab!=="shared"
+      ? {started:Date.now(),limit:limitFor(pickupPos,this.env)} : null;
+    const choices = await this.choices(u,q,price,this.rate,search?radius(search):5);
+    const pick=search?await this.selectPickup(choices,{...q,skipped:[]},search,u.id):
+      choices.find((x) => q.target == null || x.card.ref === q.target);
     if (q.op === "preview" || q.op === "discover") {
       const card = pick?.card;
       if (card?.tag && card.tag !== q.known)
@@ -1064,17 +1165,17 @@ class Pilot {
       if (cached) return cached;
     }
     check(
-      pick && PAY_METHODS.includes(q.method),
+      (pick || search) && (this.controlled?q.method==="Test":PAY_METHODS.includes(q.method)),
       q.favorite === true ? "Your favorite driver is unavailable. Choose another driver or find a nearby ride." : "Driver unavailable. Select again.",
     );
     if(q.pedicab==="shared"){
-      await prepareDispatch(this);
+      if(!this.controlled)await prepareDispatch(this);
       this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE d=? AND stage BETWEEN 3 AND 5)",pick.d.id);
       if(pick.pool)this.guard("SELECT 1 FROM rides WHERE d=? AND stage<3 AND json_extract(data,'$.pool')=?",pick.d.id,pick.pool);
     }
     const { a, b, v, n, method } = q,
       tid = id();
-    const receiptCode = await receiptCodeFor(this.env.MW_PEPPER, tid, price.fare, method);
+    const receiptCode = this.controlled ? undefined : await receiptCodeFor(this.env.MW_PEPPER, tid, price.fare, method);
     const data = {
       a,
       b,
@@ -1084,6 +1185,7 @@ class Pilot {
       ...(v === 2 ? {payMode:q.payMode ?? "group",pedicab:q.pedicab} : {}),
       ...(q.pedicab==="shared"?{pool:poolId(pick)}:{}),
       method,
+      ...(this.controlled?{testRide:true}:{}),
       receiptCode,
       pin: q.pin || null,
       custom: !!q.pin,
@@ -1093,14 +1195,21 @@ class Pilot {
       ...(pickupNote ? { pickupNote } : {}),
       ...price,
       rate: this.rate,
-      ...(this.enabled ? {monetized:true,waived:pick.waived} : {}),
+      ...(this.enabled ? {monetized:true,waived:pick?.waived} : {}),
       direct: !!q.target || q.pedicab==="shared",
       ...(q.favorite === true ? { favorite: true } : {}),
-      km: pick.km,
-      confirmLocation: needsFix(pick.d),
-      expires: Date.now() + (q.favorite === true ? FAVORITE_POLICY.responseSeconds * 1000 : 600000),
-      rotate: Date.now() + 45000,
+      km: pick?.km,
+      ...(search?{search}:{}),
+      confirmLocation: pick && (this.controlled||needsFix(pick.d)||!!search),
+      expires: search ? search.started+120000 : Date.now() + (q.favorite === true ? FAVORITE_POLICY.responseSeconds * 1000 : 600000),
+      rotate: Date.now() + 20000,
     };
+    if(!pick){
+      this.guardFare(q,policy,saved);
+      this.queueSearch({...data,id:tid,p:u.id,s:1});
+      this.audit("search",tid);
+      return this.finishBooking(u,q);
+    }
     pick.d.lastOfferedAt = Date.now();
     this.save(pick.d);
     this.guardFare(q,policy,saved);
@@ -1132,9 +1241,11 @@ class Pilot {
     }
     return resultState;
   }
-  close(t, d, paid, passenger) {
+  close(t, d, paid, passenger, deferDriverSave=false) {
+    check(!!t.testRide===this.controlled && (!this.controlled || (t.method==="Test" && !t.monetized)), "Ride mode mismatch.",403);
     const now = Date.now();
     const closed = closedRide(t, d, paid, passenger);
+    if(this.controlled)closed.testRide=true;
     if (paid) {
       const commissionCents = t.monetized && t.waived ? 0 : feeFor(t);
       if(t.monetized){
@@ -1143,9 +1254,9 @@ class Pilot {
         if(t.waived) closed.rate=0;
         serviceFee(this,d,t,commissionCents);
       }else{
-        if(t.discountCents)this.money(d,t.discountCents,"Group Ride discount credit","group-"+t.id);
-        this.money(d, -commissionCents, "Ride commission", t.id);
-        this.save(d);
+        if(!this.controlled&&t.discountCents)this.money(d,t.discountCents,"Group Ride discount credit","group-"+t.id);
+        this.money(d, -commissionCents, this.controlled?"Test ride commission":"Ride commission", this.controlled?"test-ride-"+t.id:t.id);
+        if(!deferDriverSave)this.save(d);
       }
       this.add(
         "INSERT INTO links(p,d,link) VALUES(?,?,?) ON CONFLICT(p,d) DO NOTHING",
@@ -1175,7 +1286,13 @@ class Pilot {
           tariffVersion: t.tariff?.version || null,
         },
       };
-      this.add(
+      if(this.controlled){
+        closed.receipt.testRide=true;
+        closed.receipt.amountPaidCents=0;
+        delete closed.receipt.settledAt;
+        closed.receipt.completedAt=now;
+        this.audit("testRideCompleted",t.id,{testCreditsUsed:commissionCents});
+      }else this.add(
         `INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at)
          VALUES(?,?,?,'manual',?,?,'settled',?,?,?)
          ON CONFLICT(ride) DO UPDATE SET status='settled',amount_cents=excluded.amount_cents,updated_at=excluded.updated_at,
@@ -1184,7 +1301,7 @@ class Pilot {
         json({ paymentRef: t.paymentRef || null, settledAt: now }),
         now, now,
       );
-    } else {
+    } else if(!this.controlled) {
       this.add(
         "UPDATE payment_intents SET status='cancelled',updated_at=? WHERE ride=? AND status IN ('pending','offered')",
         now, t.id,
@@ -1196,24 +1313,41 @@ class Pilot {
     if(t.groupId){await this.cancelAssignment(t);return}
     if (!t.direct && t.expires > Date.now() && !t.extra) {
       const skipped = [...(t.skipped || []), t.d];
-      const candidate = (await this.choices({ id: t.p }, t, t, t.rate)).find(
+      if(t.search){
+        const start=t.pin||t.pickupPos||points[t.a];
+        if(!this.serves(start)||!this.serves(t.destPin||t.destPos||points[t.b])){
+          this.close(t,d,false);return;
+        }
+        t.search.limit=Math.min(t.search.limit,limitFor(start,this.env));
+        this.guardArea();
+      }
+      const candidate = (await this.choices({ id: t.p }, t, t, t.rate,t.search?radius(t.search):5)).find(
         (r) => !skipped.includes(r.d.id) && (t.monetized ? r.waived || (r.d.serviceCents||0)>=feeFor(t) : r.d.balance >= feeFor(t)),
       );
       if (candidate) {
         candidate.d.lastOfferedAt = Date.now();
         this.save(candidate.d);
-        offer(this,{...t,d:candidate.d.id,rotate:Date.now()+45000});
+        offer(this,{...t,d:candidate.d.id,rotate:Date.now()+20000});
         this.store({
           ...t,
           d: candidate.d.id,
           ...(t.monetized ? {waived:candidate.waived} : {}),
           skipped,
           km: candidate.km,
-          confirmLocation: needsFix(candidate.d),
-          rotate: Date.now() + 45000,
+          confirmLocation: this.controlled||needsFix(candidate.d)||!!t.search,
+          rotate: Date.now() + 20000,
         });
         notify(this,t.p,"search",t.id,"Finding another driver","Your request is still active.",1,t.expires);
         this.audit("reassign", t.id);
+        return;
+      }
+      if(t.search){
+        // Release only the unaccepted offer. Preserve its request and skipped
+        // drivers atomically. A concurrent accept/cancel invalidates this guard.
+        this.guard("SELECT 1 FROM rides WHERE id=? AND stage=1 AND rev=?",t.id,t.rev);
+        this.add("DELETE FROM rides WHERE id=? AND stage=1 AND rev=?",t.id,t.rev);
+        const {d:previous,rev,...pending}=t;
+        this.queueSearch({...pending,skipped,rev:rev+1});
         return;
       }
     }
@@ -1333,7 +1467,7 @@ class Pilot {
       await this.recordAuthEvent(u.id, "passkey_added", { method: "webauthn", ip });
       await sendAccountSecurityEmail(this, {
         owner: u.id, role: u.role, name: u.name, event: "passkey_added",
-        deviceLabel: parseDeviceLabel(this.userAgent), detailText: added.label, critical: false,
+        deviceLabel: parseDeviceLabel(this.userAgent), detailText: added.label, critical: true,
       });
       return added;
     }
@@ -1367,7 +1501,32 @@ class Pilot {
       this.cookies.push(browserCookie(this.browser.selector, "", 0));
       return this.bindBrowser(result, this.browser.persistent, row.sessionExpiry - Date.now());
     }
+    // Grant missing welcome credits for previously approved drivers once.
+    // Account revision and unique wallet event protect concurrent logins.
+    if(this.controlled && driver && ["get","online"].includes(op) && approved(u) && !u.welcomeTestCreditAt){
+      if(u.balance===0 && !await this.first("SELECT 1 FROM wallet WHERE driver=? LIMIT 1",u.id))
+        this.money(u,50000,"Welcome test credits","welcome-test-"+u.id);
+      u.welcomeTestCreditAt=Date.now();
+      this.save(u);
+      await this.commit();
+      u.rev++;
+    }
     let t = await this.active(u);
+    if(!driver&&!t&&(op==="get"||op==="cancel")){
+      const pending=await this.pendingSearch(u.id);
+      if(pending&&op==="cancel"){
+        check(q.id===pending.id&&q.s===1);
+        this.removeSearch(pending);
+        this.audit("cancelSearch",pending.id);
+        await this.commit();
+        return this.state(u);
+      }
+      if(pending&&pending.search.next<=Date.now()){
+        await this.resumeSearch(pending);
+        await this.commit();
+        t=await this.active(u);
+      }
+    }
     if(op==="shiftFix"){
       const now=Date.now();
       if(!driver || !online(u) || t || u.shiftSession!==this.session ||
@@ -1379,7 +1538,7 @@ class Pilot {
         this.save(u);await this.commit();
         return {stop:true};
       }
-      if(fix.time>(u.matchingAt||0) && now-u.matchingWrittenAt>=MATCH_WRITE){
+      if(plausible(u,fix) && fix.time>(u.matchingAt||0) && now-u.matchingWrittenAt>=MATCH_WRITE){
         storeMatching(u,fix,now);
         // Without a live push registration never advertise a background device.
         const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>?",u.id,this.session,now);
@@ -1479,7 +1638,7 @@ class Pilot {
           // Use existing polls and limit writes to one per 15 seconds.
           // No passenger location is collected by this operation.
           const fix = !t && u.matchingSource === "gps" ? matchingFix(q.matchingFix, now) : null;
-          if (fix && fix.time > (u.matchingAt || 0) &&
+          if (fix && plausible(u,fix) && fix.time > (u.matchingAt || 0) &&
               now - (u.matchingWrittenAt || 0) >= MATCH_WRITE) {
             storeMatching(u, fix, now);
             changed = true;
@@ -1520,7 +1679,11 @@ class Pilot {
       }
       const endedDigest = this.session;
       this.add(op==="logoutAll"?"DELETE FROM alert_devices WHERE owner=?":"DELETE FROM alert_devices WHERE session=?",op==="logoutAll"?u.id:this.session);
-      if (op === "logoutAll") this.add("DELETE FROM sessions WHERE owner=?", u.id);
+      if (op === "logoutAll") {
+        this.add("DELETE FROM sessions WHERE owner=?", u.id);
+        notify(this, u.id, "security", u.id, "All devices signed out",
+          "All sessions for this profile have ended.", null, Date.now()+DAY, id());
+      }
       else this.add("DELETE FROM sessions WHERE digest=?", this.session);
       this.session = null;
       this.audit(op, u.id);
@@ -1530,7 +1693,7 @@ class Pilot {
           await this.recordAuthEvent(u.id, "sessions_revoked", { method: "logout_all", ip, clearMeta: true });
           await sendAccountSecurityEmail(this, {
             owner: u.id, role: u.role, name: u.name, event: "sessions_revoked",
-            deviceLabel: parseDeviceLabel(this.userAgent), critical: false,
+            deviceLabel: parseDeviceLabel(this.userAgent), critical: true,
           });
         } else if (endedDigest) {
           await this.sql("DELETE FROM session_meta WHERE digest=?", endedDigest).run();
@@ -1692,10 +1855,12 @@ class Pilot {
       check(r && !r.stars && integer(q.stars, 1, 5));
       const d = await this.user(r.d);
       const ratedAt = Date.now();
-      d.votes++;
-      d.sum += q.stars;
-      recordCompletedRating(d, q.stars, ratedAt);
-      this.save(d);
+      if(!r.testRide){
+        d.votes++;
+        d.sum += q.stars;
+        recordCompletedRating(d, q.stars, ratedAt);
+        this.save(d);
+      }
       this.guard("SELECT 1 FROM rides WHERE id=? AND rev=?", r.id, r.rev);
       this.add(
         "UPDATE rides SET data=json_set(data,'$.stars',?,'$.ratedAt',?),rev=rev+1 WHERE id=?",
@@ -1830,6 +1995,13 @@ class Pilot {
         check(PAYMENT_REF_RE.test(ref), "Enter a valid 4–24 character payment reference.");
         q.paymentRef = ref;
       }
+      if(this.controlled && ["accept","advance"].includes(op)){
+        check(t.testRide && t.method==="Test" && !t.monetized && driver,"Only test rides are available.",403);
+        if(op==="accept"||t.s<=3){
+          check(approved(d)&&d.balance>=feeFor(t),"Driver approval or test credits unavailable.",403);
+          this.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?",d.id,d.rev);
+        }
+      }
       if(t.groupId && op==="advance"){
         this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE p=? AND stage=1)",t.p);
         check(!(await this.members(t)).some(r=>r.s===1),"Wait for all drivers to accept.");
@@ -1852,6 +2024,10 @@ class Pilot {
         for(const peer of peers){
           if(peer.id===t.id)continue;
           transition(peer,d,true,q);
+          if(this.controlled && peer.s===5){
+            this.close(peer,d,true,(await this.user(peer.p)).name,true);
+            continue;
+          }
           if(peer.s===5){
             this.add("INSERT INTO payment_intents(id,ride,method,provider,amount_cents,receipt_code,status,metadata,created_at,updated_at) VALUES(?,?,?,'manual',?,?,'pending','{}',?,?)",
              id(),peer.id,peer.method,Math.round(peer.fare*100),peer.receiptCode,Date.now(),Date.now());
@@ -1861,7 +2037,9 @@ class Pilot {
       }
       if(driver && op==="accept" && t.s===1 && (t.confirmLocation || needsFix(d))){
         const fix=matchingFix(q.matchingFix);
-        check(fix && this.serves(fix.pos) && distance(d.parkPoint || d.pin || points[d.zone],fix.pos)<=0.25,
+        check(fix && this.serves(fix.pos) &&
+          (!t.search||distance(fix.pos,t.pin||t.pickupPos||points[t.a])<=radius(t.search)) &&
+          distance(d.parkPoint || d.pin || points[d.zone],fix.pos)<=0.25,
           "Confirm GPS near your waiting point or decline this request.");
         storeMatching(d,fix);
         d.seen=Date.now();
@@ -1872,14 +2050,15 @@ class Pilot {
         endParking(d);
         this.save(d);
       }
-      if(t.s!==prevStage)status(this,t,d);
+      const finishTest=this.controlled && op==="advance" && prevStage===4 && t.s===5;
+      if(t.s!==prevStage&&!finishTest)status(this,t,d);
       if (op === "approvePickup") {
         t.receiptCode = await receiptCodeFor(this.env.MW_PEPPER, t.id, t.fare, t.method);
       }
       if (op === "offerPayment" && q.paymentRef) {
         t.paymentRef = q.paymentRef;
       }
-      if (result === "settle") this.close(t, d, true, (await this.user(t.p)).name);
+      if (finishTest || result === "settle") this.close(t, d, true, (await this.user(t.p)).name);
       else if (result === "cancel") await this.cancelAssignment(t);
       else if (result === "skip") await this.rotate(t, d);
       else {
@@ -1965,7 +2144,7 @@ class Pilot {
       },
     );
     const totals = await this.first(
-      "SELECT count(*) AS n, coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE json_extract(data,'$.fare') END),0) AS gross,coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate'))) END),0) AS fees FROM rides WHERE stage=6",
+      "SELECT count(*) AS n, coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE json_extract(data,'$.fare') END),0) AS gross,coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate'))) END),0) AS fees FROM rides WHERE stage=6 AND coalesce(json_extract(data,'$.testRide'),0)=0",
     );
     const generatedAt = Date.now();
     const today = Math.floor((generatedAt + PHT_OFFSET) / DAY);
@@ -1974,7 +2153,7 @@ class Pilot {
       `SELECT CAST((stamp + ?) / ? AS INTEGER) AS day,
               sum(stage=6) AS settled, sum(stage=7) AS cancelled
        FROM rides
-       WHERE stage>=6 AND stamp>=? AND stamp<=?
+       WHERE stage>=6 AND coalesce(json_extract(data,'$.testRide'),0)=0 AND stamp>=? AND stamp<=?
        GROUP BY day`,
       PHT_OFFSET, DAY, firstDay * DAY - PHT_OFFSET, generatedAt,
     );
@@ -2310,6 +2489,10 @@ class Pilot {
       persistent ? Math.max(0, Math.floor(remaining / 1000)) : null));
     return {...result, token: (persistent ? "mwp." : "mwt.") + selector};
   }
+  ownerSession(token) {
+    if (this.env.dedicatedAdmin) return "admin:" + this.env.officialOwner + ":" + token;
+    return token;
+  }
   async route(request, path) {
     this.cookies = [];
     this.noticeCookies = request.headers.get("Cookie") || "";
@@ -2344,12 +2527,33 @@ class Pilot {
     check(q?.s == null || Number.isSafeInteger(q.s));
     check(q?.stars == null || Number.isSafeInteger(q.stars));
     check(q && typeof q.op === "string" && q.op.length < 32);
-    if (this.env.OFFICIAL_DB) check(!disabledOperations.has(q.op), "Bookings and payments are unavailable.", 403);
+    // Keep legacy clients and payment operations fail-closed. Only an
+    // explicit test request can reach the official dispatch path.
+    if (this.controlled) {
+      check(!disabledOperations.has(q.op) && !["proposePickup","roadside"].includes(q.op)
+        && q.paymentRef == null, "Only test rides are available. No payments are accepted.", 403);
+    }
+    if (q.op === "requestTestRide") {
+      check(this.controlled && path==="/api/pilot" && q.role==="passenger" &&
+        q.method==="Test" && q.monetized==null && q.payment==null && q.provider==null &&
+        q.payMode!=="each", "Choose a test ride without payment.", 403);
+      q.op="request";
+      if(q.target==null)q.progressive=true;
+    }
     check((path === "/api/pilot/verification") === (q.op === "submitVerification"), "Use the driver verification form.");
     let token =
       request.headers
         .get("Authorization")
         ?.match(/^Bearer ([a-zA-Z0-9._-]+)$/)?.[1] || "";
+    // Only the verified admin host maps /session to this internal route.
+    if (this.env.dedicatedAdmin && this.env.dedicatedSession) {
+      check(path === "/admin/placements" && this.env.ownerGateway &&
+        ["unlock", "list", "ownerBegin", "ownerRegister", "safetyCount"].includes(q.op) &&
+        typeof q.sessionProof === "string" && /^[a-zA-Z0-9._-]*$/.test(q.sessionProof),
+        "Owner sign-in required.", 403);
+      token = q.sessionProof;
+      delete q.sessionProof;
+    }
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     const { MW_ADMIN_KEY: key, MW_PEPPER: pepper, MW_MEDIA: media } = this.env;
     check(
@@ -2373,16 +2577,19 @@ class Pilot {
         if(this.pair && ((row.p===this.pair.passenger)!==(row.d===this.pair.driver)))continue;
         const pilot=new Pilot(this.env);
         pilot.pair=this.pair;
-        const area=await pilot.first("SELECT paused FROM service_area WHERE id=1");
+        const area=await pilot.first("SELECT paused,rev FROM service_area WHERE id=1");
+        pilot.areaRev=area?.rev||0;
         pilot.paused=new Set(JSON.parse(area?.paused || "[]"));
         pilot.actor="dispatch";
         const config=await pilot.first("SELECT enabled FROM revenue_config WHERE id=1");
-        pilot.enabled=config?.enabled===1;
+        pilot.enabled=!pilot.controlled && config?.enabled===1;
         try{
           await pilot.rotate(trip(row),await pilot.user(row.d));
           await pilot.commit();
         }catch(error){if(error.status!==409)throw error}
       }
+      // Remove expired pickup coordinates even if the passenger never returns.
+      await this.sql("DELETE FROM idempotency_keys WHERE rowid IN (SELECT rowid FROM idempotency_keys WHERE expires_at<=? AND op='dispatch' LIMIT 25)",now).run();
       // Bound background work on the free plan. Reuse the existing alert clock.
       if(new Date(now).getUTCMinutes()%15===0){
         const day=new Date(now).toISOString().slice(0,10);
@@ -2414,7 +2621,9 @@ class Pilot {
     if (path === "/admin/placements") {
       if (this.env.OFFICIAL_DB) {
         if (this.env.ownerGateway) {
-          this.env.officialOwner=await pinned(this);
+          const identity = await pinned(this);
+          check(this.env.dedicatedAdmin && identity === this.env.officialOwner,"Owner sign-in required.",403);
+          this.env.officialOwner=identity;
           if(q.op==="ownerBegin" || q.op==="ownerRegister"){
             await this.throttle(ip);
             if(q.op==="ownerRegister"){
@@ -2443,18 +2652,24 @@ class Pilot {
         if (this.env.ownerGateway && q.credential) {
           await ownerFinish(this,this.env.officialOwner,q);
         } else {
-        if(this.env.ownerGateway)check(await this.first("SELECT 1 FROM official_owner_key WHERE owner=?",this.env.officialOwner),"Finish owner setup first.",403);
-        const adminBucket = await this.throttleAccount("admin", this.env.ownerGateway?"owner-backup":"console");
-        if (!equal(key, token)) {
-          await this.recordAuthFailure(adminBucket);
-          check(false, "Check your admin key.", 403);
-        }
-        this.clearAuthFailures(adminBucket);
+          // The dedicated entry has already verified the Access JWT and pinned owner.
+          // A backup login never creates or replaces a passkey.
+          const backup = this.env.ownerGateway;
+          if (backup) check(this.env.dedicatedAdmin && this.env.officialOwner &&
+            q.credential === undefined && q.challenge === undefined,
+            "Owner sign-in required.",403);
+          const adminBucket = await this.throttleAccount("admin", backup ? "owner-backup" : "console");
+          if (!equal(key, token)) {
+            await this.recordAuthFailure(adminBucket);
+            check(false, "Check your admin key.", 403);
+          }
+          this.clearAuthFailures(adminBucket);
+          if (backup) this.audit("ownerBackupVerified", "console");
         }
         const session = id() + id();
         this.add(
           "INSERT INTO owners VALUES(?,?)",
-          await sign(key,this.env.ownerGateway?"apex:"+session:session),
+          await sign(key,this.ownerSession(session)),
           Date.now() + 900000,
         );
         this.add("DELETE FROM owners WHERE expires<=?", Date.now());
@@ -2481,7 +2696,7 @@ class Pilot {
         check(/^[a-f0-9]{32}$/.test(secret || ""), "Unlock the console again.", 403);
         token = token.slice(4) + secret;
       }
-      const digest = await sign(key,this.env.ownerGateway?"apex:"+token:token);
+      const digest = await sign(key,this.ownerSession(token));
       // Only a deliberate interaction renews access. Dashboard reads never do.
       if (selector && q.op === "activity") {
         const now = Date.now();
@@ -2515,7 +2730,7 @@ class Pilot {
           digest,
           Date.now(),
         );
-      if(q.op==="ownerPair" && this.env.OFFICIAL_DB && !this.env.ownerGateway)return issuePair(this);
+      if(q.op==="ownerPair" && this.env.OFFICIAL_DB && (!this.env.ownerGateway || this.env.dedicatedAdmin === true))return issuePair(this);
       if(q.op.startsWith("alert")){
 
         return center(this,q,"admin","admin",digest,owner.expires);
@@ -2691,22 +2906,9 @@ export default {
     const url = new URL(request.url);
     let path = official ? url.pathname.replace(/^\/api\/app(?=\/|$)/,'/api/pilot') : url.pathname;
     const appDomain = url.hostname === "app.matiwheels.com";
-    // Keep /admin on the private origin. The apex proxy can reach only
-    // these static files and the authenticated session handler.
-    if (official && appDomain && path.startsWith('/api/owner/')) {
-      if(request.headers.get('X-MW-Console')!=='apex')return new Response(null,{status:404});
-      const asset = path.slice('/api/owner/'.length);
-      if (request.method === 'GET') {
-        const shared = ['alerts.js','coverage.js','locations.js','sessions.js','tariff-preview.js'];
-        const consoleFiles = ['owner-login.js','admin.js','revenue-ui.js','simulation.js',''];
-        if (!shared.includes(asset) && !consoleFiles.includes(asset)) return new Response(null,{status:404});
-        return env.ASSETS.fetch(new Request(url.origin+(shared.includes(asset)?'/':'/admin/')+asset));
-      }
-      if (asset!=='placements' || request.method!=='POST' ||
-          request.headers.get('Origin')!==url.origin ||
-          request.headers.get('X-MW-Browser')!=='1') return new Response(null,{status:403});
-      env={...env,ownerGateway:true};
-    }
+    // Only the dedicated admin entry and the protected recovery origin handle owner operations.
+    if (official && appDomain && path.startsWith('/api/owner'))
+      return new Response(null,{status:404,headers:{'Cache-Control':'private, no-store'}});
     if (appDomain && (path.startsWith("/admin") || path === "/api/v2/webhooks/payment"))
       return new Response("Not found", { status: 404 });
     if (official && env.officialOwner && path==="/admin/readiness") {
@@ -2729,7 +2931,6 @@ export default {
         },
       });
     }
-    if (env.ownerGateway) path="/admin/placements";
     if (!["/api/pilot", "/api/pilot/photo", "/api/pilot/verification", "/admin/placements", "/api/v2/webhooks/payment"].includes(path))
       return env.ASSETS.fetch(request);
     const headers = {
