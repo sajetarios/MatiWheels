@@ -31,7 +31,7 @@ function installPlaceSearch(){
   <button type="button" class="placeFavBtn" aria-label="Save place to favorites">☆ Save</button>
  </div>
  <div class="placeFilters" role="group" aria-label="Filter places"></div>
- <div class="placeQuick" hidden></div>
+
  <small role="status" aria-live="polite"></small><div class="placeResults"></div>
  <div class="placeSourceRow"><small class="placeSource">Selecting a destination sends both stops to the routing service for a road preview. Area and street pins are approximate. © OpenStreetMap contributors</small><button type="button" class="placeSuggestBtn">Suggest place</button></div>`
  $('form').prepend(box)
@@ -82,10 +82,27 @@ function installPlaceSearch(){
 
  const input=box.querySelector('input'),status=box.querySelector('[role=status]'),results=box.querySelector('.placeResults')
  const tabs=[...box.querySelectorAll('.placeTabs button')],filters=box.querySelector('.placeFilters'),fields={}
- const brgySelect=box.querySelector('.placeBarangay'),pinBtn=box.querySelector('.placePinBtn'),favBtn=box.querySelector('.placeFavBtn'),quick=box.querySelector('.placeQuick')
+ const brgySelect=box.querySelector('.placeBarangay'),pinBtn=box.querySelector('.placePinBtn'),favBtn=box.querySelector('.placeFavBtn')
  let field,category='all',barangay='all'
 
  function populateBarangays(){
+  // Add passenger search aliases on initial load and after catalog updates.
+  for(const entry of index.entries){
+   const aliases=[]
+   if(/^(School|College|University|Hospital)/.test(entry.category)){
+    const initials=entry.name.split(/[^A-Za-z0-9]+/).filter(Boolean).map(word=>word[0]).join('')
+    if(initials.length>=3)aliases.push(initials)
+   }
+   if(/^Saint /i.test(entry.name))aliases.push(entry.name.replace(/^Saint /i,'St '))
+   if(entry.name.includes(' '))aliases.push(entry.name.replace(/ +/g,''))
+   for(const alias of aliases){
+    const key=globalThis.matiPlaceSearch.normalize(alias)
+    if(!entry.nameKeys.includes(key)){
+     entry.nameKeys.push(key)
+     entry.tokens.push(...key.split(' '))
+    }
+   }
+  }
   const prev=brgySelect.value||'all'
   brgySelect.replaceChildren(new Option('All 26 barangays','all'))
   for(const b of index.barangays()){
@@ -206,7 +223,7 @@ function installPlaceSearch(){
   if(favorites.includes(id))favorites=favorites.filter(x=>x!==id)
   else favorites=[id,...favorites].slice(0,10)
   saveIds(FAV_KEY,favorites)
-  syncFavBtn();renderQuick()
+  render()
  }
  box.querySelector('.placeSuggestBtn').onclick=()=>{
   suggestPoint=draft||destDraft||(pickup.mode==='manual'&&stops[+$('a').value])
@@ -216,55 +233,87 @@ function installPlaceSearch(){
   suggestStatus.textContent=''
   suggestDialog.showModal()
  }
- function renderQuick(){
-  quick.replaceChildren()
-  if(input.value.trim()||category!=='all'||barangay!=='all'){quick.hidden=true;return}
-  const from=origin()
-  const sections=[]
-  const favEntries=favorites.map(id=>index.get(id)).filter(Boolean).slice(0,5)
-  if(favEntries.length)sections.push(['★ Favorites',favEntries])
-  const recEntries=recents.map(id=>index.get(id)).filter(Boolean).slice(0,4)
-  if(recEntries.length)sections.push(['Recent',recEntries])
-  if(from){
-   const nearEntries=index.nearby(from,4)
-   if(nearEntries.length)sections.push(['Nearby landmarks',nearEntries])
-  }
-  quick.hidden=!sections.length
-  for(const [title,list] of sections){
-   const row=document.createElement('div');row.className='placeQuickGroup'
-   const lbl=document.createElement('span');lbl.className='placeQuickTitle';lbl.textContent=title
-   const chips=document.createElement('div');chips.className='placeQuickChips'
-   for(const entry of list){
-    const chip=document.createElement('button')
-    chip.type='button';chip.className='placeChip'
-    const d=from?index.distanceText(entry,from):''
-    chip.textContent=entry.name+(d?' · '+d:'')
-    chip.onclick=()=>selectEntry(entry)
-    chips.append(chip)
-   }
-   row.append(lbl,chips);quick.append(row)
-  }
- }
+ // Address-only suggestions never receive a ride ID. The passenger sets the entrance.
+ const school='Davao Oriental Institute of Technology'
+ const avenue=globalThis.matiLocations.find(row=>row[0]==='Don Mariano Marcos Avenue')
+ const hints=avenue&&globalThis.matiPlaceSearch.create([], {overrides:[{
+  id:0,name:school,category:'College',lat:avenue[1],lon:avenue[2],
+  aliases:['DOIT','DOIT College of Mati','D.O.I.T.','Engineering school'],
+  address:'Don Mariano Marcos Avenue, Sainz'
+ }]})
  function render(){
-  const from=origin(),{matches,similar}=index.search(input.value,{category,barangay,origin:from})
+  const from=origin(),query=input.value.trim(),options={category,barangay,origin:from}
+  const search=index.search(query,options)
+  const browse=!query&&category==='all'&&barangay==='all'
+  const ordered=[],seen=new Set()
+  function group(title,entries){
+   let first=true
+   for(const entry of entries){
+    if(!entry||entry.ids.some(id=>seen.has(id)))continue
+    entry.ids.forEach(id=>seen.add(id))
+    ordered.push({entry,title:first?title:''})
+    first=false
+   }
+  }
+  if(browse){
+   group('Favorites',favorites.slice(0,5).map(id=>index.get(id)))
+   group('Recent',recents.slice(0,3).map(id=>index.get(id)))
+  }
+  const hint=hints?.search(query,options)
+  if((query.length>=2||category==='schools')&&hint?.matches.length&&!hint.similar&&
+     !index.entries.some(e=>/^(doit college|davao oriental institute of technology)/i.test(e.name))){
+   ordered.push({hint:true})
+  }
+  group(browse?(from?'Nearby':'All places'):'',/^doit$/i.test(query)?search.matches.filter(e=>e.category!=='Doityourself'):search.matches)
+  if(ordered[0]?.hint&&query&&!/^(doit|d\.o|davao oriental inst|engineering school)/i.test(query)){
+   const suggestion=ordered.shift()
+   ordered.splice(Math.min(ordered.length,4),0,suggestion)
+  }
+  const matches=ordered
   for(const button of filters.children)button.setAttribute('aria-pressed',String(button.dataset.category===category))
   syncFavBtn()
-  renderQuick()
-  results.replaceChildren();results.scrollTop=0
+  results.replaceChildren();box.scrollTop=0
   let offset=0
   function more(){
-   for(const entry of matches.slice(offset,offset+20)){
+   for(const item of matches.slice(offset,offset+20)){
+    if(item.title){
+     const heading=document.createElement('h3')
+     heading.textContent=item.title
+     results.append(heading)
+    }
     const button=document.createElement('button'),title=document.createElement('strong'),detail=document.createElement('small')
-    button.type='button';button.dataset.placeId=entry.id
-    title.textContent=entry.name
-    detail.textContent=index.subtitle(entry,from)
+    button.type='button'
+    button.className='placeRow'
     button.append(title,detail)
+    results.append(button)
+    if(item.hint){
+     title.textContent=school+' (DOIT College of Mati)'
+     detail.textContent='Don Mariano Marcos Ave, Sainz · Set entrance on map'
+     button.onclick=()=>{pinBtn.click();view?.focus?.(avenue.slice(1,3))}
+     continue
+    }
+    const {entry}=item
+    button.dataset.placeId=entry.id
+    title.textContent=entry.name
+    detail.textContent=[entry.category,entry.addressHint||entry.area||entry.barangay||entry.detail].filter(Boolean).join(' · ')
+    const distance=index.distanceText(entry,from)
+    if(distance){
+     const badge=document.createElement('span')
+     badge.textContent=distance.replace(/ away$/,'')
+     button.append(badge)
+    }
     if(entry.ids.includes(+$(field).value))button.setAttribute('aria-current','true')
     button.onclick=()=>selectEntry(entry)
-    results.append(button)
    }
    offset=Math.min(offset+20,matches.length)
-   status.textContent=matches.length?(similar?'Similar names · ':'')+'Showing '+offset+' of '+matches.length+' '+(matches.length===1?'place':'places'):'No matching place in this catalog. Try another spelling, barangay, category or tap Set on map.'
+   status.textContent=matches.length?(search.similar&&!matches[0]?.hint?'Similar names · ':'')+offset+' of '+matches.length+(matches.length===1?' place':' places'):'No matches. Try another name or set a pin.'
+   if(query&&offset===matches.length){
+    const manual=document.createElement('button')
+    manual.type='button';manual.className='placeMore'
+    manual.textContent='Missing a place? Set on map'
+    manual.onclick=()=>pinBtn.click()
+    results.append(manual)
+   }
    if(offset<matches.length){
     const next=document.createElement('button')
     next.type='button';next.className='placeMore'
