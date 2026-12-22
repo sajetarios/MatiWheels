@@ -39,6 +39,7 @@ const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&lau
 if(redirectingSession&&!portalSessions.earlyDriver)location.replace(launchRole==='driver'?'/driver/':'/')
 function forgetSession(){
  clearNearbyDrivers()
+ if(appRole==='driver')resetDriverLocation()
  releaseWaitLock(true)
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
@@ -69,6 +70,7 @@ function readablePinAddress(pos){
 }
 function resetPickup(){
  draft=gpsPin=destDraft=null;pickup?.reset();pickupNotice='';pickupNoteValue='';stamp++
+ if(appRole==='driver')resetDriverLocation()
  if($('pickupNote'))$('pickupNote').value=''
 }
 let token=restoreSession(),t=null,driver=false,busy=false,v=2,draft=null,view,stamp=0
@@ -81,7 +83,7 @@ function nearbyMapPoint(){
  if(trip){
   const local=driver&&typeof localNavigationFix==='function'?localNavigationFix():null
   point=local?.pos||trip.live?.pos||trip.pin||trip.pickupPos||stops[trip.a]
- }else point=driver?(t.online?t.matchingPoint:draft||stops[+$('zone').value]):draft||
+ }else point=driver?(t.online?t.matchingPoint:driverOfflinePoint()):draft||
   (pickup&&pickup.mode!=='manual'&&pickup.mode!=='gps'?null:stops[+$('a').value])
  return Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&inside(point)?point.slice():null
 }
@@ -214,7 +216,7 @@ function applyLocationDelta(overrides){
   globalThis.mwLocationIndex=globalThis.matiPlaceSearch.create(globalThis.matiLocations||[],{overrides})
  }
  const selects=['a','b','zone'].map(id=>$(id)).filter(Boolean).map(sel=>({
-  sel,byId:new Map(Array.from(sel.options,opt=>[Number(opt.value),opt]))
+  sel,byId:new Map(Array.from(sel.options).filter(opt=>opt.value!=='').map(opt=>[Number(opt.value),opt]))
  }))
  for(const item of overrides){
   if(!item||!Number.isInteger(item.id)||item.active===false)continue
@@ -248,6 +250,7 @@ function syncOfflineLocations(){
 portalSessions.watch(appRole,()=>token,next=>{
  if(!token&&explicitLogin)return
  clearNearbyDrivers()
+ if(appRole==='driver')resetDriverLocation()
  stopMatchingWatch();stopSharing()
  window.mwIOS?.shift('shiftOff',token)
  window.mwAndroid?.logout(appRole,token)
@@ -268,6 +271,95 @@ function claimGPS(kind){
 }
 let matchingRelease=null,claiming=false
 let manualMatching=false,matchingWatch=null,matchingSample=null,matchingGeneration=0,matchingReading=false,matchingStarting=false
+let driverGpsFix=null,driverGpsMessage='',driverGpsReading=false,driverGpsRequest=0,driverGpsAttempted=false
+function driverOffline(){return !!(token&&t?.role==='driver'&&t.approved&&!t.online&&!t.trip&&!document.hidden&&!$('app').hidden)}
+function cancelDriverLocationRead(){
+ driverGpsRequest++;driverGpsReading=false
+ if(matchingStarting){matchingGeneration++;matchingStarting=false}
+}
+function resetDriverLocation(){
+ cancelDriverLocationRead();driverGpsFix=null;driverGpsMessage='';driverGpsAttempted=false;manualMatching=false;draft=gpsPin=null
+ if($('zone'))$('zone').value='-1'
+ if($('driverFixedLocation'))$('driverFixedLocation').open=false
+}
+function driverSelectedPoint(){
+ if(!manualMatching)return null
+ if(Array.isArray(draft)&&inside(draft))return draft
+ const value=$('zone').value
+ const zone=value!==''?Number(value):-1
+ return Number.isInteger(zone)&&zone>=0&&Array.isArray(stops[zone])&&inside(stops[zone])?stops[zone]:null
+}
+function driverOfflinePoint(){return driverSelectedPoint()||(!manualMatching?driverGpsFix?.pos:null)||null}
+function driverZoneFor(point){
+ let nearest=0,distance=Infinity
+ for(let i=0;i<stops.length;i++){
+  if(!Array.isArray(stops[i]))continue
+  const d=(stops[i][0]-point[0])**2+(stops[i][1]-point[1])**2
+  if(d<distance){nearest=i;distance=d}
+ }
+ return nearest
+}
+function driverGpsProblem(position,error){
+ if(error?.code===1)return 'Location permission is off. Allow precise location, then try Go online again. You are still offline.'
+ if(error?.code===3)return 'GPS timed out. Move to a clearer area and retry. You are still offline.'
+ if(position){
+  const point=[position.coords.latitude,position.coords.longitude]
+  if(!inside(point))return 'Your GPS location is outside the Mati service area. You are still offline.'
+  const area=globalThis.matiArea?.locate?.(point)
+  if(t?.pausedBarangays?.includes(area))return 'Matching is paused in this barangay. You are still offline.'
+  const accuracy=position.coords.accuracy
+  if(!Number.isFinite(accuracy)||accuracy<=0||accuracy>50)return 'GPS is not precise enough. Enable precise location and retry; accuracy must be within 50 m. You are still offline.'
+  if(!matchingSampleFrom(position))return 'This GPS reading is too old. Retry for a fresh location. You are still offline.'
+ }
+ return 'Current location is unavailable. Check location access and retry. You are still offline.'
+}
+function driverLocationContext(){
+ const fix=manualMatching?null:driverGpsFix
+ const point=t?.online?t.matchingPoint:fix?.pos
+ return {location:point?readablePinAddress(point):'',gpsTime:fix?.time||0,gpsReading:driverGpsReading,gpsMessage:driverGpsMessage}
+}
+function updateDriverLocationControls(){
+ const point=driverSelectedPoint(),fixed=$('driverFixedLocation')
+ if($('manualOnline'))$('manualOnline').disabled=!point||matchingStarting
+ if($('driverFixedPoint'))$('driverFixedPoint').textContent=point?'Chosen waiting point · '+(draft?(readablePinAddress(point)||point.join(', ')):places[+$('zone').value]):'No fixed waiting point selected.'
+ if(point&&fixed){fixed.open=true;if($('driverOptions'))$('driverOptions').open=true}
+ if($('gps'))$('gps').textContent='Use current location'
+}
+async function readDriverLocation(publish=false){
+ if(!driverOffline())return
+ cancelDriverLocationRead()
+ const request=driverGpsRequest,session=token
+ manualMatching=false;draft=null;gpsPin=null;driverGpsFix=null;$('zone').value='-1'
+ if($('driverFixedLocation'))$('driverFixedLocation').open=false
+ driverGpsAttempted=true;driverGpsReading=true;matchingStarting=publish
+ driverGpsMessage=publish?'Getting fresh GPS before going online…':'Finding your current location…'
+ paint(false)
+ const valid=()=>request===driverGpsRequest&&session===token&&driverOffline()
+ const done=async(position,error)=>{
+  if(!valid())return
+  driverGpsReading=false;matchingStarting=false
+  const fix=position?matchingSampleFrom(position):null
+  const area=fix&&globalThis.matiArea?.locate?.(fix.pos)
+  if(!fix||t.pausedBarangays?.includes(area)){
+   driverGpsMessage=driverGpsProblem(position,error);paint(false);return
+  }
+  driverGpsFix=fix;driverGpsMessage='';stamp++
+  paint(true)
+  if(publish&&valid())await call('online',{locationCount:places.length,zone:driverZoneFor(fix.pos),matchingFix:fix})
+ }
+ if(!navigator.geolocation?.getCurrentPosition){await done(null);return}
+ try{navigator.geolocation.getCurrentPosition(p=>done(p),error=>done(null,error),{enableHighAccuracy:true,maximumAge:0,timeout:10000})}
+ catch(error){await done(null,error)}
+}
+function previewDriverLocation(){
+ if(!driverOffline()||driverGpsAttempted||manualMatching||!navigator.permissions?.query)return
+ driverGpsAttempted=true
+ const request=driverGpsRequest,session=token
+ Promise.resolve().then(()=>navigator.permissions.query({name:'geolocation'})).then(permission=>{
+  if(permission.state==='granted'&&request===driverGpsRequest&&session===token&&driverOffline()&&!manualMatching&&!matchingStarting)readDriverLocation()
+ }).catch(()=>{})
+}
+if(appRole==='driver')new MutationObserver(()=>{if($('app').hidden){resetDriverLocation();$('go').disabled=false}}).observe($('app'),{attributes:true,attributeFilter:['hidden']})
 function matchingSampleFrom(p){
  const pos=[p.coords.latitude,p.coords.longitude],accuracy=p.coords.accuracy
  const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
@@ -327,30 +419,22 @@ function matchingFields(){
  return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=20000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
 }
 async function selectedMatching(){
- if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(confirm('Use the selected map pin or landmark as your confirmed waiting point? You stay visible here for up to 1 hour, even if you switch apps or lock your phone. This point does not follow movement. Go offline before leaving. Enable ride alerts to hear new requests in the background.')){
-  manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,pin:draft,fixedShift:true})
- }
+ if(busy||matchingStarting||!driverOffline())return
+ const point=driverSelectedPoint()
+ if(!point){driverGpsMessage='Choose a fixed waiting point in Driver options first, or use Go online for current GPS.';paint(false);return}
+ const chosen=point.slice(),session=token,request=driverGpsRequest
+ const label=draft?(readablePinAddress(chosen)||chosen.join(', ')):places[+$('zone').value]
+ if(!confirm('Are you at '+label+'? Confirm this fixed waiting point to go online here for up to 1 hour, even if you switch apps or lock your phone. It will not follow your vehicle. Go offline before leaving.'))return
+ if(session!==token||request!==driverGpsRequest||!driverOffline())return
+ await call('online',{locationCount:places.length,zone:driverZoneFor(chosen),pin:chosen,fixedShift:true})
 }
 async function goOnlineGPS(){
- if(busy||matchingStarting||!driver||!t||t.online||t.trip)return
- if(manualMatching)return selectedMatching()
+ if(busy||matchingStarting||!driverOffline())return
  if(!confirm('Go online using GPS? TomTom may use your location to estimate pickup time. You stay visible at your last confirmed location for up to 1 hour, even if you switch apps or lock your phone. Go offline before moving if GPS is paused. Enable ride alerts to hear new requests in the background.'))return
- const g=++matchingGeneration,session=token
- matchingStarting=true;$('go').disabled=true;note('Getting fresh GPS for ride matching…')
- const valid=()=>g===matchingGeneration&&session===token&&t?.role==='driver'&&!t.online&&!t.trip
- const done=async fix=>{
-  if(!valid())return
-  matchingStarting=false;$('go').disabled=false
-  if(fix){manualMatching=false;await call('online',{locationCount:places.length,zone:+$('zone').value,matchingFix:fix});return}
-  note('GPS needs a reading within 50 m. Enable precise location and retry, or choose a fixed pickup point.')
-  await selectedMatching()
- }
- if(!navigator.geolocation?.getCurrentPosition||document.hidden){await done(null);return}
- navigator.geolocation.getCurrentPosition(p=>done(matchingSampleFrom(p)),()=>done(null),{enableHighAccuracy:true,maximumAge:0,timeout:10000})
+ await readDriverLocation(true)
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMatchingWatch();if(t?.role==='driver'&&!t.trip&&!t.online)$('go').disabled=false}else syncMatchingWatch()})
-window.addEventListener('pagehide',stopMatchingWatch)
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopMatchingWatch();if(t?.role==='driver'&&!t.trip&&!t.online){resetPickup();$('go').disabled=false}}else{syncMatchingWatch();if(driverOffline())paint(false)}})
+window.addEventListener('pagehide',()=>{stopMatchingWatch();if(appRole==='driver')resetDriverLocation()})
 const note=s=>$('note').textContent=s
 // A late tile error must not replace a blocking pickup or coverage message.
 function mapNotice(message){
@@ -365,6 +449,7 @@ function populateStops(){
   $(id).append(options.cloneNode(true))
   $(id).onchange=()=>paint()
  }
+ if(appRole==='driver')$('zone').append(new Option('Choose a landmark or tap the map','-1',true,true))
  $('zone').append(options)
 }
 populateStops()
@@ -962,7 +1047,7 @@ function paint(force){
  $('chip').textContent=(driver?'Driver':'Passenger')+(t.name?' · '+t.name:'')+(driver&&t.vehicle!=null?' · '+vehicles[t.vehicle]:'')
 
  show('pending',!t.register&&!t.approved);show('app',!!t.approved)
- if(!t.approved){clearNearbyDrivers();if(pickup)resetPickup();clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
+ if(!t.approved){clearNearbyDrivers();if(pickup||driver)resetPickup();clearSafety();view?.guide(null);view?.track(null);clearChat();$('sheet').close();verificationPanel();return}
  $('pending').replaceChildren()
  window.mwSecurity?.syncEmailReminderBanner?.(t,()=>openSecuritySettings())
  const banner=$('verified'),vehicle=driver?t.check?.vehicle:tr?.vehicleCard
@@ -987,7 +1072,7 @@ function paint(force){
    })
   }
  }
- if(!view&&window.L)view=streets($('map'),p=>{stamp++;manualPickup(p);if(driver)manualMatching=true;paint(false)},mapNotice,{passenger:!driver,onDestPin:p=>{stamp++;destDraft=p;paint(false)},mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
+ if(!view&&window.L)view=streets($('map'),p=>{if(driver&&!driverOffline())return;stamp++;manualPickup(p);if(driver){cancelDriverLocationRead();driverGpsMessage='';manualMatching=true;$('zone').value='-1'}paint(false)},mapNotice,{passenger:!driver,onDestPin:p=>{stamp++;destDraft=p;paint(false)},mapProvider:t?.mapProvider||'openfreemap',mapArchive:t?.mapArchive,mapStyleUrl:t?.mapStyleUrl,trafficOverlay:t?.trafficOverlay===true,mapResource:(id,resource,signal)=>scheduleTile(signal,async()=>{
   if(!token||(id===null?!t?.previewMap||t.trip?.s>=2:t?.trip?.id!==id))throw Error('Trip ended')
   const response=await fetch('/api/pilot',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
    body:JSON.stringify(forApp({op:id===null?'previewMap':'navigationMap',id,resource})),signal,cache:'no-store'})
@@ -997,7 +1082,7 @@ function paint(force){
  const pending=driver&&s===1
  const a=driver&&!s?+$('zone').value:edit?+$('a').value:tr.a
  const b=s?tr.b:+$('b').value
- const pin=s?(tr.pin||tr.pickupPos):draft
+ const pin=s?(tr.pin||tr.pickupPos):driver?driverOfflinePoint():draft
  const dPin=s?(tr.destPin||tr.destPos||null):destDraft
  $('title').textContent=(!s?driver?t.online?(t.coveragePaused?'Online · Matching paused':t.matchingReady===false?'Online · Waiting for GPS':'Ready for rides'):'You’re offline':'Where to?':s===1?driver?'New request':'Finding a driver':s===2?'Ride accepted':s===3?'At pickup':s===4?'On trip':'Confirm payment')
  show('base',station);show('form',edit);show('cars',edit)
@@ -1012,7 +1097,7 @@ function paint(force){
  if($('mapStage'))show('mapStage',displayMap)
  safetyControls(tr,displayMap)
  view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap),{trafficOverlay:t?.trafficOverlay===true})
- if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
+ if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,station?{fix:manualMatching?null:driverGpsFix,selected:!!pin}:edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
  syncNearbyDrivers()
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){
@@ -1027,7 +1112,7 @@ function paint(force){
   const next=s>=2&&s<=4?$('tracking'):$('cancel')
   if(s&&$('go').nextElementSibling!==next)next.before($('go'))
  }
- note(pending?'Pickup details appear after acceptance.':station?'Select your test location or tap the map.':waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.availableUntil>Date.now()?'Background availability until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · Last confirmed location while GPS is paused.':t.matchingSource==='gps'?(t.matchingReady?'GPS accuracy ±'+t.matchingAccuracy+' m · Confirm your location to start one-hour availability.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupProblem()||(!navigator.onLine?'Offline · Reconnect before booking.':'')||pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
+ note(pending?'Pickup details appear after acceptance.':station?(driverGpsMessage||'Go online uses your current GPS location. A fixed waiting point is optional.'):waiting?(t.coveragePaused?'Matching is paused in this barangay.':t.availableUntil>Date.now()?'Background availability until '+new Date(t.availableUntil).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+' · Last confirmed location while GPS is paused.':t.matchingSource==='gps'?(t.matchingReady?'GPS accuracy ±'+t.matchingAccuracy+' m · Confirm your location to start one-hour availability.':'Allow location access to resume ride offers automatically.'):'A · Fixed matching location · Does not follow movement.'):edit?(pickupProblem()||(!navigator.onLine?'Offline · Reconnect before booking.':'')||pickupNotice||'A · Pickup   B · Destination'):'A · Pickup   B · Destination')
  if($('a').options[$('a').selectedIndex])$('a').options[$('a').selectedIndex].text=draft?pickupLabel():places[+$('a').value]
  if(previousPickup!==$('a').selectedIndex&&$('a').options[previousPickup]){$('a').options[previousPickup].text=places[+$('a').options[previousPickup].value];previousPickup=$('a').selectedIndex}
  globalThis.refreshPlaceFields?.()
@@ -1037,13 +1122,13 @@ function paint(force){
 
  const fromCoord=pin||stops[a]
  const toCoord=dPin||stops[b]
- const q=s?tr:(pin||dPin)?customFare(fromCoord,dPin?toCoord:b,v,+$('n').value):quote(a,b,v,+$('n').value)
+ const q=driver&&!s?{}:s?tr:(pin||dPin)?customFare(fromCoord,dPin?toCoord:b,v,+$('n').value):quote(a,b,v,+$('n').value)
  const official=edit&&t.tariffVehicles?.includes(v)
  $('quote').textContent=official?'Check fare':edit||s?'₱'+q.fare:''
  $('estimate').textContent=official?'Road distance · Approved tariff':edit||s?q.minutes+' min · '+(q.tariff?'Approved test fare':'Test estimate'):''
  const pickupName=tr?(tr.pickupLabel||(tr.custom?'Custom pickup':places[a])):places[a]
  const destName=tr?(tr.destLabel||(tr.destPin?'Custom destination':places[b])):places[b]
- $('detail').textContent=edit?'':station?'Use current GPS to match nearby rides, or explicitly choose a fixed test location.':!s?(t.coveragePaused?'Move to an active barangay to receive requests.':t.matchingReady===false?'Matching resumes with a fresh location.':'Passenger browsing is private. '+(t.availableUntil>Date.now()?'Go offline before moving without live GPS.':'Enable phone notifications in the bell for background requests.')):(pending?tr.km+' km to pickup':pickupName)+' → '+destName+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(tr.pickupNote&&s>=2&&s<=3?' · Note: '+tr.pickupNote:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':tr.search?' · Searching up to 2 minutes.':' · Request expires after 10 minutes.'):'')
+ $('detail').textContent=edit?'':station?'Current location (GPS) is the default. Choose a fixed waiting point only if you are there.':!s?(t.coveragePaused?'Move to an active barangay to receive requests.':t.matchingReady===false?'Matching resumes with a fresh location.':'Passenger browsing is private. '+(t.availableUntil>Date.now()?'Go offline before moving without live GPS.':'Enable phone notifications in the bell for background requests.')):(pending?tr.km+' km to pickup':pickupName)+' → '+destName+' · '+vehicles[tr.v]+' · '+tr.n+' pax'+(tr.partner?' · '+(driver?'Passenger ':'Driver ')+tr.partner:'')+(tr.pickupNote&&s>=2&&s<=3?' · Note: '+tr.pickupNote:'')+(s===1&&!driver?(tr.groupId?' · Waiting for all cars.':tr.favorite?' · Waiting up to 30 seconds.':tr.search?' · Searching up to 2 minutes.':' · Request expires after 10 minutes.'):'')
  const button=driver?['Go online','Accept ride','Arrive at pickup','Start trip','Finish trip','Waiting for passenger']:['Find a ride','Searching nearby…','Driver on the way','Driver has arrived','Trip in progress','Confirm sample cash']
  if(t.controlledBooking){
   if(driver){button[1]='Accept test ride';button[4]='Finish test ride'}
@@ -1065,7 +1150,11 @@ function paint(force){
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+ (t.controlledBooking?' test rides · Simulated ₱':' settled · ₱')+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.pickupLabel||(h.custom?'Custom pickup':places[h.a]))+' → '+(h.destLabel||places[h.b])+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
- if(driver)window.mwDriverHome?.render(t,{view,location:readablePinAddress(t.matchingPoint||draft||stops[+$('zone').value])})
+ if(driver){
+  updateDriverLocationControls()
+  window.mwDriverHome?.render(t,{view,...driverLocationContext()})
+  if(station)queueMicrotask(previewDriverLocation)
+ }
 }
 async function requestRouting(payload,{signal}={}){
  const session=token,ride=t?.trip
@@ -1236,7 +1325,7 @@ async function call(op,extra={}){
  if(op==='get'&&!t&&!document.hidden)portalSessions.activate(appRole)
  if(recovered||JSON.stringify(t)!==JSON.stringify(data)){
    const ended=!driver&&op==='get'&&t?.trip?.s===1&&!data.trip&&(t.trip.search||t.trip.favorite)?t.trip:null
-   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'){resetPickup()}
+   if(t?.trip?.id!==data.trip?.id||op==='online'||op==='offline'||data.role==='driver'&&(t?.online!==data.online||t?.approved!==data.approved)){resetPickup()}
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?data.history[0].testRide?'Test ride complete. No payment due.':'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
    const completedRide=!driver&&t?.trip&&!data.trip&&data.history?.find(h=>h.s===6&&h.id===t.trip.id)
    t=data;paint();refreshLive()
@@ -1486,16 +1575,17 @@ $('cancel').onclick=async()=>{
   await call(intent.op,{id:intent.id,s:intent.s})
  }finally{if(cancelPending===intent){cancelPending=null;$('cancel').disabled=false}}
 }
-$('zone').onchange=()=>{draft=null;manualMatching=true;stamp++;paint(true)}
+$('zone').onchange=()=>{if(driver&&!driverOffline())return;cancelDriverLocationRead();driverGpsMessage='';draft=null;manualMatching=$('zone').value!==''&&+$('zone').value>=0;stamp++;paint(true)}
 $('a').onchange=()=>{manualPickup();manualMatching=false;stamp++;paint(true)}
 $('b').onchange=()=>{destDraft=null;stamp++;paint(true)}
-$('clear').onclick=()=>{pickup?.reset();pickupNotice='';draft=gpsPin=destDraft=null;manualMatching=false;stamp++;view?.pinMode?.('a');paint(true)}
+$('clear').onclick=()=>{pickup?.reset();pickupNotice='';draft=gpsPin=destDraft=null;manualMatching=false;if(driver){resetDriverLocation();driverGpsAttempted=true}stamp++;view?.pinMode?.('a');paint(true)}
 if($('manualOnline'))$('manualOnline').onclick=selectedMatching
 $('fit').onclick=()=>paint(true)
 $('swap').onclick=()=>{pickupNotice='';stamp++;let a=$('a').value;$('a').value=$('b').value;$('b').value=a;paint(true)}
 $('gps').onclick=locatePickup
 function locatePickup(){
  if(pickup)return refreshPickup()
+ if(driver){if(driverOffline())readDriverLocation();return}
  const ticket=++stamp
  const failed=()=>{if(ticket===stamp)note('Location unavailable. Choose a stop or tap the map.')}
  if(!navigator.geolocation)return failed()

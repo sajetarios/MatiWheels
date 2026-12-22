@@ -65,6 +65,9 @@
   let current = null;
   let mapView = null;
   let locationText = '';
+  let gpsTime = 0;
+  let gpsMessage = '';
+  let gpsReading = false;
   let previousStage = -1;
   let resizeFrame = 0;
   let previousLayout = '';
@@ -111,9 +114,11 @@
     if (stage) return;
     if (!current.online) {
       byId('title').textContent = 'Ready when you are';
-      location.textContent = locationText || 'Mati City';
-      until.textContent = 'Go online to receive nearby requests.';
+      location.textContent = 'Current location (GPS)';
+      until.textContent = gpsMessage || (gpsTime ? (now - gpsTime <= 20000 ? 'GPS ready' : 'Last GPS reading') + (locationText ? ' · ' + locationText : '') : 'Go online will use a fresh GPS reading.');
+      until.dataset.gps = gpsReading ? 'loading' : gpsMessage ? 'notice' : gpsTime ? 'ready' : 'default';
     } else {
+      delete until.dataset.gps;
       byId('title').textContent = reconnecting ? 'Checking availability…' : paused ? 'Check your location' : 'Waiting for requests';
       location.textContent = 'Last confirmed location' + (locationText ? ' · ' + locationText : '');
       until.textContent = reconnecting ? 'Confirming your availability with the server.' : current.coveragePaused ? 'Matching is paused in this barangay.' : lease ? 'Visible until ' + time(current.availableUntil) : current.matchingReady === false ? 'Allow location access to receive requests.' : 'Confirm your location for 1-hour availability.';
@@ -174,6 +179,9 @@
     current = state;
     mapView = context.view;
     locationText = context.location || '';
+    gpsTime = context.gpsTime || 0;
+    gpsMessage = context.gpsMessage || '';
+    gpsReading = !!context.gpsReading;
     const stage = state.trip?.s || 0;
     document.body.classList.add('mw-driver-home');
     app.dataset.driverStage = String(stage);
