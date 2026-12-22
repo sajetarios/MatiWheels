@@ -1035,7 +1035,7 @@ async function groupQuote(){
  pay.before(payHome)
  const tools=$('tools')
  tools.addEventListener('click',e=>{
-  if(!t?.trip&&e.target.closest('#expand,#fit,#gps'))main.scrollTop=0
+  if(!t?.trip&&e.target.closest('#expand,#fit,#gps'))resetPanel()
  })
  $('explore').append($('saveRoute'))
  // Use the original editable endpoints as the sole route summary.
@@ -1064,7 +1064,7 @@ async function groupQuote(){
   if(search.open){
    search.scrollTop=0;searchLabels()
   }else{
-   main.scrollTop=0
+   resetPanel()
   }
  })
  function render(){
@@ -1153,7 +1153,7 @@ async function groupQuote(){
   }
  }
  function setStep(i){
-  step=i;render();bookingView();main.scrollTop=0
+  step=i;render();bookingView();resetPanel()
  }
  back.onclick=()=>setStep(Math.max(0,step-1))
  $('dock').addEventListener('click',e=>{
@@ -1223,9 +1223,53 @@ async function groupQuote(){
    }
   }
  }
- // The existing main scrollport is the sheet. Keep map, forms and active trip nodes mounted.
+ // Only sheet content scrolls. WebKit can clip fixed descendants of an
+ // overflow scroller, including the map, route editor and bottom actions.
+ const scroll=document.createElement('div')
+ scroll.id='rideScroll'
+ const stage=$('mapStage')
+ const go=$('go')
+ const anchors=new Map()
+ function moveToSheet(el){
+  if(!el||el.parentNode===scroll)return
+  if(!anchors.has(el)){
+   const marker=document.createComment('passenger sheet slot')
+   el.before(marker)
+   anchors.set(el,marker)
+  }
+  scroll.append(el)
+ }
+ function restore(el){
+  const marker=anchors.get(el)
+  if(marker?.isConnected)marker.replaceWith(el)
+  anchors.delete(el)
+ }
+ const goSlot=document.createComment('trip action')
+ go.before(goSlot)
+ function layoutSheet(){
+  const active=!app.hidden&&!stage.hidden&&!$('map').hidden
+  if(!active){
+   for(const el of anchors.keys())restore(el)
+   if(go.parentNode===app)goSlot.after(go)
+   scroll.remove()
+   return
+  }
+  if(!scroll.isConnected)app.append(scroll)
+  const booking=app.dataset.stage==='0'
+  if(booking&&go.parentNode!==app)app.append(go)
+  if(!booking&&go.parentNode===app)goSlot.after(go)
+  const floatingTools=main.dataset.lift==='low'||$('map').classList.contains('big')
+  if(floatingTools)restore(tools)
+  for(const el of Array.from(app.children)){
+   if(el===scroll||el===stage||el===pill||el===go||el===tools&&floatingTools||
+      el.matches('#form,#dock,#safetyShield,dialog'))continue
+   moveToSheet(el)
+  }
+  for(const el of main.querySelectorAll(':scope > header,:scope > footer,:scope > #alert,:scope > #feedback'))moveToSheet(el)
+ }
+ function resetPanel(){(scroll.isConnected?scroll:main).scrollTop=0}
  const grip=button('rideGrip','')
- grip.setAttribute('aria-controls','app')
+ grip.setAttribute('aria-controls','rideScroll')
  grip.setAttribute('aria-label','Collapse booking panel')
  grip.setAttribute('aria-expanded','true')
  main.append(grip)
@@ -1244,9 +1288,10 @@ async function groupQuote(){
  function settle(lift){
   main.style.removeProperty('--drag')
   main.dataset.lift=lift
+  layoutSheet()
   grip.setAttribute('aria-expanded',String(lift!=='low'))
   grip.setAttribute('aria-label',lift==='low'?'Open booking panel':'Collapse booking panel')
-  if(lift!=='low')main.scrollTop=0
+  if(lift!=='low')resetPanel()
  }
  grip.onpointerdown=e=>{
   if(!e.isPrimary||e.button!==0)return
@@ -1259,7 +1304,7 @@ async function groupQuote(){
   const dy=gesture.y-e.clientY
   if(Math.abs(dy)>5)ignoreTap=true
   if(ignoreTap){
-   const floor=innerHeight-main.getBoundingClientRect().bottom+34
+   const floor=innerHeight-scroll.getBoundingClientRect().bottom+34
    main.style.setProperty('--drag',Math.max(floor,Math.min(innerHeight-64,gesture.start+dy))+'px')
   }
  }
@@ -1289,7 +1334,12 @@ async function groupQuote(){
   cancelAnimationFrame(fitFrame)
   fitFrame=requestAnimationFrame(()=>{if(!gesture&&grip.offsetHeight)view?.fitPassengerSheet?.()})
  })
- panelSize.observe(main)
+ panelSize.observe(scroll)
+ const layerChanges=new MutationObserver(layoutSheet)
+ layerChanges.observe(app,{childList:true,attributes:true,attributeFilter:['hidden','data-stage']})
+ layerChanges.observe(stage,{attributes:true,attributeFilter:['hidden']})
+ layerChanges.observe($('map'),{attributes:true,attributeFilter:['hidden','class']})
+ layoutSheet()
 
  const observer=new MutationObserver(()=>{render();bookingView()})
  for(const id of ['cars','pay','fareTime','note','placeFieldA','placeFieldB']){
