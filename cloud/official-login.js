@@ -8,6 +8,44 @@
   <p>We use your mobile number for account access, your verified email for password recovery and security alerts, and driver documents for verification. Passkey verification stays on your device — MatiWheels never collects biometric images or fingerprints. A trusted device stays signed in for 30 days, renewed with use. Sign out on shared devices.</p>
   <a href="https://matiwheels.com/privacy/" target="_blank" rel="noopener">Website privacy policy</a>`
   $('auth').after(terms)
+  const info = $('registrationInfo')
+  const card = document.createElement('div')
+  card.id = 'driverStart'
+  card.hidden = true
+  card.innerHTML = `<strong>Get started for free</strong>
+    <p>No top-up needed. Submit your documents after signup. Once approved, you’ll receive ₱500 in test credits with no cash value.</p>
+    <label><input type="checkbox" id="driverConsent">
+      <span>I agree to the <a href="#accountTerms">Terms of Service</a> and <a href="https://matiwheels.com/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+    </label>`
+  info.after(card)
+  const consent = $('driverConsent')
+  const extra = document.createElement('div')
+  for (const p of info.querySelectorAll('details p')) {
+    const copy = document.createElement('p')
+    copy.textContent = p.textContent
+    extra.append(copy)
+  }
+  terms.lastElementChild.before(extra)
+  card.querySelector('a').onclick = event => {
+    event.preventDefault()
+    terms.open = true
+    terms.querySelector('summary').focus()
+    terms.scrollIntoView({block:'nearest'})
+  }
+  function driverSignup() {
+    const active = mode === 'signup' && roleChoice() === 'driver'
+    if (card.hidden === active) terms.open = false
+    card.hidden = extra.hidden = !active
+    info.hidden = mode !== 'signup' || active
+    $('approval').hidden = true
+    consent.disabled = !active
+    consent.required = active
+    if (!active) consent.checked = false
+    $('login').classList.toggle('driverSignup', active)
+  }
+  $('accountRole').addEventListener('change', driverSignup)
+  new MutationObserver(driverSignup).observe($('newFields'), {attributes:true, attributeFilter:['hidden']})
+  driverSignup()
   window.mwOfficialRecoveryEndpoint = '/api/app'
   window.mwOfficialRecoveryOps = ['createRecovery', 'resetPassword']
   if ('serviceWorker' in navigator && !window.MatiAndroid)
