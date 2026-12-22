@@ -617,7 +617,7 @@ export class Pilot {
       // A recognition failure must never suppress a security notice.
     }
     const device = parseDeviceLabel(this.userAgent);
-    if (this.trusted && this.noticeCookie && device !== "Unknown device")
+    if (this.trusted && this.noticeCookie && !this.noticeRenewal && device !== "Unknown device")
       this.pendingTrustNotice = { owner, deviceLabel: device, event: "trusted_device" };
     if (known) return;
     notify(this, owner, "security", owner, "New sign-in",
@@ -2548,7 +2548,7 @@ export class Pilot {
     // Only the verified admin host maps /session to this internal route.
     if (this.env.dedicatedAdmin && this.env.dedicatedSession) {
       check(path === "/admin/placements" && this.env.ownerGateway &&
-        ["unlock", "list", "ownerBegin", "ownerRegister"].includes(q.op) &&
+        ["unlock", "list", "ownerBegin", "ownerRegister", "safetyCount"].includes(q.op) &&
         typeof q.sessionProof === "string" && /^[a-zA-Z0-9._-]*$/.test(q.sessionProof),
         "Owner sign-in required.", 403);
       token = q.sessionProof;
