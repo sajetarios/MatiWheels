@@ -607,6 +607,8 @@ def run(engine, name, index):
         assert p.locator("#rdBook").is_disabled()
         assert p.locator("#rdRefresh").is_visible()
         p.click("#rdBack")
+        if d.locator("#driverOptions:not([open])").count():
+            d.locator("#driverOptions > summary").click()
         d.select_option("#zone", "4")
         go(d)
         d.wait_for_function("() => t.online")
