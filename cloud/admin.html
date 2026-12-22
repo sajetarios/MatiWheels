@@ -6,6 +6,11 @@
   />
   <title>MatiWheels · Super Admin</title>
   <style>
+    html.locked:not(.sessionChecked) #adminLogin {display:none}
+    html.sessionChecked #sessionCheck,html:not(.locked) #sessionCheck {display:none}
+    #sessionCheck {padding:24px;text-align:center}
+    #adminLogin a {color:#365400;text-align:center;font-weight:700}
+
 .revPanel{overflow-wrap:anywhere;min-width:0}
 .revPanel p{color:#c5cdc3;font-size:14px;line-height:1.5;margin:7px 0}
 .revPanel [role=status]:empty{display:none}.revPanel [role=status]{color:#b5d94c}
@@ -377,6 +382,7 @@ html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-rad
 
   </style>
   <h1 id="opsTitle">Pilot operations</h1>
+  <div id="sessionCheck" role="status">Checking your session…</div>
   <form id="adminLogin">
     <small>Super Admin</small><h2>Welcome back</h2>
     <label for="key"><span>Super Admin key</span><input

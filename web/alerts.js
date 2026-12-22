@@ -242,6 +242,7 @@
       }
       function render() {
         const scroll = dialog.scrollTop;
+        const expandedSignIns = new Set(Array.from(dialog.querySelectorAll("details[open]"), node => node.signInBody));
         dialog.replaceChildren();
         const head = make(dialog, "div", "");
         head.className = "mw-inbox-head";
@@ -427,8 +428,29 @@
               : "Ride updates and messages will appear here.",
           );
         }
+        // Keep every event accessible, including individual read/delete controls.
+        const groups = new Map();
+        for (const event of items) {
+          if (event.kind !== "security" || event.title !== "New sign-in") continue;
+          const group = groups.get(event.body) || [];
+          group.push(event);
+          groups.set(event.body, group);
+        }
         for (const a of items) {
-          const row = make(dialog, "div", "");
+          let parent = dialog;
+          const group = a.kind === "security" && a.title === "New sign-in" && groups.get(a.body);
+          if (group?.length > 1) {
+            if (!group.container) {
+              group.container = make(dialog, "details", "");
+              group.container.signInBody = a.body;
+              group.container.open = expandedSignIns.has(a.body);
+              const summary = make(group.container, "summary",
+                group.length + " sign-ins · " + group.filter(item => !item.seen).length + " unread · " + a.body);
+              summary.style.cssText = "padding:16px 0;cursor:pointer;line-height:1.5";
+            }
+            parent = group.container;
+          }
+          const row = make(parent, "div", "");
           row.className = "mw-event " + (a.seen ? "seen" : "unread");
           if (
             ["cancel", "offer", "safety", "account", "security"].includes(
