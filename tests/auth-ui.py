@@ -362,6 +362,8 @@ def exercise_portal_auth_and_security(browser, engine, origin, color_scheme, wid
     expect(sheet).to_contain_text("Change Password")
     expect(sheet).to_contain_text("Backup Recovery Code")
     expect(sheet).to_contain_text("Active Sessions")
+    expect(sheet.get_by_role("button", name="Sign out of all devices", exact=True)).to_have_count(1)
+    expect(sheet).to_contain_text("Routine sign-ins and sign-outs stay quiet")
     expect(sheet).to_contain_text("Recent Login Activity")
     expect(sheet).to_contain_text("Security Notifications & Assistance")
 
@@ -462,13 +464,15 @@ def exercise_super_admin_recovery_workflow(browser, engine, origin):
         "provider": "Resend (Free tier · $0/mo)",
         "configured": True,
         "sender": "security@matiwheels.com",
-        "state": "healthy",
+        "state": "critical",
+        "threshold": 85,
+        "byPurpose": [{"kind":"otp_password_reset","total":2125}],
         "utcDay": "2026-12-21",
         "utcMonth": "2026-12",
         "providerLimits": {"daily": 100, "monthly": 3000},
         "hardLimits": {"daily": 85, "monthly": 2500},
         "daily": {"sent": 4, "failed": 0, "quotaBlocked": 0, "limit": 85, "remaining": 81, "percent": 5},
-        "monthly": {"sent": 42, "failed": 1, "quotaBlocked": 0, "limit": 2500, "remaining": 2458, "percent": 2},
+        "monthly": {"sent": 2125, "failed": 1, "quotaBlocked": 0, "limit": 2500, "remaining": 375, "percent": 85},
         "verifiedEmails": 18,
         "pendingEmails": 3,
         "recent": [{"id": "e1", "provider": "resend", "kind": "otp_password_reset", "status": "sent", "provider_id": "re_1234567890", "error_code": None, "created_at": 1797500000000}],
@@ -512,7 +516,11 @@ def exercise_super_admin_recovery_workflow(browser, engine, origin):
     page.locator("#admin-section").wait_for()
     page.locator("#admin-section").select_option("Account Recovery")
 
-    expect(page.locator(".recEmailPanel")).to_contain_text("4 / 85 sent")
+    panel = page.locator(".recEmailPanel")
+    expect(panel).to_contain_text("4 / 85 sent")
+    expect(panel).to_contain_text("85% of a safety limit reached")
+    panel.get_by_text("Sent this month by purpose (UTC)", exact=True).click()
+    expect(panel.locator("[data-disclosure=rec-purpose] tr").filter(has_text="otp password reset")).to_contain_text("2125")
     expect(page.locator(".recCard")).to_contain_text("MWR-20261221-998877")
 
     # Approve button must start disabled before identity verification

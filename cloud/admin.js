@@ -174,6 +174,13 @@ function renderEmailQuotaPanel(host, eu) {
     `${eu.provider || "Resend (Free tier · $0/mo)"} · Sender: ${eu.sender || "security@matiwheels.com"} · Verified user emails: ${eu.verifiedEmails || 0} (${eu.pendingEmails || 0} pending)`,
     "overviewNote",
   );
+  if (eu.threshold) {
+    const note = eu.threshold >= 95 ? "Very little capacity remains. Check recovery demand."
+      : eu.threshold >= 85 ? "Optional device emails are paused to protect recovery codes."
+      : "Review email usage before optional alerts pause at 85%.";
+    el(panel, "p", `${eu.threshold}% of a safety limit reached. ${note}`, "adminWarning")
+      .setAttribute("role", "status");
+  }
   const grid = el(panel, "div", "", "recQuotaGrid");
   for (const [label, bucket, providerCap, period] of [
     ["Daily free quota (UTC)", eu.daily, eu.providerLimits?.daily || 100, eu.utcDay || "today"],
@@ -200,6 +207,15 @@ function renderEmailQuotaPanel(host, eu) {
     "Strict zero-cost policy: paid SMS OTP, paid upgrades, and automatic overages are disabled. Sending stops automatically below Resend's free quota.",
     "adminHelp",
   );
+  if (eu.byPurpose?.length) {
+    const usage = disclosure(panel, "Sent this month by purpose (UTC)", "rec-purpose", "adminRecordDetail");
+    const table = overviewTable(usage, ["Purpose", "Emails"]);
+    for (const item of eu.byPurpose) {
+      const row = table.insertRow();
+      el(row, "td", readableKey(item.kind));
+      el(row, "td", String(item.total));
+    }
+  }
   const recent = Array.isArray(eu.recent) ? eu.recent : [];
   const logBox = disclosure(panel, `Recent email deliveries (${recent.length})`, "rec-email-log", "adminRecordDetail");
   if (!recent.length) {

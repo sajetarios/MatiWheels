@@ -26,11 +26,7 @@ function openSecuritySettings(){
   authToken:token,
   role:appRole,
   onStateChanged:()=>call('get'),
-  onSignOutAll:async()=>{
-   if(!confirm('Revoke all active sessions on every device for this account?'))return
-   await call('logoutAll')
-   logout()
-  }
+  onSignOutAll:()=>signOutClient(true)
  }
  if($('app')?.hidden && window.mwSecurity.openSecurityModal){
   window.mwSecurity.openSecurityModal(opts)
@@ -78,13 +74,8 @@ function profilePage(body){
  secBtn.id='openSecuritySettings'
  const secSub=eStatus==='verified'?(t.passkeyCount?`${t.passkeyCount} passkey${t.passkeyCount===1?'':'s'} · Email verified`:'Email verified · Password & passkeys'):'Verify email · Password & passkeys'
  secBtn.innerHTML=shieldSvg+'<span>Security &amp; Login<small style="display:block;font-size:12px;font-weight:400;margin-top:2px">'+secSub+'</small></span>›'
- add(body,'Sign out',()=>{$('sheet').close();$('out').click()}).className='exit'
- add(body,'Sign out of all portals',()=>portalSessions.endAll(appRole,token,logout)).className='exit'
- add(body,'Sign out all devices',async()=>{
-  if(!confirm('Revoke all active sessions on every device for this account?'))return
-  await call('logoutAll')
-  logout()
- }).className='exit'
+ add(body,'Sign out',()=>signOutClient()).className='exit'
+ part(body,'small','caption','Signs out Passenger and Driver here. Other devices stay signed in.')
 }
 function historyPage(body,filter=0){
  $('sheet').dataset.page='history'

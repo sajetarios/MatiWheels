@@ -765,7 +765,8 @@ function paint(force){
  if(callInFlight)await callInFlight.done
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
  $('sheet').close()
- if(['decision','account','security','expiry'].includes(a.kind)){
+ if(a.kind==='security')return openSecuritySettings()
+ if(['decision','account','expiry'].includes(a.kind)){
    if(!t.approved)return $('pending').scrollIntoView()
    return profilePage(sheet('Profile'))
  }
@@ -1238,9 +1239,29 @@ $('auth').onsubmit=async event=>{
  }catch(e){$('authError').textContent=e.message}
  finally{busy=false;for(const id of ['enter','switchAuth','linkAccount','accountRole'])$(id).disabled=false}
 }
-$('out').onclick=async()=>{if(busy)return;stopMatchingWatch();stopSharing();busy=true
- try{await portalSessions.end(appRole,token);logout()}
- catch{busy=false;alert('Could not confirm sign out. Check your connection and retry.')}}
+async function signOutClient(everywhere=false){
+ if(busy&&callInFlight)await callInFlight.done
+ if(busy||!token)return
+ const label=appRole==='driver'?'Driver':'Passenger'
+ if(!confirm(everywhere
+  ? 'Sign out of your '+label+' account on every device, including this one?'
+  : 'Sign out of Passenger and Driver in this app or browser? Driver location sharing will stop.'))return
+ busy=true
+ try{
+  if(everywhere){
+   const response=await fetch('/api/pilot',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({op:'logoutAll',role:appRole}),redirect:'error',signal:AbortSignal.timeout(12000)})
+   if(!response.ok)throw Error()
+  }else{
+   await portalSessions.endClients(appRole,token)
+  }
+  logout()
+ }catch{
+  busy=false
+  alert(everywhere?'Could not confirm sign-out on all devices. Check your connection and retry.':'Some sessions may still be active. Check your connection and retry signing out.')
+ }
+}
+$('out').onclick=()=>signOutClient()
 
 $('go').onclick=()=>{
  const r=t.trip

@@ -325,8 +325,17 @@ def pwa_session_reopen(browser):
     page.goto(origin + "/")
     page.wait_for_function("()=>t?.role==='driver'")
     page.locator('#dock [aria-label="Profile"]').click()
-    page.locator("#sheet").get_by_role("button", name="Sign out", exact=True).click()
+    assert page.locator("#sheet .exit").count() == 1
+    button = page.locator("#sheet").get_by_role("button", name="Sign out", exact=True)
+    page.once("dialog", lambda d: d.dismiss())
+    button.click()
+    assert page.locator("#sheet").is_visible()
+    before = len(state["requests"])
+    page.once("dialog", lambda d: d.accept())
+    button.click()
     page.locator("#mobile").wait_for(state="visible")
+    assert [x for x in state["requests"][before:] if x[0].startswith("logout")] == [
+        ("logout", "passenger"), ("logout", "driver")]
     signed_out = ctx.storage_state()
     ctx.close()
     ctx = context(signed_out)
