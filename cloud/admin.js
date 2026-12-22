@@ -988,18 +988,19 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     const opening = privateConsole && isRead && !latestData;
     for (let attempt = 0; ; attempt++) {
       try {
-        res = await fetch("/admin/placements", {
+        const sessionRequest = signingIn || (privateConsole && op === "list");
+        res = await fetch(sessionRequest ? "/session" : "/admin/placements", {
           method: "POST",
-          ...(signingIn || opening ? {
+          ...(sessionRequest || opening ? {
             credentials: "same-origin", redirect: "manual", cache: "no-store",
             referrerPolicy: "same-origin",
           } : {}),
           headers: {
-            Authorization: "Bearer " + key,
+            ...(sessionRequest ? {} : { Authorization: "Bearer " + key }),
             "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ op, ...fields }),
+          body: JSON.stringify({ op, ...fields, ...(sessionRequest ? { sessionProof: requestSession } : {}) }),
           signal: AbortSignal.timeout(12000),
         });
         if ((signingIn || opening) && (res.type === "opaqueredirect" ||
@@ -1114,6 +1115,16 @@ if(["https://matiwheels.com","https://admin.matiwheels.com"].includes(location.o
     key="";
     await run("unlock",event.detail);
   });
+}
+if (location.origin === "https://matiwheels-official-app.pages.dev") {
+  const note = form.querySelector("p");
+  if (note) {
+    const primary = document.createElement("a");
+    primary.href = "https://admin.matiwheels.com/";
+    primary.referrerPolicy = "no-referrer";
+    primary.textContent = "Open primary Super Admin";
+    note.replaceChildren(primary, " · This page is for recovery.");
+  }
 }
 form.onsubmit = (e) => {
   e.preventDefault();

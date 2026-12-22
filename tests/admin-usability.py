@@ -506,10 +506,10 @@ def iphone_signin(browser, device):
         if req.url == origin + "/" and req.method == "GET":
             return route.fulfill(body=html, headers={
                 "Content-Type": "text/html; charset=utf-8",
-                "Referrer-Policy": "no-referrer",
+                "Referrer-Policy": "same-origin",
                 "Content-Security-Policy": "default-src 'none'; script-src 'self' 'nonce-MW_REQUEST_NONCE'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; form-action 'none'",
             })
-        if req.url != origin + "/admin/placements" or req.method != "POST":
+        if req.url not in (origin + "/session", origin + "/admin/placements") or req.method != "POST":
             return route.abort()
         op = req.post_data_json["op"]
         if op == "safetyCount":
@@ -519,7 +519,9 @@ def iphone_signin(browser, device):
         assert headers.get("origin") == origin
         assert headers.get("x-mw-browser") == "1"
         expected = fixtures.UNLOCK if op == "unlock" else fixtures.SESSION
-        assert headers.get("authorization") == "Bearer " + expected
+        assert req.url == origin + "/session"
+        assert "authorization" not in headers
+        assert req.post_data_json["sessionProof"] == expected
         if len(calls) in (1, 3):
             return route.abort("failed")
         if op == "unlock":

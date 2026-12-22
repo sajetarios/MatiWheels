@@ -20,7 +20,9 @@ async function login(replies, online = true) {
     addEventListener: noop, setInterval: noop, setTimeout: noop, clearTimeout: noop,
     performance, AbortSignal,
     fetch: async (url, options) => {
-      calls.push([url, JSON.parse(options.body).op, options.redirect, options.headers.Authorization]);
+      const {op, sessionProof} = JSON.parse(options.body);
+      assert.equal(options.headers.Authorization, undefined);
+      calls.push([url, op, options.redirect, sessionProof]);
       const result = replies.shift();
       if (result instanceof Error) throw result;
       return result;
@@ -36,7 +38,7 @@ test("expired Access navigation drops the credential and restarts at the root", 
     const s = await login([r]);
     assert.deepEqual(s.redirects, ["/"]);
     assert.deepEqual(s.saved, []);
-    assert.deepEqual(s.calls, [["/admin/placements","unlock","manual","Bearer dummy"]]);
+    assert.deepEqual(s.calls, [["/session","unlock","manual","dummy"]]);
   }
 });
 test("interrupted unlock offers recovery without resending the key", async () => {
@@ -50,7 +52,7 @@ test("interrupted unlock offers recovery without resending the key", async () =>
 });
 test("retry only a dropped initial dashboard read with the session", async () => {
   const s = await login([Response.json({token:"session"}),new TypeError("Load failed"),Response.json({})]);
-  assert.deepEqual(s.calls.map(c=>[c[1],c[3]]), [["unlock","Bearer dummy"],["list","Bearer session"],["list","Bearer session"]]);
+  assert.deepEqual(s.calls.map(c=>[c[1],c[3]]), [["unlock","dummy"],["list","session"],["list","session"]]);
   assert.equal(s.form.style.display, "none");
 });
 test("invalid success response cannot create a session", async () => {

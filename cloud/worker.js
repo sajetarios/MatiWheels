@@ -2514,6 +2514,15 @@ export class Pilot {
       request.headers
         .get("Authorization")
         ?.match(/^Bearer ([a-zA-Z0-9._-]+)$/)?.[1] || "";
+    // Only the verified admin host maps /session to this internal route.
+    if (this.env.dedicatedAdmin && this.env.dedicatedSession) {
+      check(path === "/admin/placements" && this.env.ownerGateway &&
+        ["unlock", "list", "ownerBegin", "ownerRegister"].includes(q.op) &&
+        typeof q.sessionProof === "string" && /^[a-zA-Z0-9._-]*$/.test(q.sessionProof),
+        "Owner sign-in required.", 403);
+      token = q.sessionProof;
+      delete q.sessionProof;
+    }
     const ip = request.headers.get("CF-Connecting-IP") || "local";
     const { MW_ADMIN_KEY: key, MW_PEPPER: pepper, MW_MEDIA: media } = this.env;
     check(
