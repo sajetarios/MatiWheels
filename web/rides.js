@@ -908,8 +908,6 @@ async function groupQuote(){
  <path d="M41 56l37 12-6 8-36-10z" fill="#c2cbd0" stroke="#35393d" stroke-width="2"/>
  </g></svg>`).replaceAll("'","%27")
  const drivers=button('rideOptions','Drivers')
- const payment=button('ridePayment','')
- routeOptions.prepend(payment)
  routeOptions.append(drivers)
  $('explore').append($('saveRoute'))
  // Use the original editable endpoints as the sole route summary.
@@ -917,11 +915,8 @@ async function groupQuote(){
  $('pickupNoteBox').hidden=true
  drivers.onclick=()=>{
   if($('feature').dataset.state==='error')suggestions(true)
-  $('feature').scrollIntoView({block:'start'})
- }
- payment.onclick=()=>{
-  $('pay').scrollIntoView({block:'center'})
-  $('pay').querySelector('button:not(:disabled)')?.focus({preventScroll:true})
+  const target=$('feature').dataset.state==='empty'?$('homeMore'):$('feature')
+  target.scrollIntoView({block:'start'})
  }
  const status=document.createElement('div')
  status.id='rideAvailability'
@@ -960,19 +955,19 @@ async function groupQuote(){
   const group=+$('n').value>6
   app.classList.toggle('rideGroup',group)
   drivers.hidden=group
-  payment.textContent=t.controlledBooking?'Test ride · No payment':group?'Cash · Group':methodLabel(method)+'  ›'
   if(search.open)searchLabels()
   const state=$('feature').dataset.state
   const message=group?'Group ride · Multiple cars':state==='empty'?'No nearby drivers for this ride. Try another vehicle.':
     state==='loading'?'Checking nearby drivers…':state==='invalid'?'Choose a different destination.':
     state==='error'?'Could not check drivers. Tap Drivers to retry.':
     state==='available'?($('featureStatus').textContent==='Distant pickup'?'Driver farther away · Review pickup fee':'Driver nearby'):''
+  status.hidden=group||state==='available'||state==='error'
   if(status.textContent!==message)status.textContent=message
   $('feature').querySelector('.homeEyebrow').textContent=state==='available'?'Suggested driver':'Driver availability'
   const go=$('go')
   if(!go.disabled&&!group){
    const label=state==='empty'||state==='error'?'Check again':t?.tariffVehicles?.includes(v)?'Check fare':'Review ride'
-   go.textContent=label+' · '+vehicles[v]
+   go.textContent=label
   }
  }
  const heading=part(app,'div','bookingHeading')
@@ -1020,19 +1015,24 @@ async function groupQuote(){
   }
   if(!t?.approved||app.hidden)return
   app.dataset.booking=step
+  // The pickup field already contains this GPS fix. Never suppress a warning.
+  const note=$('note')
+  note.classList.toggle('duplicateFix',!!gpsPin&&draft===gpsPin&&note.textContent===pickupNotice&&/^(Strong|Good) GPS/.test(pickupNotice))
+  app.classList.toggle('roadFare',!!t.tariffVehicles?.includes(v))
   back.hidden=!step
   title.textContent=stages[step]
   summaryLine.hidden=step!==1
-  summaryLine.textContent=$('fareTime').textContent
+  summaryLine.textContent=t.tariffVehicles?.includes(v)?'':$('fareTime').textContent
   if(step<2)$('go').textContent=step?'Choose a ride':'Confirm route'
   for(const [i,el] of Array.from($('cars').children).entries()){
    el.setAttribute('aria-label',vehicles[i])
+   el.setAttribute('aria-pressed',String(i===v))
    if(el.querySelector('.rideMeta'))continue
    const info=part(el,'span','rideMeta')
    part(info,'small','',i===0?'4 or 6 seats':seatLimit[i]+' seat'+(i===1?'':'s'))
    const price=part(el,'strong','ridePrice')
    if(el.disabled)price.textContent='Too small'
-   else if(t.tariffVehicles?.includes(i))price.textContent='Check fare'
+   else if(t.tariffVehicles?.includes(i))price.textContent=i===v?'✓':''
    else if(!pickupProblem()){
     const {a,b,n}=selection(i)
     const q=draft||destDraft?customFare(draft||stops[a],destDraft||b,i,n):quote(a,b,i,n)
@@ -1041,7 +1041,7 @@ async function groupQuote(){
   }
  }
  const observer=new MutationObserver(()=>{render();bookingView()})
- for(const id of ['cars','pay','fareTime','placeFieldA','placeFieldB']){
+ for(const id of ['cars','pay','fareTime','note','placeFieldA','placeFieldB']){
   observer.observe($(id),{childList:true,subtree:id!=='cars'})
  }
  observer.observe($('feature'),{attributes:true,attributeFilter:['data-state']})

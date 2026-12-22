@@ -325,7 +325,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
 
 /* One header and one route editor. Map controls, payment and driver details
    follow the booking area so they never cover a vehicle or the main action. */
-#ridePayment,#rideOptions,#rideAvailability {display:none}
+#rideOptions,#rideAvailability {display:none}
 @media screen {
  html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) main {
   --home-dock-space:calc(118px + env(safe-area-inset-bottom));
@@ -369,7 +369,7 @@ html[data-role=passenger] #form .placeField { min-height: 46px; padding-block: 3
   & #explore #cars img {width:82%;height:42px;object-fit:contain;margin:0;filter:none}
   & #rideAvailability {display:block;order:-3;text-align:center;font-size:13px;color:#c9d1d4;line-height:1.4;padding:7px 0}
   & #explore .routeOptions {order:-2;display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:0;margin:0 0 12px;background:#24272b;border-radius:14px}
-  & #ridePayment,& #explore .routeOptions #n,& #rideOptions:not([hidden]) {
+  & #explore .routeOptions #n,& #rideOptions:not([hidden]) {
    display:block;min-width:0;width:100%;min-height:46px;padding:4px;background:none;
    color:#f5f6f8;border:0;margin:0;font:600 clamp(12px,3.5vw,15px) system-ui;text-align:center;
   }
@@ -529,7 +529,7 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
 }
 html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
  & #app #mapStage:not([data-navigation]) #map{background:#232c34}
- & #app #mapStage:not([data-navigation]) .leaflet-tile-pane > .leaflet-layer:not([style*="z-index: 4;"]){filter:invert(.91) hue-rotate(175deg) saturate(.65)}
+ & #app #mapStage:not([data-navigation]) .leaflet-tile-pane > .leaflet-layer:not([style*="z-index: 4;"]) img.leaflet-tile{-webkit-filter:invert(.91) hue-rotate(175deg) saturate(.65);filter:invert(.91) hue-rotate(175deg) saturate(.65)}
  & #app #title:not([hidden]){font-size:22px;margin:12px 0 4px}
  & #app #tripControls .bookingProgress{margin-bottom:8px}
  & #app #tripControls .bookingProgress progress{display:block;margin:4px 0}
@@ -620,5 +620,34 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
   }
   & #app[data-stage="1"] #mapStage:not(:has(.big)){margin-inline:-15px;border:0;border-radius:0}
   & #app[data-stage="1"] .bookingProgress progress{width:100%;accent-color:var(--lime)}
+ }
+}
+
+/* Keep route edits on the route step, with a compact chooser on short screens. */
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
+ & main>header:has(.mw-bell)>small{display:none}
+ & main>header:has(.mw-bell){flex-wrap:nowrap}
+ & #mapStage:not([data-navigation]) .mw-offset-stop div{transform:translateX(var(--stop-shift));box-shadow:0 0 0 2px white}
+ & #mapStage .mw-offset-stop:not(.mw-pickup-anchor):before{content:"";position:absolute;left:11px;top:11px;width:6px;height:6px;border-radius:50%;background:white;box-shadow:0 0 0 1px #131719}
+ & #app.mapBooking[data-stage="0"]:not([hidden]){
+  & :is(#ridebox,.duplicateFix,.bookingSummary:empty,#rideAvailability[hidden],.homeFeatureFoot>div){display:none!important}
+  &[data-booking="0"] #pickupNoteBox{display:none}
+  &[data-booking="2"]:not(:has(#mapStage[hidden])) :is(#form:not(:has(#placeSearch[open])),#pickupNoteBox){display:none}
+  & #explore .routeOptions{grid-template-columns:1fr 1fr;background:var(--card)}
+  &.rideGroup #explore .routeOptions{grid-template-columns:1fr}
+  & #explore .routeOptions #n{border-left:0}
+  & #explore #feature[data-state=empty]{display:none}
+  & #feature .homeFeatureFoot{justify-content:flex-end}
+  & #rideAvailability:not([hidden]){display:block;order:-5;padding:8px 0 0}
+  &.roadFare #cars .ridePrice{color:var(--lime);font-size:19px}
+  & #pay,& #feature{background:var(--card);border-color:var(--line)}
+  & #pay :is(select,#partyMode){background:var(--ink);color:white}
+  @media(max-width:767px) and (min-height:500px){
+   &[data-booking="2"] #mapStage:not(:has(#map.big)){height:clamp(146px, min(44dvh, 100dvh - 430px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),530px)}
+   &[data-booking="2"] .bookingHeading:not([hidden]){min-height:52px;padding:10px 14px 0}
+   &[data-booking="2"] #explore #cars{margin-top:6px;gap:6px}
+   &[data-booking="2"] #explore #cars button{min-height:60px;padding:5px 10px}
+   &[data-booking="2"] #explore #cars img{height:42px}
+  }
  }
 }

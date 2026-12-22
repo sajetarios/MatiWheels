@@ -392,7 +392,7 @@ function streets(node,onPin,onNote,options={}){
  const mask=matiMapMask()
  const city=L.latLngBounds(mask.slice(1).flat()).pad(.025)
  const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:city,maxBoundsViscosity:1,bounceAtZoomLimits:false,minZoom:12,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
- const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:11,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:10,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
  // Clip every preview provider, including traffic and offline tiles, under
  // the interactive markers. A city outline stays visible without street data.
  const pane=m.createPane('matiBoundary')
@@ -603,7 +603,22 @@ function streets(node,onPin,onNote,options={}){
   if(tripInfo)updateGuide(force!==false)
   else if(fix&&pin===fix.pos&&!previewMoved&&force!==true)m.setView(start,17,{animate:false})
   else if(force!==false&&!previewMoved)fitTrip([start,end],{padding:[40,40],maxZoom:17,animate:false})
+  spaceStops()
  }
+ // Move only the letter badges. The location, drag anchor and fare stay exact.
+ function spaceStops(){
+  if(!passenger||!edit||tripInfo||!pickup||!dest||!m.getZoom())return
+  const a=pickup.getElement(),b=dest.getElement()
+  if(!a||!b)return
+  const d=m.latLngToLayerPoint(dest.getLatLng()).subtract(m.latLngToLayerPoint(pickup.getLatLng()))
+  const close=dest.options.opacity!==0&&Math.abs(d.x)<40&&Math.abs(d.y+(a.classList.contains('mw-pickup-anchor')?26:0))<40
+  const side=d.x<0?-1:1
+  for(const [el,sign] of [[a,-side],[b,side]]){
+   el.classList.toggle('mw-offset-stop',close)
+   el.style.setProperty('--stop-shift',sign*21+'px')
+  }
+ }
+ if(passenger)m.on('zoomend',spaceStops)
  m.on('click',e=>{
   if(!edit)return
   if(activePinMode==='b'&&typeof options.onDestPin==='function')chooseDest([e.latlng.lat,e.latlng.lng])
@@ -1664,6 +1679,12 @@ function streets(node,onPin,onNote,options={}){
   updateGuide()
  }
  m.on('resize',followPosition)
+ if(passenger)m.on('resize',()=>{
+  if(!edit||tripInfo||previewMoved||!pickup?.getElement()||!dest?.getElement()||!node.clientHeight||!node.clientWidth)return
+  const bounds=m.getBounds().pad(-.08)
+  const points=[pickup.getLatLng(),dest.getLatLng()]
+  if(points.some(p=>!bounds.contains(p)))fitTrip(points,{padding:[42,42],maxZoom:17,animate:false})
+ })
  let resizeRaf=0
  const resizeObserver=new ResizeObserver(()=>{
   if(resizeRaf)return

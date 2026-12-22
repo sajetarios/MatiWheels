@@ -390,17 +390,27 @@ def run(engine, name, origin):
         assert page.locator("#a").input_value() == "0"
         assert page.locator("#b").input_value() == "1"
 
+        # At city scale, separate badge artwork without changing the two selected stops.
+        page.evaluate('''() => {
+            for(let i=0;i<8;i++)document.querySelector('.leaflet-control-zoom-out').click()
+        }''')
+        assert page.evaluate('''() => {
+            const [a,b]=Array.from(document.querySelectorAll('#map .mw-dot div'),el=>el.getBoundingClientRect())
+            return a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top
+        }''')
+        assert page.locator("#a").input_value()=="0" and page.locator("#b").input_value()=="1"
+        page.click('#fit')
         assert page.locator('.bookingHeading h2').inner_text() == 'Confirm route'
         page.click('#go')
         assert page.locator('.bookingHeading h2').inner_text() == 'Choose a ride'
-        for width, height in [(320, 568), (375, 667), (390, 844), (430, 932),
+        for width, height in [(320, 568), (375, 667), (390, 682), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (name, width, height)
-            assert page.locator("#map").bounding_box()["height"] >= min(500, max(255, height * .44)), (name, width, height, "Map collapsed")
+            assert page.locator("#map").bounding_box()["height"] >= (min(500, max(255, height * .44)) if width >= 768 else max(145,min(height*.43,height-431))), (name, width, height, "Map collapsed")
             if width >= 768 and height >= 550:
                 assert page.locator("main").bounding_box()["width"] >= width * .90
-                assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#form").bounding_box()["x"] + page.locator("#form").bounding_box()["width"] - 1
+                assert page.locator("#mapStage").bounding_box()["x"] >= page.locator("#cars").bounding_box()["x"] + page.locator("#cars").bounding_box()["width"] - 1
             # The booking screen must show all ride types together above the action.
             if height >= 667:
                 page.locator("main").evaluate("el => el.scrollTop = 0")
@@ -413,7 +423,7 @@ def run(engine, name, origin):
                     const rows = Array.from(document.querySelectorAll('#cars button'), b => b.getBoundingClientRect())
                     return {
                         count: rows.length, aligned: rows.every(r => Math.abs(r.left - rows[0].left) < 1 && rows.every(b => b===r || b.bottom<=r.top || r.bottom<=b.top)),
-                        visible: rows.every(r => r.top >= 0 && r.height >= 44) && rows.some(r => r.bottom <= box("#go").top),
+                        visible: rows.every(r => r.top >= 0 && r.height >= 44) && rows.every(r => r.bottom <= box("#go").top - 7),
                         separate: box('#go').bottom <= box('#dock').top,
                         headers: document.querySelectorAll('main > header .mwMark, #rideMenu').length,
                         bike: document.querySelector('#cars button:nth-child(2) img').src.startsWith('data:image/svg+xml'),
@@ -424,15 +434,19 @@ def run(engine, name, origin):
                 assert all(layout[k] for k in ["aligned","visible","separate","bike"]), (name, width, layout)
             for ride in range(3):
                 reachable(page, "#cars button:nth-child("+str(ride+1)+")")
-            for selector in ["#placeFieldB", "#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
+            for selector in ["#rideJump", "#openImage", "#methods button:last-child", "#saveRoute"]:
                 reachable(page, selector)
             for button in page.locator("#dock button").all():
                 box = button.bounding_box()
                 assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (name, box)
+            assert page.locator("#form").is_hidden() and page.locator("#ridebox").is_hidden()
+            page.click("#bookingBack")
+            reachable(page, "#placeFieldB")
             page.locator("#placeFieldB").click()
             assert page.locator('#form #placeSearch[open] input').is_visible()
             page.locator('#placeSearch summary').click()
             assert not search.is_visible()
+            page.click('#app[data-booking="1"] #go')
             if height > 500:
                 assert page.locator('#go').bounding_box()['y'] < page.locator('#dock').bounding_box()['y']
 
@@ -631,10 +645,15 @@ def run(engine, name, origin):
             mode["state"] = state
             page.evaluate("suggestions(true)")
             page.wait_for_function("homeRequest === ''")
+            if state == "empty":
+                assert page.locator("#feature").is_hidden()
+                assert "No nearby drivers" in page.locator("#rideAvailability").inner_text()
+                page.locator("#go").click(trial=True)
+                continue
             assert page.locator("#noPic").is_visible(), state
             assert page.locator("#feature").bounding_box()["height"] >= 100, state
             reachable(page, "#rideJump")
-            reachable(page, "#form")
+            reachable(page, "#bookingBack")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), state
 
         mode.update(state="available", long=True)
@@ -664,7 +683,7 @@ def run(engine, name, origin):
         reachable(no_map, "#methods button:last-child")
         no_map.close()
         assert not errors, errors
-        print(name + ": home/map isolation, 9 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
+        print(name + ": home/map isolation, 10 viewport sizes, reachable payment/navigation, Home scroll, complete printed receipt, active-trip return, queued/stale cancellation, long content, vehicle details, and map/error/photo fallback passed")
     finally:
         context.close()
         browser.close()
