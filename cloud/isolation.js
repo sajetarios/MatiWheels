@@ -6,7 +6,7 @@ const deny = status => new Response('Unavailable', {status, headers:{'Cache-Cont
 export async function isolate(request, env, official) {
   const url = new URL(request.url);
   if (!official) {
-    if (url.origin === app || env.OFFICIAL_DB) return deny(403);
+    if (url.hostname === 'admin.matiwheels.com' || url.origin === app || env.OFFICIAL_DB) return deny(403);
     return env;
   }
   const privateAdmin = url.origin===ownerOrigin && url.pathname.startsWith('/admin/');
@@ -27,6 +27,12 @@ export async function isolate(request, env, official) {
   if (privateAdmin && !owner) return reject(403,diagnostic.stage);
   if ((!privateAdmin && url.pathname.startsWith('/admin')) || url.pathname.startsWith('/api/pilot') ||
       url.pathname.startsWith('/api/v2/webhooks') || url.pathname.startsWith('/government')) return deny(404);
+  return productionBindings(env,owner,reject);
+}
+
+export async function productionBindings(env,owner,reject) {
+  if (env.DB || env.TEST_DB || !env.OFFICIAL_DB || env.MW_PRODUCTION_MODE !== 'true')
+    return reject(403,'Environment');
   const keys = [env.OFFICIAL_ADMIN_KEY,env.OFFICIAL_PEPPER,env.OFFICIAL_MEDIA];
   if (keys.some(k=>typeof k !== 'string'||k.length<32) || new Set(keys).size!==3) return reject(503,'Configuration');
   try {

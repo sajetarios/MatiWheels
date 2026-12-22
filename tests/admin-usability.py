@@ -475,6 +475,15 @@ def exercise_width(browser, name, origin, width):
     assert not held_reads
     bounded_layout(page, width, "Service status after an Overview read")
 
+    # A poll completing while the user presses Lock must keep the click target.
+    lock = page.locator("#lock").element_handle()
+    lock.dispatch_event("pointerdown")
+    before_lock = len(requests)
+    page.evaluate("() => run('list')")
+    assert len(requests) > before_lock
+    assert lock.evaluate("node => node.isConnected && document.querySelector('#lock') === node")
+    lock.dispatch_event("pointerup")
+
     assert not errors, errors
     assert not page.evaluate("cspViolations"), page.evaluate("cspViolations")
     content = page.locator("body").inner_text()
@@ -482,6 +491,62 @@ def exercise_width(browser, name, origin, width):
     assert not any(r["op"] not in ["unlock", "list", "routingUsage", "finance", "safety", "compliance", "recoveryList"] for r in requests)
     context.close()
     print(name, width, "Super Admin usability PASS", flush=True)
+
+
+def iphone_signin(browser, device):
+    """Intercept every request. Use the dedicated admin HTML with synthetic credentials."""
+    origin = "https://admin.matiwheels.com"
+    html = (Path(__file__).resolve().parents[1] / "out/admin/index.html").read_text()
+    html = html.replace('<form id="adminLogin">', '<form id="adminLogin" data-passkey="none">')
+    context = browser.new_context(**device, service_workers="block")
+    calls = []
+
+    def serve(route):
+        req = route.request
+        if req.url == origin + "/" and req.method == "GET":
+            return route.fulfill(body=html, headers={
+                "Content-Type": "text/html; charset=utf-8",
+                "Referrer-Policy": "same-origin",
+                "Content-Security-Policy": "default-src 'none'; script-src 'self' 'nonce-MW_REQUEST_NONCE'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; form-action 'none'",
+            })
+        if req.url not in (origin + "/session", origin + "/admin/placements") or req.method != "POST":
+            return route.abort()
+        op = req.post_data_json["op"]
+        if op == "safetyCount":
+            return route.fulfill(json={"count": 0})
+        calls.append(op)
+        headers = req.all_headers()
+        assert headers.get("origin") == origin
+        assert headers.get("x-mw-browser") == "1"
+        expected = fixtures.UNLOCK if op == "unlock" else fixtures.SESSION
+        assert req.url == origin + "/session"
+        assert "authorization" not in headers
+        assert req.post_data_json["sessionProof"] == expected
+        if len(calls) in (1, 3):
+            return route.abort("failed")
+        if op == "unlock":
+            return route.fulfill(json={"token": fixtures.SESSION})
+        assert op == "list"
+        route.fulfill(json=sample_report(fixtures.STAMP))
+
+    try:
+        context.route("**/*", serve)
+        page = context.new_page()
+        page.set_default_timeout(8000)
+        page.goto(origin + "/")
+        for attempt in range(2):
+            page.locator("#key").fill(fixtures.UNLOCK)
+            page.get_by_role("button", name="Unlock", exact=True).click()
+            if not attempt:
+                expect(page.locator("#notice a")).to_have_text("Restart sign-in")
+                assert calls == ["unlock"]
+                page.locator("#notice a").click()
+                page.wait_for_load_state()
+        expect(page.locator("#lock")).to_be_visible()
+        assert calls == ["unlock", "unlock", "list", "list"]
+        print("iPhone 13 WebKit synthetic admin unlock and dashboard recovery passed", flush=True)
+    finally:
+        context.close()
 
 
 def main():
@@ -496,6 +561,8 @@ def main():
                 binary = os.environ.get("MW_CHROME" if name == "chromium" else "MW_WEBKIT")
                 browser = getattr(pw, name).launch(**({"executable_path": binary} if binary else {}))
                 try:
+                    if name == "webkit":
+                        iphone_signin(browser, pw.devices["iPhone 13"])
                     for width in WIDTHS:
                         exercise_width(browser, name, origin, width)
                 finally:

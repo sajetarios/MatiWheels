@@ -15,7 +15,7 @@ test('catalog additions preserve every persisted location and both platform copi
   const old = JSON.stringify(rows.slice(0, 418));
   assert.equal(createHash('sha256').update(old).digest('hex'),
     'afb8055d5c038653e12f8c0c11913b8c8cf68ad65a12dfa0ab59c8fdb08b6160');
-  assert.equal(rows.length, 685);
+  assert.equal(rows.length, 700);
   assert.equal(readFileSync('web/locations.js', 'utf8'), readFileSync('assets/locations.js', 'utf8'));
   assert.equal(new Set(rows.map(row => row[0])).size, rows.length);
 });
@@ -92,7 +92,7 @@ test('a verified alias is shown once while existing IDs remain usable', () => {
   assert.equal(search.get(111), search.get(377));
   assert.deepEqual(search.get(377).ids.sort((a, b) => a - b), [111, 377]);
   assert.equal(rows[111][0], 'Davao Oriental Provincial Museum');
-  assert.equal(search.entries.length, 684);
+  assert.equal(search.entries.length, 699);
 });
 
 test('same-name branches and distinct campus buildings remain selectable', () => {
