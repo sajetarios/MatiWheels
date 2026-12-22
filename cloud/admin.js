@@ -984,17 +984,51 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   }
   notice.textContent = "";
   try {
-    const res = await fetch("/admin/placements", {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + key,
-        "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ op, ...fields }),
-      signal: AbortSignal.timeout(12000),
-    });
-    let data = await res.json();
+    let res, data;
+    const opening = privateConsole && isRead && !latestData;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch("/admin/placements", {
+          method: "POST",
+          ...(signingIn || opening ? {
+            credentials: "same-origin", redirect: "manual", cache: "no-store",
+            referrerPolicy: "same-origin",
+          } : {}),
+          headers: {
+            Authorization: "Bearer " + key,
+            "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ op, ...fields }),
+          signal: AbortSignal.timeout(12000),
+        });
+        if ((signingIn || opening) && (res.type === "opaqueredirect" ||
+            res.headers.get("content-type")?.includes("text/html"))) {
+          if (key === requestSession) {
+            if (signingIn) key = "";
+            location.replace("/");
+          }
+          return;
+        }
+        data = await res.json();
+        break;
+      } catch (error) {
+        if (key !== requestSession) return;
+        const interrupted = ["TypeError", "AbortError", "TimeoutError"].includes(error.name);
+        // Retry only the initial dashboard read. Never replay a key or decision.
+        if (opening && interrupted && !attempt && navigator.onLine !== false) continue;
+        if (!signingIn && !opening) throw error;
+        if (signingIn) key = "";
+        notice.textContent = navigator.onLine === false
+          ? "You’re offline. Reconnect, then restart sign-in. "
+          : "Couldn’t reach Super Admin. Check your connection or renew access. ";
+        const restart = document.createElement("a");
+        restart.href = "/";
+        restart.textContent = "Restart sign-in";
+        notice.append(restart);
+        return;
+      }
+    }
     if (key !== requestSession) return;
     if (!res.ok) {
       if (res.status === 403) {
@@ -1014,6 +1048,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     }
     if (op === "unlock") {
       clearRoutingReading();
+      if (privateConsole && (typeof data?.token !== "string" || !data.token))
+        throw Error("Sign-in could not be confirmed. Reload the page and try again.");
       key = data.token;
       portalSessions.put("admin",key);
       deadline = 0;
