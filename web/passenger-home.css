@@ -654,6 +654,8 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])){
 /* Booking map and trip preferences */
 html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBooking[data-stage="0"]:not([hidden]){
  & #mapStage:not([data-navigation]) #map{background:#ecefe9}
+ & #mapStage:has(#map.big){height:max(155px,100dvh - 246px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:0}
+ & #mapStage #map.big{height:100%}
  @media(max-width:767px){
   &:not([data-booking="2"]) #mapStage:not(:has(#map.big)){
    height:clamp(165px,min(44.5dvh - 46px,100dvh - 435px - env(safe-area-inset-bottom) - env(safe-area-inset-top)),500px)

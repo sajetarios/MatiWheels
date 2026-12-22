@@ -464,6 +464,15 @@ def run(engine, name, origin):
                 assert page.locator('#go').bounding_box()['y'] < page.locator('#dock').bounding_box()['y']
 
         page.set_viewport_size({"width": 390, "height": 844})
+        page.click("#expand")
+        page.wait_for_function("document.querySelector('main').scrollTop <= 1")
+        assert page.evaluate("""() => {
+            const rect = id => document.getElementById(id).getBoundingClientRect()
+            return $('map').classList.contains('big') && Math.abs(rect('map').bottom-rect('mapStage').bottom)<3 &&
+                rect('tools').bottom<=rect('go').top-7
+        }""")
+        page.click("#expand")
+        assert not page.evaluate("$('map').classList.contains('big')")
         # Home must reset the scroll container used by the booking screen.
         page.locator("#homeMore").evaluate("e => e.scrollIntoView({block:'start', behavior:'instant'})")
         page.wait_for_function("document.querySelector('main').scrollTop > 0")
