@@ -40,6 +40,7 @@ import {
 
 const DAY = 86400000;
 const TRUST_WINDOW = 30 * DAY;
+const NOTICE_WINDOW = 30 * DAY;
 const TRUST_REFRESH_INTERVAL = 60 * 60 * 1000;
 // Browser clients send a random selector as Bearer. The other half stays
 // in an HttpOnly, host-only cookie. Neither half authenticates on its own.
@@ -586,7 +587,7 @@ class Pilot {
   }
   async signInNotice(owner) {
     try {
-      if (await recognizeBrowser(this, owner, TRUST_WINDOW)) return;
+      if (this.browserSignIn && await recognizeBrowser(this, owner, NOTICE_WINDOW)) return;
     } catch {
       // A recognition failure must never suppress a security notice.
     }
@@ -2532,6 +2533,7 @@ class Pilot {
       if (q.op === "adminRecoverySendEmailOtp") return handleAdminRecoverySendEmailOtp(this, q, ip);
       if (q.op === "adminRecoveryComplete") return handleAdminRecoveryComplete(this, q, ip, this.userAgent);
       if (q.op === "passkeyAuthBegin") return beginPasskeyAuth(this, q, this.requestUrl, this.official, ip);
+      this.browserSignIn = q.browserSession === true;
       if (q.op === "passkeyAuthComplete") {
         this.trusted = q.browserSession === true && q.remember === true && q.trustedDays === 30;
         const { account } = await completePasskeyAuth(this, q, this.requestUrl, this.official, ip);

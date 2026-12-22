@@ -11,7 +11,7 @@ export async function recognizeBrowser(pilot, owner, windowMs, now = Date.now())
     .filter(s => s.startsWith(name + "=")).map(s => s.slice(name.length + 1));
   const cookie = (value, age) => name + "=" + value +
     "; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=" + age;
-  if (!pilot.trusted || label === "Unknown device") {
+  if (label === "Unknown device") {
     if (values.length) pilot.noticeCookie = cookie("", 0);
     return false;
   }
@@ -23,13 +23,18 @@ export async function recognizeBrowser(pilot, owner, windowMs, now = Date.now())
         'changePassword','forgotPasswordReset','emailChange','passkeyRevoke')) AS epoch
       FROM accounts WHERE id=?`, owner, owner);
   if (!state?.salt || !Number.isSafeInteger(state.epoch)) return false;
-  const mac = until => sign(pepper, JSON.stringify([
-    "notice-v1", owner, state.salt, state.epoch, label, until
+  // Preserve existing v1 trusted markers. The r. form only records that a
+  // browser was seen. Neither form can authorize a session or renew it.
+  const mac = (until, recognitionOnly) => sign(pepper, JSON.stringify([
+    recognitionOnly ? "notice-only-v1" : "notice-v1", owner, state.salt, state.epoch, label, until
   ]));
-  const match = values.length === 1 && /^(\d{13})\.([a-f0-9]{64})$/.exec(values[0]);
-  if (match && +match[1] > now && +match[1] <= now + windowMs &&
-      !pilot.recentFailures && equal(match[2], await mac(+match[1]))) return true;
+  const match = values.length === 1 && /^(r\.)?(\d{13})\.([a-f0-9]{64})$/.exec(values[0]);
+  const known = !!match && +match[2] > now && +match[2] <= now + windowMs &&
+    !pilot.recentFailures && equal(match[3], await mac(+match[2], !!match[1]));
+  // A later opt-in can send a trusted-device email without another bell alert.
+  if (known && !(pilot.trusted && match[1])) return true;
   const until = now + windowMs;
-  pilot.noticeCookie = cookie(until + "." + await mac(until), Math.floor(windowMs / 1000));
-  return false;
+  const prefix = pilot.trusted ? "" : "r.";
+  pilot.noticeCookie = cookie(prefix + until + "." + await mac(until, !pilot.trusted), Math.floor(windowMs / 1000));
+  return known;
 }

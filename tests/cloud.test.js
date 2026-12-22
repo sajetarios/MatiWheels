@@ -1108,9 +1108,10 @@ test("Pages Worker and persistent D1", async (t) => {
     const login = {op:"signin",role:"auto",choice:passenger,phone:"09000000008",password,browserSession:true};
     const tab = await send(login);
     assert.match(tab.data.token,/^mwt\.[a-f0-9]{32}$/);
-    assert.doesNotMatch(tab.cookies[0],/Max-Age/);
+    assert.match(tab.cookies.at(-1),/^__Host-mw-[a-f0-9]{32}=/);
+    assert.doesNotMatch(tab.cookies.at(-1),/Max-Age/);
     const legacy = await send({...login,remember:true});
-    assert.match(legacy.cookies[0],/Max-Age=86400$/);
+    assert.match(legacy.cookies.at(-1),/Max-Age=86400$/);
     const renew = {op:"get",renewTrusted:true};
     for (const original of [tab,legacy]) {
       const result = await send(renew,original.data.token.replace("mwt.","mwp."),original.cookie);
@@ -1156,6 +1157,10 @@ test("Pages Worker and persistent D1", async (t) => {
     const countNotices = async () => (await db.prepare(
       "SELECT count(*) AS n FROM alerts WHERE kind='security' AND title='New sign-in'").first()).n;
     const beforeRepeat = await countNotices();
+    const once = await send({...login,remember:false},"",marker);
+    assert.equal(await countNotices(),beforeRepeat);
+    assert.equal(once.cookies.some(c=>c.startsWith("__Host-mw-notice-")),false);
+    await send({op:"logout"},once.data.token,once.cookie);
     const repeated = await send({...login,remember:true,trustedDays:30},"",marker);
     assert.equal(await countNotices(),beforeRepeat);
     await send({op:"logout"},repeated.data.token,repeated.cookie);
