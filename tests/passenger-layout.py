@@ -235,6 +235,9 @@ def run(engine, name, origin):
 
     def api(route):
         body = route.request.post_data_json
+        if body["op"] == "alerts":
+            return route.fulfill(json={"items": [{"event": "sample", "kind": "ride",
+                "created": 1700000000000, "title": "Test notification", "body": "Sample ride update"}]})
         requests.append(body)
         if body["op"] == "get" and mode["hold_get"]:
             mode["hold_get"] = False
@@ -275,9 +278,6 @@ def run(engine, name, origin):
         else:
             route.fulfill(json=account)
 
-    context.route(origin + "/api/app", lambda route: route.fulfill(json={
-        "items": [{"event": "sample", "kind": "ride", "created": 1700000000000,
-                   "title": "Test notification", "body": "Sample ride update"}]}))
     context.route(origin + "/api/pilot", api)
     page = context.new_page()
     page.add_init_script("""window.fixes=[];
