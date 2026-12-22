@@ -10,6 +10,7 @@ let main = shell,
   focusNext = null,
   activeOperation = "",
   queuedApproval = null,
+  presenceRefresh = null,
   latestData = null,
   routingDays = 14,
   routingReadAt = null,
@@ -843,9 +844,10 @@ function refreshVisible() {
   if (tab==="Coverage" || tab==="Safety" || tab==="Compliance" || tab==="Account Recovery" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts", "Rides", "Wallet", "Activity"].includes(tab)) {
-    if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select"))
-      run("list", {}, true);
-    else run();
+    if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) {
+      // Keep the read available to a confirmed decision without queuing writes.
+      if (!busy) presenceRefresh = run("list", {}, true).finally(() => { presenceRefresh = null; });
+    } else run();
   } else run();
 }
 setInterval(refreshVisible, 15000);
@@ -873,12 +875,50 @@ function verificationTools(row,info,d) {
   el(review,"p","Submitted "+new Date(c.submitted).toLocaleDateString("en-PH")+" · "+v.year+" "+v.make+" "+v.model);
   el(review,"small","Review on a private screen. Check the person, vehicle, identifiers, ownership, applicable permits and valid dates against the originals. Return unclear or incomplete submissions.");
   const replacements=new Set();
-  const privateBox=el(review,"div","");
+  const privateBox=el(review,"div","","reviewBody");
+  const status=el(review,"p","","decisionStatus");
+  status.setAttribute("role","status");
+  const actions=el(review,"div","","reviewActions");
+  let deciding=false, syncReview;
+  async function decide(op,fields){
+    if(deciding)return;
+    const session=key, version=generation;
+    const visible=()=>session && key===session && generation===version && review.isConnected && review.open && !document.hidden;
+    if(!visible())return;
+    deciding=true;
+    const controls=Array.from(review.querySelectorAll("button:not([disabled]),input:not([disabled])"));
+    for(const control of controls)control.disabled=true;
+    try{
+      if(presenceRefresh){
+        status.textContent="Checking the latest application…";
+        const refreshed=await presenceRefresh;
+        if(!visible())return;
+        const check=refreshed?.drivers?.find(driver=>driver.id===id)?.check;
+        if(!check || check.state!=="pending" || check.revision!==revision || !check.privateReview){
+          status.textContent=refreshed?"The application changed. Refresh before reviewing again. No decision sent.":"Refresh failed. No decision sent. Refresh and try again.";
+          return;
+        }
+      }
+      if(busy || (deadline && Date.now()>=deadline) || Date.now()>=c.deadline){
+        status.textContent="No decision sent. Refresh the application before trying again.";
+        return;
+      }
+      status.textContent="Saving decision…";
+      await run(op,fields);
+      if(visible())status.textContent=$("#notice").textContent;
+    }finally{
+      deciding=false;
+      for(const control of controls)control.disabled=false;
+      syncReview?.();
+    }
+  }
   let generation=0;
-  const open=button(review,"Open private documents",async()=>{
+  const open=button(actions,"Open private documents",async()=>{
     const session=key, request=++generation;
     const current=()=>request===generation && review.isConnected && review.open && key===session && !document.hidden;
     open.disabled=true;
+    open.textContent="Opening documents…";
+    status.textContent="";
     privateBox.replaceChildren();
     try{
       const res=await fetch(privateConsole?"/session":"/admin/placements",{
@@ -898,13 +938,27 @@ function verificationTools(row,info,d) {
       if(!res.ok)throw Error(data.error||"Refresh the list and try again.");
       if(!data?.proof || !data.fields || !data.images || !Object.keys(data.images).length)
         throw Error("Incomplete document response. Refresh the list and try again.");
-      el(privateBox,"p","Open each photo below before approving. If any details do not match, return the application for corrections.");
-      for(const [label,value] of Object.entries(data.fields))el(privateBox,"p",label+" · "+value);
+      const fields=el(privateBox,"dl","","reviewFields");
+      for(const [name,value] of Object.entries(data.fields)){
+        const item=el(fields,"div","");
+        el(item,"dt",name);
+        el(item,"dd",value);
+      }
       const inspected=new Set();
       const count=Object.keys(data.images).length;
+      const heading=el(privateBox,"div","","reviewHeading");
+      const progress=el(heading,"strong","");
+      progress.setAttribute("aria-live","polite");
+      button(heading,"Hide documents",clear);
+      const meter=el(privateBox,"progress","","reviewProgress");
+      meter.max=count;
+      meter.setAttribute("aria-label","Photos reviewed");
+      const photos=el(privateBox,"div","","reviewPhotos");
       for(const [label,jpeg] of Object.entries(data.images)){
-        const doc=el(privateBox,"details","");
-        el(doc,"summary",label);
+        const doc=el(photos,"details","","reviewPhoto");
+        const summary=el(doc,"summary","");
+        el(summary,"span",label);
+        const badge=el(summary,"span","View","reviewBadge");
         if(c.allowReuse){
           const flag=button(doc,"Request a replacement",()=>{
             if(replacements.has(label))replacements.delete(label);
@@ -928,54 +982,60 @@ function verificationTools(row,info,d) {
             await image.decode();
             if(!doc.isConnected || !doc.open)return;
             inspected.add(label);
-            doc.querySelector("summary").textContent=label+" ✓";
+            badge.textContent="✓ Reviewed";
+            doc.classList.add("seen");
             updateApproval();
           }catch{if(doc.isConnected)el(doc,"p","Photo could not load. Request a replacement.");}
         });
       }
-      const label=el(privateBox,"label","I checked the driver, vehicle numbers, evidence and expiration dates.");
+      const decision=el(privateBox,"div","","reviewConfirm");
+      const label=el(decision,"label","I checked the driver, vehicle numbers, evidence and expiration dates.");
       const box=document.createElement("input");
       box.type="checkbox";box.style.cssText="width:20px;height:20px;margin-right:8px;vertical-align:middle";
       label.prepend(box);
-      const approve=button(privateBox,"Approve driver",()=>{
-        if(box.checked && confirm("Approve "+d.name+" for "+v.type+" "+v.number+"? This will remove the private submission.")){
-          run("verify",{id,revision,attest:true,proof:data.proof});
+      const approve=button(decision,"Approve driver",()=>{
+        if(current() && !approve.disabled && box.checked && confirm("Approve "+d.name+" for "+v.type+" "+v.number+"? This will remove the private submission.")){
+          decide("verify",{id,revision,attest:true,proof:data.proof});
         }
       },true);
       approve.disabled=true;
-      const progress=el(privateBox,"small","");
+      const hint=el(privateBox,"small","","reviewHint");
       function updateApproval(){
         progress.textContent=inspected.size+" of "+count+" photos reviewed";
-        approve.disabled=replacements.size>0||!box.checked||inspected.size!==count||!count;
+        meter.value=inspected.size;
+        box.disabled=deciding||replacements.size>0||inspected.size!==count;
+        approve.disabled=box.disabled||!box.checked||!count;
+        hint.textContent=replacements.size?replacements.size+" marked for replacement. Return for corrections.":inspected.size<count?"Open each photo to enable confirmation.":"";
       }
-      box.onchange=updateApproval;
+      syncReview=box.onchange=updateApproval;
       updateApproval();
       open.hidden=true;
-      button(privateBox,"Hide documents",clear);
+
     }catch(e){
       if(current())privateBox.textContent=["TypeError","AbortError","TimeoutError","SyntaxError"].includes(e.name)
         ?"Could not load documents. Check your connection and try again. If this continues, sign in again."
         :e.message;
     }
-    finally{open.disabled=false}
+    finally{open.disabled=false;open.textContent="Open private documents"}
   });
-  function clear(){generation++;privateBox.replaceChildren();open.hidden=false}
+  function clear(){generation++;syncReview=null;status.textContent="";replacements.clear();privateBox.replaceChildren();open.hidden=false}
   privateBox.dataset.privateReview="";
   review.addEventListener("toggle",()=>{if(!review.open)clear()});
   privateBox.addEventListener("clearReview",clear);
   for(const [label,op] of [["Return for corrections","correction"],["Reject","rejectDriver"]]){
-    button(review,label,()=>{
+    const action=button(actions,label,()=>{
       const note=prompt("Feedback for the driver (3–160 characters). Do not include document numbers.");
       if(note===null)return;
       if(note.trim().length<3||note.trim().length>160){$("#notice").textContent="Give a reason in 3–160 characters.";return}
       if(op==="correction" && c.allowReuse){
         const replace=[...replacements];
         const message=replace.length?"Replace only: "+replace.join(", "):"Correct details only? No replacement photos selected.";
-        if(confirm(message+" Other photos stay private until the original deadline."))run(op,{id,revision,note:note.trim(),replace});
+        if(confirm(message+" Other photos stay private until the original deadline."))decide(op,{id,revision,note:note.trim(),replace});
         return;
       }
-      if(confirm(label+" · "+d.name+"? This will remove the private submission."))run(op,{id,revision,note:note.trim()});
+      if(confirm(label+" · "+d.name+"? This will remove the private submission."))decide(op,{id,revision,note:note.trim()});
     });
+    if(op==="rejectDriver")action.className="reviewReject";
   }
 }
 function hidePrivateReviews(){
@@ -1022,6 +1082,8 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
   }
   let readSucceeded = false;
   const notice = $("#notice");
+  const reviewDecision = ["verify","correction","rejectDriver"].includes(op);
+  if(notice.dataset)delete notice.dataset.success;
   const signingIn = privateConsole && op === "unlock";
   const submit = signingIn && form.querySelector("button:not([type=button])");
   if (submit) {
@@ -1034,7 +1096,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     const opening = privateConsole && isRead && !latestData;
     for (let attempt = 0; ; attempt++) {
       try {
-        const sessionRequest = signingIn || (privateConsole && op === "list");
+        const sessionRequest = signingIn || (privateConsole && (op === "list" || reviewDecision));
         res = await fetch(sessionRequest ? "/session" : "/admin/placements", {
           method: "POST",
           ...(sessionRequest || opening ? {
@@ -1128,12 +1190,19 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     else { draw(data, isRead); restoreFocus(); }
     if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin(({safety:"Safety",finance:"Revenue",incident:"Accounts",service:"Routing & usage"})[a.kind]||"Drivers",a.target));
     readSucceeded = op === "list";
+    if (presenceOnly) return data;
+    if (reviewDecision) {
+      notice.textContent = {verify:"Driver approved.",correction:"Returned for corrections.",rejectDriver:"Application rejected."}[op];
+      notice.dataset.success = "true";
+    }
   } catch (e) {
     if (signingIn && key === requestSession) key = "";
     if (key && key === requestSession && isRead) routingReadFailed = true;
     notice.textContent = e.name === "TimeoutError" || e.name === "AbortError"
       ? isRead ? "The update took too long. Use Refresh to try again." : "The connection took too long. Refresh to check whether your change was saved before trying again."
       : e.message || "Could not complete this action. Refresh and try again.";
+    if (reviewDecision && ["TypeError","SyntaxError","TimeoutError","AbortError"].includes(e.name))
+      notice.textContent = "Could not confirm the decision. Refresh to check the application before trying again.";
     if (op === "approve") {
       const row = Array.from(main.querySelectorAll("[data-admin-record]")).find(node => node.dataset.adminRecord === fields.id);
       const message = row?.querySelector("[data-approval-message]");
