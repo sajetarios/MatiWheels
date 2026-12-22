@@ -256,3 +256,12 @@ html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfoo
   max-height: max(56px, 100cqh - 132px);
   overflow-y: auto;
 }
+
+/* Route details and consent open above the scrolling navigation footer. */
+html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfooter :is(.mw-options-content,.mw-consent) {
+  position: fixed;
+  inset: auto 8px 8px auto;
+  max-height: calc(100cqh - 16px);
+  overflow-y: auto;
+  z-index: 2;
+}
