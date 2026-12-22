@@ -1104,3 +1104,5 @@ globalThis.matiPlaceSearch = (() => {
   }
   return { create, normalize, formatDistance };
 })();
+
+// Directory suggestions require a user-selected meeting point and never reserve a ride ID.
