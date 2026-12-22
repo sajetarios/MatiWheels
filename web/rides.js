@@ -644,6 +644,14 @@ $('anyDriver').after(bookingStatus)
 let choice=0,previewIntent=new URLSearchParams(location.search).get('details')==='pedicab'
 const fav=()=>Number(portalSessions.tab.getItem('mwRideFavorite')??-1)
 let fareNotice=null
+let bookingPreview=null,showQuotedRoad=()=>{}
+function routeRequest(type){
+ return JSON.stringify({...selection(type),pin:draft})
+}
+function validPreview(type){
+ return bookingPreview&&bookingPreview.session===token&&bookingPreview.key===routeRequest(type)&&
+  bookingPreview.result.priceQuote.expires>Date.now()+5000?bookingPreview.result:null
+}
 let previewSeq=0,latestPhoto=null,fareOffer=null,fareVersion=null,fareRevision=null,fareBusy=false
 const fareRoute=()=>JSON.stringify({...selection(choice),pin:draft})
 function currentFare(){return fareOffer&&fareOffer.session===token&&fareOffer.route===fareRoute()&&fareOffer.priceQuote.version===fareVersion&&fareOffer.priceQuote.rev===fareRevision&&fareOffer.priceQuote.expires>Date.now()?fareOffer:null}
@@ -682,9 +690,12 @@ $('rdFareCheck').onclick=async()=>{
  const route=fareRoute(),session=token,version=fareVersion,revision=fareRevision
  fareNotice=null;fareBusy=true;paintFare()
  try{
-  const result=await fleetAPI('fareQuote',{...selection(choice),pin:draft,consent:true})
+  const cached=validPreview(choice)
+  const result=cached&&cached.priceQuote.version===version&&cached.priceQuote.rev===revision?cached:
+   await fleetAPI('fareQuote',{...selection(choice),pin:draft,consent:true,includePath:true})
   if(session!==token||route!==fareRoute()||!$('rideDetails').open||version!==fareVersion||revision!==fareRevision)return
   if(result.priceQuote?.version!==version||result.priceQuote.rev!==revision)throw Error('Fare changed. Refresh and check again.')
+  if(choice===v&&result.roadPath)showQuotedRoad(result)
   fareOffer={...result,route,session}
   const checked=fareOffer
   setTimeout(()=>{if(fareOffer===checked&&$('rideDetails').open){fareOffer=null;paintFare()}},Math.min(180000,Math.max(0,result.priceQuote.expires-Date.now())))
@@ -989,7 +1000,43 @@ async function groupQuote(){
  heading.prepend(back)
  const summaryLine=part(app,'div','bookingSummary')
  const stages=['Where to?','Confirm route','Choose a ride']
- let step=0
+ let step=0,roadKey='',roadSession=null,roadSeq=0
+ const roadButton=button('bookingRoad','Show road route')
+ roadButton.hidden=true
+ roadButton.style.cssText='position:absolute;bottom:28px;left:50%;transform:translateX(-50%);z-index:650;width:auto;max-width:85%;min-height:44px;padding:8px 14px;border-radius:22px;background:#123f36;color:white;font:600 14px system-ui;box-shadow:0 2px 8px #0003'
+ roadButton.setAttribute('aria-live','polite')
+ $('mapStage').append(roadButton)
+ function syncRoad(){
+  const active=step>0&&t?.approved&&!t.trip&&!app.hidden&&t.tariffVehicles?.includes(v)&&+$('n').value<=6&&!pickupProblem()
+  const key=active?routeRequest(v):''
+  roadButton.hidden=!key
+  if(key!==roadKey||roadSession!==token){
+   roadSeq++;roadSession=token;roadKey=key;bookingPreview=null
+   view?.bookingRoad?.(null)
+   roadButton.disabled=false;roadButton.textContent='Show road route'
+  }
+ }
+ showQuotedRoad=result=>{
+  if(!roadKey||roadKey!==routeRequest(v)||roadSession!==token||t?.trip)return
+  const ok=view?.bookingRoad?.(result.roadPath,result.roadAttribution)
+  roadButton.textContent=ok?(result.tariff.meters/1000).toFixed(2)+' km · '+result.minutes+' min':'Retry road route'
+  if(ok)bookingPreview={result,key:roadKey,session:token}
+ }
+ roadButton.onclick=async()=>{
+  syncRoad()
+  if(!roadKey||roadButton.disabled)return
+  const cached=validPreview(v)
+  if(cached)return showQuotedRoad(cached)
+  const seq=++roadSeq
+  roadButton.disabled=true;roadButton.textContent='Finding road route…'
+  try{
+   const result=await fleetAPI('fareQuote',{...selection(),pin:draft,consent:true,includePath:true})
+   syncRoad()
+   if(seq===roadSeq)showQuotedRoad(result)
+  }catch{
+   if(seq===roadSeq)roadButton.textContent='Route unavailable · Retry'
+  }finally{if(seq===roadSeq)roadButton.disabled=false}
+ }
  function setStep(i){
   step=i;render();bookingView();main.scrollTop=0
  }
@@ -1010,6 +1057,7 @@ async function groupQuote(){
  const clock=part(progress,'small','')
  $('tripControls').prepend(progress)
  function bookingView(){
+  syncRoad()
   const tr=t?.trip
   // Reuse the live payment controls and return them to the trip when booked.
   if(!tr&&step===2){

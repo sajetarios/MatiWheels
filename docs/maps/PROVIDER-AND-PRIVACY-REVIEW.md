@@ -63,3 +63,11 @@ The following are project-specific engineering records to prepare or inspect; th
 6. Provider contracts/terms, permitted personal-data transfer, account quotas and attribution. Confirm the actual endpoint/product; an adapter name alone is insufficient.
 
 The code corrections under this phase should preserve existing consent/authorization boundaries, avoid adding a new raw-trace archive, and retain uncertainty labels. The complete privacy/retention assessment and physical acceptance remain Pending in the capability ledger. No legal compliance certificate is issued by this document.
+
+## Subsequent account and implementation evidence
+
+Authorized read-only Cloudflare and TomTom inspection completed after the public-source review. Account plan, product/configuration, usage and official binding observations are retained in private operational records. The earlier unverified-account statements describe the original capture, not a continuing sign-in blocker. No key, plan, billing option, production environment or Access policy was changed.
+
+The bounded repository setup-history review found instructions to verify provider entitlement, but no recorded provider-issued navigation/caching agreement or completed permission receipt. An account, key, configuration flag or prior claim of commercial suitability does not establish that agreement. The applicable [TomTom terms](https://docs.tomtom.com/legal/terms-and-conditions), including navigation use, server-held state, cross-user reuse and required notices, still need resolution against the actual agreement; no breach is concluded from the incomplete record.
+
+The [provider/cache/road-preview follow-up](provider-cache-and-road-preview-20261222.md) excludes TomTom from shared positive fare summaries, derives gateway and explicit byte-cache reuse from actual response permission and remaining lifetime, and preserves selected-route attribution in the booking view. Those source corrections do not establish active-trip snapshot rights or control MapLibre's rendered/offscreen retention. The existing non-TomTom cache policy was retained, not newly licensed. Remaining provider/privacy/preview/device gates stay explicit in the capability ledger.

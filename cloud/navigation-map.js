@@ -8,6 +8,40 @@ const allowedQuery=new Set(["apiVersion","layer","geopoliticalView","view","lang
 const styleBase="https://api.tomtom.com/maps/orbis/assets/styles/0.*/style";
 const styleQuery="?apiVersion=1&map=basic_street-light-driving&trafficFlow=flow_relative-light";
 export const navigationStyleURL=styleBase+styleQuery;
+const noTransform=headers=>/(?:^|,)\s*no-transform(?:\s*(?:=|,|$))/i.test(headers.get("Cache-Control")||"");
+function clientCacheHeaders(response,kind,started,received,completed){
+  const headers=response.headers,transform=noTransform(headers)?", no-transform":"";
+  const denied={"Cache-Control":"private, no-store"+transform};
+  const raw=headers.get("Cache-Control"),rules=new Map();
+  if(response.status!==200||!raw||raw.length>2048)return denied;
+  for(const part of raw.split(",")){
+    const match=part.trim().match(/^([a-z][a-z0-9-]*)(?:\s*=\s*("[^"\\]*"|[a-z0-9_.-]+))?$/i);
+    if(!match||rules.has(match[1].toLowerCase()))return denied;
+    rules.set(match[1].toLowerCase(),match[2]===undefined?null:match[2].replace(/^"|"$/g,""));
+  }
+  const seconds=value=>typeof value==="string"&&/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))&&Number(value)<=2147483647?Number(value):NaN;
+  const numeric=new Set(["max-age","s-maxage","stale-if-error","stale-while-revalidate"]);
+  const flags=new Set(["private","public","must-revalidate","proxy-revalidate","no-transform","immutable"]);
+  for(const [name,value] of rules)
+    if(numeric.has(name)?!Number.isFinite(seconds(value)):!flags.has(name)||value!==null)return denied;
+  if(rules.has("private")&&rules.has("public"))return denied;
+  const maxAge=seconds(rules.get("max-age")),age=headers.has("Age")?seconds(headers.get("Age")):0;
+  const dateText=headers.get("Date"),date=Date.parse(dateText||"");
+  const vary=(headers.get("Vary")||"").toLowerCase().split(",").map(value=>value.trim());
+  if(!(maxAge>0)||!Number.isFinite(age)||!Number.isFinite(date)||new Date(date).toUTCString()!==dateText||
+     date>received+1000||![started,received,completed].every(Number.isFinite)||received<started||completed<received||
+     headers.has("Set-Cookie")||/(?:^|,)\s*no-cache\b/i.test(headers.get("Pragma")||"")||
+     vary.some(value=>value&&!["accept-encoding","accept-language","authorization","cookie"].includes(value)))return denied;
+  // RFC 9111 age calculation, including transit and time spent reading/scrubbing
+  // the body. Only explicit, still-fresh provider permission permits reuse.
+  const ageMs=Math.max(Math.max(0,received-date),age*1000+received-started)+completed-received;
+  const ttl=Math.floor(Math.min(kind==="flow"?45000:300000,maxAge*1000-ageMs)/1000);
+  if(!(ttl>0))return denied;
+  // This is a new authenticated response with a reduced remaining lifetime,
+  // not a new observation of the provider's traffic data. Never grant shared caching.
+  return {"Cache-Control":`private, max-age=${ttl}, must-revalidate${transform}`,
+    "Date":new Date(completed).toUTCString(),"Age":"0"};
+}
 const tileX=(lon,z)=>Math.floor((lon+180)/360*2**z);
 const tileY=(lat,z)=>Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*2**z);
 export function navigationResource(raw){
@@ -106,10 +140,16 @@ export async function navigationMapResource(db,env,context,raw,fetcher=fetch,now
   const key=typeof env.TOMTOM_API_KEY==="string"?env.TOMTOM_API_KEY.trim():"";
   check(navigationReady(env),"TomTom map is not configured.",503);
   await reserve(db,resource.kind,context.owner,context.session,context.ride,now);
+  const started=Date.now();
   let response;
   try{response=await fetcher(resource.url.href,{method:"GET",headers:{"TomTom-Api-Key":key,"Accept-Language":"en-PH"},redirect:"manual",signal:AbortSignal.timeout(8000)})}
   catch{check(false,"Map provider unavailable.",502)}
+  const received=Date.now();
   check(response.ok,"TomTom map resource unavailable.",response.status===429?429:502);
+  if(resource.type==="style"&&noTransform(response.headers)){
+    try{await response.body?.cancel()}catch{}
+    check(false,"Map style cannot be safely adapted.",502);
+  }
   const mime=response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()||"";
   const expected=resource.type==="style"||resource.type==="json"?mime==="application/json":resource.type==="png"?mime==="image/png":["application/vnd.mapbox-vector-tile","application/x-protobuf","application/octet-stream","application/protobuf"].includes(mime);
   check(expected,"Unexpected map resource.",502);
@@ -125,5 +165,8 @@ export async function navigationMapResource(db,env,context,raw,fetcher=fetch,now
   const buffer=new Uint8Array(bytes);let offset=0;
   for(const chunk of chunks){buffer.set(chunk,offset);offset+=chunk.length}
   const body=resource.type==="style"?scrubStyle(new TextDecoder().decode(buffer),key):buffer;
-  return new Response(body,{headers:{"Content-Type":mime,"Cache-Control":resource.kind==="flow"?"private, max-age=45":"private, max-age=300","Vary":"Authorization, Cookie","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin","X-MW-Map-Resource":resource.kind}});
+  // The consumed body is decoded (and style JSON is rewritten). Keep the
+  // response-header allowlist: upstream encodings, lengths and validators no
+  // longer describe these bytes and must not be copied onto this response.
+  return new Response(body,{headers:{"Content-Type":mime,...clientCacheHeaders(response,resource.kind,started,received,Date.now()),"Vary":"Authorization, Cookie","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin","X-MW-Map-Resource":resource.kind}});
 }

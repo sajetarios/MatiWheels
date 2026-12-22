@@ -1342,6 +1342,10 @@ async function exercisePilot(t,dispatchOnly) {
     const countNotices = async () => (await db.prepare(
       "SELECT count(*) AS n FROM alerts WHERE kind='security' AND title='New sign-in'").first()).n;
     const beforeRepeat = await countNotices();
+    const once = await send({...login,remember:false},"",marker);
+    assert.equal(await countNotices(),beforeRepeat);
+    assert.equal(once.cookies.some(c=>c.startsWith("__Host-mw-notice-")),false);
+    await send({op:"logout"},once.data.token,once.cookie);
     const repeated = await send({...login,remember:true,trustedDays:30},"",marker);
     assert.equal(await countNotices(),beforeRepeat);
     await send({op:"logout"},repeated.data.token,repeated.cookie);

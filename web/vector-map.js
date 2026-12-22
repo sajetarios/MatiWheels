@@ -28,6 +28,23 @@ window.mwVectorMap = (() => {
  const colors=['#64748b','#eab308','#f97316','#ff3048','#991b1b']
  const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
  const flowTileQuery='?apiVersion=2&tileSize=512&style=light'
+ const cacheClock=()=>typeof performance==='object'&&typeof performance.now==='function'?performance.now():NaN
+ function tileCacheLifetime(headers,started,received,receivedAt,completed,traffic){
+  // Accept only the gateway's explicit private-cache response format. An old
+  // gateway or an unrecognized/malformed policy is usable once, without reuse.
+  const match=headers?.get?.('Cache-Control')?.match(/^private, max-age=(\d+), must-revalidate(?:, no-transform)?$/i)
+  if(!match)return 0
+  const maxAge=Number(match[1]),rawAge=headers.get('Age'),age=rawAge===null?0:/^\d+$/.test(rawAge)?Number(rawAge):NaN
+  const dateText=headers.get('Date'),date=Date.parse(dateText||'')
+  const vary=(headers.get('Vary')||'').toLowerCase().split(',').map(value=>value.trim())
+  if(!Number.isSafeInteger(maxAge)||maxAge<=0||maxAge>2147483647||!Number.isSafeInteger(age)||age<0||age>2147483647||
+   !Number.isFinite(date)||new Date(date).toUTCString()!==dateText||date>receivedAt+1000||
+   ![started,received,receivedAt,completed].every(Number.isFinite)||received<started||completed<received||
+   headers.get('Set-Cookie')!==null||/(?:^|,)\s*no-cache\b/i.test(headers.get('Pragma')||'')||
+   vary.some(value=>value&&!['accept-encoding','accept-language','authorization','cookie'].includes(value)))return 0
+  const ageMs=Math.max(Math.max(0,receivedAt-date),age*1000+received-started)+completed-received
+  return Math.max(0,Math.min(traffic?45000:300000,maxAge*1000-ageMs))
+ }
  function shortestAngle(from,to){
   const a=((from%360)+360)%360,b=((to%360)+360)%360
   let d=b-a
@@ -373,9 +390,10 @@ window.mwVectorMap = (() => {
    flow.push(['mw-traffic-flow',[tileTemplate]])
   }
   async function fetchProxiedTile(raw,type,abort){
+   if(removed||abort.signal.aborted||controller.signal.aborted)throw Error('Cancelled')
    const traffic=raw.includes('/traffic/')
    const key=type+'|'+raw,hit=recent.get(key)
-   if(hit&&Date.now()<hit.until){
+   if(hit&&cacheClock()<hit.until){
     if(traffic){
      partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=Math.max(lastFlowAt,hit.at||Date.now())
      if(ready&&!removed)flowVisibility(trafficVisible)
@@ -388,24 +406,27 @@ window.mwVectorMap = (() => {
    const cancel=()=>combined.abort()
    const signals=[abort.signal,controller.signal]
    for(const signal of signals)signal.addEventListener('abort',cancel,{once:true})
-   let res
+   const started=cacheClock()
    try{
     if(signals.some(signal=>signal.aborted))throw Error('Cancelled')
-    res=await request(raw,combined.signal)
+    const res=await request(raw,combined.signal),received=cacheClock(),receivedAt=Date.now()
+    const data=type==='json'?await res.json():await res.arrayBuffer()
+    if(removed||signals.some(signal=>signal.aborted))throw Error('Cancelled')
+    const completed=cacheClock(),now=Date.now()
+    const remaining=tileCacheLifetime(res.headers,started,received,receivedAt,completed,traffic)
+    // This governs only our per-map byte cache. MapLibre's own rendered/offscreen
+    // tile retention is separate; do not interpret this as complete cache or license compliance.
+    if(remaining>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
+     if(recent.size>=32)recent.delete(recent.keys().next().value)
+     recent.set(key,{data:data.slice(0),at:now,until:completed+remaining})
+    }
+    if(traffic){
+     partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=now
+     if(ready&&!removed)flowVisibility(trafficVisible)
+     else notifyTraffic()
+    }
+    return {data}
    }finally{for(const signal of signals)signal.removeEventListener('abort',cancel)}
-   const data=type==='json'?await res.json():await res.arrayBuffer()
-   const seconds=Number(res.headers?.get?.('Cache-Control')?.match(/max-age=(\d+)/i)?.[1])
-   const now=Date.now()
-   if(!removed&&seconds>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
-    if(recent.size>=32)recent.delete(recent.keys().next().value)
-    recent.set(key,{data:data.slice(0),at:now,until:now+1000*Math.min(seconds,traffic?45:300)})
-   }
-   if(traffic){
-    partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=now
-    if(ready&&!removed)flowVisibility(trafficVisible)
-    else notifyTraffic()
-   }
-   return {data}
   }
   async function init(){
    const lib=await renderer()

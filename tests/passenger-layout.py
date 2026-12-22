@@ -123,6 +123,18 @@ def preview_safety_layout(browser):
             page.set_content('<html data-role="' + role + '"><body><div id="app"><div id="mapStage" class="mw-mapstage"><div id="map"></div><button id="safetyShield"><svg></svg><span>SOS</span></button></div><div class="mw-preview-traffic"><button class="mw-traffic-toggle">Traffic on</button><button class="mw-traffic-legend-btn">Legend</button><button class="mw-preview-flow-status" disabled>Partial coverage</button></div></div></body></html>')
             for stylesheet in ('map.css', 'journey.css'):
                 page.add_style_tag(path=str(ROOT / 'web' / stylesheet))
+            if role == 'passenger':
+                streets = (ROOT / 'web/streets.js').read_text()
+                booking = streets[streets.index(' let bookingPath='):streets.index(' function show(a,b,pin')]
+                page.evaluate('''source => {
+                    const stage=document.querySelector('#mapStage'),passenger=true,edit=true,tripInfo=null,m={};
+                    let link=null;
+                    const fitTrip=()=>{},L={polyline:()=>({}),layerGroup:()=>({addTo(){return this},remove(){}})};
+                    stage.dataset.vector='on';
+                    eval(source+`;bookingStops='[[6.95,126.2],[6.96,126.21]]';
+                      bookingRoad([[126.2,6.95],[126.2,6.96],[126.21,6.96]],
+                        'Routing: OpenRouteService · © OpenStreetMap contributors');`);
+                }''', booking)
             for width, height in ((320, 568), (390, 844), (844, 390)):
                 page.set_viewport_size({'width': width, 'height': height})
                 shield = page.locator('#safetyShield')
@@ -132,6 +144,15 @@ def preview_safety_layout(browser):
                     const b=button.parentElement.nextElementSibling.getBoundingClientRect();
                     return a.width>=44 && a.height>=44 && button.parentElement.getBoundingClientRect().bottom<=b.top && b.right<=button.parentElement.getBoundingClientRect().right;
                 }'''), (role, width, 'SOS overlaps preview traffic')
+                if role == 'passenger':
+                    credit = page.locator('.mw-booking-route-credit')
+                    assert credit.is_visible(), (width, 'Booking route credit hidden by vector mode')
+                    assert credit.evaluate('''node => {
+                        const box=node.getBoundingClientRect(),map=node.parentElement.getBoundingClientRect();
+                        const sos=document.querySelector('#safetyShield').getBoundingClientRect();
+                        return box.width>0 && box.height>0 && box.left>=map.left+60 &&
+                            box.right<=sos.left-8 && box.top>=map.top && box.bottom<=map.bottom;
+                    }'''), (width, 'Booking route credit overlaps SOS or zoom controls')
                 page.locator('.mw-traffic-toggle').click(trial=True)
                 page.locator('.mw-traffic-legend-btn').click(trial=True)
         finally:

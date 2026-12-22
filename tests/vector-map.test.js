@@ -16,7 +16,7 @@ const streetStyle={version:8,sources:{basemap:{type:'vector',tiles:['https://exa
 // Exercise the public MapLibre event lifecycle without a network provider or a
 // GPU. In 5.24.2 successful tile events have tile.state='loaded'; source metadata
 // and sourceDataType='content' alone do not prove that any tile was decoded.
-function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false,trafficOverlay=false,onTrafficState}={}){
+function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false,trafficOverlay=false,onTrafficState,clock}={}){
  const maps=[],observers=[],markers=[],timeouts=new Map(),intervals=new Map(),frames=new Map(),protocols=new Map(),visibilityListeners=new Set()
  let serial=0
  class Element{
@@ -80,6 +80,8 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
  const tiles={additions:0,addTo(){layers.add(this);this.additions++;return this}}
  layers.add(tiles)
  runInNewContext(source,{window,document,AbortController,ArrayBuffer,URL,queueMicrotask,
+  Date:clock?class extends Date{static now(){return clock.now}}:Date,
+  performance:clock?{now:()=>clock.tick}:performance,
   navigator:{onLine:true},matchMedia:()=>({matches:false}),
   ResizeObserver:class{constructor(callback){this.callback=callback;observers.push(this)}observe(){this.observed=true}disconnect(){this.disconnected=true}},
   setTimeout(callback,delay){const id=++serial;timeouts.set(id,{callback,delay});return id},clearTimeout:id=>timeouts.delete(id),
@@ -380,7 +382,7 @@ test('hybrid OpenFreeMap basemap renders TomTom traffic flow tiles, respects ON/
   onTrafficState:s=>statuses.push(s),
   request:async raw=>{
    requested.push(raw)
-   return {headers:{get:()=> 'private, max-age=45'},arrayBuffer:async()=>png.slice(0)}
+   return {headers:new Headers({'Cache-Control':'private, max-age=45, must-revalidate',Date:new Date().toUTCString(),Age:'0'}),arrayBuffer:async()=>png.slice(0)}
   }
  })
  t.after(()=>h.mount.remove())
@@ -434,4 +436,113 @@ test('route geometry stays neutral while only observed traffic sections receive 
  const hidden=map.getSource('mw-path').data.features
  assert.equal(hidden.some(f=>f.properties.kind==='incident'),false)
  assert.equal(hidden.find(f=>f.properties.kind==='route').properties.color,'#219aff')
+})
+
+const cacheEpoch=Date.UTC(2026,11,22)
+async function cacheHarness(t,{headers={},headerDelay=0,bodyDelay=0,byteLength=8,request}={}){
+ const clock={now:cacheEpoch,tick:0,advance(ms){this.now+=ms;this.tick+=ms}},requested=[],statuses=[]
+ const h=harness({provider:'openfreemap',trafficOverlay:true,clock,onTrafficState:s=>statuses.push(s),request:request||(async raw=>{
+  requested.push(raw)
+  const responseHeaders=new Headers({'Cache-Control':'private, max-age=20, must-revalidate',Date:new Date(clock.now).toUTCString(),Age:'0',...headers})
+  for(const [key,value] of Object.entries(headers))if(value===null)responseHeaders.delete(key)
+  clock.advance(headerDelay)
+  return {headers:responseHeaders,arrayBuffer:async()=>{clock.advance(bodyDelay);return new Uint8Array(byteLength).buffer}}
+ })})
+ t.after(()=>h.mount.remove())
+ await flush();h.ready()
+ const [name,handler]=[...h.protocols][0]
+ const load=(index=0,abort=new AbortController())=>handler({url:name+'://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/14/'+(13936+index%8)+'/'+(7874+Math.floor(index/8))+'?apiVersion=2&tileSize=512&style=light',type:'image'},abort)
+ return {h,clock,requested,statuses,load}
+}
+
+test('explicit map memory cache reuses only before expiry, preserves observation time and returns copies',async t=>{
+ const f=await cacheHarness(t)
+ const first=await f.load(),observed=f.statuses.at(-1).updatedAt
+ new Uint8Array(first.data)[0]=99
+ f.clock.advance(19999)
+ const hit=await f.load()
+ assert.equal(f.requested.length,1)
+ assert.equal(new Uint8Array(hit.data)[0],0)
+ assert.equal(f.statuses.at(-1).updatedAt,observed,'a memory-cache hit is not a new provider observation')
+ f.clock.advance(1);await f.load()
+ assert.equal(f.requested.length,2,'the exact expiry boundary requires another authorized request')
+})
+
+for(const [name,headers] of [
+ ['missing permission',{'Cache-Control':null}],
+ ['no-store',{'Cache-Control':'private, no-store, max-age=20'}],
+ ['no-cache',{'Cache-Control':'private, max-age=20, no-cache'}],
+ ['duplicate lifetime',{'Cache-Control':'private, max-age=20, max-age=40, must-revalidate'}],
+ ['suffix garbage',{'Cache-Control':'private, max-age=20oops, must-revalidate'}],
+ ['shared-cache only',{'Cache-Control':'private, s-maxage=20'}],
+ ['missing Date',{Date:null}],
+ ['invalid Date',{Date:'not a date'}],
+ ['future Date',{Date:new Date(cacheEpoch+3600000).toUTCString()}],
+ ['invalid Age',{Age:'2, 3'}],
+ ['expired Age',{Age:'20'}],
+ ['expired Date',{Date:new Date(cacheEpoch-20000).toUTCString()}],
+ ['zero lifetime',{'Cache-Control':'private, max-age=0, must-revalidate'}],
+ ['huge lifetime',{'Cache-Control':'private, max-age=999999999999999999, must-revalidate'}],
+ ['Vary star',{Vary:'*'}],
+ ['legacy no-cache restriction',{Pragma:'no-cache'}],
+ ['upstream cookie',{'Set-Cookie':'provider=session'}],
+])test('explicit map memory cache refuses '+name,async t=>{
+ const f=await cacheHarness(t,{headers})
+ await f.load();await f.load()
+ assert.equal(f.requested.length,2)
+})
+
+test('explicit map memory cache deducts Age and both request and body latency',async t=>{
+ const f=await cacheHarness(t,{headers:{Age:'5'},headerDelay:7000,bodyDelay:3000})
+ await f.load()
+ f.clock.advance(4999);await f.load()
+ assert.equal(f.requested.length,1)
+ f.clock.advance(1);await f.load()
+ assert.equal(f.requested.length,2)
+})
+
+test('explicit map memory cache caps traffic reuse and uses a monotonic expiry clock',async t=>{
+ const f=await cacheHarness(t,{headers:{'Cache-Control':'private, max-age=300, must-revalidate'}})
+ await f.load()
+ f.clock.advance(44999)
+ f.clock.now-=3600000
+ await f.load();assert.equal(f.requested.length,1)
+ f.clock.tick++
+ await f.load();assert.equal(f.requested.length,2,'a wall-clock change must not extend the 45-second bound')
+})
+
+test('explicit map memory cache retains its entry and byte limits and stays per map',async t=>{
+ const f=await cacheHarness(t)
+ for(let index=0;index<33;index++)await f.load(index)
+ await f.load(32);assert.equal(f.requested.length,33)
+ await f.load(0);assert.equal(f.requested.length,34,'the oldest entry is evicted at 32 entries')
+ const atLimit=await cacheHarness(t,{byteLength:256*1024})
+ await atLimit.load();await atLimit.load();assert.equal(atLimit.requested.length,1)
+ const over=await cacheHarness(t,{byteLength:256*1024+1})
+ await over.load();await over.load();assert.equal(over.requested.length,2)
+ const other=await cacheHarness(t)
+ await other.load();assert.equal(other.requested.length,1,'another map instance never shares cached provider bytes')
+})
+
+test('cancelled cache hits and disposed maps never return cached provider bytes',async t=>{
+ const f=await cacheHarness(t)
+ await f.load()
+ const aborted=new AbortController();aborted.abort()
+ await assert.rejects(f.load(0,aborted),/Cancelled/)
+ f.h.mount.remove()
+ await assert.rejects(f.load(),/Cancelled/)
+ assert.equal(f.requested.length,1)
+})
+
+test('cancellation during body reading rejects without repopulating the memory cache',async t=>{
+ let finish,started=0
+ const f=await cacheHarness(t,{request:async()=>({headers:new Headers({'Cache-Control':'private, max-age=20, must-revalidate',Date:new Date(cacheEpoch).toUTCString(),Age:'0'}),
+  arrayBuffer:()=>new Promise(resolve=>{started++;finish=()=>resolve(new Uint8Array(8).buffer)})})})
+ const controller=new AbortController(),pending=f.load(0,controller)
+ await flush();assert.equal(started,1)
+ controller.abort();finish()
+ await assert.rejects(pending,/Cancelled/)
+ const next=f.load();await flush();assert.equal(started,2)
+ f.h.mount.remove();finish()
+ await assert.rejects(next,/Cancelled/)
 })

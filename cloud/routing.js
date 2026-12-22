@@ -333,15 +333,16 @@ function reviewedSnapshot(value) {
 // Select the fairest practical road route for booking fare quotes.
 // Rejects closed/restricted segments and prevents long highway/diversion bypasses
 // (e.g. Mati Diversion Road) from inflating passenger fares for marginal time savings.
-export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
+function selectFareCandidate(candidates, { vehicle = 0 } = {}) {
   if (!Array.isArray(candidates) || !candidates.length) throw Error("Invalid route");
-  const clean = candidates.map((c) => {
+  const clean = candidates.map((c, index) => {
     const distance = c.distance;
     const rawDuration = c.duration;
     const duration = vehicle === 2 ? Math.max(rawDuration, pedicabMinDuration(distance)) : rawDuration;
     const rawBase = nonnegative(c.noTrafficDuration) && c.noTrafficDuration > 0 ? c.noTrafficDuration : rawDuration;
     const baseDuration = vehicle === 2 ? Math.max(rawBase, pedicabMinDuration(distance)) : rawBase;
     return {
+      index,
       distance,
       duration,
       baseDuration,
@@ -364,7 +365,11 @@ export function selectFareRoute(candidates, { vehicle = 0 } = {}) {
     return { ...c, score };
   });
   scored.sort((a, b) => a.score - b.score || a.distance - b.distance || a.duration - b.duration);
-  return { distance: scored[0].distance, duration: scored[0].duration };
+  return scored[0];
+}
+export function selectFareRoute(candidates, options = {}) {
+  const { distance, duration } = selectFareCandidate(candidates, options);
+  return { distance, duration };
 }
 
 // Compare valid candidate routes using a Google-Maps-style balanced practical
@@ -551,18 +556,58 @@ export function normalizeGeoapify(data) {
 }
 
 function decodePolyline6(encoded) {
+  if (typeof encoded !== "string") throw Error("Invalid encoded geometry");
   const coords = [];
   let index = 0, lat = 0, lon = 0;
-  while (index < encoded.length && coords.length < MAX_POINTS) {
+  const delta = () => {
     let shift = 0, result = 0, byte;
-    do { byte = encoded.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
-    lat += (result & 1) ? ~(result >> 1) : (result >> 1);
-    shift = 0; result = 0;
-    do { byte = encoded.charCodeAt(index++) - 63; result |= (byte & 0x1f) << shift; shift += 5; } while (byte >= 0x20);
-    lon += (result & 1) ? ~(result >> 1) : (result >> 1);
+    do {
+      if (index >= encoded.length || shift > 30) throw Error("Invalid encoded geometry");
+      byte = encoded.charCodeAt(index++) - 63;
+      if (byte < 0 || byte > 63) throw Error("Invalid encoded geometry");
+      result += (byte & 0x1f) * 2 ** shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    return result % 2 ? -(result + 1) / 2 : result / 2;
+  };
+  while (index < encoded.length) {
+    if (coords.length >= MAX_POINTS) throw Error("Invalid encoded geometry");
+    lat += delta(); lon += delta();
     coords.push([lon / 1e6, lat / 1e6]);
   }
   return coords;
+}
+
+// A booking preview needs only the selected provider's road geometry. Do not
+// infer turns, join disconnected parts, or choose a different candidate merely
+// because its distance and duration happen to match the selected fare.
+function fareGeometry(provider, source) {
+  let coordinates;
+  if (provider === "tomtom") {
+    if (!Array.isArray(source?.legs) || source.legs.length !== 1 ||
+        !Array.isArray(source.legs[0]?.points)) throw Error("Invalid fare geometry");
+    coordinates = source.legs[0].points.map(point => [point?.longitude, point?.latitude]);
+  } else if (provider === "valhalla") {
+    if (!Array.isArray(source?.legs) || source.legs.length !== 1) throw Error("Invalid fare geometry");
+    coordinates = decodePolyline6(source.legs[0]?.shape);
+  } else if (provider === "geoapify" && source?.geometry?.type === "MultiLineString") {
+    const parts = source.geometry.coordinates;
+    if (!Array.isArray(parts) || !parts.length) throw Error("Invalid fare geometry");
+    coordinates = [];
+    for (const part of parts) {
+      if (!Array.isArray(part) || !part.length || !part.every(coordinate) ||
+          coordinates.length + part.length - (coordinates.length ? 1 : 0) > MAX_POINTS ||
+          (coordinates.length && part[0].some((value, axis) => value !== coordinates.at(-1)[axis])))
+        throw Error("Invalid fare geometry");
+      coordinates.push(...(coordinates.length ? part.slice(1) : part));
+    }
+  } else {
+    if (source?.geometry?.type !== "LineString") throw Error("Invalid fare geometry");
+    coordinates = source.geometry.coordinates;
+  }
+  if (!Array.isArray(coordinates) || coordinates.length < 2 || coordinates.length > MAX_POINTS ||
+      !coordinates.every(coordinate)) throw Error("Invalid fare geometry");
+  return { type: "LineString", coordinates };
 }
 
 function normalizeValhallaTrip(trip) {
@@ -1191,7 +1236,7 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
     }
     if (context.quote) {
       for (const name of ["instructionsType","language"]) url.searchParams.delete(name);
-      url.searchParams.set("routeRepresentation","summaryOnly");
+      url.searchParams.set("routeRepresentation",context.includePath ? "polyline" : "summaryOnly");
       if (straightM >= 250) {
         url.searchParams.set("maxAlternatives", "2");
         url.searchParams.set("alternativeType", "anyRoute");
@@ -1234,14 +1279,14 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       for (const feat of (data?.features || []).slice(0, 3)) {
         const s = feat?.properties?.summary;
         if (nonnegative(s?.distance) && nonnegative(s?.duration)) {
-          quoteCandidates.push({ distance: s.distance, duration: s.duration });
+          quoteCandidates.push({ distance: s.distance, duration: s.duration, source: feat });
         }
       }
     } else if (provider === "geoapify") {
       for (const feat of (data?.features || []).slice(0, 3)) {
         const p = feat?.properties;
         if (nonnegative(p?.distance) && nonnegative(p?.time)) {
-          quoteCandidates.push({ distance: p.distance, duration: p.time });
+          quoteCandidates.push({ distance: p.distance, duration: p.time, source: feat });
         }
       }
     } else if (provider === "valhalla") {
@@ -1249,13 +1294,13 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
       for (const t of trips) {
         const s = t?.summary;
         if (nonnegative(s?.length) && nonnegative(s?.time)) {
-          quoteCandidates.push({ distance: s.length * 1000, duration: s.time });
+          quoteCandidates.push({ distance: s.length * 1000, duration: s.time, source: t });
         }
       }
     } else if (provider === "osrm") {
       for (const r of (data?.routes || []).slice(0, 3)) {
         if (nonnegative(r?.distance) && nonnegative(r?.duration)) {
-          quoteCandidates.push({ distance: r.distance, duration: r.duration });
+          quoteCandidates.push({ distance: r.distance, duration: r.duration, source: r });
         }
       }
     } else {
@@ -1269,13 +1314,20 @@ async function providerRequest(provider, env, context, fetcher, compact = false)
             noTrafficDuration: nonnegative(s.noTrafficTravelTimeInSeconds) ? s.noTrafficTravelTimeInSeconds : null,
             hasClosure,
             restricted: hasRestrictedTomTomSection(r.sections),
+            source: r,
           });
         }
       }
     }
     if (!quoteCandidates.length) throw Error("Invalid route");
-    const best = selectFareRoute(quoteCandidates, { vehicle: trip.v });
-    return { route: { routes: [{ distance: best.distance, duration: best.duration }] } };
+    const best = selectFareCandidate(quoteCandidates, { vehicle: trip.v });
+    const road = { distance: best.distance, duration: best.duration };
+    const result = { route: { routes: [road] } };
+    if (context.includePath) {
+      road.geometry = fareGeometry(provider, quoteCandidates[best.index].source);
+      validateRouteEndpoints(result, start, target);
+    }
+    return result;
   }
   const selectionOptions = { previousRoute: context.previousRoute || null, reason: context.reason || "start", vehicle: trip.v };
   let normalized;
@@ -1332,7 +1384,7 @@ function failureCategory(error) {
   if ([400,404,422].includes(error?.status)) return "provider-request-rejected";
   if (error?.status >= 500) return "provider-unavailable";
   if (["TimeoutError","AbortError"].includes(error?.name)) return "provider-timeout";
-  if (error instanceof SyntaxError || /Invalid geometry|Invalid route|Response too large|Route too large/.test(error?.message))
+  if (error instanceof SyntaxError || /Invalid (?:fare |encoded )?geometry|Invalid route|Response too large|Route too large/.test(error?.message))
     return "provider-invalid-route";
   return "provider-unavailable";
 }
@@ -1647,8 +1699,9 @@ export async function routingUsage(db, env, now = Date.now()) {
 }
 
  // Explicit passenger fare checks share the exact same daily, monthly, rolling and
- // provider pacing budget as navigation. No road geometry or coordinates are stored.
-export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null},now=Date.now(),fetcher=fetch) {
+ // provider pacing budget as navigation. Preview geometry is transient; the optional
+ // summary cache uses rounded endpoint keys and stores distance and time.
+export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,destId=null,includePath=false},now=Date.now(),fetcher=fetch) {
   const config=routingConfig(env);
   const navConfig = await loadNavConfig(db);
   const order=providerOrder(config, false, navConfig);
@@ -1656,8 +1709,13 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   const bucket=await sign(env.MW_PEPPER,"fare-quote:"+owner);
   const staticDestIdx = stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1]);
   const destKey = staticDestIdx >= 0 ? String(staticDestIdx) : `${to[0].toFixed(4)},${to[1].toFixed(4)}`;
-  const context={quote:true,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
-  const useCache = env.MW_ENABLE_FARE_CACHE === "true" || order.some((p) => V2_PROVIDERS.has(p));
+  const context={quote:true,includePath,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
+  // A different adapter or a general cache flag cannot grant permission to
+  // share TomTom results across users. Retain the existing policy only for
+  // eligible providers that are actually configured in this request.
+  const cacheProviders = order.filter(provider => provider !== "tomtom" &&
+    (env.MW_ENABLE_FARE_CACHE === "true" || V2_PROVIDERS.has(provider)));
+  const useCache = cacheProviders.length > 0;
   const cacheKey = `route-policy-${ROUTE_POLICY_VERSION}:${from[0].toFixed(4)},${from[1].toFixed(4)}:${destKey}:${vehicle}`;
   // Reuse the existing expiring operation store for evidence, not the positive
   // distance cache. Its key is signed and its body contains no coordinates or
@@ -1682,11 +1740,12 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
     if (error instanceof Response) throw error;
     check(false, "Cannot verify road access right now. No booking was made.", 503);
   }
-  if (useCache && !prohibition) {
+  if (useCache && !includePath && !prohibition) {
     try {
       const hit = await sql(db, `SELECT meters,minutes,expires_at FROM fare_distance_cache WHERE cache_key=? AND expires_at>?
+        AND provider IN (${cacheProviders.map(() => "?").join(",")})
         AND NOT EXISTS(SELECT 1 FROM idempotency_keys WHERE owner='maps-routing' AND op='fare-prohibition-v1'
-          AND idem_key=? AND expires_at>?)`, cacheKey, now, safetyKey, now).first();
+          AND idem_key=? AND expires_at>?)`, cacheKey, now, ...cacheProviders, safetyKey, now).first();
       if (hit) return { meters: hit.meters, minutes: hit.minutes };
     } catch { check(false, "Cannot verify road access right now. No booking was made.", 503); }
   }
@@ -1716,13 +1775,15 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
         sql(db, `DELETE FROM idempotency_keys WHERE owner='maps-routing' AND op='fare-prohibition-v1'
           AND (expires_at<=? OR (idem_key=? AND json_extract(response,'$.provider')=? AND created_at<?))`,
           now, safetyKey, provider, startedAt),
-        ...(useCache ? [
-          sql(db, "DELETE FROM fare_distance_cache WHERE expires_at<=?", now),
+        // Retire expired entries and any legacy TomTom row for these endpoints
+        // only after authorization and a successful, guarded provider result.
+        sql(db, "DELETE FROM fare_distance_cache WHERE expires_at<=? OR (cache_key=? AND provider='tomtom')", now, cacheKey),
+        ...(useCache && !includePath && cacheProviders.includes(provider) ? [
           sql(db, "INSERT INTO fare_distance_cache(cache_key,provider,meters,minutes,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET provider=excluded.provider,meters=excluded.meters,minutes=excluded.minutes,expires_at=excluded.expires_at",
             cacheKey, provider, out.meters, out.minutes, now + 300000),
         ] : []),
       ]);
-      return out;
+      return includePath ? {...out, roadPath:road.geometry.coordinates, roadAttribution:providerAttribution(provider)} : out;
     } catch (error) {
       if (/routing_precondition/.test(String(error?.message))) { lastError = noValidRoute(); break; }
       if (answered) check(false, "Cannot verify road access right now. No booking was made.", 503);
