@@ -94,7 +94,7 @@ export async function sharedAvailability(p,rows,q,fee){
     if(!trips.length)return !row.busy;
     const d=JSON.parse(row.profile);
     if(!trips.every(t=>t.stage<=2 && t.a===q.a && t.b===q.b && !t.pin &&
-        !!t.monetized===!!p.enabled && (t.stage!==1||t.expires>Date.now())))return false;
+        !!t.testRide===!!p.controlled && !!t.monetized===!!p.enabled && (t.stage!==1||t.expires>Date.now())))return false;
     row.pool=trips[0].pool;
     row.reserved=trips.reduce((s,t)=>s+t.n,0);
     const held=trips.reduce((s,t)=>s+(t.waived?0:t.feeCents),0);

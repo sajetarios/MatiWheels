@@ -6,6 +6,11 @@
   />
   <title>MatiWheels · Super Admin</title>
   <style>
+    html.locked:not(.sessionChecked) #adminLogin {display:none}
+    html.sessionChecked #sessionCheck,html:not(.locked) #sessionCheck {display:none}
+    #sessionCheck {padding:24px;text-align:center}
+    #adminLogin a {color:#365400;text-align:center;font-weight:700}
+
 .revPanel{overflow-wrap:anywhere;min-width:0}
 .revPanel p{color:#c5cdc3;font-size:14px;line-height:1.5;margin:7px 0}
 .revPanel [role=status]:empty{display:none}.revPanel [role=status]{color:#b5d94c}
@@ -377,6 +382,7 @@ html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-rad
 
   </style>
   <h1 id="opsTitle">Pilot operations</h1>
+  <div id="sessionCheck" role="status">Checking your session…</div>
   <form id="adminLogin">
     <small>Super Admin</small><h2>Welcome back</h2>
     <label for="key"><span>Super Admin key</span><input
@@ -514,7 +520,8 @@ html.locked header .mwMark { background:#17191c; padding:.12em .42em; border-rad
     .adminSync small { color:#a8b1a4; }
     .adminSession { width:auto; padding:0!important; border:0!important; margin:0!important; background:transparent!important; position:relative; }
     .adminSession > summary { min-height:40px; padding:8px 10px!important; border:1px solid #464d43; border-radius:9px; font-size:14px; color:#e5eadf; }
-    .adminSession > button { position:absolute; top:calc(100% + 6px); right:0; width:210px; z-index:5; padding:12px; box-shadow:0 8px 28px #0009; }
+    .adminSession[open] { display:flex; flex-direction:column; gap:6px; max-width:100%; }
+    .adminSession[open] > :is(button,a) { position:static; display:block; width:min(210px,100%); padding:12px; overflow-wrap:anywhere; }
     .adminContent h2 { font-size:23px; letter-spacing:-.5px; line-height:1.25; }
     .adminHeading { margin:2px 0 12px; }
     .adminHeading h2 { margin:0; }

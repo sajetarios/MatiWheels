@@ -24,6 +24,11 @@ test("sign-in notice recognition is independent of persistence and scoped to own
   const marker = pilot.noticeCookie.split(";")[0];
   pilot.noticeCookies = "other=1; " + marker;
   assert.equal(await known(),true);
+  const returning = {...pilot, noticeCookie:undefined};
+  assert.equal(await recognizeBrowser(returning,"p",lifetime,now+25*86400000),true);
+  assert.equal(returning.noticeRenewal,true);
+  assert.ok(returning.noticeCookie);
+  assert.equal(await known({noticeCookies:returning.noticeCookie.split(";")[0]},"p",now+lifetime+1),true);
   assert.equal(await known({trusted:false}),true);
   const temporary = {...pilot, trusted:false, noticeCookies:""};
   assert.equal(await recognizeBrowser(temporary,"p",lifetime,now),false);
