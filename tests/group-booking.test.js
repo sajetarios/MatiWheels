@@ -64,7 +64,7 @@ test('Driver applications allow four or six car seats and up to five pedicab sea
 test('Changing from motorcycle to six riders selects a car and preserves the party',()=>{
   const controls={a:{value:0},b:{value:1},n:{value:1,options:[],add(o){this.options.push(o)},setAttribute(){}}};
   const context={$:id=>controls[id],Option:class{},v:1,paint(){},money:value=>'₱'+value};
-  const source=client.slice(client.indexOf('const seatLimit='),client.indexOf("places.forEach((x,i)=>$('zone')"));
+  const source=client.slice(client.indexOf('const seatLimit='),client.indexOf("\nsyncOfflineLocations()",client.indexOf('const seatLimit=')));
   runInNewContext(source,context);
   assert.equal(controls.n.options.length,24);
   controls.n.value='4';
