@@ -1558,7 +1558,7 @@ async function signOutClient(everywhere=false){
 }
 $('out').onclick=()=>signOutClient()
 
-$('go').onclick=()=>{
+$('go').onclick=async()=>{
  const r=t.trip
  if(!r&&driver){if(t.online){stopMatchingWatch();call('offline')}else goOnlineGPS();return}
  if(!r&&appRole==='passenger'){if(pickupProblem())return;if(+$('n').value>6)groupQuote();else openChoice(v);return}
@@ -1571,7 +1571,12 @@ $('go').onclick=()=>{
   if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+methodLabel(r.method)+(prod?'?':' in test mode? No money will move.')))call(driver?'confirmPayment':'offerPayment',{id:r.id,idempotencyKey:idemKey(),...(paymentRef?{paymentRef}:{})})
   return
  }
- call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
+ if(driver&&r.s===3&&callInFlight?.op==='get'){
+  const session=token
+  await callInFlight.done
+  if(session!==token||r.id!==t?.trip?.id||t.trip.s!==3)return
+ }
+ await call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
 }
 $('cancel').onclick=async()=>{
  const trip=t?.trip,session=token,role=t?.role
@@ -1802,11 +1807,13 @@ async function stream(s,force=false){
   return force?stream(s,true):false
  }
  const p=s.fix
+ if(force&&p?.accuracy>35)return false
  if(!p||Date.now()-p.time>24000){if(p){liveMsg='Waiting for fresh GPS…';renderLive()}return false}
  if(p.time<=s.sent)return true
  const moving=movingFix(p,s.delivered)
  const cadence=moving?3000:8000
- if(!force&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
+ const improved=p.accuracy<=35&&s.delivered?.accuracy>35
+ if(!force&&!improved&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
  s.sending=true;s.last=Date.now()
  s.uploadPromise=(async()=>{try{
   await sendLive(s,'liveFix',{pos:p.pos,time:p.time,accuracy:p.accuracy})
@@ -1852,7 +1859,7 @@ async function pollAndroidGPS(s){
 async function startLiveNavigation(){
  if(sharing)return true
  const r=trackingTrip()
- if(!driver||!r||!navigator.geolocation){note('Live location is unavailable on this device.');return false}
+ if(!driver||!r||(!window.mwAndroid&&!navigator.geolocation)){note('Live location is unavailable on this device.');return false}
  if(!confirm('Start navigation and share your live GPS position with your assigned passenger and MatiWheels safety staff for monitoring and automatic safety checks? With road guidance enabled, MatiWheels sends your location and the stop to TomTom or a configured routing service for traffic-aware ETA and rerouting. Sharing ends when the trip ends or you stop. '+(window.mwAndroid?'Sharing continues with the screen locked. Stop from the Android notification at any time.':'Keep MatiWheels visible; switching apps pauses guidance and sharing.')))return false
  const release=await claimGPS('trip').catch(()=>null)
  if(!release){note('Navigation is active in another tab. Stop it there first.');return false}
@@ -1869,41 +1876,36 @@ async function startLiveNavigation(){
    pollAndroidGPS(s);keepNavigationVisible(s)
    return true
   }
-  await sendLive(s,'liveStart')
-  if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return false}
-  s.started=true
   const gps=navigator.geolocation
   const accept=p=>{
    if(sharing!==s)return
-   const pos=[p.coords.latitude,p.coords.longitude]
-   if(!inside(pos)||!Number.isFinite(p.coords.accuracy)||p.coords.accuracy<0||p.coords.accuracy>100){
+   const now=Date.now(),{latitude,longitude,accuracy,heading,speed}=p.coords
+   const pos=[latitude,longitude]
+   // WebKit can report the fix timestamp in epoch microseconds.
+   const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
+   if(!Number.isFinite(time)||time>now+3000||now-time>24000||time<=(s.fix?.time??0))return
+   if(s.fix?.accuracy<=35&&now-s.fix.time<6000&&accuracy>35)return
+   if(!inside(pos)||!Number.isFinite(accuracy)||accuracy<=0||accuracy>100){
     s.fix=null
-    const weak=p.coords.accuracy>100
+    const weak=accuracy>100
     liveMsg=weak?'Location too imprecise (±'+Math.ceil(p.coords.accuracy)+' m). Use a phone with precise location enabled. Required: ±100 m or better.':
       !inside(pos)?'Outside Mati City':'Waiting for better accuracy…'
-    if(weak&&!s.weakReported&&!s.sending){
+    if(weak&&s.started&&!s.weakReported&&!s.sending){
      s.weakReported=true
      sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
     }
     refreshLive();return
    }
-   // Some WebKit location providers return epoch microseconds. Keep the
-   // original fix time and let the API enforce its freshness window.
-   const time=p.timestamp>=1e14?p.timestamp/1000:p.timestamp
-   if(!Number.isFinite(time)||time>Date.now()+3000||Date.now()-time>24000){
-    s.fix=null;liveMsg='Waiting for fresh GPS…';refreshLive();return
-   }
-   if(s.fix&&time<=s.fix.time)return
-   if(s.fix&&time>s.fix.time){
+   if(s.fix){
     const dt=(time-s.fix.time)/1000
     const dist=Math.hypot((pos[0]-s.fix.pos[0])*111000,(pos[1]-s.fix.pos[1])*110400)
-    const maxJump=Math.max(120,dt*45+p.coords.accuracy+s.fix.accuracy+40)
+    const maxJump=Math.max(120,dt*45+accuracy+s.fix.accuracy+40)
     if(dist>maxJump){liveMsg='Ignoring GPS jump · Waiting for steady signal…';renderLive();return}
    }
    if(!s.fix||pos[0]!==s.fix.pos[0]||pos[1]!==s.fix.pos[1])s.changedAt=time
-   s.fix={pos,time,accuracy:p.coords.accuracy}
-   if(Number.isFinite(p.coords.heading)&&p.coords.heading>=0&&p.coords.heading<360)s.fix.heading=p.coords.heading
-   if(Number.isFinite(p.coords.speed)&&p.coords.speed>=0)s.fix.speed=p.coords.speed
+   s.fix={pos,time,accuracy}
+   if(Number.isFinite(heading)&&heading>=0&&heading<360)s.fix.heading=heading
+   if(Number.isFinite(speed)&&speed>=0&&speed<=85)s.fix.speed=speed
    if(!s.sent||Date.now()-s.sent>24000)liveMsg='Sending GPS to passenger…'
    refreshLive();stream(s)
   }
@@ -1921,7 +1923,7 @@ async function startLiveNavigation(){
   startWatch()
   // Recover a stalled watch independently of network sharing. Keep only
   // one short-lived high-accuracy request outstanding.
-  s.requested=Date.now()
+  s.requested=0
   s.tick=()=>{
    if(sharing!==s||document.hidden||trackingTrip()?.id!==s.id)return
    const now=Date.now()
@@ -1949,6 +1951,11 @@ async function startLiveNavigation(){
    stream(s)
   }
   s.timer=setInterval(s.tick,1000)
+  s.tick()
+  await sendLive(s,'liveStart')
+  if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return false}
+  s.started=true
+  refreshLive();stream(s)
   keepNavigationVisible(s)
   return true
  }catch(e){if(s===sharing)stopSharing(s.native?e.message:'Could not start GPS. Try again.');return false}

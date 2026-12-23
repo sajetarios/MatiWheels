@@ -50,6 +50,23 @@ test('timeout and temporary failure back off, weak signal needs manual confirmat
  assert.equal(pickup.mode,'weak')
  assert.equal(timers.length,2)
 })
+test('a watch can supply a precise fix during retry and stops when the pickup is ready',()=>{
+ const {Controller}=setup()
+ const pickup=new Controller()
+ let reading, oneShot, cleared=0
+ pickup.start({
+  watchPosition(ok){reading=ok;return 1},
+  clearWatch(id){assert.equal(id,1);cleared++},
+  getCurrentPosition(ok,fail){oneShot=ok;fail({code:3})}
+ },()=>true,()=>{})
+ reading(sample(60))
+ assert.equal(pickup.mode,'finding')
+ reading(sample(8))
+ assert.equal(pickup.mode,'gps')
+ assert.equal(cleared,1)
+ oneShot(sample(16))
+ assert.equal(pickup.position.accuracy,8)
+})
 test('WebKit microsecond timestamps use the same freshness window',()=>{
  const {Controller}=setup()
  assert.equal(Controller.reading(sample(15,now*1000),now).time,now)

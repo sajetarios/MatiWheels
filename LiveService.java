@@ -116,13 +116,19 @@ public class LiveService extends Service implements LocationListener {
   if(!isGps&&lastGpsTime>0&&at-lastGpsTime<12000&&p.getAccuracy()>=lastGpsAccuracy)return;
   if(last!=null){
    if(at<=last.getTime())return;
+   if(last.getAccuracy()<=35&&p.getAccuracy()>35&&now-last.getTime()<6000)return;
    double dt=Math.max(0.5,(at-last.getTime())/1000.0);
    float dist=p.distanceTo(last);
    double maxJump=Math.max(120.0,dt*45.0+p.getAccuracy()+last.getAccuracy()+40.0);
    if(dist>maxJump&&dt<12.0)return;
   }
   if(isGps){lastGpsTime=at;lastGpsAccuracy=p.getAccuracy();}
+  boolean gainedPrecision=p.getAccuracy()<=35&&(last==null||last.getAccuracy()>35);
   last=new Location(p);navigationFix=new Location(p);
+  if(gainedPrecision&&started){
+   flushRequested=true;
+   if(!sending){ui.removeCallbacks(pulse);ui.post(pulse);}
+  }
  }
  public void onStatusChanged(String p,int status,Bundle extras){}
  public void onProviderEnabled(String p){

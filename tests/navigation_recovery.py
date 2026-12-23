@@ -46,7 +46,7 @@ def exercise_cached_route_retry(browser, name, base, routing_payload):
 
         def fix(position):
             page.evaluate("""position => view.track({pos:position,accuracy:10,
-                at:Date.now(),remaining:30000},0)""", position)
+                speed:position[0]===6.95?0:5,at:Date.now(),remaining:30000},0)""", position)
 
         def advance_with_gps(milliseconds, position):
             while milliseconds:
@@ -130,9 +130,9 @@ def exercise_gps_waiting_retry(browser, name, base, routing_payload):
         assert page.evaluate("calls[1]-calls[0]") == 3000
         assert page.locator('.mw-navstatus').text_content() == 'Guidance ready'
         page.clock.run_for(3001)
-        page.evaluate("p=>view.track({pos:p,accuracy:5,at:Date.now(),remaining:30000},0)",off)
+        page.evaluate("p=>view.track({pos:p,accuracy:5,speed:5,at:Date.now(),remaining:30000},0)",off)
         page.clock.run_for(1)
-        page.evaluate("p=>view.track({pos:p,accuracy:5,at:Date.now(),remaining:30000},0)",off)
+        page.evaluate("p=>view.track({pos:p,accuracy:5,speed:5,at:Date.now(),remaining:30000},0)",off)
         page.clock.run_for(1)
         assert page.evaluate("calls.length") == 3
         page.clock.run_for(2998)
