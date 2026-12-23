@@ -407,12 +407,16 @@ const mwNearbyVehicles=(()=>{
    const key=row.point.map(value=>value.toFixed(5)).join(',')
    const group=groups.get(key)||[];group.push(row);groups.set(key,group)
   }
-  for(const group of groups.values())for(const [i,row] of group.entries()){
-   // Reserve the center for pickup/drop-off and matched-trip markers. The
-   // upper fan clears A's raised badge and stays above the booking sheet.
-   const angle=group.length===1?0:i*Math.PI/(group.length-1)
-   const radius=Math.max(60,Math.ceil((group.length-1)*46/Math.PI))
-   row.offset=[Math.round(Math.cos(angle)*radius),-Math.round(Math.sin(angle)*radius)]
+  for(const group of groups.values()){
+   // The GPS anchor never moves. Only fan out labels sharing one point.
+   const center=group.find(row=>row.own)||group[0]
+   center.offset=[0,0]
+   const others=group.filter(row=>row!==center)
+   others.forEach((row,i)=>{
+    const angle=others.length===1?0:i*Math.PI/(others.length-1)
+    const radius=Math.max(76,Math.ceil((others.length-1)*46/Math.PI))
+    row.offset=[Math.round(Math.cos(angle)*radius),-Math.round(Math.sin(angle)*radius)]
+   })
   }
   return result
  }
@@ -424,7 +428,9 @@ const mwNearbyVehicles=(()=>{
  }
  function html(row){
   const offset=row.offset||[0,0]
-  return '<span class="mw-nearby-pin mw-nearby-v'+row.vehicle+(row.stationary?' is-stationary':'')+(row.own?' is-own':'')+(row.status==='busy'?' is-busy':'')+'" style="--nearby-x:'+offset[0]+'px;--nearby-y:'+offset[1]+'px">'+icon(row.vehicle)+'</span>'
+  const [x,y]=offset
+  const line=x||y?'<span aria-hidden="true" class="mw-nearby-link" style="width:'+Math.hypot(x,y)+'px;transform:rotate('+Math.atan2(y,x)+'rad)"></span>':''
+  return line+'<span class="mw-nearby-pin mw-nearby-v'+row.vehicle+(row.stationary?' is-stationary':'')+(row.own?' is-own':'')+(row.status==='busy'?' is-busy':'')+'" style="--nearby-x:'+offset[0]+'px;--nearby-y:'+offset[1]+'px">'+icon(row.vehicle)+'</span>'
  }
  return {names,icon,normalize,label,html}
 })()
@@ -487,9 +493,9 @@ function streets(node,onPin,onNote,options={}){
    const badge=L.divIcon({className:'mw-nearby-driver',iconSize:[32,32],iconAnchor:[16,16],html})
    let marker=nearbyMarkers.get(row.ref)
    if(!marker){
-    marker=L.marker(row.point,{title,alt:title,icon:badge,zIndexOffset:100,keyboard:true,bubblingMouseEvents:false}).addTo(m)
+    marker=L.marker(row.point,{title,alt:title,icon:badge,zIndexOffset:row.own?350:100,keyboard:true,bubblingMouseEvents:false}).addTo(m)
     nearbyMarkers.set(row.ref,marker)
-   }else{marker.setLatLng(row.point);marker.setIcon(badge)}
+   }else{marker.setLatLng(row.point);marker.setIcon(badge);marker.setZIndexOffset(row.own?350:100)}
    const element=marker.getElement()
    if(element){element.title=title;element.setAttribute('aria-label',title);element.dataset.vehicle=String(row.vehicle);element.dataset.stationary=String(row.stationary);element.dataset.own=String(row.own)}
    const tip=document.createElement('span');tip.textContent=title
@@ -666,7 +672,7 @@ function streets(node,onPin,onNote,options={}){
   pinRing?.remove();pinRing=null
   if(fix){
    pinRing=L.circle(fix.pos,{radius:fix.accuracy,color:'#4085cf',weight:1.5,fillOpacity:.13,interactive:false}).addTo(m)
-   userDot=L.circleMarker(fix.pos,{className:'mw-current-position',radius:7,color:'#fff',weight:2,fillColor:'#337ace',fillOpacity:1,interactive:false}).addTo(m)
+   userDot=L.circleMarker(fix.pos,{className:'mw-current-position',radius:9,color:'#fff',weight:3,fillColor:'#0069dc',fillOpacity:1,interactive:false}).addTo(m)
   }
   if(missing||outside){
    last=k
@@ -691,7 +697,10 @@ function streets(node,onPin,onNote,options={}){
   }
   const destDraggable=edit&&b!==null&&typeof options.onDestPin==='function'
   dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b'),interactive:destDraggable,draggable:destDraggable,opacity:b===null?0:1,zIndexOffset:destDraggable?190:0}).addTo(m)
-  pickup=L.marker(start,{title:'Pickup',icon:location?L.divIcon({className:'mw-dot mw-pickup-anchor',iconSize:[28,28],iconAnchor:[14,40],html:'<div style="background:#b3d79c">A</div>'}):icon('A','#b5d94c'),draggable:edit,zIndexOffset:200}).addTo(m)
+  // An online driver waiting for a request has no passenger pickup yet.
+  const waiting=!passenger&&!edit&&!tripInfo&&b===null
+  const waitingIcon=L.divIcon({className:'mw-waiting-point',iconSize:[18,18],iconAnchor:[9,9],html:''})
+  pickup=L.marker(start,{title:waiting?'Your waiting point':'Pickup',icon:waiting?waitingIcon:location?L.divIcon({className:'mw-dot mw-pickup-anchor',iconSize:[30,30],iconAnchor:[15,49],html:'<div style="background:#b3d79c">A</div>'}):icon('A','#b5d94c'),draggable:edit,zIndexOffset:waiting?0:200}).addTo(m)
   if(tripInfo){
    pickup.getElement()?.classList.add('mw-pickup-pin')
    pickup.bindTooltip('Pickup',{permanent:true,direction:'bottom',offset:[0,14],className:'mw-label mw-pickup-label'})
@@ -711,7 +720,7 @@ function streets(node,onPin,onNote,options={}){
   const a=pickup.getElement(),b=dest.getElement()
   if(!a||!b)return
   const d=m.latLngToLayerPoint(dest.getLatLng()).subtract(m.latLngToLayerPoint(pickup.getLatLng()))
-  const close=dest.options.opacity!==0&&Math.abs(d.x)<40&&Math.abs(d.y+(a.classList.contains('mw-pickup-anchor')?26:0))<40
+  const close=dest.options.opacity!==0&&Math.abs(d.x)<40&&Math.abs(d.y+(a.classList.contains('mw-pickup-anchor')?34:0))<40
   const side=d.x<0?-1:1
   for(const [el,sign] of [[a,-side],[b,side]]){
    el.classList.toggle('mw-offset-stop',close)

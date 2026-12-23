@@ -88,7 +88,13 @@ function nearbyMapPoint(){
  return Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&inside(point)?point.slice():null
 }
 function renderNearbyDrivers(state='ready'){
- const rows=globalThis.mwNearbyVehicles?.normalize(nearbySnapshot)||[]
+ // The account response can carry a newer matching fix than the nearby poll.
+ // Never substitute private trip coordinates for another driver's public point.
+ const snapshot=driver&&t?.online&&!t.trip&&t.matchingSource==='gps'&&inside(t.matchingPoint)
+  ?nearbySnapshot.map(row=>row.own&&t.matchingAt>row.locationAt
+    ?{...row,point:t.matchingPoint,locationAt:t.matchingAt,stationary:false}:row)
+  :nearbySnapshot
+ const rows=globalThis.mwNearbyVehicles?.normalize(snapshot)||[]
  view?.nearby?.(rows)
  clearTimeout(nearbyExpiryTimer);nearbyExpiryTimer=0
  const now=Date.now(),expiry=Math.min(...rows.map(row=>row.availableUntil))
@@ -144,7 +150,10 @@ async function syncNearbyDrivers(force=false){
  const point=nearbyMapPoint()
  if(!token||!t?.approved||!view||document.hidden||navigator.onLine===false||$('map')?.hidden||!point){clearNearbyDrivers();return}
  const moved=!nearbyCenter||mwNavigation.distance(point,nearbyCenter)>=40
- if(!force&&!moved&&(nearbyRequest||Date.now()-nearbyFetchedAt<15000))return
+ if(!force&&!moved&&(nearbyRequest||Date.now()-nearbyFetchedAt<15000)){
+  if(driver&&!t.trip&&nearbySnapshot.some(row=>row.own&&t.matchingAt>row.locationAt))renderNearbyDrivers()
+  return
+ }
  clearTimeout(nearbyTimer);nearbyTimer=0
  nearbyRequest?.abort()
  const revision=++nearbyRevision,session=token,controller=nearbyRequest=new AbortController()

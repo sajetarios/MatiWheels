@@ -174,10 +174,14 @@ public final class HybridActivity extends Activity {
    result.put("renew",alertsAllowed()&&prefs.getBoolean("renew",false));
    result.put("open",openInbox);openInbox=false;
   }else if(op.equals("pushOn")){
+   if(permissionResult!=null || !visible){
+    answer(port,seq,"Finish the current permission prompt, then retry notifications.",null);
+    return;
+   }
    Runnable enroll=()->{
     if(epoch!=generation||!account.equals(key)||!alertsAllowed()){answer(port,seq,"Allow notifications in Android settings.",null);return;}
     try{
-     FirebaseMessaging.getInstance().getToken().addOnSuccessListener(this,token->new Thread(()->{
+     FirebaseMessaging.getInstance().getToken().addOnSuccessListener(token->new Thread(()->{
       try{
        if(epoch!=generation||!account.equals(key))return;
        JSONObject data=RidePush.post(new JSONObject().put("op","alertRegister").put("role",role).put("channel","android").put("subscription",token),key);
@@ -188,7 +192,7 @@ public final class HybridActivity extends Activity {
         answer(port,seq,"",result);
        });
       }catch(Exception e){runOnUiThread(()->answer(port,seq,"Android notifications are unavailable.",null));}
-     }).start()).addOnFailureListener(this,e->answer(port,seq,"Check Google Play services.",null));
+     }).start()).addOnFailureListener(e->answer(port,seq,"Check Google Play services and retry notifications.",null));
     }catch(Exception e){answer(port,seq,"Notifications are unavailable on this build.",null);}
    };
    if(Build.VERSION.SDK_INT>=33&&!granted(NOTIFY))permissions(new String[]{NOTIFY},enroll);else enroll.run();
