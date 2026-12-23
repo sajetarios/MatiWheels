@@ -1,0 +1,51 @@
+name: Driver mobile layout verification
+on:
+  push:
+    branches: ["fix/driver-compact-trip-20261224", "release/driver-compact-trip-recovery-20261224"]
+  pull_request:
+    paths:
+      - "web/driver-home.css"
+      - "web/driver-home.js"
+      - "web/driver/index.html"
+      - "web/map.css"
+      - "web/streets.js"
+      - "web/pilot.js"
+      - "tests/driver-layout.py"
+      - ".github/workflows/driver-layout-verification.yml"
+permissions:
+  contents: read
+jobs:
+  responsive-driver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-pages-recovery-candidate
+          path: out/official/
+          if-no-files-found: error
+          retention-days: 3
+      - run: python -m pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python tests/driver-layout.py
+          python tests/passenger-layout.py
+          python tests/navigation.py
+        env:
+          MW_DRIVER_SHOTS: out/driver-layout-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: driver-layout-synthetic
+          path: out/driver-layout-shots/
+          if-no-files-found: ignore
+          retention-days: 3
