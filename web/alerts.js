@@ -170,53 +170,70 @@
         else dialog.showModal();
         await refresh();
       }
+      let enrolling = false, asking = false;
       async function enable() {
-        if (android) {
-          if (!confirm('Enable phone notifications? Ride details may appear on your lock screen.')) return;
-          await native('pushOn');
-          return refresh();
+        if (enrolling || active !== state) return;
+        enrolling = true;
+        ++sequence; // Ignore an older inbox response while system permission UI is open.
+        try {
+          if (android) {
+            if (window.mwAndroid && data.androidConfigured === false)
+              throw Error("Android push is not configured on the server. Contact MatiWheels support.");
+            await native("pushOn");
+          } else {
+            await registerWeb();
+          }
+        } finally {
+          enrolling = false;
         }
-        if (
-          !("serviceWorker" in navigator) ||
-          !("PushManager" in window) ||
-          !("Notification" in window)
-        )
-          throw Error(
-            "On iPhone, add MatiWheels to your Home Screen and open it there.",
-          );
+        asking = false;
+        await refresh();
+      }
+      async function registerWeb() {
+        if (!navigator.serviceWorker || !window.Notification || !window.PushManager)
+          throw Error("Open the installed MatiWheels app. On iPhone, add it to your Home Screen in Safari first.");
         if (!data.publicKey)
-          throw Error(
-            "Push is unavailable on this server. You can still check alert history.",
-          );
-        if (
-          !confirm(
-            "Enable notifications for this account? This replaces any other account on this device. Titles may appear on your lock screen.",
-          )
-        )
-          return;
-        if ((await Notification.requestPermission()) !== "granted")
-          throw Error("Enable notifications in your device settings.");
-        await navigator.serviceWorker.register("/alert-worker.js", {
-          scope: "/",
-        });
-        const sw = await navigator.serviceWorker.ready;
+          throw Error("Web Push is not configured on the server. Contact MatiWheels support.");
+        // Keep the permission request in the user's explicit Enable tap.
+        const permission = Notification.permission === "default"
+          ? await Notification.requestPermission() : Notification.permission;
+        if (permission !== "granted")
+          throw Error(permission === "denied"
+            ? "Notifications are blocked. Allow MatiWheels notifications in device or browser settings, then retry."
+            : "Permission dismissed. Tap Enable to try again.");
+        if (active !== state) return;
+        await navigator.serviceWorker.register("/alert-worker.js", {scope: "/"});
+        let timer;
+        const sw = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error("Notification setup timed out. Reopen MatiWheels and retry.")), 15000);
+          }),
+        ]).finally(() => clearTimeout(timer));
         const key = Uint8Array.from(
-          atob(data.publicKey.replaceAll("-", "+").replaceAll("_", "/")),
+          atob(data.publicKey.trim().replaceAll("-", "+").replaceAll("_", "/")),
           (c) => c.charCodeAt(0),
         );
-        const subscription =
-          (await sw.pushManager.getSubscription()) ||
-          (await sw.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: key,
-          }));
+        let subscription = await sw.pushManager.getSubscription();
+        const oldKey = subscription?.options?.applicationServerKey;
+        if (active !== state) return;
+        if (oldKey && (oldKey.byteLength !== key.length ||
+            new Uint8Array(oldKey).some((value, i) => value !== key[i]))) {
+          // A rotated server key cannot deliver to the old subscription.
+          await subscription.unsubscribe();
+          subscription = null;
+        }
+        if (!subscription)
+          subscription = await sw.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key});
         const cache = await caches.open("mw-device-v1");
+        const selector = await fingerprint(token);
         const result = await api("alertRegister", { subscription });
-        await closeAlerts();
+        if (!result.secret) throw Error("Could not confirm device registration. Retry.");
+        await closeAlerts().catch(() => {});
+        if (active !== state) return;
         await cache.delete("/.mw-test-result");
         await cache.put("/.mw-device", new Response(result.secret));
-        await cache.put("/.mw-account", new Response(await fingerprint(token)));
-        await refresh();
+        await cache.put("/.mw-account", new Response(selector));
       }
       let settings = false,
         expanded = false;
@@ -270,6 +287,7 @@
           return b;
         }
         function page(next) {
+          asking = false;
           settings = next;
           expanded = false;
           dialog.scrollTop = 0;
@@ -296,7 +314,11 @@
             make(b, "span", "");
           }
           toggle("Phone notifications", data.registered, async () => {
-            if (!data.registered) return enable();
+            if (!data.registered) {
+              asking = !asking;
+              render();
+              return;
+            }
             await api("alertRemove");
             if (android) await native('pushOff');
             else {
@@ -306,12 +328,11 @@
             }
             await refresh();
           });
-          if (!data.registered && !android)
-            make(
-              controls,
-              "p",
-              "On iPhone, open MatiWheels from your Home Screen to enable notifications.",
-            );
+          if (!data.registered && asking) {
+            make(controls, "p", "Ride details may appear on your lock screen. Enabling replaces the previous notification account on this device.");
+            action(controls, "Enable notifications", enable).disabled = enrolling;
+            action(controls, "Cancel", () => { asking = false; render(); });
+          }
           toggle("Routine updates", !data.muted, async () => {
             await api("alertMute", { muted: !data.muted });
             await refresh();
@@ -487,6 +508,7 @@
         tick();
       }
       async function refresh() {
+        if (enrolling || active !== state) return;
         const id = ++sequence;
         try {
           const result = await api("alerts");
@@ -498,6 +520,7 @@
             if (status.renew && result.registered && !state.renewing) {
               state.renewing = true;
               try { await native('pushOn'); status.enabled = true; }
+              catch { status.enabled = false; }
               finally { state.renewing = false; }
             }
             result.registered = result.registered && status.enabled;
@@ -534,6 +557,7 @@
               !!(await (await navigator.serviceWorker?.getRegistration("/"))?.pushManager?.getSubscription());
           }
           if (id !== sequence || active !== state) return;
+          if (result.registered) asking = false;
           state.registered = !!result.registered;
           data = result;
           items = data.items.filter(
@@ -568,7 +592,7 @@
       }
       state.refresh = refresh;
       button.onclick = () => {
-        settings = expanded = false;
+        asking = settings = expanded = false;
         dialog.scrollTop = 0;
         render();
         dialog.showModal();

@@ -48,6 +48,18 @@ def exercise(engine, engine_name):
             page.set_default_timeout(10000)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.add_init_script("""(() => {
+              // Capture the real Leaflet instance before pilot.js creates the map.
+              let leaflet;
+              Object.defineProperty(window, 'L', {configurable:true, get(){return leaflet}, set(value){
+                leaflet=value;
+                if (!value?.map) return;
+                const create=value.map;
+                value.map=function(...args){
+                  const map=create.apply(this,args);
+                  if(map.getContainer().id==='map') window.testMap=map;
+                  return map;
+                };
+              }});
               const role = '""" + role + """';
               const token = 'mwp.' + 'a'.repeat(32);
               sessionStorage.setItem('mwOfficial:' + role, token);
@@ -141,6 +153,21 @@ def exercise(engine, engine_name):
                 if role == "passenger":
                     page.evaluate("v=0;capacity();paint(false)")
                     assert page.locator("#map .mw-nearby-driver").count() == 3
+
+                # Compare the rendered glyph center with Leaflet's projection, not just its data.
+                errors_px = page.evaluate("""point => {
+                    const map = window.testMap;
+                    view.nearby([nearbySnapshot[0]]);
+                    return [17, 13, 19, 15, 17].map(z => {
+                        map.setZoom(z, {animate:false});
+                        const screen = map.latLngToContainerPoint(point);
+                        const box = map.getContainer().getBoundingClientRect();
+                        const pin = document.querySelector('#map .mw-nearby-pin').getBoundingClientRect();
+                        return Math.hypot(pin.left + pin.width/2 - box.left - screen.x,
+                                          pin.top + pin.height/2 - box.top - screen.y);
+                    });
+                }""", POINT)
+                assert max(errors_px) <= 1.5, (role, errors_px)
 
                 # Session loss must clear retained locations immediately, including DOM markers.
                 # WebKit can stall on an intercepted HTTP authentication challenge.

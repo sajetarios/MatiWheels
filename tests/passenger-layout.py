@@ -133,6 +133,8 @@ def hybrid_notifications(browser, origin):
                 bell.evaluate("button => button.click()")
             page.locator('[aria-label="Notification settings"]').click()
             page.get_by_role("switch", name="Phone notifications").click()
+            assert not page.evaluate("bridgeCalls.some(([op])=>op==='pushOn')")
+            page.get_by_role("button", name="Enable notifications", exact=True).click()
             page.wait_for_function("bridgeCalls.some(([op])=>op==='pushOn')")
             assert all(r == role for op,r in page.evaluate("bridgeCalls"))
         finally:

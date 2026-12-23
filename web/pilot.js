@@ -88,7 +88,13 @@ function nearbyMapPoint(){
  return Array.isArray(point)&&point.length===2&&point.every(Number.isFinite)&&inside(point)?point.slice():null
 }
 function renderNearbyDrivers(state='ready'){
- const rows=globalThis.mwNearbyVehicles?.normalize(nearbySnapshot)||[]
+ // The account response can carry a newer matching fix than the nearby poll.
+ // Never substitute private trip coordinates for another driver's public point.
+ const snapshot=driver&&t?.online&&!t.trip&&t.matchingSource==='gps'&&inside(t.matchingPoint)
+  ?nearbySnapshot.map(row=>row.own&&t.matchingAt>row.locationAt
+    ?{...row,point:t.matchingPoint,locationAt:t.matchingAt,stationary:false}:row)
+  :nearbySnapshot
+ const rows=globalThis.mwNearbyVehicles?.normalize(snapshot)||[]
  view?.nearby?.(rows)
  clearTimeout(nearbyExpiryTimer);nearbyExpiryTimer=0
  const now=Date.now(),expiry=Math.min(...rows.map(row=>row.availableUntil))
@@ -144,7 +150,10 @@ async function syncNearbyDrivers(force=false){
  const point=nearbyMapPoint()
  if(!token||!t?.approved||!view||document.hidden||navigator.onLine===false||$('map')?.hidden||!point){clearNearbyDrivers();return}
  const moved=!nearbyCenter||mwNavigation.distance(point,nearbyCenter)>=40
- if(!force&&!moved&&(nearbyRequest||Date.now()-nearbyFetchedAt<15000))return
+ if(!force&&!moved&&(nearbyRequest||Date.now()-nearbyFetchedAt<15000)){
+  if(driver&&!t.trip&&nearbySnapshot.some(row=>row.own&&t.matchingAt>row.locationAt))renderNearbyDrivers()
+  return
+ }
  clearTimeout(nearbyTimer);nearbyTimer=0
  nearbyRequest?.abort()
  const revision=++nearbyRevision,session=token,controller=nearbyRequest=new AbortController()
@@ -1877,6 +1886,13 @@ async function startLiveNavigation(){
    return true
   }
   const gps=navigator.geolocation
+  // The location watch may report poor accuracy before liveStart completes.
+  // Forward only the current signal state, never the inaccurate coordinates.
+  const reportWeak=()=>{
+   if(sharing!==s||!s.started||!s.weakAt||s.fix||s.weakReported||s.sending||Date.now()-s.weakAt>24000)return
+   s.weakReported=true
+   sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
+  }
   const accept=p=>{
    if(sharing!==s)return
    const now=Date.now(),{latitude,longitude,accuracy,heading,speed}=p.coords
@@ -1890,10 +1906,8 @@ async function startLiveNavigation(){
     const weak=accuracy>100
     liveMsg=weak?'Location too imprecise (±'+Math.ceil(p.coords.accuracy)+' m). Use a phone with precise location enabled. Required: ±100 m or better.':
       !inside(pos)?'Outside Mati City':'Waiting for better accuracy…'
-    if(weak&&s.started&&!s.weakReported&&!s.sending){
-     s.weakReported=true
-     sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
-    }
+    s.weakAt=weak?time:0
+    reportWeak()
     refreshLive();return
    }
    if(s.fix){
@@ -1903,6 +1917,7 @@ async function startLiveNavigation(){
     if(dist>maxJump){liveMsg='Ignoring GPS jump · Waiting for steady signal…';renderLive();return}
    }
    if(!s.fix||pos[0]!==s.fix.pos[0]||pos[1]!==s.fix.pos[1])s.changedAt=time
+   s.weakAt=0
    s.fix={pos,time,accuracy}
    if(Number.isFinite(heading)&&heading>=0&&heading<360)s.fix.heading=heading
    if(Number.isFinite(speed)&&speed>=0&&speed<=85)s.fix.speed=speed
@@ -1955,6 +1970,7 @@ async function startLiveNavigation(){
   await sendLive(s,'liveStart')
   if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return false}
   s.started=true
+  reportWeak()
   refreshLive();stream(s)
   keepNavigationVisible(s)
   return true

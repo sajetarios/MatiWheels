@@ -44,18 +44,25 @@ test('collocated vehicle badges stay distinct without moving the confirmed coord
  assert.match(ui.html(unsafe),/mw-nearby-v1/)
 })
 
-test('nearby badges leave room for pickup and matched-trip markers at the same point',()=>{
+test('one vehicle remains centered and shared points keep the owner centered with linked labels',()=>{
  const ui=vehicles()
- // Passenger A is centered26px above the point. The larger matched-trip
- // marker occupies52px around the point; nearby vehicle badges are30px.
- const clearOf=(a,b,half)=>Math.abs(a[0]-b[0])>=half||Math.abs(a[1]-b[1])>=half
- for(const count of [1,2,3,5,10]){
-  const rows=ui.normalize(Array.from({length:count},(_,i)=>row('driver-'+i,i%3)),now)
+ for(const own of [true,false]){
+  const single=ui.normalize([row('only',0,{own})],now)[0]
+  assert.deepEqual(normalize(single.offset),[0,0])
+  assert.doesNotMatch(ui.html(single),/mw-nearby-link/)
+ }
+ for(const count of [2,3,5,10]){
+  const rows=ui.normalize(Array.from({length:count},(_,i)=>row('driver-'+i,i%3,{own:i===count-1})),now)
   for(const [i,item] of rows.entries()){
-   assert.ok(item.offset[1]<=0,'icons stay above the booking sheet')
-   assert.ok(clearOf(item.offset,[0,-26],31),'pickup A stays visible and usable')
-   assert.ok(Math.hypot(...item.offset)>=59,'matched-trip center stays clear')
-   for(const other of rows.slice(i+1))assert.ok(clearOf(item.offset,other.offset,30),'nearby icons do not overlap')
+   assert.deepEqual(normalize(item.point),point)
+   if(item.own)assert.deepEqual(normalize(item.offset),[0,0])
+   else {
+    assert.match(ui.html(item),/mw-nearby-link/)
+    assert.ok(item.offset[1]<=0)
+    assert.ok(Math.abs(item.offset[0])>=31||Math.abs(item.offset[1]+34)>=31)
+   }
+   for(const other of rows.slice(i+1))
+    assert.ok(item.offset.some((v,j)=>Math.abs(v-other.offset[j])>=30))
   }
  }
 })
@@ -202,4 +209,18 @@ test('compact legend keeps the count on refresh and dismisses outside or on Esca
   ctx.clearNearbyDrivers()
   assert.ok(legend.hidden&&!legend.open)
  }
+})
+
+test('a fresher online driver point is shown between polls without moving other drivers',async()=>{
+ const h=controller(async()=>response([row('self',0,{own:true}),row('other')]))
+ h.ctx.driver=true
+ h.ctx.t={role:'driver',approved:true,online:true,matchingPoint:point,matchingSource:'gps',matchingAt:now}
+ await h.ctx.syncNearbyDrivers()
+ const next=[point[0]+.0001,point[1]]
+ h.ctx.t.matchingPoint=next
+ h.ctx.t.matchingAt=++h.clock.now
+ await h.ctx.syncNearbyDrivers()
+ assert.equal(h.requests.length,1)
+ assert.deepEqual(h.renders.at(-1).find(r=>r.own).point,next)
+ assert.deepEqual(h.renders.at(-1).find(r=>!r.own).point,point)
 })

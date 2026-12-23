@@ -302,6 +302,7 @@ export async function center(p, q, owner, role, session, expiry) {
       muted: !!(prefs?.muted & 1),
       favorites: !!(prefs?.muted & 2),
       ...admin,
+      androidConfigured: !!env.FCM_SERVICE_ACCOUNT,
       publicKey: (env.VAPID_PRIVATE_KEY && env.VAPID_PUBLIC_KEY) || "",
       registered: !!(await p.first(
         "SELECT 1 FROM alert_devices WHERE session=? AND until_ms>?",
