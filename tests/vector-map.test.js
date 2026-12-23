@@ -1,0 +1,476 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {runInNewContext} from 'node:vm'
+import {validateStyleMin} from '@maplibre/maplibre-gl-style-spec'
+
+const source=readFileSync(new URL('../web/vector-map.js',import.meta.url),'utf8')
+const streetSource=readFileSync(new URL('../web/streets.js',import.meta.url),'utf8')
+const nearbySource=streetSource.slice(streetSource.indexOf('const mwNearbyVehicles='),streetSource.indexOf('function streets('))
+const flush=()=>new Promise(resolve=>setImmediate(resolve))
+const trip={drive:true,position:[6.95,126.21],start:[6.95,126.21],end:[6.96,126.22],
+ points:[[6.95,126.21],[6.96,126.22]],angle:30,heading:30,speed:20,distance:1000}
+const streetStyle={version:8,sources:{basemap:{type:'vector',tiles:['https://example.test/{z}/{x}/{y}.pbf']},
+ annotations:{type:'geojson',data:{type:'FeatureCollection',features:[]}}},
+ layers:[{id:'roads',type:'line',source:'basemap','source-layer':'transportation'},
+ {id:'buildings',type:'fill',source:'basemap','source-layer':'building'},
+ {id:'annotations',type:'line',source:'annotations'}]}
+
+// Exercise the public MapLibre event lifecycle without a network provider or a
+// GPU. In 5.24.2 successful tile events have tile.state='loaded'; source metadata
+// and sourceDataType='content' alone do not prove that any tile was decoded.
+function harness({autoLoad=true,update=true,provider='openfreemap',archive,request,missingRenderer=false,trafficOverlay=false,onTrafficState}={}){
+ const maps=[],observers=[],markers=[],timeouts=new Map(),intervals=new Map(),frames=new Map(),protocols=new Map(),visibilityListeners=new Set()
+ let serial=0
+ class Element{
+  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.clientHeight=500;this.isConnected=false
+   this.classList={toggle(){}}}
+  append(...nodes){for(const node of nodes){node.parent=this;node.isConnected=true;this.children.push(node)}}
+  remove(){if(this.parent)this.parent.children=this.parent.children.filter(node=>node!==this);this.parent=null;this.isConnected=false}
+  setAttribute(key,value){this.attributes[key]=value}
+ }
+ const head=new Element('head'),stage=new Element('section')
+ const document={createElement:tag=>new Element(tag),head,hidden:false,
+  addEventListener(event,handler){if(event==='visibilitychange')visibilityListeners.add(handler)},
+  removeEventListener(event,handler){if(event==='visibilitychange')visibilityListeners.delete(handler)}}
+ const append=head.append.bind(head)
+ head.append=(...nodes)=>{append(...nodes);if(autoLoad)nodes.find(node=>node.tagName==='script')?.onload()}
+ class FakeMap{
+  constructor(options){
+   this.options=options;this.style=structuredClone(typeof options.style==='string'?streetStyle:options.style)
+   this.listeners=new Map();this.sources=new Map();this.removeCalls=0;this.resizeCalls=0;this.cameras=[]
+   this.renderedFeatures=[{layer:{id:'roads',source:'basemap'}}]
+   for(const [id,spec] of Object.entries(this.style.sources))this.sources.set(id,this.source(spec))
+   maps.push(this)
+  }
+  source(spec){return {...spec,setData(data){this.data=data},setTiles(tiles){this.tiles=tiles}}}
+  on(event,handler){const list=this.listeners.get(event)||[];list.push({handler});this.listeners.set(event,list);return this}
+  once(event,handler){this.on(event,handler);this.listeners.get(event).at(-1).once=true;return this}
+  off(event,handler){this.listeners.set(event,(this.listeners.get(event)||[]).filter(item=>item.handler!==handler));return this}
+  emit(event,value={}){for(const item of [...(this.listeners.get(event)||[])]){
+   if(item.once)this.off(event,item.handler)
+   item.handler(value)
+  }}
+  listenerCount(){return [...this.listeners.values()].reduce((sum,list)=>sum+list.length,0)}
+  getStyle(){return this.style}
+  queryRenderedFeatures({layers}){return this.renderedFeatures.filter(feature=>layers.includes(feature.layer.id))}
+  getSource(id){return this.sources.get(id)}
+  getLayer(id){return this.style.layers.find(layer=>layer.id===id)}
+  addSource(id,spec){assert.ok(!this.sources.has(id),'a source is installed once');this.sources.set(id,this.source(spec));this.style.sources[id]=spec}
+  addLayer(layer,beforeId){assert.ok(!this.getLayer(layer.id),'a layer is installed once');const idx=beforeId?this.style.layers.findIndex(l=>l.id===beforeId):-1;if(idx>=0)this.style.layers.splice(idx,0,layer);else this.style.layers.push(layer)}
+  setLayoutProperty(id,key,value){const layer=this.getLayer(id);layer.layout||={};layer.layout[key]=value}
+  getPaintProperty(id,key){return this.getLayer(id)?.paint?.[key]}
+  setPaintProperty(id,key,value){const layer=this.getLayer(id);layer.paint||={};layer.paint[key]=value}
+  jumpTo(camera){assert.equal(this.removeCalls,0);this.cameras.push(camera)}
+  easeTo(camera){this.jumpTo(camera)}
+  resize(){assert.equal(this.removeCalls,0);this.resizeCalls++}
+  remove(){this.removeCalls++}
+ }
+ class Marker{
+  constructor({element}){this.element=element;this.removeCalls=0;markers.push(this)}
+  remove(){this.removeCalls++;this.element.isConnected=false;return this}
+  setLngLat(position){this.position=position;return this}
+  getElement(){return this.element}
+  addTo(){this.element.isConnected=true;return this}
+  setRotation(angle){this.rotation=angle;return this}
+ }
+ const library={Map:FakeMap,Marker,setWorkerUrl(url){this.workerUrl=url},
+  addProtocol(name,handler){protocols.set(name,handler)},removeProtocol(name){protocols.delete(name)}}
+ const window={devicePixelRatio:3,location:{origin:'https://mati.example'},maplibregl:missingRenderer?undefined:library}
+ const layers=new Set(),leafletListeners=new Set()
+ const leaflet={getCenter:()=>({lng:126.21,lat:6.95}),getZoom:()=>17,hasLayer:layer=>layers.has(layer),
+  removeLayer(layer){layers.delete(layer);this.removals++},removals:0,
+  on(event,handler){leafletListeners.add(handler)},off(event,handler){leafletListeners.delete(handler)}}
+ const tiles={additions:0,addTo(){layers.add(this);this.additions++;return this}}
+ layers.add(tiles)
+ runInNewContext(source,{window,document,AbortController,ArrayBuffer,URL,queueMicrotask,
+  navigator:{onLine:true},matchMedia:()=>({matches:false}),
+  ResizeObserver:class{constructor(callback){this.callback=callback;observers.push(this)}observe(){this.observed=true}disconnect(){this.disconnected=true}},
+  setTimeout(callback,delay){const id=++serial;timeouts.set(id,{callback,delay});return id},clearTimeout:id=>timeouts.delete(id),
+  setInterval(callback,delay){const id=++serial;intervals.set(id,{callback,delay});return id},clearInterval:id=>intervals.delete(id),
+  requestAnimationFrame(callback){const id=++serial;frames.set(id,callback);return id},cancelAnimationFrame:id=>frames.delete(id)})
+ const mount=window.mwVectorMap(stage,leaflet,tiles,request,{provider,archive,trafficOverlay,onTrafficState})
+ if(update)mount.update(trip)
+ return {mount,maps,observers,markers,timeouts,intervals,frames,protocols,head,stage,leaflet,tiles,window,library,leafletListeners,visibilityListeners,
+  status:()=>stage.children.find(node=>node.className==='mw-map-health'),
+  script:()=>head.children.findLast(node=>node.tagName==='script'),
+  runTimeout(delay){for(const [id,item] of [...timeouts])if(item.delay===delay){timeouts.delete(id);item.callback()}},
+  visibility(hidden){document.hidden=hidden;for(const handler of visibilityListeners)handler()},
+  draw(){for(const [id,callback] of [...frames]){frames.delete(id);callback()}},
+  tile(map=maps.at(-1),sourceId='basemap'){map.emit('sourcedata',{dataType:'source',sourceId,tile:{state:'loaded'}})},
+  ready(map=maps.at(-1)){this.tile(map);map.emit('load');this.draw()}}
+}
+
+for(const order of ['tile before load','load before tile'])test('retains Leaflet until a real basemap tile and load: '+order,async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush()
+ const map=h.maps[0]
+ map.emit('sourcedata',{dataType:'source',sourceId:'basemap',sourceDataType:'metadata',isSourceLoaded:true})
+ map.emit('sourcedata',{dataType:'source',sourceId:'basemap',sourceDataType:'content',isSourceLoaded:true})
+ h.tile(map,'annotations')
+ map.emit('sourcedata',{dataType:'source',sourceId:'basemap',tile:{state:'errored'}})
+ if(order==='tile before load')h.tile(map);else map.emit('load')
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(h.status().hidden,false)
+ if(order==='tile before load')map.emit('load');else h.tile(map)
+ h.draw()
+ assert.equal(h.leaflet.hasLayer(h.tiles),false)
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(h.stage.dataset.provider,'openfreemap')
+ assert.equal(h.status().hidden,true)
+ assert.equal(h.timeouts.size,0)
+ assert.equal(map.getSource('mw-path').data.features[0].geometry.type,'LineString')
+ assert.equal(map.cameras.at(-1).pitch,60)
+ assert.equal(h.markers[2].element.isConnected,true)
+ map.emit('load');h.tile(map)
+ assert.equal(h.leaflet.removals,1)
+ assert.equal(h.markers.length,3)
+})
+
+test('the trip overview switches camera pitch and building extrusion without driver GPS',async t=>{
+ const h=harness({update:false})
+ t.after(()=>h.mount.remove())
+ const button=h.stage.children.find(node=>node.className==='mw-dim-toggle')
+ assert.equal(button.hidden,true)
+ h.mount.update({...trip,drive:false,position:null})
+ await flush()
+ h.ready()
+ const map=h.maps[0]
+ assert.equal(map.cameras.at(-1).pitch,0)
+ assert.equal(button.textContent,'2D')
+ assert.equal(map.getLayer('mw-3d-buildings').layout.visibility,'none')
+ button.onclick()
+ h.draw()
+ assert.equal(map.cameras.at(-1).pitch,42)
+ assert.equal(button.textContent,'3D')
+ assert.equal(map.getLayer('mw-3d-buildings').layout.visibility,'visible')
+ button.onclick()
+ h.draw()
+ assert.equal(map.cameras.at(-1).pitch,0)
+ assert.equal(button.attributes['aria-pressed'],'false')
+ map.emit('webglcontextlost')
+ assert.equal(button.hidden,true)
+})
+
+test('nearby vehicle markers survive navigation updates and retire independently of the matched driver',async t=>{
+ const clock={now:Date.now(),tick:0},h=harness({clock})
+ t.after(()=>h.mount.remove())
+ h.window.mwNearbyVehicles=runInNewContext(nearbySource+'\nmwNearbyVehicles',{Date:class extends Date{static now(){return clock.now}}})
+ await flush();h.ready()
+ const nearby=[0,1,2].map(vehicle=>({ref:'driver-'+vehicle,vehicle,point:[6.951+vehicle*.001,126.211],
+  locationAt:clock.now,availableUntil:clock.now+3600000,stationary:vehicle===1,status:vehicle===2?'busy':'available'}))
+ h.mount.update({...trip,nearby});h.draw()
+ assert.equal(h.markers.length,6)
+ for(const [i,marker] of h.markers.slice(3).entries()){
+  assert.equal(marker.element.isConnected,true)
+  assert.equal(marker.element.dataset.vehicle,String(i))
+  assert.deepEqual(Array.from(marker.position),[nearby[i].point[1],nearby[i].point[0]])
+  assert.match(marker.element.innerHTML,/mw-nearby-pin/)
+ }
+ assert.match(h.markers[4].element.attributes['aria-label'],/Last confirmed location/)
+ assert.match(h.markers[5].element.attributes['aria-label'],/Busy/)
+ h.mount.update({...trip,nearby:nearby.slice(1),points:[[6.95,126.21],[6.955,126.214]]});h.draw()
+ assert.equal(h.markers[3].element.isConnected,false)
+ assert.equal(h.markers[4].element.isConnected,true)
+ assert.equal(h.markers[2].element.isConnected,true)
+ clock.now+=3600000
+ h.mount.update({...trip,nearby});h.draw()
+ for(const marker of h.markers.slice(3))assert.equal(marker.element.isConnected,false)
+ assert.equal(h.markers[2].element.isConnected,true)
+})
+
+test('route layers pass the installed MapLibre style specification',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
+ const errors=validateStyleMin(h.maps[0].getStyle())
+ assert.deepEqual(errors.map(error=>error.message),[])
+})
+
+test('empty styles time out to Leaflet; retry and removal detach each old attempt',async()=>{
+ const h=harness();await flush()
+ const first=h.maps[0]
+ first.emit('load');h.runTimeout(11000)
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.leaflet.removals,0)
+ assert.equal(h.status().disabled,false)
+ assert.match(h.status().textContent,/Retry 3D/)
+ assert.equal(first.removeCalls,1)
+ assert.equal(first.listenerCount(),0)
+ assert.equal(h.observers[0].disconnected,true)
+ assert.equal(h.frames.size,0)
+ assert.equal(h.leafletListeners.size,0)
+ assert.equal(h.visibilityListeners.size,0)
+ h.status().onclick();await flush()
+ assert.equal(h.maps.length,2)
+ h.tile(first);first.emit('load');h.observers[0].callback()
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(first.resizeCalls,0)
+ h.ready()
+ assert.equal(h.stage.dataset.vector,'on')
+ h.mount.remove();h.mount.remove()
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.tiles.additions,1)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(h.stage.dataset.provider,undefined)
+ assert.equal(h.stage.children.length,0)
+ assert.equal(h.timeouts.size+h.intervals.size+h.frames.size,0)
+ assert.equal(h.leafletListeners.size,0)
+ for(const map of h.maps){assert.equal(map.removeCalls,1);assert.equal(map.listenerCount(),0)}
+ for(const observer of h.observers)assert.equal(observer.disconnected,true)
+ for(const marker of h.markers)assert.equal(marker.element.isConnected,false)
+})
+
+test('loaded but empty vector tiles cannot hide streets; basemap rendering completes handoff',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush()
+ const map=h.maps[0]
+ map.renderedFeatures=[{layer:{id:'annotations',source:'annotations'}}]
+ h.ready()
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(h.timeouts.size,1)
+ // MapLibre can emit source data before its next paint. Only basemap layer
+ // features qualify; unrelated GeoJSON overlays must not mask missing tiles.
+ map.renderedFeatures.push({layer:{id:'roads',source:'basemap'}})
+ map.emit('render');h.draw()
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(h.leaflet.hasLayer(h.tiles),false)
+ assert.equal(h.timeouts.size,0)
+})
+
+test('a basemap source failure after readiness restores the working street fallback',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
+ const map=h.maps[0]
+ map.emit('error',{error:Error('Optional glyph unavailable')})
+ assert.equal(h.stage.dataset.vector,'on')
+ map.emit('error',{sourceId:'basemap',error:Error('Tile request failed 503')})
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(h.stage.dataset.provider,undefined)
+ assert.equal(h.status().hidden,false)
+ assert.match(h.status().textContent,/Retry 3D/)
+ assert.equal(map.removeCalls,1)
+ assert.equal(map.listenerCount(),0)
+ h.draw()
+ for(const marker of h.markers)assert.equal(marker.element.isConnected,false)
+})
+
+test('persistent empty vector views recover after one grace period, while transient gaps recover natively',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
+ const map=h.maps[0]
+ map.renderedFeatures=[];map.emit('idle')
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(h.timeouts.size,1)
+ const deadline=[...h.timeouts.keys()][0]
+ for(let index=0;index<3;index++){
+  h.mount.update({...trip,angle:60+index});h.draw();map.emit('render');map.emit('idle')
+ }
+ assert.equal(h.timeouts.size,1)
+ assert.equal([...h.timeouts.keys()][0],deadline,'GPS and paint events must not postpone the deadline')
+ map.renderedFeatures=[{layer:{id:'roads',source:'basemap'}}];map.emit('idle')
+ assert.equal(h.timeouts.size,0)
+ assert.equal(h.stage.dataset.vector,'on')
+ map.renderedFeatures=[];map.emit('idle');h.runTimeout(11000)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.match(h.status().textContent,/Retry 3D/)
+ assert.equal(map.removeCalls,1)
+ assert.equal(h.visibilityListeners.size,0)
+})
+
+test('backgrounding pauses the empty-basemap grace period and removal clears it',async()=>{
+ const h=harness();await flush();h.ready()
+ const map=h.maps[0]
+ map.renderedFeatures=[];map.emit('idle')
+ assert.equal(h.timeouts.size,1)
+ h.visibility(true)
+ assert.equal(h.timeouts.size,0)
+ map.emit('idle');h.runTimeout(11000)
+ assert.equal(h.stage.dataset.vector,'on')
+ h.visibility(false)
+ assert.equal(h.timeouts.size,1)
+ h.mount.remove()
+ assert.equal(h.timeouts.size,0)
+ assert.equal(h.visibilityListeners.size,0)
+ assert.equal(map.listenerCount(),0)
+})
+
+test('WebGL loss restores Leaflet and offers a renderer retry',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
+ h.maps[0].emit('webglcontextlost')
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.match(h.status().textContent,/3D unavailable.*Retry/)
+ assert.equal(h.status().disabled,false)
+ assert.equal(h.maps[0].listenerCount(),0)
+})
+
+test('renderer readiness can precede the first trip state',async t=>{
+ const h=harness({update:false});t.after(()=>h.mount.remove());await flush();h.ready()
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(h.maps[0].getSource('mw-path').data.features.length,0)
+ h.mount.update(trip);h.draw()
+ assert.equal(h.maps[0].getSource('mw-path').data.features.length,1)
+})
+
+test('an activation failure preserves Leaflet and a visible retry',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush()
+ h.maps[0].addSource=()=>{throw Error('Style became unavailable')}
+ h.ready()
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(h.status().hidden,false)
+ assert.match(h.status().textContent,/Retry 3D/)
+ assert.equal(h.maps[0].removeCalls,1)
+})
+
+for(const operation of ['addSource','addLayer'])test('synchronous '+operation+' errors cannot reactivate a removed map',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush()
+ const map=h.maps[0]
+ map[operation]=()=>map.emit('error',{error:Error('Style validation failed')})
+ h.ready()
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.leaflet.removals,0)
+ assert.equal(h.stage.dataset.vector,undefined)
+ assert.equal(h.stage.dataset.provider,undefined)
+ assert.equal(h.stage.children.some(node=>node.className==='mw-vector'),false)
+ assert.equal(h.status().hidden,false)
+ assert.match(h.status().textContent,/Retry 3D/)
+ assert.equal(map.removeCalls,1)
+ assert.equal(map.listenerCount(),0)
+ assert.equal(h.markers.length,0)
+ assert.equal(h.frames.size+h.timeouts.size+h.intervals.size,0)
+})
+
+test('a render event during source installation cannot recursively activate',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush()
+ const map=h.maps[0],addSource=map.addSource.bind(map)
+ map.addSource=(...args)=>{addSource(...args);map.emit('render')}
+ h.ready()
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(h.status().hidden,true)
+ assert.equal(map.removeCalls,0)
+ assert.equal(h.markers.length,3)
+})
+
+test('removal while the renderer is loading cannot create a late map',async()=>{
+ const h=harness({autoLoad:false})
+ const script=h.script()
+ h.mount.remove();script.onload();await flush()
+ assert.equal(h.maps.length,0)
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.stage.children.length,0)
+ assert.equal(h.timeouts.size+h.intervals.size+h.frames.size,0)
+ assert.equal(h.observers[0].disconnected,true)
+})
+
+test('an invalid renderer response fails cleanly and reloads on retry',async t=>{
+ const h=harness({missingRenderer:true});t.after(()=>h.mount.remove());await flush()
+ assert.equal(h.maps.length,0)
+ assert.equal(h.head.children.length,0)
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.match(h.status().textContent,/Retry 3D/)
+ h.window.maplibregl=h.library
+ h.status().onclick();await flush();h.ready()
+ assert.equal(h.maps.length,1)
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(h.library.workerUrl,'/maplibre-5.24.2/maplibre-gl-csp-worker.js')
+})
+
+test('TomTom flow tiles cannot promote a blank basemap, and flow failure preserves streets',async t=>{
+ const style={version:8,sources:{streets:{type:'raster',tiles:['https://api.tomtom.com/maps/orbis/display/raster/tile/{z}/{x}/{y}']},
+  traffic:{type:'raster',tiles:['https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}']}},
+  layers:[{id:'streets',type:'raster',source:'streets'},{id:'traffic',type:'raster',source:'traffic'}]}
+ const h=harness({provider:'tomtom',request:async resource=>{
+  assert.equal(resource,'style');return {json:async()=>structuredClone(style)}
+ }});t.after(()=>h.mount.remove());await flush()
+ const map=h.maps[0]
+ map.emit('load');h.tile(map,'traffic')
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+ assert.equal(h.stage.dataset.vector,undefined)
+ h.tile(map,'streets');h.draw()
+ assert.equal(h.stage.dataset.provider,'tomtom')
+ map.renderedFeatures=[];map.emit('idle')
+ assert.equal(h.timeouts.size,0,'raster tiles do not expose vector features')
+ map.emit('error',{sourceId:'traffic',error:Error('Traffic tile failed')})
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(map.getPaintProperty('traffic','raster-opacity'),0)
+ assert.equal(h.protocols.size,1)
+ h.mount.remove()
+ assert.equal(h.protocols.size,0)
+ assert.equal(h.intervals.size,0)
+ assert.equal(map.listenerCount(),0)
+})
+
+for(const archive of ['local','r2'])test(archive+' Mati source validates and fails over once to OpenFreeMap',async t=>{
+ const h=harness({archive});t.after(()=>h.mount.remove());await flush()
+ const first=h.maps[0]
+ assert.deepEqual(validateStyleMin(first.getStyle()).map(e=>e.message),[])
+ assert.equal(first.getStyle().sources.mati.tiles[0],'https://mati.example'+(archive==='r2'?'/api':'')+'/mati/{z}/{x}/{y}.pbf')
+ first.emit('error',{sourceId:'mati',error:Error('archive unavailable')})
+ await flush()
+ assert.equal(first.removeCalls,1)
+ assert.equal(h.maps[1].options.style,'https://tiles.openfreemap.org/styles/liberty')
+ h.ready()
+ assert.equal(h.stage.dataset.provider,'openfreemap')
+ h.maps[1].emit('error',{sourceId:'basemap',error:Error('offline')})
+ assert.equal(h.maps.length,2)
+ assert.equal(h.leaflet.hasLayer(h.tiles),true)
+})
+
+test('camera-only redraw skips marker work and the next driver fix moves promptly',async t=>{
+ const h=harness();t.after(()=>h.mount.remove());await flush();h.ready()
+ const marker=h.markers[2],initial=marker.position
+ assert.equal(h.maps[0].options.pixelRatio,2)
+ h.observers[0].callback();h.draw()
+ assert.equal(marker.position,initial)
+ h.mount.update({...trip,position:[6.951,126.211]});h.draw()
+ assert.deepEqual(Array.from(marker.position),[126.211,6.951])
+ assert.equal(h.maps[0].cameras.at(-1).duration,180)
+})
+
+test('hybrid OpenFreeMap basemap renders TomTom traffic flow tiles, respects ON/OFF toggle, and keeps streets on flow error',async t=>{
+ const statuses=[],requested=[]
+ const png=new Uint8Array([137,80,78,71,13,10,26,10]).buffer
+ const h=harness({
+  provider:'openfreemap',
+  trafficOverlay:true,
+  onTrafficState:s=>statuses.push(s),
+  request:async raw=>{
+   requested.push(raw)
+   return {headers:{get:()=> 'private, max-age=45'},arrayBuffer:async()=>png.slice(0)}
+  }
+ })
+ t.after(()=>h.mount.remove())
+ await flush();h.ready()
+ const map=h.maps[0]
+ assert.equal(h.stage.dataset.provider,'openfreemap')
+ assert.ok(map.getSource('mw-traffic-flow'),'Hybrid traffic flow source must be installed')
+ assert.ok(map.getLayer('mw-traffic-flow-layer'),'Hybrid traffic flow layer must be installed')
+ assert.ok(map.getLayer('mw-alt'),'Alternative route layer must be installed')
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0,'Flow layer stays hidden until a verified tile arrives')
+ const [protoName,handler]=[...h.protocols.entries()][0]
+ await handler({url:protoName+'://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/14/13936/7874?apiVersion=2&tileSize=512&style=light',type:'image'},new AbortController())
+ assert.equal(requested.length,1)
+ assert.match(requested[0],/^https:\/\/api\.tomtom\.com\/maps\/orbis\/traffic\/flow\/raster\/tile\//)
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0.88,'Verified traffic tile reveals road-aligned flow overlay')
+ assert.equal(statuses.at(-1).active,true)
+ assert.ok(statuses.at(-1).updatedAt>0)
+
+ // Turning traffic OFF hides flow tiles and traffic sections on route
+ h.mount.setTraffic(false);h.draw()
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0)
+ assert.equal(statuses.at(-1).active,false)
+ h.mount.setTraffic(true);h.draw()
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0.88)
+
+ // Traffic tile failure hides only flow overlay and keeps OpenFreeMap streets intact
+ map.emit('error',{sourceId:'mw-traffic-flow',error:Error('Flow tile failed')})
+ assert.equal(h.stage.dataset.vector,'on')
+ assert.equal(map.getPaintProperty('mw-traffic-flow-layer','raster-opacity'),0)
+
+ // Route with alternatives + verified clear state passes MapLibre style spec
+ h.mount.update({...trip,state:'clear',trafficEnabled:true,alternatives:[{points:[[6.95,126.21],[6.953,126.214],[6.954,126.21]]}]})
+ h.draw()
+ const data=map.getSource('mw-path').data
+ assert.ok(data.features.some(f=>f.properties.kind==='alt'))
+ assert.ok(data.features.some(f=>f.properties.kind==='route'&&f.properties.color==='#22c55e'))
+})

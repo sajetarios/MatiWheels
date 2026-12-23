@@ -1,0 +1,26 @@
+{
+  "name": "matiwheels-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node cloud/build.js",
+    "test": "npm run build && node cloud/build.js --official && node cloud/build-admin.js && node --test tests/*.test.js && node cloud/build-hosted-admin.js && MW_TEST_HOSTED_ADMIN=1 node --test tests/official-owner.test.js && node cloud/build-single-admin.js && node tests/single-admin.mjs && npm run package:shared-admin",
+    "package:shared-admin": "node --input-type=module -e \"import {copyFile} from 'node:fs/promises'; for (const file of ['_worker.js','_routes.json']) await copyFile('out/hosted-admin/'+file,'out/official/'+file)\""
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "2.0.0",
+    "@mapbox/vector-tile": "2.0.5",
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
+    "maplibre-gl": "5.24.2",
+    "pbf": "4.0.2",
+    "pmtiles": "4.5.0",
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261216.0",
+    "prettier": "3.10.3",
+    "wrangler": "4.176.0"
+  }
+}

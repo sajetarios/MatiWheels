@@ -1,0 +1,307 @@
+body button.mw-bell,
+body dialog.mw-inbox button {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  box-shadow: none;
+  text-transform: none;
+  cursor: pointer;
+  font:
+    600 14px/1.35 -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif;
+  color: #edf2ed;
+  background: transparent;
+  width: auto;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 14px;
+  letter-spacing: normal;
+  white-space: normal;
+}
+body button.mw-bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 8px;
+  gap: 4px;
+  border-radius: 30px;
+  background: #26272b;
+  color: #f5f6f7;
+}
+body main > header:has(.mw-bell) {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+body main > header .mw-bell {
+  order: 3;
+}
+body main > header:has(.mw-bell) > small {
+  margin-left: auto;
+}
+body .mw-bell span:not([hidden]) {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  background: #b5d94c;
+  color: #151711;
+  min-width: 18px;
+  line-height: 18px;
+  border-radius: 15px;
+  font-size: 11px;
+  font-weight: 750;
+}
+body dialog.mw-inbox {
+  color-scheme: dark;
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(440px, 94vw);
+  max-width: 100%;
+  max-height: 85dvh;
+  height: fit-content;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 20px;
+  background: #24272b;
+  color: #f5f6f4;
+  border: 1px solid #35363a;
+  border-radius: 26px;
+  font:
+    15px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif;
+  text-align: left;
+  box-shadow: 0 14px 60px #0005;
+}
+body dialog.mw-inbox::backdrop {
+  background: #050609a8;
+}
+body .mw-inbox .mw-inbox-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #24272b;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 14px 0 12px;
+  border-bottom: 1px solid #333439;
+}
+body .mw-inbox h2,
+body .mw-inbox h3 {
+  margin: 0;
+  color: #fafbf9;
+  font:
+    700 21px/1.25 -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.5px;
+  flex: 1;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+body dialog.mw-inbox .mw-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 42px;
+  min-height: 42px;
+  background: #2b2c31;
+  color: #edeeeb;
+  padding: 0;
+  flex: none;
+}
+body .mw-inbox svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+body .mw-inbox p,
+body .mw-inbox time,
+body .mw-inbox small {
+  display: block;
+  margin: 6px 0;
+  color: #babdc6;
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+body .mw-inbox [role="status"]:empty {
+  display: none;
+}
+body .mw-inbox [role="status"] {
+  color: #f3dc98;
+}
+body .mw-inbox .mw-empty {
+  padding: 36px 5px 22px;
+  text-align: center;
+}
+body .mw-inbox .mw-empty > div {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  margin: 0 auto 15px;
+  border-radius: 50%;
+  background: #32372a;
+  color: #b5d94c;
+}
+body .mw-inbox .mw-empty svg {
+  width: 26px;
+  height: 26px;
+}
+body .mw-inbox .mw-empty h3 {
+  font-size: 18px;
+}
+body .mw-inbox .mw-empty p {
+  max-width: 255px;
+  margin: 7px auto;
+  font-size: 14px;
+}
+body .mw-inbox .mw-history-tools {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+body .mw-inbox .mw-history-tools button {
+  padding: 0;
+  color: #b5d94c;
+}
+body .mw-inbox .mw-event {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid #333439;
+}
+body .mw-inbox .mw-event button:first-child {
+  flex: 1;
+  padding: 5px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+body .mw-inbox .mw-event span {
+  display: block;
+}
+body .mw-inbox .mw-event.unread span:first-child:before {
+  content: "";
+  display: inline-block;
+  height: 8px;
+  width: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #b5d94c;
+}
+body .mw-inbox .mw-event.urgent.unread span:first-child:before {
+  background: #ff9978;
+}
+body .mw-inbox .mw-event span + span {
+  color: #cacbd0;
+  font-weight: 400;
+  margin-top: 4px;
+}
+body .mw-inbox .mw-event time {
+  font-size: 12px;
+  color: #afb2bb;
+  margin-bottom: 0;
+}
+body .mw-inbox .mw-event .mw-icon {
+  background: transparent;
+  color: #b5b7bc;
+}
+body .mw-inbox .mw-options button,
+body .mw-inbox details button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  min-height: 50px;
+  padding: 9px 0;
+  gap: 14px;
+  font-size: 15px;
+}
+body .mw-inbox button[role="switch"] span {
+  width: 43px;
+  height: 26px;
+  flex: none;
+  border-radius: 18px;
+  background: #52545d;
+}
+body .mw-inbox button[role="switch"] span:after {
+  content: "";
+  display: block;
+  margin: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+}
+body .mw-inbox button[aria-checked="true"] span {
+  background: #b5d94c;
+}
+body .mw-inbox button[aria-checked="true"] span:after {
+  transform: translateX(17px);
+  background: #1a1c16;
+}
+body .mw-inbox details {
+  margin-top: 14px;
+  border-top: 1px solid #393a40;
+}
+body .mw-inbox summary {
+  cursor: pointer;
+  padding: 15px 0;
+  color: #caccd4;
+  font-weight: 600;
+}
+body .mw-inbox details button,
+body .mw-inbox .mw-parking {
+  color: #b5d94c;
+}
+body .mw-inbox button:disabled {
+  opacity: 0.55;
+}
+body .mw-inbox button:active {
+  background: #35363a;
+}
+@media (max-width: 600px) {
+  body dialog.mw-inbox {
+    width: 100%;
+    margin: auto 0 0;
+    border-radius: 26px 26px 0 0;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+  }
+}
+@media (max-width: 360px) {
+  body .mw-inbox h2 {
+    font-size: 18px;
+  }
+  body main > header:has(.mw-bell) strong {
+    font-size: 17px;
+  }
+  body main > header:has(.mw-bell) strong svg {
+    width: 30px;
+  }
+  body main > header:has(.mw-bell) > small {
+    font-size: 10px;
+  }
+}
+body .mw-bell small:empty {display:none}
+body .mw-bell small::before {content:none}
+body .mw-bell small {color:inherit}
+body dialog.mw-inbox button:focus-visible {outline:2px solid #b5d94c;outline-offset:-2px}

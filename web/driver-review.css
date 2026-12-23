@@ -1,0 +1,192 @@
+/* Private review, scoped to the driver application. */
+#pending .reviewIntro {
+  padding:22px 18px 12px;
+  border-radius:22px;
+  background:#24272b;
+  border:1px solid #333538;
+  overflow-wrap:anywhere;
+}
+.reviewIntro .reviewKicker {color:var(--l);font-weight:650;font-size:14px}
+.reviewIntro h1 {font-size:28px;line-height:1.14;margin:9px 0}
+.reviewIntro p {margin:12px 0;color:#d9dbdc}
+.reviewIntro p:first-of-type {font-weight:650;color:white}
+#pending .reviewIntro button:not(.primary) {background:transparent;color:#eee}
+#pending .reviewIntro .reviewNotice {color:#ffe5ae}
+#pending .reviewIntro .primary {margin:12px 0 0}
+main:has(#pending .verifyForm) {
+  padding:0;
+  max-width:540px;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr);
+  align-items:center;
+  padding-top:max(9px,env(safe-area-inset-top));
+}
+main:has(#pending .verifyForm)>header {margin:0 0 0 19px}
+main:has(#pending .verifyForm)>header strong {font-size:19px}
+main:has(#pending .verifyForm)>header svg {width:36px}
+main:has(.verifyForm) #bar {padding:0 14px 0 8px;background:none;margin:0;justify-content:flex-end}
+main:has(.verifyForm) #out {padding:8px 4px;flex-shrink:0;color:#d7dbd9}
+main:has(.verifyForm) #chip {display:none}
+main:has(.verifyForm) :is(#pending,#alert,#feedback) {grid-column:1/-1;min-width:0}
+main:has(.verifyForm) #alert:empty {display:none}
+#pending .verifyForm {
+  --ink:#151815;
+  --muted:#555e59;
+  --line:#c2c8c4;
+  --accent:#b5d94c;
+  --error:#a32a22;
+  font:16px/1.42 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  color:white;
+  overflow-wrap:anywhere;
+}
+.verifyForm * {min-width:0;box-sizing:border-box}
+.verifyForm .reviewHead {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 20px 0}
+.reviewHead strong {font-size:18px;letter-spacing:-.5px}
+.reviewHead span {color:#ced1cf;font-size:13px;font-weight:550;font-variant-numeric:tabular-nums}
+.reviewSteps {list-style:none;display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:15px 20px 20px;padding:0}
+.reviewSteps li {font-size:13px;font-weight:550;line-height:1.3;color:#b4b8b6}
+.reviewSteps li::before {content:"";display:block;height:5px;background:#414445;border-radius:9px;margin-bottom:7px}
+.reviewSteps li[aria-current] {color:var(--l);font-weight:750}
+.reviewSteps li:is(.done,[aria-current])::before {background:var(--l)}
+.reviewSteps li.done::after {content:" ✓";color:var(--l)}
+.reviewSheet {
+  background:#fff;color:var(--ink);
+  border-radius:28px 28px 0 0;
+  padding:23px clamp(16px,5.2vw,28px) max(18px,env(safe-area-inset-bottom));
+  min-height:calc(100svh - 169px);
+}
+.verifyForm h1 {font-size:clamp(25px,7vw,30px);line-height:1.18;letter-spacing:-1px;margin:0 0 19px}
+.verifyForm h1:focus {outline:none}
+.verifyForm h2 {font-size:16px;line-height:1.3;letter-spacing:-.28px;margin:0}
+.reviewPage {display:grid;gap:17px}
+.verifyForm p {margin:0;line-height:1.45;color:inherit}
+.verifyForm .reviewHint {display:block;color:var(--muted);font-size:14px;line-height:1.42}
+.reviewField .reviewHint {margin-top:5px}
+.verifyForm .reviewNotice {background:#fff5dc;border-left:3px solid #ecb229;color:#663d00;padding:12px;font-size:15px;border-radius:6px}
+.verifyForm :is(legend,label) {display:block;font:650 15px/1.35 system-ui,sans-serif;color:var(--ink);margin:0;padding:0}
+#pending .reviewField :is(input,select) {
+  display:block;box-sizing:border-box;min-width:0;width:100%;max-width:100%;
+  font:450 16px/1.25 system-ui,sans-serif;letter-spacing:normal;
+  appearance:none;color-scheme:light;color:var(--ink);background:#f5f6f7;
+  min-height:49px;border:1px solid var(--line);border-radius:13px;padding:12px 13px;margin:7px 0 0;
+  cursor:text;
+}
+#pending .reviewField select {
+  padding-right:36px;cursor:pointer;white-space:normal;
+  background:#f5f6f7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='%23191c19' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center;
+}
+#pending .reviewField input[type=date] {appearance:auto;cursor:pointer}
+.reviewField input[type=date]::-webkit-date-and-time-value {text-align:left;min-height:1.25em}
+.reviewDateFace {display:none}
+/* Keep native date segments visible for desktop keyboard editing. */
+@media (pointer:coarse) {
+  .reviewDate {position:relative;margin-top:7px;isolation:isolate}
+  .reviewDateFace {
+    display:flex;align-items:center;gap:10px;padding:12px;min-height:50px;
+    background:#f4f8f5;border:1px solid #a4baac;border-radius:13px;
+    font:550 16px/1.3 system-ui,sans-serif;color:#203c2b;
+  }
+  .reviewDateFace::before {
+    content:"";flex:none;width:21px;height:21px;
+    background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23275639' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='3'/%3E%3Cpath d='M7 3v4m10-4v4M3 10h18M8 15l3 3 5-5'/%3E%3C/svg%3E") center/contain no-repeat;
+  }
+  .reviewDateAction {margin-left:auto;font-size:14px;color:#275639;text-decoration:underline}
+  .reviewDateAction:empty {display:none}
+  #pending .reviewDate input[type=date] {
+    position:absolute;inset:0;width:100%;height:100%;min-height:0;
+    opacity:0;padding:0;margin:0;border:0;appearance:none;
+  }
+  #pending .reviewDate input::-webkit-calendar-picker-indicator {
+    position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;
+  }
+  .reviewDate:focus-within .reviewDateFace {outline:3px solid #276742;outline-offset:2px}
+  .reviewDate:has([aria-invalid]) .reviewDateFace {border-color:var(--error);background:#fff7f7}
+}
+.reviewField input::placeholder {color:#69716d;opacity:1}
+.reviewPair {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.reviewTypes {border:0;padding:0;margin:0;min-inline-size:0}
+.reviewTypes>div {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.reviewTypes label {
+  position:relative;cursor:pointer;border:1px solid var(--line);border-radius:15px;
+  padding:8px 1px 10px;text-align:center;font-size:clamp(12px,3.55vw,15px);background:#fafbf9;
+}
+#pending .reviewTypes input,#pending .reviewPick input {
+  position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer;
+}
+.reviewTypes img {display:block;width:90%;height:clamp(45px,13.8vw,63px);object-fit:contain;margin:1px auto 4px}
+.reviewTypes label:has(:checked) {border-color:#181e16;box-shadow:inset 0 0 0 1px #181e16;background:#f2fac6}
+.reviewTypes label:has(:checked)::after {
+  content:"✓";background:#161b13;color:var(--l);font-size:12px;
+  position:absolute;top:4px;right:4px;width:18px;line-height:18px;border-radius:50%;pointer-events:none;
+}
+.verifyForm .reviewChecklist {padding:0 14px;border:1px solid #dce2dc;background:#f1f5f0;border-radius:14px;margin:0}
+.reviewChecklist summary {font-weight:650;font-size:15px;min-height:48px;list-style:none}
+.reviewChecklist summary::-webkit-details-marker {display:none}
+.reviewChecklist summary::after {content:"+";font-size:21px;font-weight:500}
+.reviewChecklist[open] summary::after {content:"−"}
+.reviewChecklist ul {margin:0 0 14px;padding:0 0 0 20px;font-size:15px;color:#3b423e;line-height:1.65}
+.verifyForm .reviewTally {color:#285133;font-weight:700;font-size:15px;background:#eaf5e9;border-radius:12px;padding:12px 14px}
+.reviewFiles,.reviewSummary {display:grid;gap:12px}
+.reviewFile,.reviewGroup {padding:15px;border:1px solid #d4dad6;border-radius:17px}
+.reviewFile .reviewHint {margin-top:5px}
+.reviewFileRow,.reviewActions,.reviewGroupTitle {display:flex;align-items:center;gap:10px}
+.reviewFileRow {margin-top:12px}
+#pending .verifyForm button {
+  border-radius:28px;font:650 16px/1.3 system-ui,sans-serif;margin:0;
+  background:transparent;color:var(--ink);padding:10px;min-height:46px;
+}
+.verifyForm label.reviewPick {
+  position:relative;display:flex;justify-content:center;align-items:center;gap:9px;
+  min-height:48px;border-radius:12px;border:1px dashed #69766e;flex:1;overflow:hidden;
+  background:#f4f7f4;cursor:pointer;
+}
+.reviewPick::before {
+  content:"";width:21px;height:20px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23151815' stroke-width='1.8'%3E%3Cpath d='M3 6h4l2-3h6l2 3h4q1 0 1 2v11q0 2-2 2H4q-2 0-2-2V8q0-2 1-2Z'/%3E%3Ccircle cx='12' cy='13' r='4'/%3E%3C/svg%3E") no-repeat center/contain;
+}
+.reviewFile.ready {border-color:#abc4a8}
+#pending .verifyForm .reviewRemove {width:auto;color:#983b30;font-size:15px}
+#pending .verifyForm .reviewPreview {
+  background:#f2f4f1;display:block;border-radius:12px;margin-top:10px;
+  padding:0;overflow:hidden;cursor:zoom-in;
+}
+.reviewPreview img {display:block;width:100%;max-height:120px;object-fit:contain}
+#pending .verifyForm .reviewPreview.expanded {cursor:zoom-out}
+.reviewPreview.expanded img {max-height:none}
+.reviewFileStatus:not(:empty) {display:block;font-size:14px;color:#27532f;margin-top:7px;font-weight:600}
+.reviewFile .reviewField {margin-top:14px}
+.reviewGroupTitle {justify-content:space-between;margin:-8px 0 5px}
+.reviewGroupTitle h2 {font-size:18px}
+#pending .verifyForm .reviewEdit {width:auto;color:#305735;text-decoration:underline;text-underline-offset:3px;padding:5px}
+.reviewGroup dl {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:9px;margin:0;font-size:15px}
+.reviewGroup dt {color:var(--muted)}
+.reviewGroup dd {margin:0;font-weight:600;text-align:right}
+.reviewPrivacy p {margin:8px 0 0;color:#414a44;font-size:14px}
+.verifyForm .reviewAgree {display:flex;align-items:flex-start;gap:11px;cursor:pointer;font-size:15px;font-weight:550;line-height:1.48}
+.reviewAgree input {flex:none;appearance:auto;width:22px;height:22px;min-height:22px;margin:1px 0 0;padding:0;accent-color:#162619}
+.reviewActions {margin-top:23px}
+#pending .verifyForm .reviewBack {flex:1;min-height:54px;border:1px solid #adb7af}
+#pending .verifyForm .reviewNext {flex:2;min-height:54px;background:var(--accent);color:#101310;font-weight:750}
+#pending .verifyForm .reviewNext:not([type=submit])::after {
+  content:"";display:inline-block;width:9px;height:9px;border:solid currentColor;
+  border-width:2px 2px 0 0;transform:rotate(45deg);margin-left:12px;
+}
+#pending .verifyForm .reviewCancel {font-size:15px;margin-top:6px;color:#535c55}
+#pending .verifyForm :is(button,select,input,summary):focus-visible,
+#pending .verifyForm label:has(input:is([type=file],[type=radio]):focus-visible) {outline:3px solid #276742;outline-offset:3px}
+#pending .reviewField [aria-invalid],.verifyForm .reviewPick:has([aria-invalid]) {border-color:var(--error);background-color:#fff7f7}
+.verifyForm .reviewError {display:block;font:550 14px/1.4 system-ui;color:var(--error);margin:6px 0 0}
+.verifyForm .reviewError:empty {display:none}
+.verifyForm p.reviewError:not(:empty) {margin:16px 0 0}
+@media(min-width:560px){
+  .reviewSheet {min-height:0;border-radius:26px;margin:0 0 24px}
+  main:has(.verifyForm)>header {margin-left:8px}
+  .reviewSteps,.reviewHead {margin-inline:8px}
+  .verifyForm .reviewHead {padding-inline:0}
+}
+@media(max-width:355px){
+  .reviewTypes>div {gap:5px}
+  .reviewTypes label {font-size:11px}
+  .reviewHead strong {font-size:16px}
+  #pending .verifyForm .reviewNext {font-size:15px}
+}
