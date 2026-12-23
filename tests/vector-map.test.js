@@ -13,6 +13,7 @@ const trip={drive:true,position:[6.95,126.21],start:[6.95,126.21],end:[6.96,126.
 const streetStyle={version:8,sources:{basemap:{type:'vector',tiles:['https://example.test/{z}/{x}/{y}.pbf']},
  annotations:{type:'geojson',data:{type:'FeatureCollection',features:[]}}},
  layers:[{id:'roads',type:'line',source:'basemap','source-layer':'transportation'},
+ {id:'buildings',type:'fill',source:'basemap','source-layer':'building'},
  {id:'annotations',type:'line',source:'annotations'}]}
 
 // Exercise the public MapLibre event lifecycle without a network provider or a
@@ -57,6 +58,7 @@ function harness({autoLoad=true,update=true,provider='openfreemap',archive,reque
   getLayer(id){return this.style.layers.find(layer=>layer.id===id)}
   addSource(id,spec){assert.ok(!this.sources.has(id),'a source is installed once');this.sources.set(id,this.source(spec));this.style.sources[id]=spec}
   addLayer(layer,beforeId){assert.ok(!this.getLayer(layer.id),'a layer is installed once');const idx=beforeId?this.style.layers.findIndex(l=>l.id===beforeId):-1;if(idx>=0)this.style.layers.splice(idx,0,layer);else this.style.layers.push(layer)}
+  setLayoutProperty(id,key,value){const layer=this.getLayer(id);layer.layout||={};layer.layout[key]=value}
   getPaintProperty(id,key){return this.getLayer(id)?.paint?.[key]}
   setPaintProperty(id,key,value){const layer=this.getLayer(id);layer.paint||={};layer.paint[key]=value}
   jumpTo(camera){assert.equal(this.removeCalls,0);this.cameras.push(camera)}
@@ -123,6 +125,31 @@ for(const order of ['tile before load','load before tile'])test('retains Leaflet
  map.emit('load');h.tile(map)
  assert.equal(h.leaflet.removals,1)
  assert.equal(h.markers.length,3)
+})
+
+test('the trip overview switches camera pitch and building extrusion without driver GPS',async t=>{
+ const h=harness({update:false})
+ t.after(()=>h.mount.remove())
+ const button=h.stage.children.find(node=>node.className==='mw-dim-toggle')
+ assert.equal(button.hidden,true)
+ h.mount.update({...trip,drive:false,position:null})
+ await flush()
+ h.ready()
+ const map=h.maps[0]
+ assert.equal(map.cameras.at(-1).pitch,0)
+ assert.equal(button.textContent,'2D')
+ assert.equal(map.getLayer('mw-3d-buildings').layout.visibility,'none')
+ button.onclick()
+ h.draw()
+ assert.equal(map.cameras.at(-1).pitch,42)
+ assert.equal(button.textContent,'3D')
+ assert.equal(map.getLayer('mw-3d-buildings').layout.visibility,'visible')
+ button.onclick()
+ h.draw()
+ assert.equal(map.cameras.at(-1).pitch,0)
+ assert.equal(button.attributes['aria-pressed'],'false')
+ map.emit('webglcontextlost')
+ assert.equal(button.hidden,true)
 })
 
 test('nearby vehicle markers survive navigation updates and retire independently of the matched driver',async t=>{

@@ -51,7 +51,7 @@ test('fresh foreground GPS defaults to exact coordinates with a single high accu
 })
 test('stale, malformed, future and very coarse readings cannot become pickups',()=>{
  const {Controller}=setup()
- for(const p of [null,{},sample(0),sample(101),sample(1,now-31000),sample(10,now+4000),
+ for(const p of [null,{},sample(0),sample(1001),sample(1,now-121000),sample(10,now+4000),
   sample(1,now,91),sample(5,now,0,0),sample(3,now,NaN),sample(4,now,1,181)])
    assert.equal(Controller.reading(p,now),null)
 })
@@ -85,7 +85,18 @@ test('a watch can supply a precise fix during retry and stops when the pickup is
 test('WebKit microsecond timestamps use the same freshness window',()=>{
  const {Controller}=setup()
  assert.equal(Controller.reading(sample(15,now*1000),now).time,now)
- assert.equal(Controller.reading(sample(15,(now-31000)*1000),now),null)
+ assert.equal(Controller.precise(Controller.reading(sample(15,(now-31000)*1000),now),now),false)
+})
+test('an older precise location can guide the map but cannot select a pickup',()=>{
+ const {pickup,pending,timer,watch,now}=setup({watch:true})
+ pending[0].ok(sample(12,now()-45000))
+ assert.equal(pickup.mode,'finding')
+ assert.match(pickup.message,/Last known location/)
+ timer(18000)
+ assert.equal(pickup.mode,'weak')
+ assert.match(pickup.message,/exact pickup/)
+ watch().ok(sample(12,now()))
+ assert.equal(pickup.mode,'weak')
 })
 test('denial does not repeatedly prompt, retry can obtain a fresh reading',()=>{
  const {pickup,pending,start,activeTimers}=setup()
@@ -137,18 +148,18 @@ test('an earlier usable weak reading survives later failures and stays unconfirm
  pending[2].fail({code:3})
  assert.equal(pickup.mode,'weak')
  assert.equal(pickup.position.accuracy,55)
- assert.match(pickup.message,/confirm your pickup/)
+ assert.match(pickup.message,/exact pickup/)
  assert.equal(pickup.running,false)
  assert.equal(cleared(),1)
 })
-test('weak preview remains usable at the hard deadline, but a stale reading is removed',()=>{
+test('weak preview remains usable at the hard deadline, but an expired reading is removed',()=>{
  const first=setup({watch:true})
  first.watch().ok(sample(70,first.now()))
  first.timer(18000)
  assert.equal(first.pickup.mode,'weak')
  assert.equal(first.pickup.position.accuracy,70)
  const second=setup({watch:true})
- second.watch().ok(sample(70,second.now()-20000))
+ second.watch().ok(sample(70,second.now()-110000))
  second.timer(18000)
  assert.equal(second.pickup.mode,'error')
  assert.equal(second.pickup.position,null)
@@ -202,14 +213,14 @@ test('passenger booking keeps the destination and never books an unconfirmed wea
    draft:null,gpsPin:null,gpsMeters:0,destDraft:destination,pickupNotice:'',
    gpsQualityLabel:()=>'',readablePinAddress:()=>'',paint(){},view:{focus(){}},
    stops:[[6.95,126.21],[6.95,126.22]],$:(id)=>({value:id==='a'?0:1}),
-   matiArea:{locate:()=>0},t:{pausedBarangays:[]}
+   globalThis:{matiArea:{locate:()=>0}},t:{pausedBarangays:[]}
  }
  const pilot=readFileSync('web/pilot.js','utf8')
  runInNewContext(pilot.slice(pilot.indexOf('function pickupProblem(){'),pilot.indexOf('if(pickup){',pilot.indexOf('function refreshPickup(){'))),ctx)
  ctx.refreshPickup()
- requests[0].ok(sample(75,now()))
+ requests[0].ok(sample(650,now()))
  assert.equal(ctx.draft,null)
- assert.equal(ctx.gpsMeters,75)
+ assert.equal(ctx.gpsMeters,650)
  assert.equal(ctx.destDraft,destination)
  assert.match(ctx.pickupProblem(),/Approximate location/)
  ctx.manualPickup(manualPin)

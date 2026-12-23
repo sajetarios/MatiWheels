@@ -678,8 +678,11 @@ function streets(node,onPin,onNote,options={}){
    last=k
    pickup?.remove();dest?.remove();link?.remove()
    m.invalidateSize()
-   if(fix)m.setView(fix.pos,17,{animate:false})
-   else if(m.getZoom()==null || force)m.setView(city.getCenter(),12,{animate:false})
+   if(fix&&!previewMoved){
+    if(passenger&&missing&&fix.accuracy>100){
+     fitTrip(pinRing.getBounds(),{padding:[26,26],maxZoom:17,animate:false})
+    }else m.setView(fix.pos,17,{animate:false})
+   }else if(!fix&&(m.getZoom()==null||force))m.setView(city.getCenter(),12,{animate:false})
    if(inside(end))dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b')}).addTo(m)
    return
   }
