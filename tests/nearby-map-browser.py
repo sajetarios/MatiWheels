@@ -128,10 +128,10 @@ def exercise(engine, engine_name):
                 page.locator("#map").scroll_into_view_if_needed()
                 visible_icons = page.locator("#map .mw-nearby-driver .mw-nearby-pin").evaluate_all("""pins => pins.map(pin => {
                     const box = pin.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
-                    const probes = [[0,0],[-7,0],[7,0],[0,-7],[0,7]];
-                    return {vehicle:pin.parentElement.dataset.vehicle, box:{x:box.x,y:box.y,width:box.width,height:box.height}, visible:probes.every(([dx,dy]) => {
+                    const targets=[]; const probes = [[0,0],[-7,0],[7,0],[0,-7],[0,7]];
+                    return {vehicle:pin.parentElement.dataset.vehicle, box:{x:box.x,y:box.y,targets,width:box.width,height:box.height}, visible:probes.every(([dx,dy]) => {
                         const hit = document.elementFromPoint(x + dx, y + dy);
-                        return !!hit && (hit === pin || pin.contains(hit));
+                        targets.push(hit?.closest(".leaflet-marker-icon")?.className || hit?.className?.toString());return !!hit && (hit === pin || pin.contains(hit));
                     })};
                 })""")
                 if os.environ.get("MW_NEARBY_SHOTS"):

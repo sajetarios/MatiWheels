@@ -493,9 +493,9 @@ function streets(node,onPin,onNote,options={}){
    const badge=L.divIcon({className:'mw-nearby-driver',iconSize:[32,32],iconAnchor:[16,16],html})
    let marker=nearbyMarkers.get(row.ref)
    if(!marker){
-    marker=L.marker(row.point,{title,alt:title,icon:badge,zIndexOffset:row.own?350:100,keyboard:true,bubblingMouseEvents:false}).addTo(m)
+    marker=L.marker(row.point,{title,alt:title,icon:badge,zIndexOffset:row.own?350:240,keyboard:true,bubblingMouseEvents:false}).addTo(m)
     nearbyMarkers.set(row.ref,marker)
-   }else{marker.setLatLng(row.point);marker.setIcon(badge);marker.setZIndexOffset(row.own?350:100)}
+   }else{marker.setLatLng(row.point);marker.setIcon(badge);marker.setZIndexOffset(row.own?350:240)}
    const element=marker.getElement()
    if(element){element.title=title;element.setAttribute('aria-label',title);element.dataset.vehicle=String(row.vehicle);element.dataset.stationary=String(row.stationary);element.dataset.own=String(row.own)}
    const tip=document.createElement('span');tip.textContent=title
