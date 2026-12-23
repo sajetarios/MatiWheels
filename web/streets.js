@@ -478,7 +478,7 @@ function streets(node,onPin,onNote,options={}){
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
  let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,retryReason=null,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
  let previewMoved=false,departureFix=null,departed=false,driving=false
- let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
+ let cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
  let vector=null,lastVectorProvider='',lastVectorTraffic=false
@@ -736,14 +736,15 @@ function streets(node,onPin,onNote,options={}){
  // Background matching-point refreshes must not undo a manual pan or zoom.
  // Programmatic fitBounds also emits zoomstart, so record user input only.
  m.on('dragstart',()=>{if(!tripInfo)previewMoved=true;setFollowing(false)})
- function previewGesture(e){
-  if(!tripInfo&&(e.touches?.length>=2||e.target.closest?.('.leaflet-control-zoom')||e.type==='dblclick'))previewMoved=true
+ function manualZoom(e){
+  if(e.type==='touchstart'&&e.touches.length<2)return
+  if(e.type==='click'&&!e.target.closest?.('.leaflet-control-zoom'))return
+  if(e.type==='keydown'&&!['+','=','-','_'].includes(e.key))return
+  if(!tripInfo)previewMoved=true
+  if(following)setFollowing(false)
  }
- for(const event of ['touchstart','click','dblclick'])node.addEventListener(event,previewGesture,true)
- m.on('dragend',()=>{
-  if(!gps)return
-  panTimer=setTimeout(()=>{if(gps&&fixExpiresAt>Date.now())focusCar()},10000)
- })
+ const zoomEvents=['touchstart','click','dblclick','wheel','keydown']
+ for(const event of zoomEvents)node.addEventListener(event,manualZoom,true)
  // The driving camera rotates a clipped square large enough to fill the
  // original viewport. Leave screen-space controls and attribution upright.
  function syncDriveCamera(){
@@ -812,7 +813,7 @@ function streets(node,onPin,onNote,options={}){
   }
   return {raw:gps,matched:gps,snapped:false,bearing:null}
  }
- function followPosition(){
+ function followPosition(force=false){
   syncDriveCamera()
   if(!following||!gps||gpsAccuracy>60||fixExpiresAt<=Date.now())return
   const nearTurn=road&&road.offRoute===0?mwNavigation.guidance(road).nextDistance<140:false
@@ -825,10 +826,11 @@ function streets(node,onPin,onNote,options={}){
    const angle=(cameraViewport?cameraAngle:carHeading)*Math.PI/180,offset=cameraViewport?(cameraReady?Math.min(122,cameraViewport.clientHeight*.19):0):Math.min(44,node.clientHeight*.12)
    center.x+=offset*Math.sin(angle);center.y-=offset*Math.cos(angle)
   }
+  if(!force&&!cameraViewport&&m.getZoom()===zoom&&m.project(m.getCenter(),zoom).distanceTo(center)<12)return
   m.setView(m.unproject(center,zoom),zoom,{animate:false})
  }
  function setFollowing(value){
-  clearTimeout(panTimer);manualView=!value
+  manualView=!value
   following=!!value
   if(!following){drivePreference=false;if(cameraViewport)setDriveView(false)}
   if(panel){
@@ -841,7 +843,7 @@ function streets(node,onPin,onNote,options={}){
  }
  function clearCar(){
   clearTimeout(expiry);cancelAnimationFrame(frame);accuracyRing?.remove();accuracyRing=null
-  clearTimeout(panTimer);headingAnchor=null;carHeading=null;headingAt=0
+  headingAnchor=null;carHeading=null;headingAt=0
   if(!tripInfo){following=false;manualView=false}
   departureFix=null;driving=false
   const hadFix=!!gps
@@ -862,9 +864,9 @@ function streets(node,onPin,onNote,options={}){
   }
  }
  function focusCar(){
-  if(!car||!gps||fixExpiresAt<=Date.now()){onNote('Share live GPS to follow your current position.');return}
+  if(!car||!gps||fixExpiresAt<=Date.now()){onNote('Waiting for a fresh driver location.');return}
   setFollowing(true)
-  followPosition()
+  followPosition(true)
  }
  function updateDeparture(f,accuracy){
   if(passenger||tripInfo?.s!==4)return
@@ -1116,7 +1118,7 @@ function streets(node,onPin,onNote,options={}){
   if(!keepVector){vector?.remove();vector=null;lastVectorProvider='';lastVectorTraffic=false}
   clearNavFlow()
   stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
-  clearTimeout(panTimer);manualView=false
+  manualView=false
   startVersion++;starting=false;selectingRoute=false;legendOpen=false;routeInitialized=false;wrongWayCount=0
   departureFix=null;departed=false;driving=false
   request?.abort();request=null
@@ -1829,7 +1831,7 @@ function streets(node,onPin,onNote,options={}){
  return {fitPassengerSheet,bookingRoad,guide,show,choose,chooseDest,pinMode,track,nearby,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
   for(const marker of nearbyMarkers.values())marker.remove()
   nearbyMarkers.clear()
-  for(const event of ['touchstart','click','dblclick'])node.removeEventListener(event,previewGesture,true)
+  for(const event of zoomEvents)node.removeEventListener(event,manualZoom,true)
   cancelAnimationFrame(resizeRaf);preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}
 }

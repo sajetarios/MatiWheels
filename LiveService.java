@@ -157,11 +157,16 @@ public class LiveService extends Service implements LocationListener {
    flushRequested=false;sending=true;
    calls.execute(()->{
     int code=post(op,p);
+    if(code==409&&op.equals("liveFix")){
+     int check=post("liveCheck",null);
+     code=check==200?503:check;
+    }
+    final int result=code;
     ui.post(()->{
      if(ended)return;
      sending=false;
-     if(code==401||code==403||code==409||(code==400&&!op.equals("liveFix"))){stopSelf();return;}
-     if(code!=200){message=code==400?"Waiting for GPS…":"GPS update delayed";return;}
+     if(result==401||result==403||result==409||(result==400&&!op.equals("liveFix"))){stopSelf();return;}
+     if(result!=200){message=result==400?"Waiting for GPS…":"GPS update delayed";return;}
      started=true;success=SystemClock.elapsedRealtime();
      if(op.equals("liveFix")){delivered=p;sentTime=p.getTime();message="Sharing GPS ("+RideActions.gpsQuality(p.getAccuracy())+") · ±"+Math.round(p.getAccuracy())+" m";}
      if(flushRequested||op.equals("liveStart")){ui.removeCallbacks(pulse);ui.post(pulse);}
