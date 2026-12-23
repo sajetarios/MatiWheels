@@ -610,8 +610,11 @@ def run(engine, name, origin):
         page.locator("#cars").get_by_role("button", name="Car", exact=True).click()
         page.wait_for_function("$('carName').textContent === 'Everywagon' && homeRequest === ''")
         page.locator("#rideJump").click()
-        page.wait_for_function("confirmedCar?.ref === 'layout-driver'")
-        assert page.locator("#rdBook").is_enabled()
+        # The stub reuses its driver reference for each vehicle type. Wait
+        # for the Car detail response and an enabled action in the dialog.
+        page.wait_for_function("""() => $('rideDetails').open && choice === 0 &&
+            confirmedCar?.ref === 'layout-driver' && confirmedCar.model === 'Everywagon' &&
+            !$('rdBook').disabled""")
         assert "Mika Test" in page.locator("#driverInfo").inner_text()
         page.locator("#rdBack").click()
 
