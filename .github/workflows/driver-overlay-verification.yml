@@ -1,0 +1,38 @@
+name: Additive driver UI verification
+on:
+  push:
+    branches: ["fix/driver-ui-overlay-20261224"]
+permissions:
+  contents: read
+jobs:
+  overlay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          node driver-overlay/build-worker.mjs
+          node driver-overlay/test-worker.mjs
+      - run: npm ci
+      - run: npm test
+      - run: python driver-overlay/prepare-fixture.py
+      - run: python -m pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: python driver-overlay/test-overlay.py
+        env:
+          MW_DRIVER_SHOTS: driver-overlay/screens
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: additive-driver-verification
+          path: |
+            driver-overlay/worker.mjs
+            driver-overlay/screens/
+          if-no-files-found: error
+          retention-days: 3
