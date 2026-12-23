@@ -1,0 +1,47 @@
+name: Preserve public assets for f6de26b
+on:
+  push:
+    branches: [release/preserve-f6de26b]
+permissions: {}
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify static files named by both official portals
+        run: |
+          node --input-type=module <<'NODE'
+          import {writeFile,mkdir} from 'node:fs/promises'
+          import {createHash} from 'node:crypto'
+          const revision='f6de26b5b3020f68ad6c453dcf2fadd25779acdf'
+          async function get(path){
+            const r=await fetch('https://app.matiwheels.com'+path,{redirect:'error'})
+            if(!r.ok)throw Error('HTTP '+r.status)
+            return Buffer.from(await r.arrayBuffer())
+          }
+          async function check(){
+            if(JSON.parse(await get('/release.json')).revision!==revision)throw Error('Revision changed')
+          }
+          await check()
+          await mkdir('static')
+          const done=new Map()
+          for(const role of ['passenger','driver']){
+            const html=await get(role==='driver'?'/driver/':'/')
+            await writeFile('static/'+role+'.html',html)
+            for(const [path,id,name] of html.toString().matchAll(/\/static\/([a-f0-9]{24})\/([a-z0-9.-]+)/g)){
+              if(!['pilot.js','driver-home.css','driver-home.js'].includes(name))continue
+              if(done.has(name)){if(done.get(name)!==id)throw Error('Mixed versions');continue}
+              const data=await get(path)
+              if(createHash('sha256').update(data).digest('hex').slice(0,24)!==id)throw Error('Asset changed')
+              await writeFile('static/'+name,data)
+              done.set(name,id)
+            }
+          }
+          if(done.size!==3)throw Error('Incomplete')
+          await check()
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-web-f6de26b
+          path: static/
+          retention-days: 1
