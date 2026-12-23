@@ -1,0 +1,45 @@
+name: Compare deployed public portals to official Git revisions
+on:
+  push:
+    branches: [release/check-live-f6de26b]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e86b6c4057082e027ef767f1a3b7be7529d99284
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Compare public static assets only
+        run: |
+          set -euo pipefail
+          for ref in e86b6c4057082e027ef767f1a3b7be7529d99284 f7abe4ee08bbcd9918257c5e854e12c967226a45; do
+            git checkout --detach "$ref"
+            node cloud/build.js --official
+            node --input-type=module <<'NODE'
+          import {readFile} from 'node:fs/promises'
+          const url='https://app.matiwheels.com'
+          const get=async path=>{
+            const res=await fetch(url+path,{redirect:'error'})
+            if(!res.ok)throw Error('HTTP '+res.status)
+            return res.text()
+          }
+          let revision=JSON.parse(await get('/release.json')).revision
+          if(/^[a-f0-9]{40}$/.test(revision)) console.log('Live revision',revision)
+          for(const path of ['/','/driver/','/alert-worker.js']){
+            const local=await readFile('out/official'+path+(path.endsWith('/')?'index.html':''),'utf8')
+            const live=await get(path)
+            const assets=str=>new Map([...str.matchAll(/\/static\/([a-f0-9]{24})\/([a-z0-9.-]+)/g)].map(m=>[m[2],m[1]]))
+            const remote=assets(live),expected=assets(local)
+            console.log(path,'identical:',live===local,'assets:',remote.size,'differing files:',[...expected].filter(([name,id])=>remote.get(name)!==id).map(([name])=>name))
+          }
+          NODE
+          done
