@@ -471,7 +471,7 @@ function streets(node,onPin,onNote,options={}){
  let pickup,dest,link,last='',edit=false,car=null,frame=0,expiry=0,fixAt=0,fixExpiresAt=0,accuracyRing,carHeading=null
  let leg='',tripInfo,gps=null,lastGps=null,gpsAccuracy=Infinity,road=null,request=null,panel=null,routeLayer=null,departure=null
  let lastRequest=-Infinity,nextRequestAt=0,retryTimer=0,retryReason=null,cooldownTimer=0,consentLeg='',consentRide='',following=false,failures=0,message='',offline=navigator.onLine===false,routingState=null
- let previewMoved=false
+ let previewMoved=false,departureFix=null,departed=false,driving=false
  let panTimer=0,cueTimer=0,speechTimer=0,manualView=false,headingAnchor=null
  let cameraAngle=0,localSpeed=null,cameraViewport=null,drivePreference=false,cameraSize=0,cameraHandlers=[],trafficTimer=0,headingAt=0
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
@@ -834,6 +834,7 @@ function streets(node,onPin,onNote,options={}){
   clearTimeout(expiry);cancelAnimationFrame(frame);accuracyRing?.remove();accuracyRing=null
   clearTimeout(panTimer);headingAnchor=null;carHeading=null;headingAt=0
   if(!tripInfo){following=false;manualView=false}
+  departureFix=null;driving=false
   const hadFix=!!gps
   localSpeed=null;gps=null;gpsAccuracy=Infinity;fixAt=0;fixExpiresAt=0
   stopSpeech();spokenCues.clear()
@@ -856,6 +857,17 @@ function streets(node,onPin,onNote,options={}){
   setFollowing(true)
   followPosition()
  }
+ function updateDeparture(f,accuracy){
+  if(passenger||tripInfo?.s!==4)return
+  if(accuracy>35){departureFix=null;driving=false;return}
+  const hasSpeed=Number.isFinite(f.speed)&&f.speed>=0&&f.speed<=85
+  const displacement=departureFix?mwNavigation.distance(departureFix.pos,f.pos):0
+  const moving=hasSpeed?f.speed>=1.5&&(departed||displacement>=Math.max(5,accuracy*.5)):
+    departureFix&&displacement>=Math.max(12,departureFix.accuracy+accuracy)
+  if(moving||!departureFix||hasSpeed&&f.speed<1.5)departureFix={pos:f.pos,accuracy,at:f.at}
+  driving=!!moving||(!hasSpeed&&driving&&f.at-departureFix.at<=5000)
+  if(driving)departed=true
+ }
  function track(f,v){
   if(f&&Number.isFinite(f.at)&&fixAt&&f.at<fixAt)return
   if(!f||!inside(f.pos)||!Number.isFinite(f.at)||f.at<=0||!Number.isFinite(f.remaining)||!(f.remaining>0)){clearCar();return}
@@ -868,6 +880,7 @@ function streets(node,onPin,onNote,options={}){
   fixExpiresAt=Date.now()+Math.min(30000,f.remaining)
   clearTimeout(expiry);expiry=setTimeout(clearCar,Math.min(30000,f.remaining))
   gps=pos;lastGps=pos;gpsAccuracy=rawAcc
+  updateDeparture(f,rawAcc)
   localSpeed=!passenger&&gpsAccuracy<=35&&Number.isFinite(f.speed)&&f.speed>=0&&f.speed<=85?Math.round(f.speed*3.6):null
   if(drivePreference&&tripInfo&&tripInfo.s!==3){
    if(canCenterDrive()){
@@ -887,7 +900,9 @@ function streets(node,onPin,onNote,options={}){
   }else{carHeading=headingAnchor=null;headingAt=0}
   if(tripInfo){
    if(road&&tripInfo.s!==3&&gpsAccuracy<=35){
-    progressRoad(previous)
+    if(passenger||tripInfo.s!==4||driving)progressRoad(previous)
+    else if(dropoffReachedOnFirstFix())progressRoad(previous,true)
+    else if(road.offRoute<2){road.offRoute=0;wrongWayCount=0}
     if(trafficRefreshDue())scheduleReroute('refresh')
    }else if(!road&&tripInfo.s!==3&&gpsAccuracy<=35)scheduleReroute()
   }
@@ -974,7 +989,7 @@ function streets(node,onPin,onNote,options={}){
   try{if(nativeVoice())window.Mati.stopSpeaking();else window.speechSynthesis?.cancel()}catch{}
  }
  function canSpeak(){
-  return mwNavigation.voiceEligible({enabled:voiceEnabled,stage:tripInfo?.s,hasGps:!!gps,accuracy:gpsAccuracy,fixExpiresAt,now:Date.now(),routeReady:!!road&&!road.geometryOnly&&road.leg===leg&&road.expiresAt>Date.now(),offRoute:road?.offRoute,routing:!!request,hidden:document.hidden,offline:offline||navigator.onLine===false})
+  return (tripInfo?.s!==4||driving)&&mwNavigation.voiceEligible({enabled:voiceEnabled,stage:tripInfo?.s,hasGps:!!gps,accuracy:gpsAccuracy,fixExpiresAt,now:Date.now(),routeReady:!!road&&!road.geometryOnly&&road.leg===leg&&road.expiresAt>Date.now(),offRoute:road?.offRoute,routing:!!request,hidden:document.hidden,offline:offline||navigator.onLine===false})
  }
  function say(text,direction=false){
   if(!voiceAvailable())return false
@@ -1088,12 +1103,13 @@ function streets(node,onPin,onNote,options={}){
   }catch{if(leg===startLeg&&operation===startVersion)message='Could not start location sharing. Try again.';return false}
   finally{if(operation===startVersion){starting=false;if(leg===startLeg)updateGuide()}}
  }
- function clearGuidance(){
-  vector?.remove();vector=null;lastVectorProvider='';lastVectorTraffic=false
+ function clearGuidance(keepVector=false){
+  if(!keepVector){vector?.remove();vector=null;lastVectorProvider='';lastVectorTraffic=false}
   clearNavFlow()
   stopSpeech();spokenCues.clear();lastSpeechAt=-Infinity
   clearTimeout(panTimer);manualView=false
   startVersion++;starting=false;selectingRoute=false;legendOpen=false;routeInitialized=false;wrongWayCount=0
+  departureFix=null;departed=false;driving=false
   request?.abort();request=null
   clearTimeout(retryTimer);clearTimeout(cooldownTimer);retryTimer=0;cooldownTimer=0
   clearTimeout(trafficTimer);trafficTimer=0;setDriveView(false);drivePreference=false
@@ -1190,18 +1206,18 @@ function streets(node,onPin,onNote,options={}){
   }
   const key=r.id+':'+r.s+':'+JSON.stringify([pickupPt,destPt])
   if(key===leg){
-   const stageChanged=r.s!==tripInfo.s
    tripInfo=r
    syncVector(r)
    acceptRouting(r.routing)
-   if(stageChanged&&r.s===4&&road&&gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35)progressRoad(gps)
-   if(stageChanged&&r.s===4&&gps)setFollowing(true)
-   updateGuide();if(stageChanged)followPosition();return
+   updateGuide();return
   }
   const changedRide=r.id!==tripInfo?.id,keepDrive=!changedRide&&drivePreference
-  clearGuidance();drivePreference=keepDrive
+  clearGuidance(!passenger&&!changedRide);drivePreference=keepDrive
   if(changedRide){tripInfo=null;lastGps=null;voiceEnabled=false;voiceFault='';carHeading=null;consentRide='';arrivalSpokenLeg='';clearCar()}
   tripInfo=r;leg=key;last=''
+  if(!passenger&&r.s===4&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now()){
+   departureFix={pos:gps,accuracy:gpsAccuracy,at:fixAt}
+  }
   if(consentRide===r.id)consentLeg=leg
   panel=document.createElement('section')
   panel.className='mw-guide mw-navigation'
@@ -1329,6 +1345,7 @@ function streets(node,onPin,onNote,options={}){
   const offlineNow=offline||navigator.onLine===false
   if(offlineNow&&vector){vector.remove();vector=null;lastVectorProvider='';lastVectorTraffic=false}
   const offRoute=road?.offRoute>=2
+  const waitingToDepart=!passenger&&r.s===4&&!!road&&goodGps&&!departed
   const liveEta=!!display&&goodGps&&!offlineNow&&r.s!==3&&!request&&road.offRoute===0
   const status=offlineNow?'Offline':request?(road?'Rerouting':'Loading route'):offRoute?'Off route':hasGps&&!goodGps?'Weak GPS':road&&!hasGps?'GPS paused':liveEta?(passenger?'Tracking driver':road.geometryOnly?'Road ETA only':'Guidance ready'):passenger&&!road?(hasGps?'GPS only':'No live GPS'):'Route preview'
   const target=r.s===2?(r.pickupLabel||(r.pin?'Custom pickup pin':names[r.a])):(r.destLabel||(r.destPin?'Custom destination':names[r.b]))
@@ -1364,6 +1381,7 @@ function streets(node,onPin,onNote,options={}){
     instruction=r.s===2?'You are near the pickup':'You are near the drop-off'
    }
    else if(road?.geometryOnly)instruction='Turn directions unavailable'
+   else if(waitingToDepart)instruction='Route ready · Guidance starts when you move'
    else if(display&&liveEta){instruction=display.text;turnDistance=mwNavigation.metric(display.nextDistance);kind=display.kind}
   }
   panel.dataset.turn=turnDistance?'next':'overview'
@@ -1376,7 +1394,7 @@ function streets(node,onPin,onNote,options={}){
   panel.querySelector('.mw-instruction').textContent=instruction
   panel.querySelector('.mw-target').textContent=passenger||instruction===target?'':target
   const nextAfter=panel.querySelector('.mw-next-after')
-  if(!passenger&&liveEta&&display?.following&&!road.geometryOnly){
+  if(!passenger&&!waitingToDepart&&liveEta&&display?.following&&!road.geometryOnly){
    nextAfter.textContent='Then '+display.following.text+(display.following.distance>=20?' ('+mwNavigation.metric(display.following.distance)+')':'')
    nextAfter.hidden=false
   }else{nextAfter.textContent='';nextAfter.hidden=true}
@@ -1549,7 +1567,7 @@ function streets(node,onPin,onNote,options={}){
    if(section.points.length===1)L.circleMarker(section.points[0],{...opts,radius:5,color:'#fff',weight:1,fillColor:color,fillOpacity:1}).addTo(routeLayer)
    else L.polyline(section.points,opts).addTo(routeLayer)
   }
-  if(!passenger&&liveEta&&!road.geometryOnly&&display.nextDistance>35&&display.nextDistance<350&&['left','right','slight-left','slight-right','sharp-left','sharp-right','uturn','roundabout'].includes(display.kind)){
+  if(!passenger&&!waitingToDepart&&liveEta&&!road.geometryOnly&&display.nextDistance>35&&display.nextDistance<350&&['left','right','slight-left','slight-right','sharp-left','sharp-right','uturn','roundabout'].includes(display.kind)){
    const icon=L.divIcon({className:'mw-road-turn',iconSize:[32,32],iconAnchor:[16,16],html:'<span>'+turnIcon(display.kind)+'</span>'})
    L.marker(display.maneuverPosition,{icon,interactive:false,keyboard:false,zIndexOffset:250}).addTo(routeLayer)
   }
@@ -1612,7 +1630,8 @@ function streets(node,onPin,onNote,options={}){
    let credit=stage.querySelector('.mw-route-credit')
    if(!credit){credit=document.createElement('span');credit.className='mw-route-credit';stage.querySelector('.credit')?.append(credit)}
    credit.textContent=parsed.provider==='tomtom'?' · © TomTom':parsed.provider==='ors'?' · OpenRouteService':parsed.provider==='geoapify'?' · Geoapify':parsed.provider==='valhalla'?' · Valhalla':' · OSRM'
-   if(gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35&&tripInfo.s!==3)progressRoad(parsed.start,true)
+   if(gps&&fixExpiresAt>Date.now()&&gpsAccuracy<=35&&tripInfo.s!==3&&
+     (passenger||tripInfo.s!==4||departed||dropoffReachedOnFirstFix()))progressRoad(parsed.start,true)
    if(alreadySpoken&&road.offRoute===0){
     const current=mwNavigation.guidance(road),cue=mwNavigation.voiceCue(current)
     // A traffic-only revision must not repeat the same upcoming turn. A new
@@ -1654,14 +1673,14 @@ function streets(node,onPin,onNote,options={}){
   clearTimeout(retryTimer);retryTimer=0
   if(!automatic)failures=0
   lastRequest=now;nextRequestAt=now+mwNavigation.deviationGap
-  const current=request=new AbortController(),requestLeg=leg,requestStage=tripInfo.s,from=gps.slice()
+  const current=request=new AbortController(),requestLeg=leg,requestStage=tripInfo.s
   const timer=setTimeout(()=>current.abort(),14000)
   message='';updateGuide()
   try{
    const payload={op:'route',role:'driver',id:tripInfo.id,s:requestStage,consent:true,reason}
    // Only send vehicle heading when actively moving so parked/stopped starts
    // never force an opposite-direction U-turn loop.
-   const movingHeading=Number.isFinite(carHeading)&&Date.now()-headingAt<=15000&&(localSpeed===null?Date.now()-headingAt<=8000&&reason!=='start':localSpeed>=8)
+   const movingHeading=(tripInfo.s!==4||driving)&&Number.isFinite(carHeading)&&Date.now()-headingAt<=15000&&(localSpeed===null?Date.now()-headingAt<=8000&&reason!=='start':localSpeed>=8)
    if(movingHeading)payload.heading=Math.round(((carHeading%360)+360)%360)%360
    const result=await options.requestRoute(payload,{signal:current.signal})
    if(current.signal.aborted||request!==current||leg!==requestLeg||tripInfo?.s!==requestStage)return
@@ -1677,13 +1696,8 @@ function streets(node,onPin,onNote,options={}){
     if(state?.reason==='provider-retry-compact')nextRequestAt=Math.max(nextRequestAt,lastRequest+60000)
     message=routingMessage(state)
     if(outcome==='waiting'||outcome==='retry')scheduleReroute(reason)
-   }else{
-    // The server may still see the previous shared fix. Retry a retained
-    // route only while the local deviation remains confirmed.
-    if(automatic&&road&&gps&&road.offRoute){
-     if(mwNavigation.distance(from,gps)>mwNavigation.deviationThreshold(gpsAccuracy))road.offRoute=2
-     if(road.offRoute>=2)scheduleReroute('off-route')
-    }
+   }else if(automatic&&road?.offRoute>=2){
+    scheduleReroute('off-route')
    }
    if(!automatic&&ready&&gps)setFollowing(true)
    updateGuide(!automatic&&ready)
@@ -1719,9 +1733,13 @@ function streets(node,onPin,onNote,options={}){
    if(eligible&&gps&&gpsAccuracy<=35&&fixExpiresAt>Date.now())loadRoad(true,reason)
   },Math.min(3600000,wait))
  }
+ function dropoffReachedOnFirstFix(){
+  return !routeInitialized&&gpsAccuracy<=20&&road.length>=60&&
+    mwNavigation.distance(gps,road.points.at(-1))<=20&&mwNavigation.distance(gps,road.start)>=50
+ }
  function progressRoad(previous,initial=false){
   if(!road.length){
-   road.offRoute=mwNavigation.distance(gps,endpoints()[1])>mwNavigation.deviationThreshold(gpsAccuracy)?road.offRoute+1:0
+   road.offRoute=!initial&&mwNavigation.distance(gps,endpoints()[1])>mwNavigation.deviationThreshold(gpsAccuracy)?road.offRoute+1:0
    if(!road.offRoute)road.progressAt=Math.min(fixAt,Date.now())
    if(road.offRoute>=2)scheduleReroute()
    return
@@ -1730,7 +1748,7 @@ function streets(node,onPin,onNote,options={}){
   const movement=previous?mwNavigation.distance(previous,gps):0
   const bootstrap=!routeInitialized
   const threshold=mwNavigation.deviationThreshold(gpsAccuracy)
-  const nearStart=initial&&mwNavigation.distance(gps,road.start)<=60
+  const nearStart=bootstrap&&mwNavigation.distance(gps,road.start)<=60
   const minAlong=bootstrap?0:Math.max(0,road.progress-40)
   const maxAlong=nearStart?Math.min(road.length,150):bootstrap?road.length:Math.min(road.length,road.progress+Math.max(250,movement*2.2+gpsAccuracy*2))
   let projected=mwNavigation.project(road,gps,minAlong,maxAlong,activeHeading)
@@ -1744,9 +1762,9 @@ function streets(node,onPin,onNote,options={}){
    if(recovered&&recovered.away<=Math.min(20,threshold)&&aligned)projected=recovered
   }
   if(projected.away>threshold){
-   if(nearStart)return
+   if(initial&&(!passenger||nearStart))return
    wrongWayCount=0
-   road.offRoute+=gpsAccuracy<=20&&projected.away>65?2:1
+   road.offRoute+=passenger&&gpsAccuracy<=20&&projected.away>65?2:1
    if(road.offRoute>=2)scheduleReroute('off-route')
    return
   }

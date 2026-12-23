@@ -6,6 +6,8 @@ class PassengerPickup {
   cancel() {
     ++this.generation
     clearTimeout(this.timer)
+    this.stopWatch?.()
+    this.stopWatch=null
     this.running = false
   }
 
@@ -37,8 +39,13 @@ class PassengerPickup {
     if (this.running || !active()) return
     this.reset()
     const generation = this.generation
-    const current = () => generation===this.generation && active()
+    const current = () => generation===this.generation && this.running && active()
     const update = (mode, message, reading=null) => {
+      if(mode!=='finding'){
+        clearTimeout(this.timer)
+        this.stopWatch?.()
+        this.stopWatch=null
+      }
       this.mode=mode
       this.running=mode==='finding'
       this.message=message
@@ -76,6 +83,19 @@ class PassengerPickup {
       } catch { complete(null,{code:1}) }
     }
     update('finding','Finding your current location…')
+    // Continue listening while a one-shot is timing out or waiting to retry.
+    // The first precise fix completes acquisition and releases the watch.
+    if (geo.watchPosition && geo.clearWatch) {
+      try {
+        const id=geo.watchPosition(p=>{
+          if (!current()) return
+          const fix=PassengerPickup.reading(p)
+          if (fix?.accuracy<=35) update('gps','',fix)
+        },()=>{}, {enableHighAccuracy:true,maximumAge:0,timeout:12000})
+        if (current()) this.stopWatch=()=>geo.clearWatch(id)
+        else geo.clearWatch(id)
+      } catch {}
+    }
     attempt(0)
   }
 }

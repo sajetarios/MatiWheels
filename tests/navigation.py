@@ -317,9 +317,11 @@ def run(engine, name, base):
                 stopSpeaking:()=>nativeStops++};
             view.guide(trip);view.show(0,1,null,false,true);
         }""")
-        fix([6.95, 126.21])
+        fix([6.95, 126.21], accuracy=8)
         road_control()
         page.get_by_text("Load route", exact=True).click()
+        page.locator(".mw-navstatus").filter(has_text="Guidance ready").wait_for()
+        fix([6.95, 126.2098], accuracy=8)
         page.locator(".mw-instruction").filter(has_text="Turn left onto Market Road").wait_for()
         page.locator(".mw-voice").click()
         assert page.evaluate("nativeSpeech.some(cue=>cue.text.toLowerCase().includes('turn left'))")
@@ -730,7 +732,9 @@ def exercise_layout(browser, name, base):
                     clearWatch(){gpsCleared++;}
                 }});
             })()""")
-        ctx.route("https://tile.openstreetmap.org/**", lambda route: route.abort())
+        tile = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#dddddd"/><path d="M0 132h256" stroke="white" stroke-width="12"/></svg>'
+        ctx.route(base + "/mati/**/*.svg",
+                  lambda route: route.fulfill(content_type="image/svg+xml", body=tile))
         road_requests = []
         shared_position = [6.95, 126.21]
         account = {"role": role, "name": "Navigation Test", "approved": True, "register": False,
@@ -743,6 +747,8 @@ def exercise_layout(browser, name, base):
         def api(route):
             request = route.request.post_data_json
             requests.append(request)
+            if request["op"] == "advance" and role == "driver" and request.get("s") == 3:
+                account["trip"]["s"] = 4
             if request["op"] == "liveFix":
                 shared_position[:] = request["pos"]
             if request["op"] == "route":
@@ -920,12 +926,12 @@ def exercise_local_gps(page, account, requests):
     assert page.locator(".mw-consent").is_hidden(), "One accepted GPS/provider disclosure must suffice"
     page.set_viewport_size({"width": 390, "height": 844})
 
-    def gps(accuracy=15, age=0):
+    def gps(accuracy=15, age=0, speed=5, pos=(6.95, 126.21), advance=2000):
         page.evaluate("""value=>{
-            testNow+=2000;
-            testGPS({coords:{latitude:6.95,longitude:126.21,accuracy:value.accuracy,
-                heading:90,speed:5},timestamp:testNow-value.age});
-        }""", {"accuracy": accuracy, "age": age})
+            testNow+=value.advance;
+            testGPS({coords:{latitude:value.pos[0],longitude:value.pos[1],accuracy:value.accuracy,
+                heading:90,speed:value.speed},timestamp:testNow-value.age});
+        }""", {"accuracy": accuracy, "age": age, "speed": speed, "pos": pos, "advance": advance})
 
     gps(accuracy=65)
     assert not page.locator(".mw-drive-window").count()
@@ -959,12 +965,31 @@ def exercise_local_gps(page, account, requests):
     page.wait_for_function("() => !busy")
     page.evaluate("call('get')")
     assert "At pickup" in page.locator(".mw-stage").text_content()
-    account["trip"]["s"] = 4
-    page.wait_for_function("() => !busy")
-    page.evaluate("call('get')")
-    page.wait_for_function("() => document.querySelector('.mw-navstatus').textContent==='Guidance ready'")
+    gps(speed=0)
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.get_by_role("button", name="Start trip", exact=True).click()
+    page.locator(".mw-instruction").filter(has_text="Guidance starts when you move").wait_for()
     assert [r["s"] for r in requests if r["op"] == "route"] == [2,4]
     assert sum(r["op"] == "liveStart" for r in requests) == 1
+    assert page.locator("#map").is_visible()
+    page.locator("#map .leaflet-tile-loaded").first.wait_for(state="visible")
+    assert page.locator(".mw-drive-window").bounding_box()["height"] >= 130
+    assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "true"
+    assert page.locator(".mw-repeat").is_disabled()
+    spoken = page.evaluate("tts.messages.length")
+    progress = page.locator(".mw-progress-fill").get_attribute("style")
+    gps(accuracy=9, speed=0, pos=(6.9506, 126.21))
+    gps(accuracy=60, speed=0, pos=(6.9501, 126.21))
+    assert page.evaluate("sharing.fix.accuracy") == 9
+    gps(accuracy=8, speed=0)
+    assert page.locator(".mw-progress-fill").get_attribute("style") == progress
+    assert page.locator(".mw-instruction").inner_text() == "Route ready · Guidance starts when you move"
+    assert page.evaluate("tts.messages.length") == spoken
+    assert not any(r["op"] == "route" and r.get("reason") == "off-route" for r in requests)
+    gps(accuracy=5, pos=(6.95, 126.2098))
+    assert page.locator(".mw-progress-fill").get_attribute("style") != progress
+    assert page.locator(".mw-repeat").is_enabled()
+    page.set_viewport_size({"width": 390, "height": 844})
 
     # An older server response cannot replace the latest local position.
     local_at = page.evaluate("sharing.fix.time")
@@ -978,7 +1003,7 @@ def exercise_local_gps(page, account, requests):
 
     # A weak/expired current local fix pauses guidance. A stored server fix
     # must not silently become the driver's location again while sharing.
-    gps(accuracy=150)
+    gps(accuracy=150, advance=7000)
     assert not page.locator(".mw-drive-window").count()
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
     assert page.evaluate("tts.active===null")
@@ -990,8 +1015,8 @@ def exercise_local_gps(page, account, requests):
     gps()
     assert page.locator(".mw-repeat").is_enabled()
     gps(age=25000)
-    assert page.locator(".mw-navstatus").text_content() == "GPS paused"
-    assert page.evaluate("tts.active===null")
+    assert page.locator(".mw-navstatus").text_content() == "Guidance ready"
+    assert page.locator(".mw-repeat").is_enabled()
 
     # No watch events on a stationary device: only a new reading may be sent.
     page.wait_for_function("() => !sharing.sending")
@@ -1128,6 +1153,8 @@ def exercise_traffic_and_alternatives(browser, name, base):
             window.view.guide(window.trip);
             window.view.show(0, 1, null, false, true);
             window.view.track({ pos: [6.95, 126.21], accuracy: 8, heading: 90, speed: 6, at: window.nowMs, remaining: 30000 }, 2);
+            window.nowMs += 2000;
+            window.view.track({ pos: [6.95, 126.2101], accuracy: 8, heading: 90, speed: 6, at: window.nowMs, remaining: 30000 }, 2);
         }""")
         # 1. Traffic overlay, timestamp, and alternative pills are visible
         assert page.locator(".mw-traffic-segment").count() == 1
