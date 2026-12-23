@@ -100,3 +100,52 @@ body.mw-driver-home #driverGrip > :is([data-mw-compact-label], [data-mw-compact-
     scroll-padding-block-start: 50px;
   }
 }
+
+/* Map-first mode: leave guidance, live ETA, actual traffic state and safety in
+   view. Put secondary controls in the existing Route details disclosure. */
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-navhead {
+    margin: 6px 8px; padding: 0; width: calc(100% - 16px); max-width: none;
+    border-radius: 14px; border: 1px solid #5b6e684a; background: #182620f5;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-navhead:has(.mw-speed:not([hidden])) {
+    width: calc(100% - 66px);
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-maneuver { padding: 5px 7px; gap: 7px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-turn { width: 34px; height: 34px; border-radius: 10px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-turn svg { width: 26px; height: 26px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-instruction { font-size: 14px; line-height: 1.18; letter-spacing: -.15px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-stage { font-size: 9px; letter-spacing: .7px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-turn-distance:not(:empty) { font-size: 23px; letter-spacing: -.5px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-repeat { width: 44px; min-width: 44px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-speed { right: -54px; width: 44px; height: 44px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation][data-nav-theme=day]:has(.mw-map-focus-v2) .leaflet-tile-pane,
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:not([data-nav-theme=night]):has(.mw-map-focus-v2) .leaflet-tile-pane { filter: saturate(.85) contrast(.96) brightness(1.06); }
+
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter {
+    grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; padding: 5px 8px;
+    max-height: max(110px, calc(100cqh - 150px)); background: #17221e;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-trip-summary {
+    grid-column: 1; grid-row: 1; position: static; background: transparent; padding: 1px 0;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-distance { font-size: 13px; line-height: 1.25; letter-spacing: 0; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options { grid-column: 2; grid-row: 1; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options > summary { border-radius: 11px; padding: 5px 9px; min-height: 44px; font-size: 11px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-primary-actions { grid-column: 1/-1; min-width: 0; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-primary-actions .mw-start { width: 100%; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter > :is(.mw-alternatives,.mw-voice,.mw-traffic-status) { display: none !important; }
+  [data-mw-traffic-glance] { display: inline-flex; align-items: center; gap: 5px; font: 650 11px/1.2 system-ui; color: #d3dfd4; margin-top: 2px; }
+  [data-mw-traffic-glance]::before { content: ''; flex: none; width: 7px; height: 7px; background: var(--flow,#a3adb2); border-radius: 50%; }
+  [data-mw-traffic-glance][data-traffic=major] { color: #ffb9ba; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content {
+    background: #17221e; border-color: #52655a; border-radius: 15px; width: min(360px,calc(100% - 16px)); padding: 10px;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content > :is(.mw-traffic-status,.mw-alternatives,.mw-voice) { margin-bottom: 9px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content :is(.mw-traffic-controls button,.mw-alt-pill,.mw-voice) { min-height: 44px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content .mw-alternatives { flex-wrap: wrap; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content .mw-alt-pill { white-space: normal; text-align: left; max-width: 100%; }
+}
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation][data-arrived=yes]:has(.mw-map-focus-v2) .mw-navhead { border: 2px solid #22c55e; }
+}

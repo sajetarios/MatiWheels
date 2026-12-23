@@ -10,6 +10,64 @@
   const media = matchMedia('(max-width: 899px) and (orientation: portrait), (max-width: 599px)');
   let frame = 0, active = false, mapView = null, resizeObserver = null;
   let statusParent = null, shieldParent = null, lastMeasure = '';
+  let focusGuide=null, focusWatch=null;
+  function resetFocus() {
+    if(!focusGuide) return;
+    const footer=focusGuide.querySelector('.mw-navfooter'), content=focusGuide.querySelector('.mw-options-content');
+    if(footer && content) {
+      const summary=footer.querySelector('.mw-trip-summary');
+      const traffic=content.querySelector(':scope > .mw-traffic-status');
+      if(traffic) summary.after(traffic);
+      const options=footer.querySelector('.mw-options');
+      for(const selector of ['.mw-alternatives','.mw-voice']){
+        const node=content.querySelector(':scope > '+selector);
+        if(node) footer.insertBefore(node,options);
+      }
+      summary?.querySelector('[data-mw-traffic-glance]')?.remove();
+    }
+    focusGuide.classList.remove('mw-map-focus-v2');
+    delete focusGuide.dataset.mwRouted;
+    focusWatch?.disconnect(); focusWatch=null; focusGuide=null;
+  }
+  function syncFocus(map) {
+    const guide=map.querySelector('.mw-guide.mw-navigation');
+    if(guide!==focusGuide) resetFocus();
+    const head=guide?.querySelector('.mw-navhead'), footer=guide?.querySelector('.mw-navfooter');
+    const summary=footer?.querySelector('.mw-trip-summary'), details=footer?.querySelector('.mw-options');
+    const content=details?.querySelector('.mw-options-content');
+    const traffic=guide?.querySelector('.mw-traffic-status'), signal=traffic?.querySelector('.mw-signal');
+    const alt=guide?.querySelector('.mw-alternatives'), voice=guide?.querySelector('.mw-voice');
+    if(!head||!footer||!summary||!details||!content||!traffic||!signal||!alt||!voice){resetFocus();return;}
+    if(!focusGuide) {
+      focusGuide=guide;
+      focusWatch=new MutationObserver(enqueue);
+      // Watch the existing renderer's node relocation and traffic label, not the map canvas.
+      for(const node of [head,footer,content])focusWatch.observe(node,{childList:true});
+      focusWatch.observe(signal,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+      focusWatch.observe(traffic,{attributes:true,attributeFilter:['data-traffic']});
+    }
+    const routed=traffic.parentNode===footer||traffic.parentNode===content;
+    if(guide.dataset.mwRouted!==String(routed))guide.dataset.mwRouted=String(routed);
+    guide.classList.add('mw-map-focus-v2');
+    // Keep the same elements and live event listeners. The renderer can move traffic
+    // back into the header on route loss or back into the footer on its next update.
+    if(details.open) {
+      if(routed&&traffic.parentNode!==content)content.prepend(traffic);
+      if(alt.parentNode!==content)content.insertBefore(alt,content.firstChild?.nextSibling??null);
+      if(voice.parentNode!==content)content.insertBefore(voice,content.querySelector('label')||null);
+    } else {
+      if(traffic.parentNode===content)summary.after(traffic);
+      if(alt.parentNode===content)footer.insertBefore(alt,details);
+      if(voice.parentNode===content)footer.insertBefore(voice,details);
+    }
+    let badge=summary.querySelector('[data-mw-traffic-glance]');
+    if(routed && !signal.hidden && signal.textContent.trim()) {
+      if(!badge){badge=document.createElement('span');badge.dataset.mwTrafficGlance='';summary.append(badge);}
+      if(badge.textContent!==signal.textContent)badge.textContent=signal.textContent;
+      if(badge.dataset.traffic!==traffic.dataset.traffic)badge.dataset.traffic=traffic.dataset.traffic;
+    } else badge?.remove();
+  }
+  document.addEventListener('toggle',e=>{if(e.target.matches?.('.mw-options'))enqueue();},true);
   const required = ['app','driverTop','driverQuick','driverStatusRow','driverStatus','driverPanel','driverGrip','driverScroll','driverActions','mapStage','safetyShield'];
   const enqueue = () => {
     if (!frame) frame = requestAnimationFrame(sync);
@@ -30,6 +88,7 @@
       document.body.classList.contains('mw-driver-navigation');
     if (!compact) {
       if (active) {
+        resetFocus();
         document.body.classList.remove('mw-compact-trip-overlay');
         if (status && top?.contains(status) && statusParent?.isConnected) statusParent.append(status);
         if (shield && app?.contains(shield) && shieldParent?.isConnected && !app.hidden) {
@@ -52,7 +111,7 @@
       shieldParent=shield.parentNode;
       active=true;
       resizeObserver=new ResizeObserver(enqueue);
-      for (const node of [panel,grip,actions,top]) resizeObserver.observe(node);
+      for (const node of [panel,grip,actions,top,map]) resizeObserver.observe(node);
     }
     if (status.parentNode!==top) top.insertBefore(status,quick);
     if (shield.parentNode!==app) app.append(shield);
@@ -67,8 +126,9 @@
     if(grip.getAttribute('aria-label')!==text) grip.setAttribute('aria-label',text);
     if(grip.getAttribute('aria-expanded')!==String(expanded)) grip.setAttribute('aria-expanded',String(expanded));
     document.body.classList.add('mw-compact-trip-overlay');
+    syncFocus(map);
     const bar=Math.ceil(grip.getBoundingClientRect().height+actions.getBoundingClientRect().height+panel.offsetHeight-panel.clientHeight);
-    const measure=[bar,innerWidth,innerHeight].join(':');
+    const measure=[bar,innerWidth,innerHeight,map.querySelector('#map')?.clientHeight].join(':');
     if(measure!==lastMeasure){
       lastMeasure=measure;
       app.style.setProperty('--driver-ride-bar-height',bar+'px');

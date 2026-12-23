@@ -209,6 +209,73 @@ def run(playwright):
                     page.screenshot(path=str(shots / (name + "-" + str(width) + ".png")), full_page=True)
             print("PASS", name, "four responsive viewports, actions, dock, SOS, notifications")
 
+        # Routed active-trip regression using the real map renderer, but fully synthetic data.
+        page.set_viewport_size({"width": 390, "height": 844})
+        points = [[POINT[1], POINT[0]], [126.20755, POINT[0]], [126.20755, 6.9568]]
+        def route_body(pts, seconds):
+            return {"code": "Ok", "routes": [{"distance": 1600, "duration": seconds,
+                "geometry": {"coordinates": pts}, "legs": [{"steps": [
+                {"name": "Test Road", "distance": 1600, "duration": seconds,
+                 "maneuver": {"type": "depart", "location": pts[0]}},
+                {"name": "", "distance": 0, "duration": 0,
+                 "maneuver": {"type": "arrive", "location": pts[-1]}}]}]}]}
+        first=route_body(points,360)
+        second=route_body([points[0],[POINT[1],6.9568],points[-1]],420)
+        ts=int(time.time()*1000)
+        routing={"status":"ready","tripId":ride["id"],"stage":4,"provider":"tomtom",
+                 "trafficAware":True,"trafficSource":"live","trafficOptimized":True,
+                 "trafficDelaySeconds":120,"trafficSections":[{"startPointIndex":0,"endPointIndex":1,"magnitudeOfDelay":2}],
+                 "trafficUpdatedAt":ts,"generatedAt":ts,"freshUntil":ts+90000,"expiresAt":ts+600000,
+                 "revision":"map-focus-fixture","selectedIndex":0,"route":first,
+                 "alternatives":[{"index":0,"label":"Test Road","distance":1600,"duration":360,"deltaSeconds":0,"route":first},
+                    {"index":1,"label":"Test Bypass","distance":1600,"duration":420,"deltaSeconds":60,"route":second}]}
+        refresh({**online, "trip": {**ride, "s": 4, "routing": routing}})
+        page.evaluate("view.track({pos:[6.95012,126.21707],accuracy:8,heading:90,speed:6,at:Date.now(),remaining:30000},0)")
+        page.wait_for_selector(".mw-map-focus-v2[data-mw-routed=true] [data-mw-traffic-glance]")
+        assert not page.locator(".mw-traffic-status").is_visible()
+        assert not page.locator(".mw-voice").is_visible()
+        assert page.locator(".mw-alt-pill").count() == 2
+        assert page.locator("[data-mw-traffic-glance]").inner_text() == page.locator(".mw-signal").text_content()
+        # Compare the same routed state against the previous adapter's layout in a single frame.
+        comparison=page.evaluate("""() => {
+          const guide=document.querySelector('.mw-map-focus-v2'), map=document.querySelector('#map');
+          const height=map.getBoundingClientRect().height;
+          guide.classList.remove('mw-map-focus-v2');
+          const old=map.getBoundingClientRect().height;
+          guide.classList.add('mw-map-focus-v2');
+          return {height,old};
+        }""")
+        assert comparison["height"] >= comparison["old"] + 50, comparison
+        assert comparison["height"] >= 844 * .50, comparison
+        target_is_clear(page,".mw-options > summary")
+        target_is_clear(page,"#go")
+        page.evaluate("window.mapFocusVoice=document.querySelector('.mw-voice');window.mapFocusTraffic=document.querySelector('.mw-traffic-status')")
+        page.locator(".mw-options > summary").click()
+        page.wait_for_selector(".mw-options-content > .mw-traffic-status")
+        assert page.evaluate("mapFocusVoice===document.querySelector('.mw-voice') && mapFocusTraffic===document.querySelector('.mw-traffic-status')")
+        target_is_clear(page, ".mw-traffic-toggle", scroll=True)
+        old_toggle=page.locator(".mw-traffic-toggle").get_attribute("aria-pressed")
+        page.locator(".mw-traffic-toggle").click()
+        assert page.locator(".mw-traffic-toggle").get_attribute("aria-pressed") != old_toggle
+        page.locator(".mw-traffic-toggle").click()
+        target_is_clear(page,".mw-traffic-legend-btn",scroll=True)
+        page.locator(".mw-traffic-legend-btn").click()
+        assert page.locator(".mw-traffic-legend-popover").is_visible()
+        page.keyboard.press("Escape")
+        # Original alternative, voice and route refresh elements remain reachable.
+        if page.locator(".mw-options").get_attribute("open") is None:
+            page.locator(".mw-options > summary").click()
+        page.wait_for_selector(".mw-options-content > .mw-voice")
+        target_is_clear(page,".mw-voice",scroll=True)
+        target_is_clear(page,".mw-alt-pill:nth-child(2)",scroll=True)
+        page.locator(".mw-options").evaluate("e=>e.open=false")
+        page.wait_for_function("document.querySelector('.mw-voice').parentElement.classList.contains('mw-navfooter')")
+        assert page.locator(".mw-traffic-status").is_hidden()
+        assert page.locator(".mw-voice").is_hidden()
+        print("PASS map-first routed trip: map height",comparison["height"],"vs",comparison["old"],"px; original traffic, voice, alternatives retained")
+        if os.environ.get("MW_DRIVER_SHOTS"):
+            page.screenshot(path=str(Path(os.environ["MW_DRIVER_SHOTS"])/"map-first-routed.png"))
+
         # The expanded panel must keep emergency and primary actions accessible.
         for width, height in ((390, 844), (320, 568)):
             page.set_viewport_size({"width": width, "height": height})
