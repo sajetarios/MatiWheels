@@ -19,6 +19,9 @@ jobs:
       - run: |
           node driver-overlay/build-worker.mjs
           node driver-overlay/test-worker.mjs
+          node driver-overlay/build-attachment.mjs
+          node driver-overlay/test-attachment.mjs
+          git diff --exit-code -- driver-overlay/driver-compact-adapter.js
       - run: npm ci
       - run: npm test
       - run: python driver-overlay/prepare-fixture.py
