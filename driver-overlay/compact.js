@@ -25,6 +25,7 @@
       }
       summary?.querySelector('[data-mw-traffic-glance]')?.remove();
     }
+    focusGuide.querySelector('[data-mw-close-legend]')?.remove();
     focusGuide.classList.remove('mw-map-focus-v2');
     delete focusGuide.dataset.mwRouted;
     focusWatch?.disconnect(); focusWatch=null; focusGuide=null;
@@ -45,6 +46,16 @@
       for(const node of [head,footer,content])focusWatch.observe(node,{childList:true});
       focusWatch.observe(signal,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['hidden']});
       focusWatch.observe(traffic,{attributes:true,attributeFilter:['data-traffic']});
+    }
+    const legend=footer.querySelector('.mw-traffic-legend-popover');
+    if(legend&&!legend.querySelector('[data-mw-close-legend]')){
+      const close=document.createElement('button');close.type='button';close.dataset.mwCloseLegend='';
+      close.textContent='Close legend';
+      close.addEventListener('click',()=>{
+        if(!legend.hidden)traffic.querySelector('.mw-traffic-legend-btn')?.click();
+        details.querySelector('summary')?.focus({preventScroll:true});
+      });
+      legend.append(close);
     }
     const routed=traffic.parentNode===footer||traffic.parentNode===content;
     if(guide.dataset.mwRouted!==String(routed))guide.dataset.mwRouted=String(routed);

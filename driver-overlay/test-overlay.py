@@ -247,6 +247,7 @@ def run(playwright):
         }""")
         assert comparison["height"] >= comparison["old"] + 50, comparison
         assert comparison["height"] >= 844 * .50, comparison
+        print("PASS routed map height", comparison, flush=True)
         target_is_clear(page,".mw-options > summary")
         target_is_clear(page,"#go")
         page.evaluate("window.mapFocusVoice=document.querySelector('.mw-voice');window.mapFocusTraffic=document.querySelector('.mw-traffic-status')")
@@ -261,7 +262,9 @@ def run(playwright):
         target_is_clear(page,".mw-traffic-legend-btn",scroll=True)
         page.locator(".mw-traffic-legend-btn").click()
         assert page.locator(".mw-traffic-legend-popover").is_visible()
-        page.keyboard.press("Escape")
+        target_is_clear(page,"[data-mw-close-legend]",scroll=True)
+        page.locator("[data-mw-close-legend]").click()
+        assert page.locator(".mw-traffic-legend-popover").is_hidden()
         # Original alternative, voice and route refresh elements remain reachable.
         if page.locator(".mw-options").get_attribute("open") is None:
             page.locator(".mw-options > summary").click()

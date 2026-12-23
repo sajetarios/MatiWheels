@@ -149,3 +149,8 @@ body.mw-driver-home #driverGrip > :is([data-mw-compact-label], [data-mw-compact-
 @media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
   html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation][data-arrived=yes]:has(.mw-map-focus-v2) .mw-navhead { border: 2px solid #22c55e; }
 }
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 [data-mw-close-legend] {
+    min-height: 44px; width: 100%; margin-top: 8px; background: #b5d94c; color: #18211a; border-radius: 10px;
+  }
+}
