@@ -1886,6 +1886,13 @@ async function startLiveNavigation(){
    return true
   }
   const gps=navigator.geolocation
+  // The location watch may report poor accuracy before liveStart completes.
+  // Forward only the current signal state, never the inaccurate coordinates.
+  const reportWeak=()=>{
+   if(sharing!==s||!s.started||!s.weakAt||s.fix||s.weakReported||s.sending||Date.now()-s.weakAt>24000)return
+   s.weakReported=true
+   sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
+  }
   const accept=p=>{
    if(sharing!==s)return
    const now=Date.now(),{latitude,longitude,accuracy,heading,speed}=p.coords
@@ -1899,10 +1906,8 @@ async function startLiveNavigation(){
     const weak=accuracy>100
     liveMsg=weak?'Location too imprecise (±'+Math.ceil(p.coords.accuracy)+' m). Use a phone with precise location enabled. Required: ±100 m or better.':
       !inside(pos)?'Outside Mati City':'Waiting for better accuracy…'
-    if(weak&&s.started&&!s.weakReported&&!s.sending){
-     s.weakReported=true
-     sendLive(s,'liveCheck',{weak:true}).catch(()=>{s.weakReported=false})
-    }
+    s.weakAt=weak?time:0
+    reportWeak()
     refreshLive();return
    }
    if(s.fix){
@@ -1912,6 +1917,7 @@ async function startLiveNavigation(){
     if(dist>maxJump){liveMsg='Ignoring GPS jump · Waiting for steady signal…';renderLive();return}
    }
    if(!s.fix||pos[0]!==s.fix.pos[0]||pos[1]!==s.fix.pos[1])s.changedAt=time
+   s.weakAt=0
    s.fix={pos,time,accuracy}
    if(Number.isFinite(heading)&&heading>=0&&heading<360)s.fix.heading=heading
    if(Number.isFinite(speed)&&speed>=0&&speed<=85)s.fix.speed=speed
@@ -1964,6 +1970,7 @@ async function startLiveNavigation(){
   await sendLive(s,'liveStart')
   if(s!==sharing){sendLive(s,'liveStop').catch(()=>{});return false}
   s.started=true
+  reportWeak()
   refreshLive();stream(s)
   keepNavigationVisible(s)
   return true
