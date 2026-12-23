@@ -114,7 +114,7 @@ body.mw-driver-home #driverGrip > span { width: 34px; height: 4px; background: #
 body.mw-driver-home #driverScroll { min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: #65725d transparent; padding: 0 18px 8px; scroll-padding: 12px; }
 body.mw-driver-home #driverPanel[data-expanded=true] { height: calc(100dvh - var(--driver-top) - var(--driver-dock) - 18px); }
 body.mw-driver-home #driverPanel[data-expanded=true] #driverScroll { flex: 1; }
-body.mw-driver-home #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel:not([data-expanded=true]) { max-height: min(45dvh, max(128px, calc(100dvh - 388px - var(--driver-dock)))); }
+body.mw-driver-home #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel:not([data-expanded=true]) { max-height: min(30dvh, max(128px, calc(100dvh - 388px - var(--driver-dock)))); }
 body.mw-driver-home #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel[data-expanded=true] { max-height: calc(100dvh - 320px - var(--driver-dock)); }
 body.mw-driver-home #driverVehicleTag { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #aebeac; line-height: 1.2; }
 body.mw-driver-home #driverVehicleTag > span:first-child { display: flex; }
@@ -274,4 +274,24 @@ html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfoo
   max-height: min(calc(100cqh - 16px), calc(100dvh - 154px - env(safe-area-inset-top)));
   overflow-y: auto;
   z-index: 2;
+}
+
+/* Portrait phone trip view: keep every map control in its own space. */
+@media (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfooter { max-height: max(56px, min(42cqh, 100cqh - 170px)); }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-maneuver { padding: 8px 10px; }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-instruction { font-size: 16px; }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-camera-control { margin-bottom: 6px; }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-guide .mw-drive { min-height: 40px; padding: 6px 12px; font-size: 13px; }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-dim-toggle { top: auto !important; right: auto !important; left: 138px; bottom: 6px; min-height: 40px; }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .leaflet-control-zoom { display: none; }
+  /* The footer scrolls, so the legend opens over the map instead of inside it. */
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfooter .mw-traffic-legend-popover {
+    position: fixed;
+    inset: auto 8px calc(var(--driver-panel-height) + var(--driver-dock) + 8px) 8px;
+    width: auto;
+    max-height: calc(100cqh - 16px);
+    overflow-y: auto;
+    z-index: 3;
+  }
 }
