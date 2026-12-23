@@ -1,0 +1,3664 @@
+{
+  "snapshot": "20261214_190122_pt",
+  "archive": "maps/mati.pmtiles",
+  "license": "ODbL 1.0",
+  "added": [
+    {
+      "id": 418,
+      "name": "Mati Airport",
+      "layer": "aerodrome_label",
+      "featureId": 9172637702,
+      "zoom": 14,
+      "coordinate": [
+        6.949565,
+        126.2731
+      ],
+      "sourceLabel": "Mati Airport",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 419,
+      "name": "Guang-Guang Mangrove Park",
+      "layer": "park",
+      "featureId": 12030734912,
+      "zoom": 14,
+      "coordinate": [
+        6.915467,
+        126.261771
+      ],
+      "sourceLabel": "Guang-Guang Mangrove Park",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 420,
+      "name": "Rizal Extension",
+      "layer": "transportation_name",
+      "featureId": 8102015950,
+      "zoom": 14,
+      "coordinate": [
+        6.957493,
+        126.213014
+      ],
+      "sourceLabel": "Rizal Extension",
+      "routeReference": "74",
+      "routeName": "President Diosdado P. Macapagal Highway",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 421,
+      "name": "Rizal Street",
+      "layer": "transportation_name",
+      "featureId": 2975241680,
+      "zoom": 14,
+      "coordinate": [
+        6.952914,
+        126.217166
+      ],
+      "sourceLabel": "Rizal Street",
+      "routeReference": "74",
+      "routeName": "President Diosdado P. Macapagal Highway",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    },
+    {
+      "id": 422,
+      "name": "Limatoc Street",
+      "layer": "transportation_name",
+      "featureId": 8102016150,
+      "zoom": 14,
+      "coordinate": [
+        6.950422,
+        126.223254
+      ],
+      "sourceLabel": "Limatoc Street",
+      "routeReference": "74",
+      "routeName": "President Diosdado P. Macapagal Highway",
+      "pin": "Representative map point, not a verified vehicle entrance"
+    }
+  ],
+  "aliases": [
+    {
+      "names": [
+        "City Hall",
+        "Mati City Hall"
+      ],
+      "basis": "Matching source POI within 6 m of the preserved legacy pin"
+    },
+    {
+      "names": [
+        "Bus Terminal",
+        "Mati Bus Terminal"
+      ],
+      "basis": "Matching source POI at the preserved legacy pin"
+    },
+    {
+      "names": [
+        "Subangan",
+        "Davao Oriental Provincial Museum"
+      ],
+      "canonicalId": 377,
+      "retainedAliasId": 111,
+      "basis": "One provincial museum appears under two names within 90 m in the source map. Provincial government museum identity confirmed by the Philippine Information Agency.",
+      "source": "https://pia.gov.ph/news/museums-in-davao-region-reopen/"
+    }
+  ],
+  "external": [
+    {
+      "id": 423,
+      "name": "Purok Fairview · Riverside, Barangay Central",
+      "coordinate": [
+        6.9649875,
+        126.199140625
+      ],
+      "sourceType": "Public place listing, not an OpenStreetMap-derived location",
+      "listingName": "PUROK FAIRVIEW",
+      "placeId": "ChIJ78dnAxrJ-zIRxRQsAvqUkyI",
+      "listingAddress": "X57X+XMR, Prk. Fairview Riverside, City of Mati, Davao Oriental, Philippines",
+      "fullPlusCode": "6QR8X57X+XMR",
+      "coordinateMethod": "Center of the listing Plus Code, recovered with Mati as the reference locality; the source pin is not moved",
+      "localitySources": [
+        "https://rmn.ph/babaeng-pusher-gibiyaan-sa-kapuyo-atol-sa-buy-bust/",
+        "https://www.jecpp.org/regions/mindanao/southern-mindanao/efc-mati/"
+      ],
+      "nearbyMapRoad": {
+        "archive": "maps/mati.pmtiles",
+        "layer": "transportation",
+        "zoom": 14,
+        "featureId": 2672092530,
+        "class": "minor",
+        "distanceMetres": 3,
+        "note": "Map proximity only; does not verify a named street or vehicle entrance"
+      },
+      "pin": "Representative neighborhood map point, confirm the exact stop with the passenger"
+    }
+  ],
+  "osm26Barangays": {
+    "extractedAt": "2026-12-20",
+    "source": "OpenStreetMap via Overpass API (https://overpass-api.de/api/interpreter)",
+    "license": "ODbL 1.0",
+    "previousCount": 424,
+    "addedCount": 261,
+    "totalCount": 685,
+    "barangaysCovered": 26,
+    "entries": [
+      {
+        "id": 424,
+        "name": "Badas Barangay Health Station",
+        "barangay": "Badas",
+        "barangayId": 1102509001,
+        "coordinate": [
+          6.932984,
+          126.180625
+        ],
+        "category": "Clinic",
+        "osm": "node/2184963219"
+      },
+      {
+        "id": 425,
+        "name": "Dairy Box",
+        "barangay": "Badas",
+        "barangayId": 1102509001,
+        "coordinate": [
+          6.94455,
+          126.188275
+        ],
+        "category": "General",
+        "osm": "way/1318053287"
+      },
+      {
+        "id": 426,
+        "name": "Everjoy Resort",
+        "barangay": "Badas",
+        "barangayId": 1102509001,
+        "coordinate": [
+          6.940192,
+          126.189877
+        ],
+        "category": "Resort",
+        "osm": "node/2184963230"
+      },
+      {
+        "id": 427,
+        "name": "President Diosdado P. Macapagal Highway · Badas",
+        "barangay": "Badas",
+        "barangayId": 1102509001,
+        "coordinate": [
+          6.939066,
+          126.18719
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1337657060",
+        "aliases": [
+          "Surigao-Davao Coastal Road",
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 428,
+        "name": "24-Sea-7 Store",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.884087,
+          126.31304
+        ],
+        "category": "Convenience",
+        "osm": "node/12617724701"
+      },
+      {
+        "id": 429,
+        "name": "Alberto V. Ravelo Elementary School",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.872323,
+          126.307698
+        ],
+        "category": "School",
+        "osm": "way/651370454"
+      },
+      {
+        "id": 430,
+        "name": "Aman Sinaya",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.885395,
+          126.311628
+        ],
+        "category": "Resort",
+        "osm": "node/13602343401"
+      },
+      {
+        "id": 431,
+        "name": "Bagong Silang · Bobon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.839299,
+          126.338801
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12624527658",
+        "aliases": [
+          "Purok Bagong Silang"
+        ]
+      },
+      {
+        "id": 432,
+        "name": "Banahaw",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.856168,
+          126.335596
+        ],
+        "category": "Hamlet",
+        "osm": "node/12624527656",
+        "aliases": [
+          "Sitio Banahaw",
+          "Purok Banahaw"
+        ]
+      },
+      {
+        "id": 433,
+        "name": "Bangonay",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.882603,
+          126.310273
+        ],
+        "category": "Hamlet",
+        "osm": "node/10600159687",
+        "aliases": [
+          "Sitio Bangonay"
+        ]
+      },
+      {
+        "id": 434,
+        "name": "Blue Bless Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.875895,
+          126.287982
+        ],
+        "category": "Resort",
+        "osm": "way/392384602"
+      },
+      {
+        "id": 435,
+        "name": "Bobon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.868357,
+          126.32643
+        ],
+        "category": "Village",
+        "osm": "node/6108343130",
+        "aliases": [
+          "Barangay Bobon"
+        ]
+      },
+      {
+        "id": 436,
+        "name": "Bobon Barangay Hall",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.869286,
+          126.325708
+        ],
+        "category": "Townhall",
+        "osm": "node/6108342939"
+      },
+      {
+        "id": 437,
+        "name": "Cinco Masao Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.866398,
+          126.297788
+        ],
+        "category": "Resort",
+        "osm": "way/651370455"
+      },
+      {
+        "id": 438,
+        "name": "Dahican-Lawigan Road · Bobon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.882826,
+          126.286363
+        ],
+        "category": "Street · approximate",
+        "osm": "way/993869708"
+      },
+      {
+        "id": 439,
+        "name": "Dita 1",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.870455,
+          126.298989
+        ],
+        "category": "Hamlet",
+        "osm": "node/13851167591",
+        "aliases": [
+          "Sitio Dita",
+          "Purok Dita 1"
+        ]
+      },
+      {
+        "id": 440,
+        "name": "Dita 2",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.869462,
+          126.29496
+        ],
+        "category": "Hamlet",
+        "osm": "node/12624527653",
+        "aliases": [
+          "Sitio Dita",
+          "Purok Dita 2"
+        ]
+      },
+      {
+        "id": 441,
+        "name": "Don Mariano",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.867787,
+          126.328558
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12624527659",
+        "aliases": [
+          "Purok Don Mariano"
+        ]
+      },
+      {
+        "id": 442,
+        "name": "Gregorio Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.867635,
+          126.296554
+        ],
+        "category": "Resort",
+        "osm": "way/651370456"
+      },
+      {
+        "id": 443,
+        "name": "Kakomi",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.890682,
+          126.304628
+        ],
+        "category": "Guest house",
+        "osm": "node/10718510422"
+      },
+      {
+        "id": 444,
+        "name": "Kommunity Cafe",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.897271,
+          126.295533
+        ],
+        "category": "Cafe",
+        "osm": "node/12612298201"
+      },
+      {
+        "id": 445,
+        "name": "Kubo sa Dahican",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.902894,
+          126.290254
+        ],
+        "category": "Resort",
+        "osm": "way/651370450"
+      },
+      {
+        "id": 446,
+        "name": "Kumintang",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.882617,
+          126.315383
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/10600164651",
+        "aliases": [
+          "Purok Kumintang"
+        ]
+      },
+      {
+        "id": 447,
+        "name": "Libodon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.842515,
+          126.337838
+        ],
+        "category": "Hamlet",
+        "osm": "node/12624527657",
+        "aliases": [
+          "Sitio Libodon"
+        ]
+      },
+      {
+        "id": 448,
+        "name": "Libodon Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.842656,
+          126.346086
+        ],
+        "category": "Resort",
+        "osm": "node/12684833316"
+      },
+      {
+        "id": 449,
+        "name": "Lower Cogon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.871795,
+          126.304321
+        ],
+        "category": "Hamlet",
+        "osm": "node/9024210882",
+        "aliases": [
+          "Sitio Lower Cogon",
+          "Purok Lower Cogon"
+        ]
+      },
+      {
+        "id": 450,
+        "name": "Madasigon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.86968,
+          126.326034
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9024225209",
+        "aliases": [
+          "Purok Madasigon"
+        ]
+      },
+      {
+        "id": 451,
+        "name": "Magooz Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.885064,
+          126.313258
+        ],
+        "category": "Resort",
+        "osm": "node/13607307602"
+      },
+      {
+        "id": 452,
+        "name": "Malinawon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.86637,
+          126.325959
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12624527655",
+        "aliases": [
+          "Purok Malinawon"
+        ]
+      },
+      {
+        "id": 453,
+        "name": "Manggahon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.873509,
+          126.319218
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/13851167586",
+        "aliases": [
+          "Purok Manggahon"
+        ]
+      },
+      {
+        "id": 454,
+        "name": "Mangulibas-Lower Shanghay Road",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.862388,
+          126.316008
+        ],
+        "category": "Street · approximate",
+        "osm": "way/198885220"
+      },
+      {
+        "id": 455,
+        "name": "Masao",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.866016,
+          126.300209
+        ],
+        "category": "Hamlet",
+        "osm": "node/6578574235",
+        "aliases": [
+          "Sitio Masao"
+        ]
+      },
+      {
+        "id": 456,
+        "name": "Nino's Beach House",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.897852,
+          126.29528
+        ],
+        "category": "Resort",
+        "osm": "node/6108342935"
+      },
+      {
+        "id": 457,
+        "name": "Panaghiusa · Bobon",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.870119,
+          126.322995
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12624527654",
+        "aliases": [
+          "Purok Panaghiusa"
+        ]
+      },
+      {
+        "id": 458,
+        "name": "Pinanpanan Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.871687,
+          126.291182
+        ],
+        "category": "Resort",
+        "osm": "way/651370457"
+      },
+      {
+        "id": 459,
+        "name": "Pitugo",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.879493,
+          126.287059
+        ],
+        "category": "Hamlet",
+        "osm": "node/6564523543",
+        "aliases": [
+          "Sitio Pitugo"
+        ]
+      },
+      {
+        "id": 460,
+        "name": "Polong's Campsite",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.897433,
+          126.295868
+        ],
+        "category": "Guest house",
+        "osm": "node/12612358301"
+      },
+      {
+        "id": 461,
+        "name": "Resurreccion Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.872648,
+          126.290333
+        ],
+        "category": "Resort",
+        "osm": "way/651370458"
+      },
+      {
+        "id": 462,
+        "name": "Sand Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.906814,
+          126.289941
+        ],
+        "category": "Resort",
+        "osm": "node/10794818205"
+      },
+      {
+        "id": 463,
+        "name": "Subangan Tides Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.899917,
+          126.292429
+        ],
+        "category": "Resort",
+        "osm": "node/14211643801"
+      },
+      {
+        "id": 464,
+        "name": "Surf's Up",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.897746,
+          126.295418
+        ],
+        "category": "Guest house",
+        "osm": "node/10718191274"
+      },
+      {
+        "id": 465,
+        "name": "The Amery Luxury Palm Villas",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.887302,
+          126.3089
+        ],
+        "category": "Guest house",
+        "osm": "node/11710954769"
+      },
+      {
+        "id": 466,
+        "name": "Tower 11",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.897352,
+          126.295423
+        ],
+        "category": "Guest house",
+        "osm": "node/12612298203",
+        "aliases": [
+          "Tower 11 Mati Surf Hotel"
+        ]
+      },
+      {
+        "id": 467,
+        "name": "Wax Surf",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.883745,
+          126.315474
+        ],
+        "category": "Cafe",
+        "osm": "node/10796634506"
+      },
+      {
+        "id": 468,
+        "name": "Wind and Waves Beach Resort",
+        "barangay": "Bobon",
+        "barangayId": 1102509002,
+        "coordinate": [
+          6.882852,
+          126.317111
+        ],
+        "category": "Guest house",
+        "osm": "way/1136492847"
+      },
+      {
+        "id": 469,
+        "name": "Bangkal",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.006537,
+          126.224778
+        ],
+        "category": "Hamlet",
+        "osm": "node/11839316375",
+        "aliases": [
+          "Sitio Bangkal"
+        ]
+      },
+      {
+        "id": 470,
+        "name": "Buso",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.009917,
+          126.236981
+        ],
+        "category": "Village",
+        "osm": "node/6106601793",
+        "aliases": [
+          "Barangay Buso"
+        ]
+      },
+      {
+        "id": 471,
+        "name": "Buso Elementary School",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.007589,
+          126.236078
+        ],
+        "category": "School",
+        "osm": "way/651144070"
+      },
+      {
+        "id": 472,
+        "name": "Buso National High School",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.008482,
+          126.236745
+        ],
+        "category": "School",
+        "osm": "way/975158775"
+      },
+      {
+        "id": 473,
+        "name": "Casunogan",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.024958,
+          126.258193
+        ],
+        "category": "Hamlet",
+        "osm": "node/9024281364",
+        "aliases": [
+          "Casunugan",
+          "Sitio Casunogan"
+        ]
+      },
+      {
+        "id": 474,
+        "name": "Casunogan Elemenrary School",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.024882,
+          126.257753
+        ],
+        "category": "School",
+        "osm": "way/975156533"
+      },
+      {
+        "id": 475,
+        "name": "Centro · Buso",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.008563,
+          126.237599
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9024307763",
+        "aliases": [
+          "Purok Centro"
+        ]
+      },
+      {
+        "id": 476,
+        "name": "Madungganon",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.007556,
+          126.222845
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/8023263426",
+        "aliases": [
+          "Purok Madungganon"
+        ]
+      },
+      {
+        "id": 477,
+        "name": "Malipayon",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          6.991979,
+          126.246918
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/11839244414",
+        "aliases": [
+          "Purok Malipayon"
+        ]
+      },
+      {
+        "id": 478,
+        "name": "Mati-Maragusan Road · Buso",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.007731,
+          126.232611
+        ],
+        "category": "Street · approximate",
+        "osm": "way/975159462"
+      },
+      {
+        "id": 479,
+        "name": "Panaghiusa · Buso",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.006748,
+          126.226285
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/11839316374",
+        "aliases": [
+          "Purok Panaghiusa"
+        ]
+      },
+      {
+        "id": 480,
+        "name": "Sampaguita · Buso",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.005084,
+          126.237195
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9024299107",
+        "aliases": [
+          "Purok Sampaguita"
+        ]
+      },
+      {
+        "id": 481,
+        "name": "Tagbinonga Road · Buso",
+        "barangay": "Buso",
+        "barangayId": 1102509003,
+        "coordinate": [
+          7.011678,
+          126.230019
+        ],
+        "category": "Street · approximate",
+        "osm": "way/699239982"
+      },
+      {
+        "id": 482,
+        "name": "Cabuaya",
+        "barangay": "Cabuaya",
+        "barangayId": 1102509004,
+        "coordinate": [
+          6.51918,
+          126.215377
+        ],
+        "category": "Village",
+        "osm": "node/6133925485",
+        "aliases": [
+          "Barangay Cabuaya"
+        ]
+      },
+      {
+        "id": 483,
+        "name": "Cabuaya Integrated School",
+        "barangay": "Cabuaya",
+        "barangayId": 1102509004,
+        "coordinate": [
+          6.51887,
+          126.216153
+        ],
+        "category": "School",
+        "osm": "way/756115309",
+        "aliases": [
+          "Cabuaya Elementary School"
+        ]
+      },
+      {
+        "id": 484,
+        "name": "Angel Funeral Homes",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.946305,
+          126.226649
+        ],
+        "category": "General",
+        "osm": "node/3014171125"
+      },
+      {
+        "id": 485,
+        "name": "Cebuana Lhuillier",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.956176,
+          126.207494
+        ],
+        "category": "General",
+        "osm": "node/14213238941",
+        "aliases": [
+          "Cebuana"
+        ]
+      },
+      {
+        "id": 486,
+        "name": "Don Enrique Lopez Street · Central",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.955682,
+          126.215482
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1161284833"
+      },
+      {
+        "id": 487,
+        "name": "Lotto",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.957809,
+          126.207681
+        ],
+        "category": "General",
+        "osm": "node/14213238926"
+      },
+      {
+        "id": 488,
+        "name": "Mati Diversion Road · Central",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.961995,
+          126.206059
+        ],
+        "category": "Street · approximate",
+        "osm": "way/840760235",
+        "aliases": [
+          "Diversion Road"
+        ]
+      },
+      {
+        "id": 489,
+        "name": "MJL Tire Supply",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.957646,
+          126.20859
+        ],
+        "category": "General",
+        "osm": "node/14213238928"
+      },
+      {
+        "id": 490,
+        "name": "Pacifica Agrivet Supplies",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.956788,
+          126.206673
+        ],
+        "category": "General",
+        "osm": "node/14213238931"
+      },
+      {
+        "id": 491,
+        "name": "Palawan Pawnshop",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.956148,
+          126.207171
+        ],
+        "category": "General",
+        "osm": "node/14213238935"
+      },
+      {
+        "id": 492,
+        "name": "PMC Agrivet Supply",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.956192,
+          126.207284
+        ],
+        "category": "General",
+        "osm": "node/14213238938"
+      },
+      {
+        "id": 493,
+        "name": "President Diosdado P. Macapagal Highway · Central",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.96004,
+          126.204234
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1316384766",
+        "aliases": [
+          "Surigao-Davao Coastal Road",
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 494,
+        "name": "RCHA",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.949842,
+          126.22546
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/1376356034"
+      },
+      {
+        "id": 495,
+        "name": "Shellane",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.950631,
+          126.222009
+        ],
+        "category": "General",
+        "osm": "node/1192139719"
+      },
+      {
+        "id": 496,
+        "name": "Sherryton's Tailor",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.947686,
+          126.225609
+        ],
+        "category": "General",
+        "osm": "node/7476019085"
+      },
+      {
+        "id": 497,
+        "name": "Villa Funeraria",
+        "barangay": "Central",
+        "barangayId": 1102509005,
+        "coordinate": [
+          6.955843,
+          126.214973
+        ],
+        "category": "General",
+        "osm": "node/3946987461"
+      },
+      {
+        "id": 498,
+        "name": "Anaw",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.96422,
+          126.163563
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/13930453653",
+        "aliases": [
+          "Purok Anaw"
+        ]
+      },
+      {
+        "id": 499,
+        "name": "Barobo",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.980496,
+          126.158838
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/13930453652",
+        "aliases": [
+          "Purok Barobo"
+        ]
+      },
+      {
+        "id": 500,
+        "name": "Bulacan",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.987798,
+          126.15113
+        ],
+        "category": "Hamlet",
+        "osm": "node/8023262147"
+      },
+      {
+        "id": 501,
+        "name": "Culian Barangay Hall",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.971152,
+          126.162675
+        ],
+        "category": "Townhall",
+        "osm": "way/1448299602"
+      },
+      {
+        "id": 502,
+        "name": "Culian Covered Court",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.970911,
+          126.162607
+        ],
+        "category": "Sports centre",
+        "osm": "way/972176410"
+      },
+      {
+        "id": 503,
+        "name": "Culian Integrated School",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.976289,
+          126.162163
+        ],
+        "category": "School",
+        "osm": "way/926538745",
+        "aliases": [
+          "Culian Elementary School"
+        ]
+      },
+      {
+        "id": 504,
+        "name": "Culian-Sanghay Road",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.985015,
+          126.155813
+        ],
+        "category": "Street · approximate",
+        "osm": "way/860835120",
+        "aliases": [
+          "Badas-Culian-Sanghay Road"
+        ]
+      },
+      {
+        "id": 505,
+        "name": "Kandarong",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.978486,
+          126.159036
+        ],
+        "category": "Hamlet",
+        "osm": "node/13930536698",
+        "aliases": [
+          "Sitio Kandarong"
+        ]
+      },
+      {
+        "id": 506,
+        "name": "Mahogany",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.976075,
+          126.160395
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/13930453651",
+        "aliases": [
+          "Purok Mahogany"
+        ]
+      },
+      {
+        "id": 507,
+        "name": "Talisay · Culian",
+        "barangay": "Culian",
+        "barangayId": 1102509006,
+        "coordinate": [
+          6.988794,
+          126.151933
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/13930488691",
+        "aliases": [
+          "Purok Talisay"
+        ]
+      },
+      {
+        "id": 508,
+        "name": "Administration Building",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.932129,
+          126.25526
+        ],
+        "category": "University",
+        "osm": "way/1364904425"
+      },
+      {
+        "id": 509,
+        "name": "Airport Village",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.947531,
+          126.263276
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/208233527"
+      },
+      {
+        "id": 510,
+        "name": "Amihan sa Dahican",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.924052,
+          126.280129
+        ],
+        "category": "Resort",
+        "osm": "way/1386145661"
+      },
+      {
+        "id": 511,
+        "name": "Bahia Resort",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.883765,
+          126.278584
+        ],
+        "category": "Resort",
+        "osm": "node/6108343122"
+      },
+      {
+        "id": 512,
+        "name": "Bayview",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.94272,
+          126.250885
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/1177927293",
+        "aliases": [
+          "Bayview Subdivision"
+        ]
+      },
+      {
+        "id": 513,
+        "name": "BITM Building",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.931849,
+          126.253271
+        ],
+        "category": "University",
+        "osm": "way/1364904357"
+      },
+      {
+        "id": 514,
+        "name": "Botona Beach Resort",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.920955,
+          126.281212
+        ],
+        "category": "Resort",
+        "osm": "way/178445122"
+      },
+      {
+        "id": 515,
+        "name": "Casa Blanca Mati",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.885087,
+          126.277771
+        ],
+        "category": "Resort",
+        "osm": "node/6108343121"
+      },
+      {
+        "id": 516,
+        "name": "Cerati",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.942954,
+          126.244761
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/1177928023",
+        "aliases": [
+          "Cerati Subdivision"
+        ]
+      },
+      {
+        "id": 517,
+        "name": "Ciudad de Dahican",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.939019,
+          126.279559
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/1157152638"
+      },
+      {
+        "id": 518,
+        "name": "Civil Engineering",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.932658,
+          126.253488
+        ],
+        "category": "University",
+        "osm": "way/1364904354"
+      },
+      {
+        "id": 519,
+        "name": "Criminal Justice",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.93035,
+          126.255173
+        ],
+        "category": "University",
+        "osm": "way/1364904411"
+      },
+      {
+        "id": 520,
+        "name": "Dahican Surf Resort",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.92565,
+          126.28067
+        ],
+        "category": "Resort",
+        "osm": "node/6427841589"
+      },
+      {
+        "id": 521,
+        "name": "Davao Oriental State University",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.931631,
+          126.254675
+        ],
+        "category": "University",
+        "osm": "way/169926966",
+        "aliases": [
+          "Davao Oriental State College of Science and Technology",
+          "DOrSU"
+        ]
+      },
+      {
+        "id": 522,
+        "name": "DOrSU Hotel",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.930293,
+          126.254766
+        ],
+        "category": "Landmark",
+        "osm": "way/1364904410"
+      },
+      {
+        "id": 523,
+        "name": "Faculty of Agriculture and Life Sciences",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.931891,
+          126.254284
+        ],
+        "category": "University",
+        "osm": "way/1364904374"
+      },
+      {
+        "id": 524,
+        "name": "Faculty of Governance Business and Management",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.930143,
+          126.254451
+        ],
+        "category": "University",
+        "osm": "way/1450171332"
+      },
+      {
+        "id": 525,
+        "name": "Faculty of Nursing and Allied Health Sciences",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.93202,
+          126.254054
+        ],
+        "category": "University",
+        "osm": "way/1364904373"
+      },
+      {
+        "id": 526,
+        "name": "Graduate School",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.931021,
+          126.25378
+        ],
+        "category": "University",
+        "osm": "way/1364904394"
+      },
+      {
+        "id": 527,
+        "name": "Honorary Congressman Thelma Z. Almario Complex",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.930605,
+          126.254097
+        ],
+        "category": "University",
+        "osm": "way/1364904396"
+      },
+      {
+        "id": 528,
+        "name": "Information Technology",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.93214,
+          126.25336
+        ],
+        "category": "University",
+        "osm": "way/1364904356"
+      },
+      {
+        "id": 529,
+        "name": "Kanakbai",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.93089,
+          126.283418
+        ],
+        "category": "Resort",
+        "osm": "node/13606995901"
+      },
+      {
+        "id": 530,
+        "name": "La Cabaña Beachfront",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.921768,
+          126.280981
+        ],
+        "category": "Resort",
+        "osm": "way/1386145662"
+      },
+      {
+        "id": 531,
+        "name": "LNP Motor Parts",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.949149,
+          126.258512
+        ],
+        "category": "General",
+        "osm": "node/11689586671"
+      },
+      {
+        "id": 532,
+        "name": "Manghuinay",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.885514,
+          126.279688
+        ],
+        "category": "Hamlet",
+        "osm": "node/13851538874",
+        "aliases": [
+          "Purok Manghuinay"
+        ]
+      },
+      {
+        "id": 533,
+        "name": "Menzi Beach Park & Campsite",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.927485,
+          126.280853
+        ],
+        "category": "Resort",
+        "osm": "way/651370444"
+      },
+      {
+        "id": 534,
+        "name": "Orchard View Estates",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.937211,
+          126.272525
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/1211096848"
+      },
+      {
+        "id": 535,
+        "name": "President Diosdado P. Macapagal Highway · Dahican",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.943746,
+          126.247129
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1316357519",
+        "aliases": [
+          "Surigao-Davao Coastal Road",
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 536,
+        "name": "Pujada Estates",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.944263,
+          126.290842
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/1157156011"
+      },
+      {
+        "id": 537,
+        "name": "RaRa Beach Resort",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.934202,
+          126.300103
+        ],
+        "category": "Resort",
+        "osm": "node/11127520705"
+      },
+      {
+        "id": 538,
+        "name": "RB Apostol Agrivet Supply",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.949059,
+          126.25841
+        ],
+        "category": "General",
+        "osm": "node/11689586676"
+      },
+      {
+        "id": 539,
+        "name": "Sangguniang Panlalawigan Pickleball Court",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.946203,
+          126.257606
+        ],
+        "category": "Sports centre",
+        "osm": "way/972128867"
+      },
+      {
+        "id": 540,
+        "name": "Somewhere in Dahican",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.93105,
+          126.284069
+        ],
+        "category": "Resort",
+        "osm": "node/13606995802"
+      },
+      {
+        "id": 541,
+        "name": "Tavio's Dahican",
+        "barangay": "Dahican",
+        "barangayId": 1102509007,
+        "coordinate": [
+          6.923715,
+          126.28053
+        ],
+        "category": "Resort",
+        "osm": "way/651370448"
+      },
+      {
+        "id": 542,
+        "name": "Asuncion Rondina Perez Memorial School",
+        "barangay": "Danao",
+        "barangayId": 1102509008,
+        "coordinate": [
+          6.920082,
+          126.128465
+        ],
+        "category": "School",
+        "osm": "way/974882834",
+        "aliases": [
+          "Danao Elementary School"
+        ]
+      },
+      {
+        "id": 543,
+        "name": "Danao",
+        "barangay": "Danao",
+        "barangayId": 1102509008,
+        "coordinate": [
+          6.921055,
+          126.128305
+        ],
+        "category": "Village",
+        "osm": "node/6489400350",
+        "aliases": [
+          "Barangay Danao"
+        ]
+      },
+      {
+        "id": 544,
+        "name": "Bigue",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.907793,
+          126.163859
+        ],
+        "category": "Hamlet",
+        "osm": "node/8997763723",
+        "aliases": [
+          "Sitio Bigue"
+        ]
+      },
+      {
+        "id": 545,
+        "name": "Brigido Rodriguez, Sr. Elementary School",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.907557,
+          126.166964
+        ],
+        "category": "School",
+        "osm": "way/972177113"
+      },
+      {
+        "id": 546,
+        "name": "Dawan",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.899328,
+          126.15106
+        ],
+        "category": "Village",
+        "osm": "node/3014109333",
+        "aliases": [
+          "Barangay Dawan"
+        ]
+      },
+      {
+        "id": 547,
+        "name": "Dawan Central Elementary School",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.914493,
+          126.159633
+        ],
+        "category": "School",
+        "osm": "way/1451503141"
+      },
+      {
+        "id": 548,
+        "name": "Dawan Central Elementary School · Mangga, Dawan",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.897684,
+          126.150013
+        ],
+        "category": "School",
+        "osm": "way/297518527"
+      },
+      {
+        "id": 549,
+        "name": "Dawan National High School",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.896378,
+          126.149157
+        ],
+        "category": "School",
+        "osm": "way/972172764"
+      },
+      {
+        "id": 550,
+        "name": "Dawan-Mamali Road",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.893825,
+          126.155985
+        ],
+        "category": "Street · approximate",
+        "osm": "way/297518530",
+        "aliases": [
+          "Dawan-Mamali-Macambol-Magum-Cabuaya Road"
+        ]
+      },
+      {
+        "id": 551,
+        "name": "Libudon-Longcacob Road · Dawan",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.918697,
+          126.152173
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1266015533",
+        "aliases": [
+          "Libudon-Longcacob-Sanghay Road"
+        ]
+      },
+      {
+        "id": 552,
+        "name": "Nuestra Señora De La Guia Parish",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.897778,
+          126.152604
+        ],
+        "category": "Place of worship",
+        "osm": "way/972173603"
+      },
+      {
+        "id": 553,
+        "name": "Paciano A. Genon Elementary Memorial School",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.893271,
+          126.139083
+        ],
+        "category": "School",
+        "osm": "way/917738040",
+        "aliases": [
+          "Tagamot Elementary School"
+        ]
+      },
+      {
+        "id": 554,
+        "name": "President Diosdado P. Macapagal Highway · Dawan",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.893161,
+          126.134542
+        ],
+        "category": "Street · approximate",
+        "osm": "way/208169481",
+        "aliases": [
+          "Surigao-Davao Coastal Road",
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 555,
+        "name": "Santan · Dawan",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.895949,
+          126.150003
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/8997741934",
+        "aliases": [
+          "Purok Santan"
+        ]
+      },
+      {
+        "id": 556,
+        "name": "Tagamot",
+        "barangay": "Dawan",
+        "barangayId": 1102509009,
+        "coordinate": [
+          6.891271,
+          126.138711
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/8997742023",
+        "aliases": [
+          "Sitio Tagamot"
+        ]
+      },
+      {
+        "id": 557,
+        "name": "Surigao-Davao Coastal Road · Don Enrique Lopez",
+        "barangay": "Don Enrique Lopez",
+        "barangayId": 1102509010,
+        "coordinate": [
+          6.96933,
+          126.304486
+        ],
+        "category": "Street · approximate",
+        "osm": "way/178425373",
+        "aliases": [
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 558,
+        "name": "Boy-Au Motoshop",
+        "barangay": "Don Martin Marundan",
+        "barangayId": 1102509011,
+        "coordinate": [
+          6.946457,
+          126.255297
+        ],
+        "category": "General",
+        "osm": "node/13604633802"
+      },
+      {
+        "id": 559,
+        "name": "President Diosdado P. Macapagal Highway · Don Martin Marundan",
+        "barangay": "Don Martin Marundan",
+        "barangayId": 1102509011,
+        "coordinate": [
+          6.944554,
+          126.251636
+        ],
+        "category": "Street · approximate",
+        "osm": "way/810239208",
+        "aliases": [
+          "Surigao-Davao Coastal Road",
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 560,
+        "name": "Ridge Homes",
+        "barangay": "Don Martin Marundan",
+        "barangayId": 1102509011,
+        "coordinate": [
+          6.97136,
+          126.257664
+        ],
+        "category": "Neighbourhood",
+        "osm": "way/1275071931",
+        "aliases": [
+          "Mati Ridge Homes"
+        ]
+      },
+      {
+        "id": 561,
+        "name": "Surigao-Davao Coastal Road · Don Martin Marundan",
+        "barangay": "Don Martin Marundan",
+        "barangayId": 1102509011,
+        "coordinate": [
+          6.962922,
+          126.293496
+        ],
+        "category": "Street · approximate",
+        "osm": "way/178425372",
+        "aliases": [
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 562,
+        "name": "Cangusan Elementary School",
+        "barangay": "Don Salvador Lopez, Sr.",
+        "barangayId": 1102509012,
+        "coordinate": [
+          7.07755,
+          126.257757
+        ],
+        "category": "School",
+        "osm": "way/975161216"
+      },
+      {
+        "id": 563,
+        "name": "Don Salvador Lopez Elementary School",
+        "barangay": "Don Salvador Lopez, Sr.",
+        "barangayId": 1102509012,
+        "coordinate": [
+          7.0078,
+          126.284493
+        ],
+        "category": "School",
+        "osm": "way/905678373"
+      },
+      {
+        "id": 564,
+        "name": "Don Salvador Lopez National High School",
+        "barangay": "Don Salvador Lopez, Sr.",
+        "barangayId": 1102509012,
+        "coordinate": [
+          7.007207,
+          126.285688
+        ],
+        "category": "School",
+        "osm": "way/651370481"
+      },
+      {
+        "id": 565,
+        "name": "Don Salvador Lopez Sr.",
+        "barangay": "Don Salvador Lopez, Sr.",
+        "barangayId": 1102509012,
+        "coordinate": [
+          7.00869,
+          126.284049
+        ],
+        "category": "Village",
+        "osm": "node/8085869727",
+        "aliases": [
+          "DSL",
+          "Barangay Don Salvador Lopez Sr.",
+          "Barangay Don Salvador Lopez, Sr."
+        ]
+      },
+      {
+        "id": 566,
+        "name": "Santa Cruz · Don Salvador Lopez, Sr.",
+        "barangay": "Don Salvador Lopez, Sr.",
+        "barangayId": 1102509012,
+        "coordinate": [
+          7.046298,
+          126.259217
+        ],
+        "category": "Hamlet",
+        "osm": "node/8085867501",
+        "aliases": [
+          "Sitio Santa Cruz"
+        ]
+      },
+      {
+        "id": 567,
+        "name": "Santa Cruz Elementary School",
+        "barangay": "Don Salvador Lopez, Sr.",
+        "barangayId": 1102509012,
+        "coordinate": [
+          7.045993,
+          126.258671
+        ],
+        "category": "School",
+        "osm": "way/926964130"
+      },
+      {
+        "id": 568,
+        "name": "Biao Beach",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.349254,
+          126.19781
+        ],
+        "category": "Guest house",
+        "osm": "node/9536157617"
+      },
+      {
+        "id": 569,
+        "name": "Cotcot",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.339374,
+          126.198637
+        ],
+        "category": "Hamlet",
+        "osm": "node/9557202697",
+        "aliases": [
+          "Sitio Cotcot"
+        ]
+      },
+      {
+        "id": 570,
+        "name": "Golden Beach Resort",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.343703,
+          126.197676
+        ],
+        "category": "Guest house",
+        "osm": "node/9536450817"
+      },
+      {
+        "id": 571,
+        "name": "Kojō Beach Resort",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.343079,
+          126.197727
+        ],
+        "category": "Guest house",
+        "osm": "node/9536161317"
+      },
+      {
+        "id": 572,
+        "name": "Lanca",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.355543,
+          126.198621
+        ],
+        "category": "Village",
+        "osm": "node/6133925484",
+        "aliases": [
+          "Langka",
+          "Barangay Lanca",
+          "Barangay Langka"
+        ]
+      },
+      {
+        "id": 573,
+        "name": "Lanca Integrated School",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.35638,
+          126.199002
+        ],
+        "category": "School",
+        "osm": "way/917862889",
+        "aliases": [
+          "Lanca Elementary School"
+        ]
+      },
+      {
+        "id": 574,
+        "name": "Langka-Luban-Cabuaya Road",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.34161,
+          126.193974
+        ],
+        "category": "Street · approximate",
+        "osm": "way/958165130"
+      },
+      {
+        "id": 575,
+        "name": "Oriental Reef Beach Resort",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.35373,
+          126.198022
+        ],
+        "category": "Guest house",
+        "osm": "node/9534119017"
+      },
+      {
+        "id": 576,
+        "name": "Purok 1 · Langka",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.354971,
+          126.198487
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9557202699"
+      },
+      {
+        "id": 577,
+        "name": "Purok 2 · Langka",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.342608,
+          126.197998
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9557202698"
+      },
+      {
+        "id": 578,
+        "name": "Royal Infinity Ray's Resort",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.344415,
+          126.197646
+        ],
+        "category": "Guest house",
+        "osm": "node/9536452517"
+      },
+      {
+        "id": 579,
+        "name": "SRD Water Refilling Station",
+        "barangay": "Langka",
+        "barangayId": 1102509013,
+        "coordinate": [
+          6.352094,
+          126.197744
+        ],
+        "category": "General",
+        "osm": "way/1035698198"
+      },
+      {
+        "id": 580,
+        "name": "7Up Suksukan Rock Formation",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.820123,
+          126.347873
+        ],
+        "category": "Viewpoint",
+        "osm": "node/11749299169"
+      },
+      {
+        "id": 581,
+        "name": "Antonino Vicentino Elementary School",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.801571,
+          126.327491
+        ],
+        "category": "School",
+        "osm": "way/651370471",
+        "aliases": [
+          "Lawigan Elementary School"
+        ]
+      },
+      {
+        "id": 582,
+        "name": "Batiano",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.812868,
+          126.299725
+        ],
+        "category": "Hamlet",
+        "osm": "node/8997577459",
+        "aliases": [
+          "Sitio Batiano"
+        ]
+      },
+      {
+        "id": 583,
+        "name": "Capitol",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.802647,
+          126.331357
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/11221858651",
+        "aliases": [
+          "Purok Capitol"
+        ]
+      },
+      {
+        "id": 584,
+        "name": "Dahican-Lawigan Road (6.8148, 126.2985)",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.814823,
+          126.298466
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1136348850",
+        "aliases": [
+          "Dahican-Lawigan-Bobon-Dahican Circumferential Road"
+        ]
+      },
+      {
+        "id": 585,
+        "name": "Dama de Noche",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.801061,
+          126.326308
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9024176706",
+        "aliases": [
+          "Purok Dama de Noche"
+        ]
+      },
+      {
+        "id": 586,
+        "name": "Dos",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.801016,
+          126.32491
+        ],
+        "category": "Hamlet",
+        "osm": "node/11221852972",
+        "aliases": [
+          "Sitio Dos"
+        ]
+      },
+      {
+        "id": 587,
+        "name": "Lawigan Barangay Hall",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.801066,
+          126.331365
+        ],
+        "category": "Townhall",
+        "osm": "way/975144818"
+      },
+      {
+        "id": 588,
+        "name": "Lawigan Covered Court",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.801523,
+          126.331251
+        ],
+        "category": "Sports centre",
+        "osm": "way/651370472"
+      },
+      {
+        "id": 589,
+        "name": "Lawigan National High School",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.808364,
+          126.30123
+        ],
+        "category": "School",
+        "osm": "way/651370469"
+      },
+      {
+        "id": 590,
+        "name": "Logbook",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.831009,
+          126.344208
+        ],
+        "category": "General",
+        "osm": "node/12619519501"
+      },
+      {
+        "id": 591,
+        "name": "Magcaliwag",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.804938,
+          126.310502
+        ],
+        "category": "Hamlet",
+        "osm": "node/11221854568",
+        "aliases": [
+          "Sitio Magcaliwag"
+        ]
+      },
+      {
+        "id": 592,
+        "name": "Mangingisda",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.815516,
+          126.298609
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12680409619",
+        "aliases": [
+          "Purok Mangingisda"
+        ]
+      },
+      {
+        "id": 593,
+        "name": "Pedro Malintad Elementary School",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.819131,
+          126.2955
+        ],
+        "category": "School",
+        "osm": "way/651370468"
+      },
+      {
+        "id": 594,
+        "name": "Prymm Beach Resort",
+        "barangay": "Lawigan",
+        "barangayId": 1102509015,
+        "coordinate": [
+          6.814963,
+          126.298161
+        ],
+        "category": "Resort",
+        "osm": "way/1369678082"
+      },
+      {
+        "id": 595,
+        "name": "Francisco Hinayon Elementary School",
+        "barangay": "Libudon",
+        "barangayId": 1102509016,
+        "coordinate": [
+          6.942075,
+          126.134268
+        ],
+        "category": "School",
+        "osm": "way/926536938",
+        "aliases": [
+          "Libudon Elementary School"
+        ]
+      },
+      {
+        "id": 596,
+        "name": "Libudon",
+        "barangay": "Libudon",
+        "barangayId": 1102509016,
+        "coordinate": [
+          6.94331,
+          126.133333
+        ],
+        "category": "Village",
+        "osm": "node/6489400071",
+        "aliases": [
+          "Barangay Libudon"
+        ]
+      },
+      {
+        "id": 597,
+        "name": "Libudon National High School",
+        "barangay": "Libudon",
+        "barangayId": 1102509016,
+        "coordinate": [
+          6.940807,
+          126.133761
+        ],
+        "category": "School",
+        "osm": "way/926537638"
+      },
+      {
+        "id": 598,
+        "name": "Libudon-Longcacob Road",
+        "barangay": "Libudon",
+        "barangayId": 1102509016,
+        "coordinate": [
+          6.942231,
+          126.136197
+        ],
+        "category": "Street · approximate",
+        "osm": "way/841544086",
+        "aliases": [
+          "Libudon-Longcacob-Sanghay Road"
+        ]
+      },
+      {
+        "id": 599,
+        "name": "San Francisco · Libudon",
+        "barangay": "Libudon",
+        "barangayId": 1102509016,
+        "coordinate": [
+          6.941734,
+          126.133338
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9012774668",
+        "aliases": [
+          "Purok 5",
+          "Purok San Francisco"
+        ]
+      },
+      {
+        "id": 600,
+        "name": "Langka-Luban-Cabuaya Road (6.4357, 126.2103)",
+        "barangay": "Luban",
+        "barangayId": 1102509017,
+        "coordinate": [
+          6.435665,
+          126.210275
+        ],
+        "category": "Street · approximate",
+        "osm": "way/338344025"
+      },
+      {
+        "id": 601,
+        "name": "Luban",
+        "barangay": "Luban",
+        "barangayId": 1102509017,
+        "coordinate": [
+          6.432661,
+          126.220223
+        ],
+        "category": "Village",
+        "osm": "node/6133925483",
+        "aliases": [
+          "Barangay Luban"
+        ]
+      },
+      {
+        "id": 602,
+        "name": "Luban Integrated School",
+        "barangay": "Luban",
+        "barangayId": 1102509017,
+        "coordinate": [
+          6.433445,
+          126.220001
+        ],
+        "category": "School",
+        "osm": "way/918098257",
+        "aliases": [
+          "Luban Elementary School"
+        ]
+      },
+      {
+        "id": 603,
+        "name": "Talucanga",
+        "barangay": "Luban",
+        "barangayId": 1102509017,
+        "coordinate": [
+          6.462065,
+          126.215782
+        ],
+        "category": "Hamlet",
+        "osm": "node/10917497365"
+      },
+      {
+        "id": 604,
+        "name": "Catmonan",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.794639,
+          126.229792
+        ],
+        "category": "Hamlet",
+        "osm": "node/4871030323",
+        "aliases": [
+          "Sitio Catmonan"
+        ]
+      },
+      {
+        "id": 605,
+        "name": "Catmonan Elementary School",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.792038,
+          126.226794
+        ],
+        "category": "School",
+        "osm": "way/1174923352"
+      },
+      {
+        "id": 606,
+        "name": "Dinnes Store",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.834331,
+          126.195305
+        ],
+        "category": "Supermarket",
+        "osm": "node/8425045685"
+      },
+      {
+        "id": 607,
+        "name": "Dylan Store",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.834493,
+          126.195414
+        ],
+        "category": "Supermarket",
+        "osm": "node/8425066581"
+      },
+      {
+        "id": 608,
+        "name": "Hidden Garden",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.70439,
+          126.19993
+        ],
+        "category": "Viewpoint",
+        "osm": "node/6328614786"
+      },
+      {
+        "id": 609,
+        "name": "Kasinihan",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.811811,
+          126.213037
+        ],
+        "category": "Attraction",
+        "osm": "node/4865352821"
+      },
+      {
+        "id": 610,
+        "name": "Lantawan Tres",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.712814,
+          126.187178
+        ],
+        "category": "Viewpoint",
+        "osm": "node/6328533986"
+      },
+      {
+        "id": 611,
+        "name": "Macambol",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.834046,
+          126.195114
+        ],
+        "category": "Village",
+        "osm": "node/5201043232",
+        "aliases": [
+          "Macambong",
+          "Barangay Macambol"
+        ]
+      },
+      {
+        "id": 612,
+        "name": "Macambol Elementary School",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.832979,
+          126.193492
+        ],
+        "category": "School",
+        "osm": "way/772729018"
+      },
+      {
+        "id": 613,
+        "name": "Macambol National High School – Annex",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.832837,
+          126.191514
+        ],
+        "category": "School",
+        "osm": "way/935666213"
+      },
+      {
+        "id": 614,
+        "name": "Macambol-Magum Road",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.793313,
+          126.225497
+        ],
+        "category": "Street · approximate",
+        "osm": "way/301605604",
+        "aliases": [
+          "Dawan-Mamali-Macambol-Magum-Cabuaya Road"
+        ]
+      },
+      {
+        "id": 615,
+        "name": "Magum",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.77022,
+          126.246428
+        ],
+        "category": "Hamlet",
+        "osm": "node/6108943408",
+        "aliases": [
+          "Sitio Magum"
+        ]
+      },
+      {
+        "id": 616,
+        "name": "Magum Elementary School",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.769315,
+          126.245812
+        ],
+        "category": "School",
+        "osm": "way/651478752"
+      },
+      {
+        "id": 617,
+        "name": "Magum-Cabuaya Road",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.724988,
+          126.23225
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1254580667",
+        "aliases": [
+          "Dawan-Mamali-Macambol-Magum-Cabuaya Road"
+        ]
+      },
+      {
+        "id": 618,
+        "name": "Sakura Beach Resort",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.773603,
+          126.244658
+        ],
+        "category": "Resort",
+        "osm": "node/9212241617"
+      },
+      {
+        "id": 619,
+        "name": "Sapalo Resort",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.81395,
+          126.20569
+        ],
+        "category": "Guest house",
+        "osm": "node/4581043889"
+      },
+      {
+        "id": 620,
+        "name": "Silad",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.843913,
+          126.188443
+        ],
+        "category": "Hamlet",
+        "osm": "node/5222106507",
+        "aliases": [
+          "Sitio Silad"
+        ]
+      },
+      {
+        "id": 621,
+        "name": "Wagon",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.817955,
+          126.206997
+        ],
+        "category": "Hamlet",
+        "osm": "node/8997447674",
+        "aliases": [
+          "Sitio Wagon"
+        ]
+      },
+      {
+        "id": 622,
+        "name": "Wagon Elementary School",
+        "barangay": "Macambol",
+        "barangayId": 1102509018,
+        "coordinate": [
+          6.816901,
+          126.205018
+        ],
+        "category": "School",
+        "osm": "way/972145496"
+      },
+      {
+        "id": 623,
+        "name": "Dawan-Mamali Road (6.8842, 126.1648)",
+        "barangay": "Mamali",
+        "barangayId": 1102509019,
+        "coordinate": [
+          6.884194,
+          126.164753
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1254611754",
+        "aliases": [
+          "Dawan-Mamali-Macambol-Magum-Cabuaya Road"
+        ]
+      },
+      {
+        "id": 624,
+        "name": "Gelacio G. Ytac Elementary School",
+        "barangay": "Mamali",
+        "barangayId": 1102509019,
+        "coordinate": [
+          6.881098,
+          126.168439
+        ],
+        "category": "School",
+        "osm": "way/773690829",
+        "aliases": [
+          "Mamali Elementary School"
+        ]
+      },
+      {
+        "id": 625,
+        "name": "Mamali",
+        "barangay": "Mamali",
+        "barangayId": 1102509019,
+        "coordinate": [
+          6.878521,
+          126.169572
+        ],
+        "category": "Village",
+        "osm": "node/454945201",
+        "aliases": [
+          "Barangay Mamali"
+        ]
+      },
+      {
+        "id": 626,
+        "name": "Mamali-Macambol Road",
+        "barangay": "Mamali",
+        "barangayId": 1102509019,
+        "coordinate": [
+          6.872331,
+          126.173441
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1254611755",
+        "aliases": [
+          "Dawan-Mamali-Macambol-Magum-Cabuaya Road"
+        ]
+      },
+      {
+        "id": 627,
+        "name": "Mati Diversion Road · Matiao",
+        "barangay": "Matiao",
+        "barangayId": 1102509020,
+        "coordinate": [
+          6.946328,
+          126.239046
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1431908327",
+        "aliases": [
+          "Diversion Road"
+        ]
+      },
+      {
+        "id": 628,
+        "name": "Matiao Barangay Health Center",
+        "barangay": "Matiao",
+        "barangayId": 1102509020,
+        "coordinate": [
+          6.945253,
+          126.232864
+        ],
+        "category": "Clinic",
+        "osm": "way/446018218"
+      },
+      {
+        "id": 629,
+        "name": "Mayo",
+        "barangay": "Mayo",
+        "barangayId": 1102509021,
+        "coordinate": [
+          7.005218,
+          126.334771
+        ],
+        "category": "Village",
+        "osm": "node/2184976141",
+        "aliases": [
+          "Barangay Mayo"
+        ]
+      },
+      {
+        "id": 630,
+        "name": "Mayo Bay Park",
+        "barangay": "Mayo",
+        "barangayId": 1102509021,
+        "coordinate": [
+          6.994981,
+          126.327119
+        ],
+        "category": "Beach",
+        "osm": "node/1887947468"
+      },
+      {
+        "id": 631,
+        "name": "Purok 2 · Mayo",
+        "barangay": "Mayo",
+        "barangayId": 1102509021,
+        "coordinate": [
+          7.006395,
+          126.333375
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/8995349934"
+      },
+      {
+        "id": 632,
+        "name": "Surigao-Davao Coastal Road · Mayo",
+        "barangay": "Mayo",
+        "barangayId": 1102509021,
+        "coordinate": [
+          6.999894,
+          126.324675
+        ],
+        "category": "Street · approximate",
+        "osm": "way/208170186",
+        "aliases": [
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 633,
+        "name": "Tagabakid-Lucatan Road · Mayo",
+        "barangay": "Mayo",
+        "barangayId": 1102509021,
+        "coordinate": [
+          6.998754,
+          126.328211
+        ],
+        "category": "Street · approximate",
+        "osm": "way/783343153"
+      },
+      {
+        "id": 634,
+        "name": "Lawaan Street · Sainz",
+        "barangay": "Sainz",
+        "barangayId": 1102509022,
+        "coordinate": [
+          6.955111,
+          126.220898
+        ],
+        "category": "Street · approximate",
+        "osm": "way/529871289"
+      },
+      {
+        "id": 635,
+        "name": "Licop",
+        "barangay": "Sainz",
+        "barangayId": 1102509022,
+        "coordinate": [
+          7.019988,
+          126.182403
+        ],
+        "category": "Hamlet",
+        "osm": "node/8023264021",
+        "aliases": [
+          "Sitio Licop"
+        ]
+      },
+      {
+        "id": 636,
+        "name": "Licop Elementary School",
+        "barangay": "Sainz",
+        "barangayId": 1102509022,
+        "coordinate": [
+          7.020795,
+          126.182947
+        ],
+        "category": "School",
+        "osm": "way/974916093"
+      },
+      {
+        "id": 637,
+        "name": "Licop Integrated School",
+        "barangay": "Sainz",
+        "barangayId": 1102509022,
+        "coordinate": [
+          7.020333,
+          126.182807
+        ],
+        "category": "School",
+        "osm": "node/9206609717"
+      },
+      {
+        "id": 638,
+        "name": "Licop Road",
+        "barangay": "Sainz",
+        "barangayId": 1102509022,
+        "coordinate": [
+          7.013176,
+          126.193518
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1266007476"
+      },
+      {
+        "id": 639,
+        "name": "Onotan Daganio Elementary School",
+        "barangay": "Sainz",
+        "barangayId": 1102509022,
+        "coordinate": [
+          6.998815,
+          126.219433
+        ],
+        "category": "School",
+        "osm": "way/931308878",
+        "aliases": [
+          "Tagbobolo Elementary School"
+        ]
+      },
+      {
+        "id": 640,
+        "name": "Tagbobolo",
+        "barangay": "Sainz",
+        "barangayId": 1102509022,
+        "coordinate": [
+          6.998978,
+          126.218684
+        ],
+        "category": "Hamlet",
+        "osm": "node/8997417409",
+        "aliases": [
+          "Sitio Tagbobolo"
+        ]
+      },
+      {
+        "id": 641,
+        "name": "Culian-Sanghay Road (6.9793, 126.1435)",
+        "barangay": "Sanghay",
+        "barangayId": 1102509023,
+        "coordinate": [
+          6.979276,
+          126.143483
+        ],
+        "category": "Street · approximate",
+        "osm": "way/860835110",
+        "aliases": [
+          "Badas-Culian-Sanghay Road"
+        ]
+      },
+      {
+        "id": 642,
+        "name": "Don Mariano Marcos-San Isidro Road",
+        "barangay": "Sanghay",
+        "barangayId": 1102509023,
+        "coordinate": [
+          6.993428,
+          126.140369
+        ],
+        "category": "Street · approximate",
+        "osm": "way/841535022"
+      },
+      {
+        "id": 643,
+        "name": "Licupon 1",
+        "barangay": "Sanghay",
+        "barangayId": 1102509023,
+        "coordinate": [
+          6.984201,
+          126.147466
+        ],
+        "category": "Hamlet",
+        "osm": "node/13931053609",
+        "aliases": [
+          "Purok 5;Purok Licupon 1",
+          "Purok 5 Licupon 1",
+          "Purok Licupon 1"
+        ]
+      },
+      {
+        "id": 644,
+        "name": "Licupon 2",
+        "barangay": "Sanghay",
+        "barangayId": 1102509023,
+        "coordinate": [
+          6.981132,
+          126.145493
+        ],
+        "category": "Hamlet",
+        "osm": "node/13931053610",
+        "aliases": [
+          "Purok 9;Purok Licupon 2",
+          "Purok 9 Licupon 2",
+          "Purok Licupon 2"
+        ]
+      },
+      {
+        "id": 645,
+        "name": "Longcacob-Sanghay Road",
+        "barangay": "Sanghay",
+        "barangayId": 1102509023,
+        "coordinate": [
+          6.968074,
+          126.131903
+        ],
+        "category": "Street · approximate",
+        "osm": "way/841535021",
+        "aliases": [
+          "Libudon-Longcacob-Sanghay Road"
+        ]
+      },
+      {
+        "id": 646,
+        "name": "Sanghay Elementary School",
+        "barangay": "Sanghay",
+        "barangayId": 1102509023,
+        "coordinate": [
+          6.973651,
+          126.137406
+        ],
+        "category": "School",
+        "osm": "way/841543907"
+      },
+      {
+        "id": 647,
+        "name": "Bogakan",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.024247,
+          126.349286
+        ],
+        "category": "Hamlet",
+        "osm": "node/11704298359",
+        "aliases": [
+          "Sitio Bogakan"
+        ]
+      },
+      {
+        "id": 648,
+        "name": "Bugakan Elementary School",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.02409,
+          126.350552
+        ],
+        "category": "School",
+        "osm": "way/1259069784",
+        "aliases": [
+          "Bogakan Elementary School"
+        ]
+      },
+      {
+        "id": 649,
+        "name": "Calumpang",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.024511,
+          126.3545
+        ],
+        "category": "Hamlet",
+        "osm": "node/10942483468",
+        "aliases": [
+          "Sitio Calumpang"
+        ]
+      },
+      {
+        "id": 650,
+        "name": "Centro · Tagabakid",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.004728,
+          126.348452
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/8995349977",
+        "aliases": [
+          "Purok Centro"
+        ]
+      },
+      {
+        "id": 651,
+        "name": "Colilisi",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.022456,
+          126.345464
+        ],
+        "category": "Hamlet",
+        "osm": "node/11704298360",
+        "aliases": [
+          "Sitio Colilisi"
+        ]
+      },
+      {
+        "id": 652,
+        "name": "Surigao-Davao Coastal Road · Tagabakid",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.024506,
+          126.350071
+        ],
+        "category": "Street · approximate",
+        "osm": "way/178425645",
+        "aliases": [
+          "President Diosdado P. Macapagal National Highway"
+        ]
+      },
+      {
+        "id": 653,
+        "name": "Tagabakid",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.005036,
+          126.348798
+        ],
+        "category": "Village",
+        "osm": "node/3014194434",
+        "aliases": [
+          "Barangay Tagabakid"
+        ]
+      },
+      {
+        "id": 654,
+        "name": "Tagabakid Elementary School",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.005391,
+          126.349854
+        ],
+        "category": "School",
+        "osm": "way/905726451"
+      },
+      {
+        "id": 655,
+        "name": "Tagabakid-Bogakan Road",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.014391,
+          126.348697
+        ],
+        "category": "Street · approximate",
+        "osm": "way/706717949"
+      },
+      {
+        "id": 656,
+        "name": "Tagabakid-Lucatan Road",
+        "barangay": "Tagabakid",
+        "barangayId": 1102509024,
+        "coordinate": [
+          7.004671,
+          126.350654
+        ],
+        "category": "Street · approximate",
+        "osm": "way/971898084"
+      },
+      {
+        "id": 657,
+        "name": "Casubucan",
+        "barangay": "Tagbinonga",
+        "barangayId": 1102509025,
+        "coordinate": [
+          7.028408,
+          126.229321
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/9024344242",
+        "aliases": [
+          "Purok Casubucan"
+        ]
+      },
+      {
+        "id": 658,
+        "name": "Tagbinonga",
+        "barangay": "Tagbinonga",
+        "barangayId": 1102509025,
+        "coordinate": [
+          7.033361,
+          126.231494
+        ],
+        "category": "Village",
+        "osm": "node/9024344243",
+        "aliases": [
+          "Barangay Tagbinonga"
+        ]
+      },
+      {
+        "id": 659,
+        "name": "Tagbinonga Elementary School",
+        "barangay": "Tagbinonga",
+        "barangayId": 1102509025,
+        "coordinate": [
+          7.028022,
+          126.229308
+        ],
+        "category": "School",
+        "osm": "way/975164030"
+      },
+      {
+        "id": 660,
+        "name": "Tagbinonga Road",
+        "barangay": "Tagbinonga",
+        "barangayId": 1102509025,
+        "coordinate": [
+          7.017897,
+          126.23002
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1574451705"
+      },
+      {
+        "id": 661,
+        "name": "Dahlia",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.015137,
+          126.210754
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/8023263427",
+        "aliases": [
+          "Purok Dahlia"
+        ]
+      },
+      {
+        "id": 662,
+        "name": "Gumamela · Taguibo",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.020777,
+          126.211993
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/11838294961",
+        "aliases": [
+          "Purok Gumamela"
+        ]
+      },
+      {
+        "id": 663,
+        "name": "Lower Waywayan",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.054341,
+          126.197165
+        ],
+        "category": "Hamlet",
+        "osm": "node/8023262084",
+        "aliases": [
+          "Sitio Lower Waywayan",
+          "Purok Lower Waywayan"
+        ]
+      },
+      {
+        "id": 664,
+        "name": "Mahayahay · Taguibo",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.035967,
+          126.20677
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/7845405941",
+        "aliases": [
+          "Purok Mahayahay"
+        ]
+      },
+      {
+        "id": 665,
+        "name": "Mapantad-Tagbobolo-Taguibo Road (7.0144, 126.2108)",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.014426,
+          126.210842
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1350822425"
+      },
+      {
+        "id": 666,
+        "name": "Mati-Maragusan Road · Taguibo",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.047885,
+          126.198635
+        ],
+        "category": "Street · approximate",
+        "osm": "way/860835105"
+      },
+      {
+        "id": 667,
+        "name": "Mauswagon",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.032807,
+          126.207025
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/11838294962",
+        "aliases": [
+          "Purok Mauswagon"
+        ]
+      },
+      {
+        "id": 668,
+        "name": "Sampaguita · Taguibo",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.030403,
+          126.208156
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/11838294963",
+        "aliases": [
+          "Purok Sampaguita"
+        ]
+      },
+      {
+        "id": 669,
+        "name": "Taguibo",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.034435,
+          126.207403
+        ],
+        "category": "Village",
+        "osm": "node/6172561266",
+        "aliases": [
+          "Barangay Taguibo"
+        ]
+      },
+      {
+        "id": 670,
+        "name": "Taguibo Barangay Hall",
+        "barangay": "Taguibo",
+        "barangayId": 1102509026,
+        "coordinate": [
+          7.033835,
+          126.206975
+        ],
+        "category": "Townhall",
+        "osm": "node/6172561267"
+      },
+      {
+        "id": 671,
+        "name": "Bandera",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.841665,
+          126.304693
+        ],
+        "category": "Hamlet",
+        "osm": "node/9024204928",
+        "aliases": [
+          "Sitio Bandera",
+          "Purok Bandera"
+        ]
+      },
+      {
+        "id": 672,
+        "name": "Capitol Hillside",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.843768,
+          126.297381
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/11221850264",
+        "aliases": [
+          "Purok Capitol Hillside"
+        ]
+      },
+      {
+        "id": 673,
+        "name": "Cogon · Tamisan",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.857971,
+          126.307026
+        ],
+        "category": "Hamlet",
+        "osm": "node/9024195261",
+        "aliases": [
+          "Sitio Cogon;Upper Cogon",
+          "Purok Cogon"
+        ]
+      },
+      {
+        "id": 674,
+        "name": "Dahican-Lawigan Road · Tamisan",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.85138,
+          126.301311
+        ],
+        "category": "Street · approximate",
+        "osm": "way/1136348856",
+        "aliases": [
+          "Dahican-Lawigan-Bobon-Dahican Circumferential Road"
+        ]
+      },
+      {
+        "id": 675,
+        "name": "Danao · Tamisan",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.826472,
+          126.296927
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12684791456",
+        "aliases": [
+          "Purok Danao"
+        ]
+      },
+      {
+        "id": 676,
+        "name": "Gavino Dawang Elementary School",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.831834,
+          126.292283
+        ],
+        "category": "School",
+        "osm": "way/651370464"
+      },
+      {
+        "id": 677,
+        "name": "Panaghiusa · Tamisan",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.84999,
+          126.297742
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12684831815",
+        "aliases": [
+          "Purok Panaghiusa"
+        ]
+      },
+      {
+        "id": 678,
+        "name": "Pangig",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.85473,
+          126.301081
+        ],
+        "category": "Neighbourhood",
+        "osm": "node/12684831810",
+        "aliases": [
+          "Purok Pangig"
+        ]
+      },
+      {
+        "id": 679,
+        "name": "Taganilao",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.832176,
+          126.290892
+        ],
+        "category": "Hamlet",
+        "osm": "node/8997599508",
+        "aliases": [
+          "Sitio Taganilao"
+        ]
+      },
+      {
+        "id": 680,
+        "name": "Tamisan Barangay Hall",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.847988,
+          126.298636
+        ],
+        "category": "Townhall",
+        "osm": "way/1453290560"
+      },
+      {
+        "id": 681,
+        "name": "Tamisan Barangay Hall (6.8456, 126.2950)",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.845603,
+          126.294956
+        ],
+        "category": "Townhall",
+        "osm": "way/159483462"
+      },
+      {
+        "id": 682,
+        "name": "Tamisan Covered Court",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.847895,
+          126.29839
+        ],
+        "category": "Sports centre",
+        "osm": "way/1487046092"
+      },
+      {
+        "id": 683,
+        "name": "Tamisan Covered Court (6.8457, 126.2951)",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.845716,
+          126.295055
+        ],
+        "category": "Sports centre",
+        "osm": "way/198885897"
+      },
+      {
+        "id": 684,
+        "name": "Tamisan Elementary School",
+        "barangay": "Tamisan",
+        "barangayId": 1102509027,
+        "coordinate": [
+          6.843535,
+          126.298119
+        ],
+        "category": "School",
+        "osm": "way/651370462"
+      }
+    ]
+  }
+}

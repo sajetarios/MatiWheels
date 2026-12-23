@@ -8,6 +8,10 @@
 *.pem
 *.key
 local.properties
+google-services*.json
+*firebase-adminsdk*.json
+*service-account*.json
+matiwheels-5740b-*.json
 .dev.vars
 .dev.vars.*
 !.dev.vars.example

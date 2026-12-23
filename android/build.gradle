@@ -1,0 +1,125 @@
+plugins { id 'com.android.application' version '8.9.2' }
+def releaseInfo = new groovy.json.JsonSlurper().parse(file('../release.json'))
+// Only Android client configuration belongs in resources. Never load a server key.
+def firebaseIds = [
+    google_app_id: '1:1022967108508:android:33f228f5f7feb95db3ee59',
+    gcm_defaultSenderId: '1022967108508',
+    project_id: 'matiwheels-5740b'
+]
+def packageNameMW = 'ph.matiwheels.pilot.passenger'
+def firebase = [
+    google_app_id: System.getenv('MW_FIREBASE_APP_ID') ?: firebaseIds.google_app_id,
+    gcm_defaultSenderId: System.getenv('MW_FIREBASE_SENDER') ?: firebaseIds.gcm_defaultSenderId,
+    project_id: System.getenv('MW_FIREBASE_PROJECT') ?: firebaseIds.project_id,
+    google_api_key: System.getenv('MW_FIREBASE_CLIENT_KEY')
+]
+def configPath = System.getenv('MW_GOOGLE_SERVICES_JSON')
+if (configPath) {
+    if (firebase.google_api_key) throw new GradleException('Choose one Firebase client key source')
+    def config
+    try {
+        config = new groovy.json.JsonSlurper().parse(file(configPath))
+    } catch (Exception ignored) {
+        throw new GradleException('Cannot read the Android Firebase configuration')
+    }
+    def matches = config.client?.findAll { it.client_info?.android_client_info?.package_name == packageNameMW }
+    if (config.private_key || matches?.size() != 1)
+        throw new GradleException('Expected the unified Android client configuration')
+    firebase.google_app_id = matches[0].client_info.mobilesdk_app_id
+    firebase.gcm_defaultSenderId = config.project_info?.project_number
+    firebase.project_id = config.project_info?.project_id
+    firebase.google_api_key = matches[0].api_key?.find { it.current_key }?.current_key
+}
+if (configPath || firebase.google_api_key) {
+    if (!firebaseIds.every { k, v -> firebase[k] == v } ||
+        !(firebase.google_api_key ==~ /AIza[A-Za-z0-9_-]{35}/))
+        throw new GradleException('Firebase client configuration does not match MatiWheels Unified')
+} else {
+    // Unconfigured debug builds must not start Firebase against the live project.
+    firebase.clear()
+}
+def generated = layout.buildDirectory.dir('generated/unified')
+tasks.register('unifiedSources', Sync) {
+    into generated
+    filter { line -> line.replace('"https://matiwheels-pilot.pages.dev/api/pilot"', 'BuildConfig.PILOT_API') }
+    // Existing private-origin WebView forwards only the tester cookie to the test API.
+    filter { line -> line.replace('"https://private-pilot.invalid"', 'BuildConfig.ACCESS_ORIGIN')
+        .replace('ORIGIN + "/api/pilot"', 'BuildConfig.DEBUG ? BuildConfig.PILOT_API : ""')
+        .replace('CF_Authorization=', '__Host-mw_device_test=')
+        .replace('renewed = true;', 'CookieManager.getInstance().flush(); renewed = true;')
+        .replace('/Leaflet-LICENSE.txt', '/test-android')
+        .replace('MatiWheels · Private pilot','MatiWheels · Device test') }
+    from('..') { include 'Main.java','RideActions.java','PilotAccess.java','LiveService.java','driver/Modes.java' }
+    from('../driver') {
+        include 'Main.java'
+        rename 'Main.java','OtherMain.java'
+        filter { line -> line.replaceAll(/\b(Main|PilotAccess|RideActions)\b/, 'Other$1') }
+    }
+    from('..') {
+        include 'PilotAccess.java','RideActions.java'
+        rename '(.+).java','Other$1.java'
+        filter { line -> line.replaceAll(/\b(Main|PilotAccess|RideActions)\b/, 'Other$1') }
+    }
+}
+android {
+    namespace 'ph.matiwheels'
+    compileSdk 35
+    defaultConfig {
+        applicationId packageNameMW
+        minSdk 26
+        targetSdk 35
+        versionCode releaseInfo.androidVersionCode
+        versionName releaseInfo.version
+        firebase.each { name, value -> resValue 'string',name,value }
+    }
+    sourceSets.main {
+        java.srcDir generated
+        res.srcDir '../res'
+        assets.srcDirs = ['../assets']
+    }
+    sourceSets.debug.assets.srcDir 'build/mapAssets'
+    sourceSets.release.assets.srcDir "../out/android-assets"
+    signingConfigs {
+        production {
+            if(System.getenv('KEY')){
+                storeFile file(System.getenv('KEY'))
+                storePassword System.getenv('MW_SIGN_PASSWORD')
+                keyAlias System.getenv('MW_SIGN_ALIAS')
+                keyPassword System.getenv('MW_SIGN_PASSWORD')
+            }
+        }
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug {
+            buildConfigField 'String', 'ACCESS_ORIGIN', '"https://matiwheels-alert-test.pages.dev"'
+            def deviceTests = System.getenv('MW_DEVICE_TEST') == 'true'
+            buildConfigField 'String', 'PILOT_API', (deviceTests ?
+                '"https://matiwheels-alert-test.pages.dev/api/pilot"' : '"https://offline.invalid/api/pilot"')
+            manifestPlaceholders = [appLabel: 'MatiWheels TEST']
+        }
+        release {
+            buildConfigField 'String', 'ACCESS_ORIGIN', '"https://app.matiwheels.com"'
+            signingConfig signingConfigs.production
+            buildConfigField 'String', 'PILOT_API', '"https://app.matiwheels.com/api/app"'
+            manifestPlaceholders = [appLabel: 'MatiWheels']
+        }
+    }
+}
+tasks.register('mapAssets', Sync) {
+    into 'build/mapAssets'
+    from('../out/pages') { include 'mati/**','maplibre-5.24.2/**','vector-map.js' }
+}
+preBuild.dependsOn unifiedSources,mapAssets
+tasks.configureEach {
+    if(name == 'preReleaseBuild')doFirst {
+        if (!firebase.google_api_key) throw new GradleException('Missing Firebase Android client configuration')
+        ['KEY','MW_SIGN_PASSWORD','MW_SIGN_ALIAS'].each{
+            if(!System.getenv(it)) throw new GradleException("Missing "+it)
+        }
+        if(!file('../out/android-assets/mati').exists())throw new GradleException('Run android/release.sh')
+    }
+}
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.google.firebase:firebase-messaging:24.1.2' }

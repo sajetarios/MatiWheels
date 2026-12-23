@@ -1,0 +1,205 @@
+/* Wide welcome, account forms and map workspaces for both roles. */
+@media screen and (min-width:600px){
+  body.intro main,body:not(.intro) main:has(#login:not([hidden])){max-width:100%;width:100%;border-radius:0}
+  body:not(.intro) #login #auth{width:min(100%,560px);margin-inline:auto}
+  body:not(.intro) #login.signInView:before{width:min(100%,620px);margin-inline:auto}
+  body.intro #welcome .showcar img{width:min(100%,740px);margin-inline:auto}
+  body.intro #welcome .start{width:min(100%,480px);margin-inline:auto}
+  body main:has(#app:not([hidden])){max-width:100%;width:100%}
+}
+@media screen and (min-width:768px){
+  body.intro main{max-width:1600px;padding-inline:clamp(32px,6vw,100px)}
+  body.intro #welcome:not([hidden]){
+    display:grid;grid-template-columns:minmax(300px,40%) minmax(0,1fr);
+    align-content:center;gap:clamp(24px,4vw,72px);padding-block:48px
+  }
+  #welcome h1{font-size:clamp(42px,5.6vw,90px)}
+  #welcome .showcar{grid-area:1/2/3/3;min-width:0}
+  #welcome .showcar:before{left:50%;height:auto;width:110%;max-width:74vh}
+  body.intro #welcome .start{margin-left:0}
+  body:not(.intro) main:has(#login:not([hidden])){
+    display:grid;grid-template-columns:minmax(0,1fr) clamp(395px,45vw,640px);
+    align-items:start;min-height:100dvh;background:#f8f9f5
+  }
+  body:not(.intro) main:has(#login:not([hidden]))>header{
+    grid-column:1;grid-row:1;position:sticky;top:0;height:100dvh;align-items:flex-start;
+    padding:clamp(30px,5vw,80px);justify-content:flex-start;
+    background:radial-gradient(circle at 50% 52%,#eaf3bf 0 32%,transparent 32.2%),#f8f9f5
+  }
+  body:not(.intro) main:has(#login:not([hidden]))>header:after{
+    content:"";position:absolute;inset:18% 4% 12%;background:url('/passenger/cityride.webp') center/contain no-repeat
+  }
+  body:not(.intro) main:has(#login:not([hidden]))>#login{
+    grid-area:1/2;min-height:100dvh;border-radius:0;display:flex;flex-direction:column;
+    padding:clamp(25px,4.2vw,68px);box-shadow:-10px 0 40px #17191c08
+  }
+  body:not(.intro) main #login.signInView:before{display:none}
+  body:not(.intro) #login #auth{margin-block:auto}
+  body:not(.intro) main:has(#login:not([hidden]))>:is(#alert,#feedback){grid-column:2;padding-inline:24px;color:#492918}
+}
+@media screen and (min-width:768px) and (min-height:550px){
+  html[data-role] body main:has(#app:not([hidden])){
+    width:100%;max-width:1800px!important;padding-inline:clamp(16px,2vw,40px)!important
+  }
+  html[data-role] body main #app:not([hidden]):has(>#mapStage:not([hidden]) #map:not([hidden]):not(.big)){
+    display:grid;grid-template-columns:clamp(338px,39%,565px) minmax(0,1fr);
+    align-items:start;align-content:start;column-gap:clamp(18px,2vw,36px);padding-inline:0;
+  }
+  html[data-role] body main #app:not([hidden]) :is(#mapStage,#tools){min-width:0}
+  html[data-role] body main #app:not([hidden]):has(>#mapStage:not([hidden]) #map:not([hidden]):not(.big)) > #mapStage{
+    grid-area:1/2/span 48/3;position:sticky;top:10px;margin:0;width:100%;
+    height:calc(100dvh - 192px);min-height:330px;border-radius:23px;align-self:start
+  }
+  html[data-role] body main #app:not([hidden]) #mapStage:not([data-navigation]) #map:not(.big){height:100%}
+  html[data-role] body main #app.mapBooking[data-stage="0"]:not([hidden]) #form{margin-inline:0;padding-inline:8px}
+  html[data-role] body main #app.mapBooking[data-stage="0"]:not([hidden]) #dock{width:min(96vw,1000px)}
+  html[data-role] body main #app.mapBooking[data-stage="0"]:not([hidden]) #go{width:min(90vw,620px)}
+}
+@media screen and (min-width:768px){
+ body:not(.intro) main:has(#login:not([hidden]))>:is(#alert,#feedback):empty{display:none}
+ body:not(.intro) main:has(#login:not([hidden]))>#alert:not(:empty){position:sticky;bottom:12px;margin:10px;background:#fff1e8;border-radius:18px;padding:16px}
+ html[data-role] main:has(#pending:not([hidden])) #pending{max-width:760px;margin:auto}
+}
+@media screen and (min-width:768px){
+ html[data-role] body main:has(#pending:not([hidden])){width:min(94%,1160px);max-width:none}
+ html[data-role] main #pending:not([hidden]):has(.verifyForm){max-width:none;width:100%}
+ #pending .verifyForm{display:grid;grid-template-columns:30% minmax(0,1fr);align-items:start;column-gap:4%;grid-template-rows:auto 1fr}
+ #pending .verifyForm .reviewHead{grid-area:1/1}
+ #pending .verifyForm .reviewSteps{grid-area:2/1;grid-template-columns:1fr;gap:22px}
+ #pending .verifyForm .reviewSheet{grid-area:1/2/3/3;margin-top:16px}
+}
+
+/* Official phone-first access. Other portals and signed-in workspaces keep their layout. */
+#login.mwCompact:not(.signInView) :is(#mwHint,#mwIsland,#mwLegal), #mwEditNumber[hidden]{display:none}
+html[data-official] body:not(.intro):has(#login.mwCompact.signInView:not([hidden])),
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])),
+html[data-official] body:not(.intro) main #login.mwCompact.signInView,
+dialog#mwProfiles {
+  background:#0f1314;color:#fafafa;color-scheme:dark;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+  --acid:#bfe14b;--soft:#a9afb0;
+}
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) {
+  width:100%;max-width:440px;display:flex;flex-direction:column;align-items:stretch;
+  min-height:100svh;margin:auto;padding:0 max(21px,env(safe-area-inset-right)) 0 max(21px,env(safe-area-inset-left))
+}
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header,
+#mwProfiles .mwTop {
+  display:flex;position:relative;justify-content:center;align-items:center;
+  height:auto;min-height:44px;background:none;width:100%;margin:0;
+  padding:max(18px,5svh,env(safe-area-inset-top)) 0 0;box-sizing:content-box
+}
+html[data-official] body main:has(#login.mwCompact.signInView:not([hidden])) > header::after,
+html[data-official] body:not(.intro) main #login.mwCompact.signInView::before{display:none}
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header strong,
+#mwProfiles .mwTop strong {
+  display:inline-flex;align-items:center;gap:5px;background:none;padding:0;
+  font:bold italic 19px Arial,sans-serif;color:white
+}
+#mwProfiles .mwTop strong svg,html[data-official] main:has(#login.mwCompact.signInView) > header strong svg{width:44px;height:26px}
+#mwEditNumber,#mwProfiles .mwTop button{position:absolute;left:-10px;width:44px;height:44px;padding:10px;background:none;color:white;border:none}
+#mwEditNumber svg,#mwProfiles button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6}
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > #login.mwCompact.signInView{min-height:0;padding:0 0 max(14px,env(safe-area-inset-bottom));border-radius:0;box-shadow:none}
+html[data-official] body main #login.mwCompact.signInView:not([hidden]){display:flex;flex-direction:column;justify-content:flex-start}
+html[data-official] body #login.mwCompact.signInView #auth{margin:0;width:100%}
+#login.mwCompact.signInView #mwIsland{display:block;fill:none;stroke:#828a8b;stroke-width:1;stroke-linecap:round;stroke-linejoin:round;width:94%;max-height:12svh;margin:clamp(22px,7svh,76px) auto clamp(22px,5svh,48px)}
+#login.mwCompact.signInView #auth #accountTitle,#mwProfiles h2{font-size:clamp(30px,8.3vw,33px);line-height:1.14;letter-spacing:-1px;font-weight:720;margin:0 0 7px;text-align:left;color:white}
+#login.mwCompact.signInView #mwHint,#mwProfiles p{font-size:15px;font-weight:400;text-align:left;color:var(--soft);line-height:1.42;margin:0}
+#login.mwCompact.signInView #mwHint{margin-bottom:clamp(16px,4.5svh,38px)}
+#login.mwCompact.signInView #auth #signinProfile,#login.mwCompact.signInView:not(.mwPassword) #auth :is(.mwSecret,#rememberLabel,#forgotPasswordRow),
+#login.mwCompact.signInView.mwPassword #auth :is(.mwNumber,#mwIsland),#login.mwCompact.signInView #auth .mwNumber>svg,
+#login.mwCompact.signInView #auth .mwDivider,#login.mwCompact.signInView :is(#accountTerms,#helpLogin):not([open]){display:none}
+#login.mwCompact.signInView.mwPassword #auth #accountTitle{margin-top:clamp(32px,10svh,96px)}
+#login.mwCompact.signInView #auth .mwNumber{display:flex;align-items:center;border-bottom:1px solid #656b6d;margin:0 3px clamp(22px,4.2svh,36px)}
+#login.mwCompact.signInView #auth .mwNumber:focus-within{border-color:var(--acid)}
+#login.mwCompact.signInView #auth .mwNumber label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
+#login.mwCompact.signInView #auth .mwNumber:before{content:"+63";border-right:1px solid #565e60;font-size:17px;font-weight:600;padding:2px 20px 2px 3px}
+#login.mwCompact.signInView #auth .mwNumber #mobile{background:transparent;color:white;font-size:17px;min-width:0;padding:0 0 0 20px;outline:none;box-shadow:none}
+#login.mwCompact.signInView #auth .mwSecret input{color:white;background:#202728}
+#login.mwCompact.signInView #auth .mwSecret :is(label,#reveal),#login.mwCompact.signInView #auth #rememberLabel{background:transparent;color:white;font-size:14px}
+#login.mwCompact.signInView #auth .mwSecret>svg{stroke:#ccc}
+#login.mwCompact.signInView #auth input::placeholder,#login.mwCompact.signInView #trustDuration,#login.mwCompact.signInView .mwPasskeyFallbackNote{color:var(--soft)}
+#login.mwCompact.signInView #auth #enter,#mwProfiles .mwConfirm{
+  position:relative;display:flex;align-items:center;justify-content:center;
+  min-height:48px;padding:11px 39px;border:0;border-radius:12px;
+  background:var(--acid);color:#101410;
+  font-family:inherit;font-size:16px;font-weight:700;line-height:1.25;margin:0 0 10px;width:100%
+}
+#login.mwCompact.signInView #auth #enter:after,#mwProfiles .mwConfirm:after{content:"";position:absolute;right:17px;width:18px;height:18px;background:#101410;clip-path:polygon(0 44%,76% 44%,44% 12%,53% 3%,100% 50%,53% 97%,44% 88%,76% 56%,0 56%)}
+#login.mwCompact.signInView #authError{color:#ffbba9}
+#login.mwCompact.signInView #auth #passkeySigninBtn{background:none;color:white;font-size:15px;border:0;min-height:46px;padding:8px;margin:6px 0}
+#login.mwCompact.signInView #passkeySigninBtn svg{stroke:currentColor;width:23px;height:23px}
+#login.mwCompact.signInView #auth #passkeyAuthSection:not([hidden]){margin-bottom:clamp(12px,7svh,72px)}
+#login.mwCompact.signInView #auth #accountPrompt{font-size:15px;color:#eee}
+#login.mwCompact.signInView #auth :is(#switchAuth,#forgotPasswordBtn),#login.mwCompact.signInView #helpLogin button{color:var(--acid);background:none;font-size:15px;width:auto;min-height:44px}
+#mwLegal{display:flex;justify-content:center;align-items:center;gap:8px;color:#858b8d}
+#mwLegal button{background:none;color:var(--soft);width:auto;padding:8px;min-height:44px;font-size:13px;font-weight:400;margin:0}
+#login.mwCompact.signInView :is(#accountTerms,#helpLogin)[open]{background:#1e2426;border:1px solid #343b3d;color:white;padding:12px}
+#login.mwCompact.signInView :is(#accountTerms,#helpLogin)[open] :is(p,small,summary,a){color:#e0e5e5;background:none}
+dialog#mwProfiles{width:100%;max-width:none;max-height:none;height:100dvh;border:0;border-radius:0;margin:0;padding:0;overflow:auto}
+#mwProfiles::backdrop{background:#0f1314}
+#mwProfiles .mwChoiceBody{display:flex;flex-direction:column;min-height:100%;max-width:440px;margin:auto;padding:0 max(21px,env(safe-area-inset-right)) max(6svh,env(safe-area-inset-bottom)) max(21px,env(safe-area-inset-left))}
+#mwProfiles h2{margin-top:clamp(32px,9svh,92px);font-size:clamp(27px,7.8vw,31px)}
+#mwProfiles fieldset{padding:0;margin:clamp(20px,5svh,54px) 0 24px;border:0;min-width:0}
+#mwProfiles label{display:flex;align-items:center;gap:17px;cursor:pointer;min-height:clamp(76px,10svh,94px);padding:8px 4px;margin:0;color:white;font-weight:650;font-size:18px;text-align:left}
+#mwProfiles label+label{border-top:1px solid #3b4243}
+#mwProfiles label svg{width:31px;height:31px;fill:none;stroke:currentColor;stroke-width:1.4}
+#mwProfiles small{display:block;font-weight:400;font-size:14px;margin-top:5px;color:var(--soft)}
+#mwProfiles input[type=radio]{flex:none;appearance:none;margin:0 0 0 auto;width:21px;min-height:21px;height:21px;border:2px solid #757a7a;border-radius:50%;background:none;padding:0}
+#mwProfiles input[type=radio]:checked{background:var(--acid);border-color:var(--acid);box-shadow:inset 0 0 0 3px #0f1314}
+#mwProfiles .mwConfirm{margin:auto 0 0}
+#mwProfiles fieldset+p{margin-bottom:35px;font-size:14px}
+@media(max-height:680px){
+  #login.mwCompact.signInView #mwIsland{margin:14px auto 18px;max-height:10svh}
+  #login.mwCompact.signInView #auth #passkeyAuthSection:not([hidden]){margin-bottom:8px}
+  #login.mwCompact.signInView #mwHint{margin-bottom:14px}
+}
+
+#login.mwCompact.signInView #helpLogin[open] #install{background:#262d2f}
+#login.mwCompact.signInView #helpLogin[open] #install p{background:transparent;color:#e0e5e5}
+#login.mwCompact.signInView #auth .mwNumber.hasPrefix:before{display:none}
+#login.mwCompact.signInView #auth .mwNumber.hasPrefix #mobile{padding-left:3px}
+
+/* Short windows and phone landscape. Keep the back action and both profile choices. */
+@media(max-height:540px){
+  html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header,
+  #mwProfiles .mwTop{padding-top:env(safe-area-inset-top)}
+  #login.mwCompact.signInView #auth #mwIsland{display:none}
+  #login.mwCompact.signInView #auth #accountTitle,
+  #login.mwCompact.signInView.mwPassword #auth #accountTitle,
+  #mwProfiles h2{font-size:25px;margin:5px 0 3px}
+  #login.mwCompact.signInView #auth .mwNumber,
+  #login.mwCompact.signInView #auth .mwSecret,
+  #login.mwCompact.signInView #auth #rememberLabel:not([hidden]){margin-bottom:8px}
+  #mwProfiles .mwChoiceBody{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  #mwProfiles fieldset{margin:6px 0}
+  #mwProfiles label{min-height:58px;font-size:16px;padding-block:4px}
+  #mwProfiles small{margin-top:1px}
+  #mwProfiles fieldset+p{margin-bottom:8px}
+}
+@media(max-height:360px){
+  #mwProfiles h2+p{display:none}
+  #mwProfiles fieldset+p{margin-bottom:4px}
+}
+@media(max-width:350px){
+  #mwProfiles .mwConfirm{font-size:15px;padding-inline:30px}
+  #mwProfiles .mwConfirm:after{right:10px}
+}
+
+/* Safari can shrink only the visual viewport. Leave enough scroll range below the form. */
+#login.mwCompact.signInView.mwKeyboard::after{content:"";flex:none;display:block;height:var(--mw-inset)}
+html[data-official] body:not(.intro) main:has(#login.mwCompact.signInView.mwKeyboard:not([hidden])) > header{padding-top:env(safe-area-inset-top)}
+#login.mwCompact.signInView.mwKeyboard #auth #mwIsland{display:none}
+#login.mwCompact.signInView.mwKeyboard #auth #accountTitle{font-size:24px;margin:3px 0}
+#login.mwCompact.signInView.mwKeyboard #auth #mwHint,
+#login.mwCompact.signInView.mwKeyboard #auth .mwField,
+#login.mwCompact.signInView.mwKeyboard #auth #rememberLabel:not([hidden]){margin-bottom:6px}
+
+#login.driverSignup #accountTerms:not([open]),
+#login.driverSignup #auth .loginRole {display:none}
+#auth #driverStart:not([hidden]) {margin:14px 0;padding:14px;border:1px solid #89ae463d;border-radius:16px;background:#96bf3010;text-align:left}
+#auth #driverStart strong {font-size:17px}
+#auth #driverStart p {font-size:15px;line-height:1.45;margin:6px 0 10px}
+#auth #driverStart label {display:flex;gap:10px;align-items:flex-start;margin:0;line-height:1.5;font-size:15px;cursor:pointer}
+#auth #driverConsent {width:21px;height:21px;min-height:0;flex:none;margin:2px 0;padding:0;accent-color:#8ab53c;appearance:auto}
+#auth #driverStart a {color:inherit;text-decoration:underline;font-weight:600}
