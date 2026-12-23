@@ -861,8 +861,13 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
         accuracy: 9,
         time: Date.now(),
       };
-      await d("liveFix", update);
-      await d("liveFix", update, 409);
+      assert.equal((await d("liveFix", update)).acceptedAt, update.time);
+      const original = (await p("get")).trip.live;
+      await d("liveStart", fix); // Lost start response retried with the same sharing session.
+      assert.equal((await d("liveFix", update)).acceptedAt, update.time);
+      assert.equal((await p("get")).trip.live.at, original.at);
+      await d("liveFix", { ...update, time: update.time - 1 }, 409);
+      await d("liveFix", { ...update, pos: [6.951, 126.21] }, 409);
       await api(who===pk?other:pk,passenger,"sos",{id:ride},403);
       await api(pk,"admin","safety",{},403);
       await p("sos",{id:ride});
