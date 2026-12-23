@@ -41,7 +41,8 @@
   grip.setAttribute('aria-controls', 'driverScroll');
   grip.setAttribute('aria-label', 'Expand driver panel');
   grip.setAttribute('aria-expanded', 'false');
-  grip.innerHTML = '<span aria-hidden="true"></span>';
+  grip.innerHTML = '<span aria-hidden="true"></span><strong></strong><i aria-hidden="true"></i>';
+  const gripLabel = grip.querySelector('strong');
   const scroller = make('div', 'driverScroll', panel);
   const heading = make('div', 'driverHeading', scroller);
   const vehicleTag = make('div', 'driverVehicleTag', heading);
@@ -73,17 +74,34 @@
   let previousLayout = '';
   let tab = 0;
 
+  const portraitPhone = matchMedia('(max-width: 899px) and (orientation: portrait), (max-width: 599px)');
+  function syncCompactLayout() {
+    const navigation = document.body.classList.contains('mw-driver-navigation');
+    const compact = navigation && portraitPhone.matches;
+    if (compact) {
+      if (statusRow.parentNode !== top) top.insertBefore(statusRow, quick);
+      // SOS is a sibling of the map, not clipped by the map's containing block.
+      move('safetyShield', app);
+    } else {
+      if (statusRow.parentNode !== app) app.append(statusRow);
+      if (navigation) move('safetyShield', byId('mapStage'));
+    }
+  }
+
   // Map resizing follows the actual panel dimensions, including native details
   // and dynamic type. It never creates or replaces a map instance.
   function resize() {
     cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(() => {
       if (app.hidden) return;
+      syncCompactLayout();
       const height = Math.ceil(panel.getBoundingClientRect().height);
-      const layout = [height, innerWidth, innerHeight].join(':');
+      const rideBarHeight = Math.ceil(grip.getBoundingClientRect().height + actions.getBoundingClientRect().height + panel.offsetHeight - panel.clientHeight);
+      const layout = [height, rideBarHeight, innerWidth, innerHeight].join(':');
       if (layout === previousLayout) return;
       previousLayout = layout;
       app.style.setProperty('--driver-panel-height', height + 'px');
+      app.style.setProperty('--driver-ride-bar-height', rideBarHeight + 'px');
       app.style.setProperty('--driver-map-inset', Math.round(height * .45) + 'px');
       mapView?.resize();
     });
@@ -93,12 +111,26 @@
   window.visualViewport?.addEventListener('resize', resize);
   options.addEventListener('toggle', resize);
   vehicle.addEventListener('toggle', resize);
-  grip.addEventListener('click', () => {
-    const expanded = panel.dataset.expanded !== 'true';
+  function setExpanded(expanded) {
     panel.dataset.expanded = String(expanded);
     grip.setAttribute('aria-expanded', String(expanded));
-    grip.setAttribute('aria-label', expanded ? 'Reduce driver panel' : 'Expand driver panel');
+    const stage = Number(app.dataset.driverStage);
+    const inRide = stage >= 2 && stage <= 4;
+    const label = inRide ? (expanded ? 'Hide trip details' : 'Show trip details')
+      : (expanded ? 'Reduce driver panel' : 'Expand driver panel');
+    grip.setAttribute('aria-label', label);
+    gripLabel.textContent = label;
+    if (!expanded) scroller.scrollTop = 0;
     resize();
+  }
+  grip.addEventListener('click', () => setExpanded(panel.dataset.expanded !== 'true'));
+
+  panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && panel.dataset.expanded === 'true') {
+      event.preventDefault();
+      setExpanded(false);
+      grip.focus({preventScroll: true});
+    }
   });
 
   function updateAvailability() {
@@ -185,10 +217,9 @@
     const stage = state.trip?.s || 0;
     document.body.classList.add('mw-driver-home');
     app.dataset.driverStage = String(stage);
+    syncCompactLayout();
     if (stage !== previousStage) {
-      panel.dataset.expanded = 'false';
-      grip.setAttribute('aria-expanded', 'false');
-      grip.setAttribute('aria-label', 'Expand driver panel');
+      setExpanded(false);
       options.open = false;
       scroller.scrollTop = 0;
       previousStage = stage;

@@ -162,14 +162,31 @@ def run(playwright):
                     if width < 600:
                         frame = page.locator("#mapStage").bounding_box()
                         panel = page.locator("#driverPanel").bounding_box()
-                        assert frame["y"] >= 110, (name, width, frame)
+                        top = page.locator("#driverTop").bounding_box()
+                        assert top["y"] + top["height"] <= frame["y"] + 1, (name, width, frame, top)
+                        assert frame["y"] <= 72, (name, width, frame)
                         assert frame["y"] + frame["height"] <= panel["y"] + 1, (name, width, frame, panel)
                         assert frame["height"] >= 132, (name, width, frame)
+                        assert not page.locator("#driverScroll").is_visible()
+                        target_is_clear(page, "#driverGrip")
+                        assert page.locator("#driverGrip").inner_text() == "Show trip details"
+                        if height >= 800:
+                            footer = page.locator(".mw-navfooter")
+                            assert footer.evaluate("e => e.scrollHeight <= e.clientHeight + 2"), (name, width)
+                            target_is_clear(page, ".mw-options > summary")
                     if page.locator(".mw-start").is_visible():
                         target_is_clear(page, ".mw-start", scroll=True)
+                    if width < 600:
+                        page.locator("#driverGrip").click()
+                        assert page.locator("#driverGrip").get_attribute("aria-expanded") == "true"
+                        assert page.locator("#driverScroll").is_visible()
                     target_is_clear(page, "#rideChat", scroll=True)
                     target_is_clear(page, "#startGps", scroll=True)
                     target_is_clear(page, "#go")
+                    target_is_clear(page, "#safetyShield")
+                    if width < 600:
+                        page.locator("#driverGrip").click()
+                        assert not page.locator("#driverScroll").is_visible()
                 if stage == 0:
                     box = page.locator("#map").bounding_box()
                     assert box and box["height"] >= height * .7, (name, width, box)
@@ -195,13 +212,21 @@ def run(playwright):
         for width, height in ((390, 844), (320, 568)):
             page.set_viewport_size({"width": width, "height": height})
             refresh({**online, "trip": {**ride, "s": 2}})
+            map_before = page.locator("#mapStage").bounding_box()
             page.locator("#driverGrip").click()
             target_is_clear(page, "#safetyShield")
             target_is_clear(page, "#go")
             target_is_clear(page, "#cancel")
             target_is_clear(page, "#rideChat", scroll=True)
             target_is_clear(page, "#startGps", scroll=True)
-            page.locator("#driverGrip").click()
+            panel = page.locator("#driverPanel").bounding_box()
+            assert panel["height"] >= height * .55, (width, panel)
+            map_after = page.locator("#mapStage").bounding_box()
+            assert abs(map_before["height"] - map_after["height"]) <= 2, (map_before, map_after)
+            assert page.locator("#driverGrip").inner_text() == "Hide trip details"
+            page.locator("#driverGrip").press("Escape")
+            assert page.locator("#driverGrip").get_attribute("aria-expanded") == "false"
+            assert not page.locator("#driverScroll").is_visible()
             refresh(online)
             page.locator("#driverOptions > summary").click()
             target_is_clear(page, "#emailReminderBanner .mwRemPrimary", scroll=True)
