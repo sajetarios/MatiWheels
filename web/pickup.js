@@ -5,10 +5,17 @@ class PassengerPickup {
 
   cancel() {
     ++this.generation
-    clearTimeout(this.timer)
-    this.stopWatch?.()
-    this.stopWatch=null
+    this.stop()
+  }
+
+  stop() {
     this.running = false
+    clearTimeout(this.timer)
+    clearTimeout(this.deadline)
+    this.timer=this.deadline=null
+    const stopWatch=this.stopWatch
+    this.stopWatch=null
+    try { stopWatch?.() } catch {}
   }
 
   reset() {
@@ -41,21 +48,39 @@ class PassengerPickup {
     const generation = this.generation
     const current = () => generation===this.generation && this.running && active()
     const update = (mode, message, reading=null) => {
-      if(mode!=='finding'){
-        clearTimeout(this.timer)
-        this.stopWatch?.()
-        this.stopWatch=null
-      }
+      if(mode!=='finding')this.stop()
       this.mode=mode
       this.running=mode==='finding'
       this.message=message
       this.position=reading
       notify(this)
     }
-    const manual = ' Or search for a pickup or tap the map.'
+    const manual = ' Search for a pickup or tap the map.'
+    const retry = ' Tap My location to retry.'+manual
+    const denied = () => update('error','Allow location for MatiWheels in app or site settings, then retry.'+manual)
     if (!geo?.getCurrentPosition) {
       update('error','Location unavailable. Allow location in your browser or app.'+manual)
       return
+    }
+
+    // Keep the best usable reading only for this acquisition. It is a map
+    // preview, never an automatically selected pickup unless precise (<=35 m).
+    let best=null
+    const freshBest=()=>best && Date.now()-best.time<=30000 && best.time<=Date.now()+2000?best:null
+    const remember=fix=>{
+      if(!fix)return false
+      if(freshBest() && (best.accuracy<fix.accuracy ||
+        (best.accuracy===fix.accuracy && best.time>=fix.time)))return false
+      best=fix
+      return true
+    }
+    const weakMessage=fix=>'Weak GPS ±'+Math.ceil(fix.accuracy)+' m. Enable Precise Location or tap the map to confirm your pickup.'
+    const findingMessage=fix=>'Approximate location ±'+Math.ceil(fix.accuracy)+' m. Improving GPS…'+manual
+    let reason='GPS timed out. Turn on Location Services and move into open space.'
+    const finish=()=>{
+      const fix=freshBest()
+      if(fix)update('weak',weakMessage(fix)+' Tap My location to retry.',fix)
+      else update('error',reason+retry)
     }
     const attempt=index=>{
       if (!current()) return
@@ -63,35 +88,44 @@ class PassengerPickup {
       const complete=(p,error)=>{
         if (settled || !current()) return
         settled=true
+        if (error?.code===1)return denied()
         const fix=PassengerPickup.reading(p)
         if (fix?.accuracy<=35) return update('gps','',fix)
-        if (error?.code===1)
-          return update('error','Allow location for MatiWheels in app or site settings, then retry.'+manual)
-        const reason=error?.code===3?'GPS timed out. Move into open space.':
-          p?'Weak or outdated GPS. Enable Precise Location.':
+        remember(fix)
+        reason=error?.code===3?'GPS timed out. Move into open space.':
+          p?'GPS reading is inaccurate or outdated. Enable Precise Location.':
           'Location unavailable. Turn on Location Services and check your signal.'
         if (index<2) {
           this.timer=setTimeout(()=>attempt(index+1),[1500,4500][index])
-          update('finding',reason+' Retrying…')
-        } else if (fix) {
-          update('weak','Weak GPS ±'+Math.ceil(fix.accuracy)+' m. Enable Precise Location or tap the map to confirm your pickup.',fix)
-        } else update('error',reason+manual)
+          const preview=freshBest()
+          update('finding',preview?findingMessage(preview):reason+' Retrying…'+manual,preview)
+        } else finish()
       }
       try {
         geo.getCurrentPosition(p=>complete(p),e=>complete(null,e),
-          {enableHighAccuracy:true,maximumAge:0,timeout:12000})
+          {enableHighAccuracy:true,maximumAge:0,timeout:6000})
       } catch { complete(null,{code:1}) }
     }
-    update('finding','Finding your current location…')
-    // Continue listening while a one-shot is timing out or waiting to retry.
-    // The first precise fix completes acquisition and releases the watch.
+
+    update('finding','Finding your current location…'+manual)
+    if(!current())return
+    // Browser timeouts do not bound permission prompts or broken providers.
+    // Never leave a booking draft in the retry state indefinitely.
+    this.deadline=setTimeout(()=>{
+      if(current())finish()
+      else if(generation===this.generation && this.running)this.cancel()
+    },18000)
+
+    // Listen for improved precision while a one-shot is timing out or waiting
+    // to retry. A precise reading or the acquisition deadline releases it.
     if (geo.watchPosition && geo.clearWatch) {
       try {
         const id=geo.watchPosition(p=>{
           if (!current()) return
           const fix=PassengerPickup.reading(p)
-          if (fix?.accuracy<=35) update('gps','',fix)
-        },()=>{}, {enableHighAccuracy:true,maximumAge:0,timeout:12000})
+          if (fix?.accuracy<=35) return update('gps','',fix)
+          if (remember(fix)) update('finding',findingMessage(fix),fix)
+        },e=>{if(current() && e?.code===1)denied()}, {enableHighAccuracy:true,maximumAge:0,timeout:6000})
         if (current()) this.stopWatch=()=>geo.clearWatch(id)
         else geo.clearWatch(id)
       } catch {}
