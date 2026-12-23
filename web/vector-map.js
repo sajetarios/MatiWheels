@@ -65,8 +65,7 @@ window.mwVectorMap = (() => {
   return {version:8,sources:{streets:source('display','street-light',18),traffic:source('traffic/flow','light',16)},
    layers:[{id:'streets',type:'raster',source:'streets'},{id:'traffic',type:'raster',source:'traffic'}]}
  }
- function add3DBuildings(map,reduced){
-  if(reduced)return
+ function add3DBuildings(map){
   try{
    const style=map.getStyle()
    if(!style?.layers||map.getLayer('mw-3d-buildings'))return
@@ -126,24 +125,31 @@ window.mwVectorMap = (() => {
   status.type='button';status.className='mw-map-health'
   const dimToggle=document.createElement('button')
   dimToggle.type='button';dimToggle.className='mw-dim-toggle'
-  dimToggle.textContent='3D';dimToggle.setAttribute('aria-pressed','true')
-  dimToggle.title='Toggle 3D driving tilt / 2D overview'
-  let prefer3D=true,trafficVisible=options?.trafficEnabled!==false,themeMode=stage.dataset.navTheme||'day'
+  dimToggle.hidden=true
+  dimToggle.setAttribute('aria-label','3D map')
+  dimToggle.title='Switch between a flat and tilted map'
+  let prefer3D=null,visible3D=false,trafficVisible=options?.trafficEnabled!==false,themeMode=stage.dataset.navTheme||'day'
   if(!options.preview)stage.append(status,dimToggle)
   let attempt,state,disposed=false
   dimToggle.onclick=()=>{
-   prefer3D=!prefer3D
-   dimToggle.textContent=prefer3D?'3D':'2D'
-   dimToggle.setAttribute('aria-pressed',String(prefer3D))
+   prefer3D=!visible3D
    attempt?.set3D?.(prefer3D)
+  }
+  function showMapMode(tilted){
+   visible3D=tilted
+   dimToggle.textContent=tilted?'3D':'2D'
+   dimToggle.setAttribute('aria-pressed',String(tilted))
+   dimToggle.hidden=false
   }
   function start(raster,archive=isTomTom?null:options.archive){
    if(disposed)return
    attempt?.remove()
+   dimToggle.hidden=true
    status.disabled=true;status.hidden=false
    status.textContent=isTomTom?(raster?'Loading TomTom streets…':'Loading TomTom…'):'Loading 3D map…'
-   attempt=render(stage,leaflet,tiles,request,isTomTom,hybridTraffic,archive?matiStyle(archive):styleUrl,raster,prefer3D,trafficVisible,options.preview,options.onTrafficState,()=>{status.hidden=true},reason=>{
+   attempt=render(stage,leaflet,tiles,request,isTomTom,hybridTraffic,archive?matiStyle(archive):styleUrl,raster,prefer3D,trafficVisible,options.preview,options.onTrafficState,showMapMode,()=>{status.hidden=true},reason=>{
     if(disposed)return
+    dimToggle.hidden=true
     if(archive&&reason!=='device')return start(false,null)
     if(isTomTom&&!raster&&reason!=='limit'&&reason!=='device')return start(true)
     status.hidden=false;status.disabled=reason==='limit'
@@ -160,7 +166,7 @@ window.mwVectorMap = (() => {
    remove(){disposed=true;attempt.remove();status.remove();dimToggle.remove()}
   }
  }
- function render(stage,leaflet,tiles,request,isTomTom,hybridTraffic,styleUrl,raster,initial3D,initialTraffic,preview,onTrafficState,onReady,onFailure){
+ function render(stage,leaflet,tiles,request,isTomTom,hybridTraffic,styleUrl,raster,initial3D,initialTraffic,preview,onTrafficState,onMapMode,onReady,onFailure){
   const host=document.createElement('div'),credit=document.createElement('span')
   host.className='mw-vector';host.setAttribute('aria-hidden','true')
   credit.className='mw-vector-credit'
@@ -173,7 +179,7 @@ window.mwVectorMap = (() => {
   const recent=new Map(),baseTiles=new Set()
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,markerRaf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false,lastFlowAt=0
   const mapListeners=[]
-  let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0,lastMarkerAt=0
+  let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,shownMode,trafficVisible=initialTraffic,markerPos=null,markerAngle=0,lastMarkerAt=0
   const nearbyMarkers=new Map()
   let partial=false,limited=false
   const tileFailures=new WeakSet()
@@ -285,7 +291,14 @@ window.mwVectorMap = (() => {
    smoothBearing=drive?shortestAngle(smoothBearing,targetBearing):0
    const speedZoom=17.6-speedFactor*1.55
    const driveZoom=Math.round(Math.max(speedZoom,16.95+turnFactor*.75)*100)/100
-   const pitch=drive&&use3D&&!reduced?Math.round(60-turnFactor*16):0
+   // Booking pins are projected by Leaflet, so their basemap must stay flat.
+   const tilted=!preview&&(use3D??(drive&&!reduced))
+   const pitch=tilted?(drive&&!reduced?Math.round(60-turnFactor*16):42):0
+   if(ready&&!preview&&shownMode!==tilted){
+    if(map.getLayer('mw-3d-buildings'))map.setLayoutProperty('mw-3d-buildings','visibility',tilted?'visible':'none')
+    shownMode=tilted
+    onMapMode(tilted)
+   }
    const camera={center:drive?lngLat(s.position):[c.lng,c.lat],
     zoom:drive?driveZoom:Math.max(7,leaflet.getZoom()-1),
     pitch,bearing:drive?smoothBearing:0,
@@ -488,7 +501,6 @@ window.mwVectorMap = (() => {
     activating=true
     try{
      if(!baseContent()||removed)return
-     const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
      if(preview){
       if(hybridTraffic&&trafficVisible)installHybridFlow()
       if(hybridTraffic){
@@ -506,7 +518,7 @@ window.mwVectorMap = (() => {
       clearTimeout(timeout);onReady();schedule()
       return
      }
-     if(!isTomTom)add3DBuildings(map,reduced)
+     if(!isTomTom)add3DBuildings(map)
      if(removed)return
      // Active 3D guidance uses its own pitched camera. Let MapLibre
      // project the same boundary below the route and vehicle overlays.

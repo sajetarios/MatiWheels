@@ -588,7 +588,22 @@ def exercise_basemap_recovery(browser, name, base):
         assert page.locator(".mw-vector").bounding_box()["height"] > 300
         assert page.locator(".mw-vector-credit").is_visible()
         assert page.evaluate("!!testVector.getLayer('mw-city-mask')")
-        assert page.locator(".mw-dim-toggle").is_visible()
+        dimension = page.locator(".mw-dim-toggle")
+        dimension.wait_for(state="visible")
+        page.wait_for_function("testVector.getPitch() > 0")
+        page.locator(".mw-drive").click()
+        page.wait_for_function("testVector.getPitch() === 0")
+        assert dimension.inner_text() == "2D"
+        dimension.click()
+        page.wait_for_function("testVector.getPitch() === 42")
+        assert dimension.inner_text() == "3D"
+        dimension.click()
+        page.wait_for_function("testVector.getPitch() === 0")
+        assert dimension.inner_text() == "2D"
+        # Keep the driving camera active for the remaining source-recovery cases.
+        page.locator(".mw-drive").click()
+        dimension.click()
+        page.wait_for_function("testVector.getPitch() > 42")
         assert page.locator(".leaflet-tile").count() == 0
         page.wait_for_function("() => testVector.queryRenderedFeatures({layers:['fixture-roads']}).length>0")
         page.wait_for_function("() => testVector.queryRenderedFeatures({layers:['mw-line']}).length>0")

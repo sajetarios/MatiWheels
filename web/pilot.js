@@ -209,8 +209,8 @@ function refreshPickup(){
   draft=state.mode==='gps'?gpsPin:null
   pickupNotice=state.message||(gpsPin?[gpsQualityLabel(gpsMeters),readablePinAddress(gpsPin)].filter(Boolean).join(' · '):'')
   paint(false)
-  if(gpsPin)view?.focus(gpsPin)
- })
+  if(state.mode==='gps')view?.focus(gpsPin)
+ },point=>globalThis.matiArea.locate(point)!==null)
 }
 if(pickup){
  let suspended=false
