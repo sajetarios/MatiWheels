@@ -17,6 +17,10 @@
 .mw-vehicle svg{width:26px;height:26px;overflow:visible}
 .mw-label{background:#17231df2!important;color:#fff!important;border:1px solid #ffffff80!important;font:700 11px system-ui!important;border-radius:8px!important;padding:5px 8px!important;box-shadow:0 2px 8px #17221e22!important}.mw-label:before{display:none}
 .mw-nearby-driver{width:32px;height:32px;background:transparent;border:0;z-index:1}
+/* Shared-location badges move inside their markers. Their empty boxes
+   must not intercept taps meant for the centered driver or pickup. */
+.leaflet-marker-icon.mw-nearby-driver.leaflet-interactive{pointer-events:none}
+.leaflet-marker-icon.mw-nearby-driver .mw-nearby-pin{pointer-events:auto}
 .mw-nearby-link{position:absolute;top:15px;left:16px;height:2px;background:#183b58;box-shadow:0 0 0 1px white;transform-origin:left center;pointer-events:none;z-index:-1}
 .mw-waiting-point{box-sizing:border-box;border-radius:50%;background:#0069dc;border:3px solid white;box-shadow:0 0 0 5px #0069dc40,0 2px 5px #1237}
 .mw-nearby-driver[data-own=true]{z-index:3}
