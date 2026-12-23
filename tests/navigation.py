@@ -201,6 +201,12 @@ def run(engine, name, base):
         page.locator(".mw-recenter").click()
         assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "true"
 
+        page.locator(".leaflet-control-zoom-out").click()
+        assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "false"
+        fix([6.95, 126.213])
+        assert page.locator(".mw-recenter").get_attribute("aria-pressed") == "false"
+        page.locator(".mw-recenter").click()
+
         # Hidden pages and fixes that expire cancel speech immediately.
         before = len(spoken())
         page.evaluate("testHidden=true;document.dispatchEvent(new Event('visibilitychange'))")
@@ -1001,9 +1007,12 @@ def exercise_local_gps(page, account, requests):
     assert page.locator(".mw-navstatus").text_content() == "Guidance ready"
     assert page.locator(".mw-repeat").is_enabled()
 
-    # A weak/expired current local fix pauses guidance. A stored server fix
-    # must not silently become the driver's location again while sharing.
+    # A weak reading leaves the last usable fix in place until it expires.
+    # The driver's marker must never switch to a stored server fix.
     gps(accuracy=150, advance=7000)
+    assert page.locator(".mw-drive-window").count() == 1
+    assert page.locator(".mw-navstatus").text_content() == "Guidance ready"
+    gps(accuracy=150, advance=18000)
     assert not page.locator(".mw-drive-window").count()
     assert page.locator(".mw-navstatus").text_content() == "GPS paused"
     assert page.evaluate("tts.active===null")

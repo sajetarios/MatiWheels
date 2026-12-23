@@ -1633,7 +1633,7 @@ export class Pilot {
       if (t?.live && liveDeadline(t.live) <= Date.now()) {
         // Keep the timestamp for replay rejection, discard the stale coordinates.
         this.add(
-          "UPDATE rides SET data=json_remove(data,'$.live') WHERE id=? AND rev=?",
+          "UPDATE rides SET data=json_remove(data,'$.live'),rev=rev+1 WHERE id=? AND rev=?",
           t.id,
           t.rev,
         );
@@ -1921,7 +1921,7 @@ export class Pilot {
       if (op === "tripPhoto" && !driver && s >= 2)
         return { jpeg: await this.readPhoto(d) };
       if (op.startsWith("live")) {
-        let cue;
+        let cue, acceptedAt;
         check(
           driver &&
             integer(s, 2, 4) &&
@@ -1929,6 +1929,7 @@ export class Pilot {
             /^[0-9a-f]{32}$/.test(q.sid),
         );
         if (op === "liveStart") {
+          if (q.sid === t.sid) return {};
           delete t.live;
           delete t.weakGps;
           t.sid = q.sid;
@@ -1950,9 +1951,16 @@ export class Pilot {
                 Number.isFinite(q.time) &&
                 q.time >= now - 30000 &&
                 q.time <= now + 5000 &&
-                q.time > t.lastFix,
+                q.time >= t.lastFix,
             );
             const roundedPos = q.pos.map((coord) => Math.round(coord * 100000) / 100000);
+            // A retry after a lost response acknowledges the saved observation
+            // without extending its lifetime or repeating route and safety effects.
+            if (q.time === t.lastFix) {
+              check(t.live?.time === q.time && t.live.accuracy === q.accuracy &&
+                roundedPos.every((coord, i) => coord === t.live.pos[i]));
+              return {acceptedAt: q.time};
+            }
             let derivedCourse = null;
             if (t.live && Number.isFinite(t.live.time) && q.time > t.live.time) {
               const dt = (q.time - t.live.time) / 1000;
@@ -1989,7 +1997,7 @@ export class Pilot {
             if(reason)record(this,t.id,reason,now);
             t.live = nextFix;
             delete t.weakGps;
-            t.lastFix = q.time;
+            t.lastFix = acceptedAt = q.time;
             await recordNavTelemetry(this.db, "gps", q.accuracy <= 15 ? "strong" : q.accuracy <= 35 ? "good" : "weak", now);
           } else {
             check(op === "liveCheck");
@@ -2005,7 +2013,7 @@ export class Pilot {
         this.store(t);
         if (op !== "liveFix") this.audit(op, t.id);
         await this.commit();
-        return cue?{cue}:{};
+        return op === "liveFix" ? {acceptedAt, ...(cue ? {cue} : {})} : {};
       }
       if (op === "offerPayment" && q.paymentRef != null && String(q.paymentRef).trim() !== "") {
         const ref = String(q.paymentRef).trim();
