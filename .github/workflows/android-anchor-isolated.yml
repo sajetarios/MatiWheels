@@ -60,12 +60,20 @@ jobs:
               (root/(name+'.html')).write_text(html)
               print('Local fixture assembled for',name,a[1],b[1])
           PY
+      - name: Locate Android SDK
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk/platform-tools" "$sdk/emulator" "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          ls -ld "$sdk" "$sdk/cmdline-tools/latest/bin"
       - name: Prepare Android emulator
         run: |
           set -euo pipefail
           sudo chmod 666 /dev/kvm
           image='system-images;android-33;default;x86_64'
-          sdkmanager "$image" >/dev/null
+          sdkmanager "platform-tools" "emulator" "$image" >/dev/null
           echo no | avdmanager create avd -n AnchorTest -k "$image" --force
           emulator -avd AnchorTest -no-window -no-audio -no-boot-anim -no-snapshot -writable-system -gpu swiftshader_indirect -no-metrics > emulator.log 2>&1 &
           adb wait-for-device
