@@ -10,6 +10,7 @@ import {detect,record,raise,participant,pending,consoleSafety} from "./safety.js
 import {prepareDispatch,planGroup,invoiceSummary,sharedAvailability,poolId} from "./dispatch.js";
 import {finance,driverRevenue,verifyOrder,serviceFee} from "./revenue.js";
 import { matiTile } from "./mati-tiles.js";
+import { matiMaps, MATI_MAPS_ROOT } from "./mati-maps.js";
 import {validateParty,approved,online,reachable,matchingReady,points,pin,ad,FAVORITE_POLICY,unpack,matchDrivers,sendMessage,transition,closedRide,distance} from "./ride-rules.js";
 import {sampleCapacity,capacity} from "./capacity.js";
 import { navigationReady, navigationMapResource, navigationStyleURL } from "./navigation-map.js";
@@ -2933,6 +2934,8 @@ export default {
       return Response.json({ready:!!safe,ownerConfigured:status?.owners===1},{status:safe?200:503,headers:{"Cache-Control":"private, no-store"}});
     }
     if (path.startsWith("/api/mati/")) return matiTile(request, env.MATI_MAPS);
+    if (path === MATI_MAPS_ROOT || path.startsWith(MATI_MAPS_ROOT + "/"))
+      return matiMaps(request, env, { official, device: typeof __MW_DEVICE_TEST__ !== "undefined" && __MW_DEVICE_TEST__ });
     if (path === "/api/locations") {
       if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
       if (url.hostname.endsWith(".pages.dev") && url.origin !== (typeof __MW_OFFICIAL__ !== "undefined" && __MW_OFFICIAL__ ? null : "https://matiwheels-pilot.pages.dev"))
