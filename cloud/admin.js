@@ -1,4 +1,64 @@
 const privateConsole = location.origin === "https://admin.matiwheels.com";
+let mwOwnerPairPending=false, mwOwnerPairMessage="";
+function mwOwnerPairPaint(){
+  const button=document.querySelector("[data-mw-owner-pair-button]");
+  const message=document.querySelector("[data-mw-owner-pair-message]");
+  if(button){button.disabled=mwOwnerPairPending;button.textContent=mwOwnerPairPending?"Preparing secure setup…":"Set up a passkey";}
+  if(message){message.hidden=!mwOwnerPairMessage;message.textContent=mwOwnerPairMessage;}
+}
+function mwOwnerPairStatus(message,pending){
+  mwOwnerPairMessage=message;mwOwnerPairPending=pending;mwOwnerPairPaint();
+}
+async function mwOwnerPairRequest(op,session){
+  // Use the existing protected session transport. Never follow
+  // redirects with a session selector or retry any mutating operation.
+  if(!privateConsole||!/^mwa\.[a-f0-9]{32}$/.test(session)||!["ownerPair","lock"].includes(op))throw Error("Unlock the console again.");
+  const response=await fetch("/session",{
+    method:"POST",credentials:"same-origin",mode:"same-origin",
+    redirect:"manual",cache:"no-store",referrerPolicy:"same-origin",
+    headers:{"Content-Type":"application/json","X-MW-Browser":"1"},
+    body:JSON.stringify({op,sessionProof:session}),signal:AbortSignal.timeout(12000)
+  });
+  if(response.type==="opaqueredirect"||(response.status>=300&&response.status<400)||
+    response.headers.get("content-type")?.includes("text/html"))
+    throw Error("Your protected admin session needs renewal. Reload and sign in again.");
+  if(!response.headers.get("content-type")?.includes("application/json"))
+    throw Error("The admin server returned an unexpected response. Reload and retry.");
+  const result=await response.json();
+  if(!response.ok)throw Error(typeof result?.error==="string"?result.error:"The admin request was denied. Reload and sign in again.");
+  if(!result||typeof result!=="object"||Array.isArray(result))throw Error("The admin response could not be confirmed.");
+  return result;
+}
+async function mwOwnerPairSetup(){
+  if(mwOwnerPairPending||!privateConsole||!/^mwa\.[a-f0-9]{32}$/.test(key))return;
+  const session=key;
+  let step="pair";
+  mwOwnerPairStatus("Requesting a one-use setup code…",true);
+  try{
+    const result=await mwOwnerPairRequest("ownerPair",session);
+    if(key!==session)throw Error("The admin session changed. Reload and sign in again.");
+    if(!/^[a-f0-9]{32}$/.test(result.code||""))throw Error("No valid one-use setup code was received.");
+    step="lock";
+    mwOwnerPairStatus("Closing this admin session before enrollment…",true);
+    await mwOwnerPairRequest("lock",session);
+    if(key!==session)throw Error("The admin session changed. Reload and sign in again.");
+    portalSessions.remove("admin",session);
+    key="";
+    location.replace("/?setup=1#pair="+result.code);
+  }catch(error){
+    const interrupted=["TypeError","AbortError","TimeoutError","SyntaxError"].includes(error?.name);
+    const description=interrupted
+      ? (navigator.onLine===false?"You are offline. Reconnect and retry.":"Could not reach Super Admin securely. Reload and sign in again, then retry.")
+      : (error?.message||"Setup could not be confirmed. Reload and retry.");
+    mwOwnerPairStatus((step==="lock"?"Could not confirm secure session closure. ":"Could not start passkey setup. ")+description,false);
+  }
+}
+
+async function mwEndPrivateAdminSession(session){
+  await mwOwnerPairRequest("lock",session);
+  portalSessions.remove("admin",session);
+}
+
 const $ = (s) => document.querySelector(s),
   shell = $("main"),
   form = $("form");
@@ -794,7 +854,7 @@ async function lock() {
   shell.replaceChildren();
   main = shell;
   document.documentElement.classList.add("locked");
-  try { await portalSessions.end("admin",session); }
+  try { if(privateConsole) await mwEndPrivateAdminSession(session); else await portalSessions.end("admin",session); }
   catch { alert("Locked locally. Server sign-out could not be confirmed."); }
   closeConsole();
 }
@@ -2025,7 +2085,14 @@ function draw(data, preserveInputs = true) {
   const sessionActions = disclosure(actions, "Session", "session-actions", "adminSession");
   if((privateConsole && form.dataset.passkey === "none") || location.origin==="https://matiwheels-official-app.pages.dev"){
     el(sessionActions,"p","Use Face ID, fingerprint or your device PIN for Super Admin.");
-    button(sessionActions,"Set up a passkey",async()=>{
+    if(privateConsole){
+      const pairButton=button(sessionActions,"Set up a passkey",mwOwnerPairSetup);
+      pairButton.dataset.mwOwnerPairButton="";
+      const pairMessage=el(sessionActions,"p","");
+      pairMessage.dataset.mwOwnerPairMessage="";
+      pairMessage.setAttribute("role","status");
+      mwOwnerPairPaint();
+    }else button(sessionActions, "Set up a passkey", async () => {
       try {
         const res=await fetch("/admin/placements",{method:"POST",headers:{"Content-Type":"application/json","X-MW-Browser":"1",Authorization:"Bearer "+key},body:JSON.stringify({op:"ownerPair"})});
         const result=await res.json();
@@ -2048,7 +2115,7 @@ function draw(data, preserveInputs = true) {
   if(privateConsole){
     button(sessionActions,"Sign out",async()=>{
       try {
-        await portalSessions.end("admin",key);
+        await mwEndPrivateAdminSession(key);
         shell.replaceChildren();
         location.replace("/cdn-cgi/access/logout");
       } catch { $("#notice").textContent="Sign-out failed. Check your connection and try again."; }
