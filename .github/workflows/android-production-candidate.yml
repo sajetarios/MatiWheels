@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       expected_revision:
-        description: "Reviewed main commit SHA (40 lowercase hex characters)"
+        description: "Reviewed release-branch commit SHA (40 lowercase hex characters)"
         required: true
         type: string
 
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   sign:
-    if: github.repository == 'sajetarios/MatiWheels' && github.ref == 'refs/heads/main'
+    if: github.repository == 'sajetarios/MatiWheels' && github.ref == 'refs/heads/release/android-signed-candidate-v060'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: matiwheels-android-signing
@@ -59,9 +59,9 @@ jobs:
           rm "$RUNNER_TEMP/mw-gradle.zip"
       - name: Sign with the original certificate and verify candidate
         env:
-          MW_ANDROID_KEY_B64: ${{ secrets.MW_ANDROID_KEY_B64 }}
-          MW_SIGN_PASSWORD: ${{ secrets.MW_ANDROID_SIGNING_PASSWORD }}
-          MW_ANDROID_CLIENT_JSON: ${{ secrets.MW_ANDROID_CLIENT_JSON }}
+          MW_ANDROID_KEY_B64: ${{ secrets.MW_P12_B64 }}
+          MW_SIGN_PASSWORD: ${{ secrets.MW_SIGN_PASSWORD }}
+          MW_ANDROID_CLIENT_B64: ${{ secrets.MW_FIREBASE_B64 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -69,7 +69,7 @@ jobs:
           umask 077
           : "${MW_ANDROID_KEY_B64:?Missing Android signing key secret}"
           : "${MW_SIGN_PASSWORD:?Missing Android signing password secret}"
-          : "${MW_ANDROID_CLIENT_JSON:?Missing Android client configuration secret}"
+          : "${MW_ANDROID_CLIENT_B64:?Missing Android client configuration secret}"
           private=$(mktemp -d "$RUNNER_TEMP/mw-sign.XXXXXX")
           trap 'rm -rf -- "$private"' EXIT
           export KEY="$private/release.p12"
@@ -81,7 +81,7 @@ jobs:
           import base64, json, os
           try:
               key = base64.b64decode("".join(os.environ["MW_ANDROID_KEY_B64"].split()), validate=True)
-              config = json.loads(os.environ["MW_ANDROID_CLIENT_JSON"])
+              config = json.loads(base64.b64decode("".join(os.environ["MW_ANDROID_CLIENT_B64"].split()), validate=True))
               assert 0 < len(key) <= 32768
               assert isinstance(config, dict) and not config.get("private_key")
               assert config.get("type") != "service_account"
@@ -93,7 +93,7 @@ jobs:
           with open(os.environ["MW_GOOGLE_SERVICES_JSON"], "x") as f:
               json.dump(config, f)
           PY
-          unset MW_ANDROID_KEY_B64 MW_ANDROID_CLIENT_JSON
+          unset MW_ANDROID_KEY_B64 MW_ANDROID_CLIENT_B64
           # Discover the existing key alias by public certificate digest. Never
           # generate a new identity, print the private key or guess an alias.
           cat > "$private/FindAlias.java" <<'JAVA'
