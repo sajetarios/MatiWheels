@@ -1,41 +1,34 @@
 import assert from 'node:assert/strict';
 import worker from '../_worker.js';
-const base='https://matiwheels.com',owner='https://app.matiwheels.com';
-const access={};
-const cookie='__Host-mw-admin-'+'a'.repeat(32)+'='+'b'.repeat(32);
+const base='https://matiwheels.com';
+const assets={fetch:()=>new Response('public')};
+const check=(path,method='GET',headers={},origin=base)=>worker.fetch(
+  new Request(origin+path,{method,headers}),{ASSETS:assets});
+const original=globalThis.fetch;
 let calls=0;
-global.fetch=async (url,init)=>{
-  calls++;
-  assert.equal(new URL(url).origin,owner);
-  assert.equal(init.redirect,'manual');
-  assert(!init.headers.get('Cookie')?.includes('unrelated'));
-  if(url===owner+'/api/owner/')return new Response('<script src="/static/aabbcc/coverage.js"></script></html>',{headers:{'Content-Type':'text/html'}});
-  if(url.endsWith('/placements')){
-    assert(init.headers.get('Cookie').includes(cookie));
-    assert.equal(init.headers.get('Origin'),owner);
-    return Response.json({ok:true},{headers:{'Set-Cookie':cookie+'; Path=/; HttpOnly; Secure; SameSite=Strict'}});
+globalThis.fetch=()=>{calls++;throw Error('Admin proxy is retired')};
+try {
+  assert.equal(await (await check('/')).text(),'public');
+  assert.equal((await check('/api/fare-rates','POST')).status,405);
+  for(const path of ['/admin','/admin/','/admin?next=ignored']){
+    for(const method of ['GET','HEAD']){
+      const res=await check(path,method,{'Sec-Fetch-Mode':'navigate'});
+      assert.equal(res.status,302);
+      assert.equal(res.headers.get('Location'),'https://admin.matiwheels.com/#');
+      assert.equal(res.headers.get('Referrer-Policy'),'no-referrer');
+      assert.match(res.headers.get('Cache-Control'),/no-store/);
+    }
+    for(const method of ['POST','PUT','OPTIONS','DELETE']){
+      const res=await check(path,method);
+      assert.equal(res.status,405);
+      assert(!res.headers.has('Location'));
+    }
+    for(const h of [{Authorization:'Bearer fixture'},{'Sec-Fetch-Mode':'cors'}])
+      assert.equal((await check(path,'GET',h)).status,403);
   }
-  if(url.endsWith('/coverage.js'))return new Response('',{headers:{'Content-Type':'application/javascript'}});
-  return Response.redirect(owner+'/login');
-};
-const check=(path,headers=access,method='GET',origin=base)=>worker.fetch(new Request(origin+path,{headers,method}),{ASSETS:{fetch:()=>new Response('public')}});
-const post={...access,Origin:base,'X-MW-Browser':'1','Content-Type':'application/json',Cookie:'unrelated=1; '+cookie};
-assert.equal(await (await check('/')).text(),'public');
-assert.equal((await check('/api/fare-rates',{},'POST')).status,405);
-
-assert.equal((await check('/admin/',access,'GET','https://www.matiwheels.com')).status,404);
-assert.equal((await check('/admin/other')).status,404);
-assert.equal((await check('/admin/placements',{...post,Origin:'https://example.com'},'POST')).status,403);
-assert.equal((await check('/admin/placements')).status,405);
-assert.equal(calls,0);
-for(const path of ['/admin','/admin/']){
-  const res=await check(path);
-  const html=await res.text();assert(html.includes('/admin/owner-login.js'));assert.match(html,/src="\/admin\/coverage.js/);
-  assert.match(res.headers.get('Cache-Control'),/no-store/);
-}
-assert.equal((await check('/admin/coverage.js?v=53')).status,200);
-assert.equal((await check('/admin/readiness')).status,404);
-const result=await check('/admin/placements',post,'POST');
-assert.equal(result.status,200);
-assert(result.headers.get('Set-Cookie').startsWith(cookie));
-console.log('Owner route checks passed');
+  for(const path of ['/admin/placements','/admin/readiness','/admin/admin.js'])
+    for(const method of ['GET','POST'])assert.equal((await check(path,method)).status,404);
+  assert.equal((await check('/admin','GET',{},'https://www.matiwheels.com')).status,404);
+  assert.equal(calls,0);
+} finally {globalThis.fetch=original}
+console.log('Retired admin route checks passed');
