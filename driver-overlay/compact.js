@@ -17,7 +17,10 @@
     if(footer && content) {
       const summary=footer.querySelector('.mw-trip-summary');
       const traffic=content.querySelector(':scope > .mw-traffic-status');
-      if(traffic) summary.after(traffic);
+      if(traffic) {
+        if(focusGuide.dataset.mwRouted==='true')summary.after(traffic);
+        else focusGuide.querySelector('.mw-navhead')?.append(traffic);
+      }
       const options=footer.querySelector('.mw-options');
       for(const selector of ['.mw-alternatives','.mw-voice']){
         const node=content.querySelector(':scope > '+selector);
@@ -57,22 +60,22 @@
       });
       legend.append(close);
     }
-    const routed=traffic.parentNode===footer||traffic.parentNode===content;
+    const routed=traffic.parentNode===footer||(traffic.parentNode===content&&guide.dataset.mwRouted==='true');
     if(guide.dataset.mwRouted!==String(routed))guide.dataset.mwRouted=String(routed);
     guide.classList.add('mw-map-focus-v2');
     // Keep the same elements and live event listeners. The renderer can move traffic
     // back into the header on route loss or back into the footer on its next update.
     if(details.open) {
-      if(routed&&traffic.parentNode!==content)content.prepend(traffic);
+      if(traffic.parentNode!==content)content.prepend(traffic);
       if(alt.parentNode!==content)content.insertBefore(alt,content.firstChild?.nextSibling??null);
       if(voice.parentNode!==content)content.insertBefore(voice,content.querySelector('label')||null);
     } else {
-      if(traffic.parentNode===content)summary.after(traffic);
+      if(traffic.parentNode===content){if(routed)summary.after(traffic);else head.append(traffic);}
       if(alt.parentNode===content)footer.insertBefore(alt,details);
       if(voice.parentNode===content)footer.insertBefore(voice,details);
     }
     let badge=summary.querySelector('[data-mw-traffic-glance]');
-    if(routed && !signal.hidden && signal.textContent.trim()) {
+    if(!signal.hidden && signal.textContent.trim()) {
       if(!badge){badge=document.createElement('span');badge.dataset.mwTrafficGlance='';summary.append(badge);}
       if(badge.textContent!==signal.textContent)badge.textContent=signal.textContent;
       if(badge.dataset.traffic!==traffic.dataset.traffic)badge.dataset.traffic=traffic.dataset.traffic;
@@ -136,9 +139,14 @@
     if(label.textContent!==text) label.textContent=text;
     if(grip.getAttribute('aria-label')!==text) grip.setAttribute('aria-label',text);
     if(grip.getAttribute('aria-expanded')!==String(expanded)) grip.setAttribute('aria-expanded',String(expanded));
-    document.body.classList.add('mw-compact-trip-overlay');
+    if(!document.body.classList.contains('mw-compact-trip-overlay'))document.body.classList.add('mw-compact-trip-overlay');
     syncFocus(map);
-    const bar=Math.ceil(grip.getBoundingClientRect().height+actions.getBoundingClientRect().height+panel.offsetHeight-panel.clientHeight);
+    const gRect=grip.getBoundingClientRect(), aRect=actions.getBoundingClientRect(), panelStyle=getComputedStyle(panel);
+    // The drop-off bar uses a single grid row, both when collapsed and expanded.
+    // Reserve only that row, not the expanded details sheet.
+    const singleRow=panelStyle.display==='grid'&&Math.min(gRect.bottom,aRect.bottom)>Math.max(gRect.top,aRect.top);
+    const bar=Math.ceil((singleRow?Math.max(gRect.height,aRect.height):gRect.height+aRect.height)+
+      (parseFloat(panelStyle.paddingTop)||0)+(parseFloat(panelStyle.paddingBottom)||0)+panel.offsetHeight-panel.clientHeight);
     const measure=[bar,innerWidth,innerHeight,map.querySelector('#map')?.clientHeight].join(':');
     if(measure!==lastMeasure){
       lastMeasure=measure;

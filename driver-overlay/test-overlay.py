@@ -76,6 +76,17 @@ def run(playwright):
             return route.abort()
         if current["failStyle"] and url.path.endswith("/driver-home.css"):
             return route.abort()
+        if url.path == "/api/pilot":
+            data = route.request.post_data_json
+            requests.append(data)
+            if data.get("op") == "selectRoute" and current["state"].get("trip",{}).get("routing"):
+                result = copy.deepcopy(current["state"]["trip"]["routing"])
+                chosen = result["alternatives"][data["index"]]
+                result.update(selectedIndex=data["index"], route=chosen["route"],
+                    revision=result["revision"]+"-switch", generatedAt=int(time.time()*1000))
+                current["state"]["trip"]["routing"] = result
+                return route.fulfill(json={"routing":result})
+            return route.fulfill(status=503,json={"error":"Synthetic route unavailable"})
         if url.path == "/api/app":
             data = route.request.post_data_json
             requests.append(data)
@@ -209,6 +220,46 @@ def run(playwright):
                     page.screenshot(path=str(shots / (name + "-" + str(width) + ".png")), full_page=True)
             print("PASS", name, "four responsive viewports, actions, dock, SOS, notifications")
 
+        # Unrouted active trip: a single traffic label and compact one-row ride
+        # controls must make the map larger without losing setup guidance.
+        page.set_viewport_size({"width":390,"height":844})
+        refresh({**online,"trip":{**ride,"s":4}})
+        page.wait_for_selector(".mw-map-focus-v2[data-mw-routed=false] [data-mw-traffic-glance]")
+        assert page.locator(".mw-navhead .mw-traffic-status").is_hidden()
+        assert page.locator("[data-mw-traffic-glance]").inner_text() == page.locator(".mw-signal").text_content()
+        map_preview=page.locator("#map").bounding_box()
+        grip=page.locator("#driverGrip").bounding_box()
+        finish=page.locator("#go").bounding_box()
+        assert abs(grip["y"]-finish["y"])<5, (grip,finish)
+        assert map_preview["height"]>=844*.60, map_preview
+        heading=page.locator(".mw-navhead").bounding_box()
+        assert heading["y"]>=map_preview["y"]-1 and heading["y"]<map_preview["y"]+28,(heading,map_preview)
+        target_is_clear(page,".mw-start")
+        target_is_clear(page,".mw-options > summary")
+        target_is_clear(page,"#driverGrip")
+        target_is_clear(page,"#go")
+        page.locator(".mw-options > summary").click()
+        page.wait_for_selector(".mw-options-content > .mw-traffic-status")
+        assert page.locator(".mw-flow-detail").inner_text().strip()
+        page.locator(".mw-options").evaluate("e=>e.open=false")
+        page.wait_for_function("document.querySelector('.mw-traffic-status').parentElement.classList.contains('mw-navhead')")
+        assert page.locator(".mw-traffic-status").is_hidden()
+        before=page.locator("#mapStage").bounding_box()
+        page.locator("#driverGrip").click()
+        page.wait_for_function("document.querySelector('#driverGrip').textContent==='Hide trip details'")
+        target_is_clear(page,"#go")
+        target_is_clear(page,"#rideChat",scroll=True)
+        target_is_clear(page,"#startGps",scroll=True)
+        target_is_clear(page,"#safetyShield")
+        after=page.locator("#mapStage").bounding_box()
+        assert abs(before["height"]-after["height"])<=2,(before,after)
+        page.locator("#driverGrip").click()
+        page.wait_for_function("document.querySelector('#driverGrip').textContent==='Show trip details'")
+        assert page.locator("#driverScroll").is_hidden()
+        print("PASS map-first preview:",map_preview["height"],"px, full traffic message and setup controls retained",flush=True)
+        if os.environ.get("MW_DRIVER_SHOTS"):
+            page.screenshot(path=str(Path(os.environ["MW_DRIVER_SHOTS"])/"map-first-preview-v3.png"))
+
         # Routed active-trip regression using the real map renderer, but fully synthetic data.
         page.set_viewport_size({"width": 390, "height": 844})
         points = [[POINT[1], POINT[0]], [126.20755, POINT[0]], [126.20755, 6.9568]]
@@ -246,7 +297,7 @@ def run(playwright):
           return {height,old};
         }""")
         assert comparison["height"] >= comparison["old"] + 50, comparison
-        assert comparison["height"] >= 844 * .50, comparison
+        assert comparison["height"] >= 844 * .64, comparison
         print("PASS routed map height", comparison, flush=True)
         target_is_clear(page,".mw-options > summary")
         target_is_clear(page,"#go")
@@ -271,6 +322,10 @@ def run(playwright):
         page.wait_for_selector(".mw-options-content > .mw-voice")
         target_is_clear(page,".mw-voice",scroll=True)
         target_is_clear(page,".mw-alt-pill:nth-child(2)",scroll=True)
+        select_before=sum(r.get("op")=="selectRoute" for r in requests)
+        page.locator(".mw-alt-pill:nth-child(2)").click()
+        page.wait_for_function("document.querySelectorAll('.mw-alt-pill')[1]?.getAttribute('aria-pressed')==='true'")
+        assert sum(r.get("op")=="selectRoute" for r in requests)==select_before+1
         page.locator(".mw-options").evaluate("e=>e.open=false")
         page.wait_for_function("document.querySelector('.mw-voice').parentElement.classList.contains('mw-navfooter')")
         assert page.locator(".mw-traffic-status").is_hidden()
