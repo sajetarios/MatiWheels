@@ -1,0 +1,165 @@
+name: Signed Android release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      expected_revision:
+        description: "Reviewed main commit SHA (40 lowercase hex characters)"
+        required: true
+        type: string
+
+# Never run on pull requests or pushes. No deployment or repository write token.
+permissions:
+  contents: read
+concurrency:
+  group: matiwheels-android-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.repository == 'sajetarios/MatiWheels' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: matiwheels-android-signing
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify reviewed revision and monotonic version
+        env:
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_REVISION" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          current = json.loads(Path("release.json").read_text())
+          previous = json.loads(Path("marketing/android-release.json").read_text())
+          assert type(current["androidVersionCode"]) is int
+          assert current["androidVersionCode"] > previous["code"], "Version code must increase"
+          print("Candidate", current["version"], current["androidVersionCode"])
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install verified build tools without signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          node marketing/tests/smoke.mjs
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          curl --retry 3 --max-time 150 -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/mw-gradle.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $RUNNER_TEMP/mw-gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/mw-gradle.zip" -d "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/mw-gradle.zip"
+      - name: Sign with the original certificate and verify candidate
+        env:
+          MW_ANDROID_KEY_B64: ${{ secrets.MW_ANDROID_KEY_B64 }}
+          MW_SIGN_PASSWORD: ${{ secrets.MW_ANDROID_SIGNING_PASSWORD }}
+          MW_ANDROID_CLIENT_JSON: ${{ secrets.MW_ANDROID_CLIENT_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          : "${MW_ANDROID_KEY_B64:?Missing Android signing key secret}"
+          : "${MW_SIGN_PASSWORD:?Missing Android signing password secret}"
+          : "${MW_ANDROID_CLIENT_JSON:?Missing Android client configuration secret}"
+          private=$(mktemp -d "$RUNNER_TEMP/mw-sign.XXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          export KEY="$private/release.p12"
+          export MW_GOOGLE_SERVICES_JSON="$private/google-services.json"
+          export GRADLE_USER_HOME="$private/gradle"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+          export PATH="$JAVA_HOME/bin:$RUNNER_TEMP/gradle-8.11.1/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python - <<'PY'
+          import base64, json, os
+          try:
+              key = base64.b64decode("".join(os.environ["MW_ANDROID_KEY_B64"].split()), validate=True)
+              config = json.loads(os.environ["MW_ANDROID_CLIENT_JSON"])
+              assert 0 < len(key) <= 32768
+              assert isinstance(config, dict) and not config.get("private_key")
+              assert config.get("type") != "service_account"
+              assert config.get("project_info", {}).get("project_id") == "matiwheels-5740b"
+          except Exception:
+              raise SystemExit("Invalid PKCS12 Base64 or Android client JSON")
+          with open(os.environ["KEY"], "xb") as f:
+              f.write(key)
+          with open(os.environ["MW_GOOGLE_SERVICES_JSON"], "x") as f:
+              json.dump(config, f)
+          PY
+          unset MW_ANDROID_KEY_B64 MW_ANDROID_CLIENT_JSON
+          # Discover the existing key alias by public certificate digest. Never
+          # generate a new identity, print the private key or guess an alias.
+          cat > "$private/FindAlias.java" <<'JAVA'
+          import java.io.InputStream;
+          import java.nio.file.*;
+          import java.security.*;
+          import java.security.cert.Certificate;
+          import java.util.*;
+          class FindAlias {
+              public static void main(String[] args) throws Exception {
+                  String expected = "7bf4e47be0ddb56856b6c011993fa957e2d8ebc599369255692c6538bcb32603";
+                  KeyStore store = KeyStore.getInstance("PKCS12");
+                  char[] password = System.getenv("MW_SIGN_PASSWORD").toCharArray();
+                  try (InputStream stream = Files.newInputStream(Path.of(System.getenv("KEY")))) {
+                      store.load(stream, password);
+                      List<String> matches = new ArrayList<>();
+                      for (Enumeration<String> all = store.aliases(); all.hasMoreElements();) {
+                          String alias = all.nextElement();
+                          Certificate cert = store.getCertificate(alias);
+                          if (store.isKeyEntry(alias) && cert != null &&
+                              expected.equals(HexFormat.of().formatHex(
+                                  MessageDigest.getInstance("SHA-256").digest(cert.getEncoded())))) {
+                              matches.add(alias);
+                          }
+                      }
+                      if (matches.size() != 1) throw new IllegalStateException("Approved signing identity not found");
+                      System.out.print(matches.get(0));
+                  } finally {
+                      Arrays.fill(password, '\0');
+                  }
+              }
+          }
+          JAVA
+          MW_SIGN_ALIAS=$("$JAVA_HOME/bin/java" "$private/FindAlias.java")
+          export MW_SIGN_ALIAS
+          test -n "$MW_SIGN_ALIAS"
+          bash android/release.sh
+          # The repository's release script verifies the signer and official API.
+          # Generate the candidate pin, then verify package ID, version, signature,
+          # non-debuggable status, and marketed download links with the existing
+          # packager. No private files are copied to the output directory.
+          mkdir -p out/android-candidate
+          cp "out/MatiWheels-v$(node -p "require('./release.json').version").apk" out/android-candidate/MatiWheels.apk
+          python - <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          import json
+          rel = json.loads(Path("release.json").read_text())
+          apk = Path("out/android-candidate/MatiWheels.apk").read_bytes()
+          pin = dict(code=rel["androidVersionCode"], version=rel["version"], size=len(apk), sha256=sha256(apk).hexdigest())
+          Path("out/android-candidate/android-release.json").write_text(json.dumps(pin, indent=2) + "\n")
+          print(json.dumps(pin))
+          PY
+          unset KEY MW_SIGN_PASSWORD MW_SIGN_ALIAS MW_GOOGLE_SERVICES_JSON
+          cp -a marketing "$private/marketing"
+          cp out/android-candidate/android-release.json "$private/marketing/android-release.json"
+          python "$private/marketing/tests/package.py" out/android-candidate/MatiWheels.apk out/android-candidate/marketing-candidate.zip
+          printf '%s\n' "$GITHUB_SHA" > out/android-candidate/source-revision.txt
+      - name: Upload checked candidate (no credentials)
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-android-candidate
+          path: |
+            out/android-candidate/MatiWheels.apk
+            out/android-candidate/android-release.json
+            out/android-candidate/source-revision.txt
+            out/android-candidate/marketing-candidate.zip
+          if-no-files-found: error
+          retention-days: 3
