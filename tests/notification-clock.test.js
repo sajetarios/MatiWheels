@@ -11,7 +11,7 @@ test("the official scheduler targets production with a timestamp-bound HMAC and 
   });
   t.mock.method(console, "log", () => {});
   await clock(false).scheduled(null,{MW_ALERT_CLOCK:secret, MW_ALERT_TARGET:"official"});
-  assert.equal(request.url,"https://app.matiwheels.com/api/pilot");
+  assert.equal(request.url,"https://app.matiwheels.com/api/app");
   assert.equal(request.options.redirect,"manual");
   const body=JSON.parse(request.options.body);
   assert.equal(body.op,"alertClock");

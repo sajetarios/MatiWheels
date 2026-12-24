@@ -2,7 +2,7 @@
 import { sign } from "./security.js";
 const dispatchUrls = {
   pilot: "https://matiwheels-pilot.pages.dev/api/pilot",
-  official: "https://app.matiwheels.com/api/pilot",
+  official: "https://app.matiwheels.com/api/app",
   deviceTest: "https://matiwheels-alert-test.pages.dev/api/pilot",
 };
 export function clock(deviceTest) {
