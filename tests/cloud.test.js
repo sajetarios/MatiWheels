@@ -129,7 +129,9 @@ test("Preview aliases cannot access the pilot database", async () => {
   }
 });
 
-test("Pages Worker and persistent D1", async (t) => {
+test("Progressive dispatch on isolated D1", t=>exercisePilot(t,true));
+test("Pages Worker and persistent D1", t=>exercisePilot(t,false));
+async function exercisePilot(t,dispatchOnly) {
   const dir = await mkdtemp(join(tmpdir(), "mw-"));
   let mf, db, admin;
   async function start() {
@@ -272,6 +274,69 @@ test("Pages Worker and persistent D1", async (t) => {
     assert.deepEqual((await d("get")).matchingPoint, [6.95012,126.21707]);
     assert.equal((await api(pk, passenger, "get", {})).matchingPoint, undefined);
   });
+  if(dispatchOnly){
+    const book=(op,data,status)=>api(pk,passenger,op,data,status);
+    const request={...route,progressive:true,method:"Cash"};
+    const fix=pos=>({pos,time:Date.now(),accuracy:8});
+    const due=()=>db.prepare("UPDATE idempotency_keys SET response=json_set(response,'$.search.next',0) WHERE op='dispatch'").run();
+    await t.test("Decline releases driver, excludes repeat offer and allows cancellation",async()=>{
+      const {trip}=await book("request",request);
+      assert.equal(trip.search.radius,1);
+      assert.ok(trip.offerUntil-Date.now()<=20000);
+      await d("skip",{id:trip.id});
+      await due();
+      const next=await book("get");
+      assert.equal(next.trip.id,trip.id);
+      assert.equal(next.trip.search.waiting,true);
+      assert.ok(!(await d("get")).trip);
+      await book("cancel",{id:trip.id,s:1});
+      assert.ok(!(await book("get")).trip);
+    });
+    await t.test("A driver coming online during a search receives the offer",async()=>{
+      await d("offline");
+      const {trip}=await book("request",request);
+      assert.ok(trip.search.waiting);
+      await book("request",request,409);
+      await d("online",{zone:0});
+      await due();
+      assert.equal((await book("get")).trip.search.waiting,false);
+      assert.equal((await d("get")).trip.id,trip.id);
+      await book("cancel",{id:trip.id,s:1});
+    });
+    const samples=JSON.parse(await readFile("tests/mati-points.json","utf8"));
+    await t.test("Rural search reaches 8 km only at 90s and expires without a second offer",async()=>{
+      const pin=samples.Bobon;
+      await d("online",{zone:0,matchingFix:fix([6.9239,126.2726])});
+      const {trip}=await book("request",{...request,pin});
+      assert.ok(trip.search.waiting);
+      for(const seconds of [20,40,60,90]){
+        await db.prepare("UPDATE idempotency_keys SET response=json_set(response,'$.search.next',0,'$.search.started',?) WHERE op='dispatch'").bind(Date.now()-seconds*1000).run();
+        const state=await book("get");
+        assert.equal(state.trip.search.waiting,seconds<90);
+      }
+      await db.prepare("UPDATE rides SET data=json_set(data,'$.expires',0) WHERE id=?").bind(trip.id).run();
+      assert.ok(!(await book("get")).trip);
+      assert.ok(!(await d("get")).trip);
+    });
+    for(const [name,pos] of Object.entries(samples)){
+      await t.test(name+" GPS booking through settlement",async()=>{
+        await d("online",{zone:0,matchingFix:fix(pos)});
+        const {trip}=await book("request",{...request,pin:pos,destPin:[pos[0]+0.001,pos[1]]});
+        const id=trip.id;
+        assert.equal(trip.search.waiting,false);
+        assert.equal((await d("get")).trip.confirmLocation,true);
+        await d("accept",{id,matchingFix:{...fix(pos),accuracy:51}},409);
+        await d("accept",{id,matchingFix:fix(pos)});
+        for(const s of [2,3,4])await d("advance",{id,s});
+        await book("offerPayment",{id});
+        await d("confirmPayment",{id});
+        const receipt=(await book("get")).history[0];
+        assert.equal(receipt.s,6);
+        assert.equal(receipt.fare,trip.fare);
+      });
+    }
+    return;
+  }
   await t.test("Expanded locations use stable indices and compatible drivers", async () => {
     const {points,pin} = await import("../cloud/ride-rules.js");
     const count = points.length;
@@ -1171,7 +1236,7 @@ test("Pages Worker and persistent D1", async (t) => {
     await db.prepare("UPDATE sessions SET expires=0").run();
     await send({op:"get"},tab.data.token,tab.cookie,401);
   });
-});
+}
 
 test("Immutable cache paths match public asset bytes and exclude private content", async () => {
   const {createHash} = await import("node:crypto");

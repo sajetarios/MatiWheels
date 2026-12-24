@@ -414,14 +414,20 @@ async function bookChoice(car){
  if(!draft&&!destDraft&&$('a').value===$('b').value)return alert('Choose different stops first.')
  if(+$('n').value>seatLimit[choice])return alert('Select a vehicle with enough seats.')
  if(car&&(!car.ref||car!==confirmedCar||car.seats<+$('n').value))return
+ if(draft&&pickup?.mode==='gps'&&Date.now()-pickup.position.time>30000){
+  if(!confirm('Your GPS reading is over 30 seconds old. Keep the displayed pin as your fixed pickup? Cancel to refresh GPS.')){
+   $('rideDetails').close();refreshPickup();return
+  }
+  manualPickup(draft)
+ }
  const favorite=!!car&&favoriteMode, approvedFare=currentFare()
  if((fareVersion||t.tariffVehicles?.includes(choice))&&!approvedFare){alert('Check the current road fare first.');return}
- if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (driver may differ from preview)')+' for ₱'+approvedFare.fare.toFixed(2)+' total? '+partySummary({...selection(choice),fare:approvedFare.fare})))return
+ if(approvedFare&&!confirm('Confirm '+(car?'your selected driver':'a nearby driver (up to 2 minutes, with TomTom pickup estimates when available)')+' for ₱'+approvedFare.fare.toFixed(2)+' total? '+partySummary({...selection(choice),fare:approvedFare.fare})))return
  if(!approvedFare&&car&&!confirm(favorite?'Request '+car.driver+' for '+$('rdCost').textContent+'? No favorite-driver fee. If they cannot accept, you can choose another ride.':'Request '+car.driver+' for '+$('rdCost').textContent+' via '+method+'? Any extra pickup fee requires your separate approval.'))return
- if(!approvedFare&&!car&&!confirm('Request any eligible nearby driver? Your assigned driver may differ from this preview.'))return
+ if(!approvedFare&&!car&&!confirm('Search for up to 2 minutes? TomTom may estimate pickup times. Your driver may differ from this preview.'))return
  if(draft&&!confirm('Share this pickup with the driver after acceptance?'))return
  const session=token,route=fareRoute(),vehicle=choice
- const intent={...selection(vehicle),pin:draft?draft.slice():null,method,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
+ const intent={...selection(vehicle),pin:draft?draft.slice():null,method,progressive:!car,target:car?.ref||null,idempotencyKey:idemKey(),...(favorite?{favorite:true}:{}),...(approvedFare?{priceQuote:approvedFare.priceQuote}:{})}
  bookingPending=true
  const status=$('rdBookingStatus')
  status.textContent='Submitting your ride request…'
@@ -732,7 +738,7 @@ async function updateAvailable(j,count){
    $('rdName').textContent=wanted?'Selected driver unavailable':'No matching vehicles'
    $('rdAbout').textContent='No vehicle is confirmed for this trip. Try another ride type or refresh availability.'
    statusInfo(requestedFavorite?'Your favorite must be available, within 5 km of pickup and have enough seats. Try again or choose a nearby ride.':'Only eligible online drivers with enough seats near your pickup are shown.')
-   $('anyDriver').hidden=!requestedFavorite
+   $('anyDriver').hidden=false
    $('rdBook').firstElementChild.textContent='Driver unavailable'
    renderAlternativeCars(result.choices||[],null,j);return
   }

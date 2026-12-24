@@ -1,3 +1,5 @@
+import {limitFor, radius, progress, fastest, plausible} from "./search.js";
+import {pickupSeconds} from "./routing.js";
 import {pinned,issuePair,ownerBegin,ownerFinish} from "./owner-passkey.js";
 import { recognizeBrowser } from "./signin-notice.js";
 import {isolate,disabled as disabledOperations} from './isolation.js';
@@ -139,9 +141,9 @@ const liveDeadline = (fix) => fix && [fix.at, fix.time].every(Number.isFinite)
 const MATCH_WRITE = 15000;
 function matchingFix(value, now = Date.now()) {
   if (!value || !pin(value.pos) || !Number.isFinite(value.accuracy) ||
-      value.accuracy < 0 || value.accuracy > 100 ||
-      !Number.isFinite(value.time) || value.time < now - 30000 || value.time > now + 5000) return null;
-  return { pos: value.pos.map(x => Math.round(x * 10000) / 10000),
+      value.accuracy <= 0 || value.accuracy > 50 ||
+      !Number.isFinite(value.time) || value.time < now - 20000 || value.time > now + 2000) return null;
+  return { pos: value.pos.map(x => Math.round(x * 100000) / 100000),
     accuracy: Math.ceil(value.accuracy), time: value.time, moving: Number.isFinite(value.speed) && value.speed > 1.5 };
 }
 function clearMatching(u) {
@@ -841,6 +843,7 @@ class Pilot {
         expires,
         rotate,
         skipped,
+        search,
         live,
         contacts,
         ...view
@@ -848,6 +851,7 @@ class Pilot {
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
       const car = driver ? u : await this.user(d);
       if (t.s === 1) {
+        if(!driver && search)view.search=progress(search);
         if(driver && needsFix(u)) view.confirmLocation=true;
         if(!driver)delete view.confirmLocation;
         view.offerUntil=t.direct?expires:Math.min(expires,rotate);
@@ -911,6 +915,13 @@ class Pilot {
       if(t.s>=2 && t.s<=5)view.safety=await participant(this,t,u.role);
       out.trip = view;
     }
+    if(!driver&&!t){
+      const waiting=await this.pendingSearch(u.id);
+      if(waiting){
+        const {p,d,rev,search,skipped,expires,rotate,confirmLocation,...info}=waiting;
+        out.trip={...info,search:progress(search,true),offerUntil:expires};
+      }
+    }
     return out;
   }
   serves(point) {
@@ -920,7 +931,7 @@ class Pilot {
   guardArea() {
     this.guard("SELECT 1 WHERE COALESCE((SELECT rev FROM service_area WHERE id=1),0)=?",this.areaRev);
   }
-  async choices(u, q, price = quote(q), rate = this.rate) {
+  async choices(u, q, price = quote(q), rate = this.rate, range=5) {
     const fee = feeFor({...price,rate}),
       shared=q.pedicab==="shared",
       rows = await this.all(
@@ -941,12 +952,64 @@ class Pilot {
     // direct selection, shared pedicab or group matching.
     const scoped=this.pair ? rows.filter(r=>(u.id===this.pair.passenger)===(r.id===this.pair.driver)) : rows;
     const eligible=shared?await sharedAvailability(this,scoped,q,fee):scoped;
-    const choices=matchDrivers(eligible.map(checkedProfile),q,fee,price,paid)
+    const choices=matchDrivers(eligible.map(checkedProfile),q,fee,price,paid,range)
       .filter(({d})=>this.serves(d.pin || points[d.zone]));
     if(q.pedicab==="exclusive")return choices.filter(x=>x.card.seats===5);
     return shared?choices.sort((a,b)=>Number(!!b.pool)-Number(!!a.pool)):choices;
   }
+  // A short-lived request has no driver until a real offer exists. Use the
+  // existing expiring key store so there is no schema change or fake account.
+  async pendingSearch(owner){
+    if(this.pendingOwner===owner)return this.waiting;
+    const row=await this.first("SELECT response FROM idempotency_keys WHERE owner=? AND op='dispatch' AND idem_key='pending' AND expires_at>?",owner,Date.now());
+    this.pendingOwner=owner;
+    return this.waiting=row && JSON.parse(row.response);
+  }
+  queueSearch(t){
+    this.pendingOwner=null;
+    t.search.next=Date.now()+9500;
+    this.add("DELETE FROM idempotency_keys WHERE owner=? AND op='dispatch' AND expires_at<=?",t.p,Date.now());
+    this.add("INSERT INTO idempotency_keys(owner,op,idem_key,status,response,created_at,expires_at) VALUES(?,'dispatch','pending',202,?,?,?)",t.p,json(t),Date.now(),t.expires);
+  }
+  removeSearch(t){
+    this.pendingOwner=null;
+    this.guard("SELECT 1 FROM idempotency_keys WHERE owner=? AND op='dispatch' AND idem_key='pending' AND json_extract(response,'$.id')=? AND json_extract(response,'$.search.next')=?",t.p,t.id,t.search.next);
+    this.add("DELETE FROM idempotency_keys WHERE owner=? AND op='dispatch' AND idem_key='pending'",t.p);
+  }
+  async selectPickup(list,q,search,owner){
+    if(!search)return list[0];
+    const eligible=list.filter(x=>x.km<=radius(search)&&!q.skipped?.includes(x.d.id));
+    if(search.compared||eligible.length<2||!this.session)return eligible[0];
+    search.compared=true;
+    const target=q.pin||q.pickupPos||points[q.a];
+    const pick=await fastest(eligible,x=>pickupSeconds(this.db,this.env,owner,this.session,
+      x.d.pin||points[x.d.zone],target,q.v));
+    return matchingReady(pick.d)?pick:null;
+  }
+  async resumeSearch(t){
+    const start=t.pin||t.pickupPos||points[t.a],end=t.destPin||t.destPos||points[t.b];
+    this.removeSearch(t);
+    if(!this.serves(start)||!this.serves(end)||!!t.monetized!==!!this.enabled)return;
+    this.guardArea();
+    t.search.limit=Math.min(t.search.limit,limitFor(start,this.env));
+    const choices=await this.choices({id:t.p},t,t,t.rate,radius(t.search));
+    const pick=await this.selectPickup(choices,t,t.search,t.p);
+    const now=Date.now();
+    if(now>=t.expires)return;
+    if(!pick){this.queueSearch(t);return}
+    const {p,id,s,rev,d,...data}=t;
+    Object.assign(data,{km:pick.km,waived:pick.waived,confirmLocation:true,rotate:now+20000});
+    pick.d.lastOfferedAt=now;
+    this.save(pick.d);
+    this.add("INSERT INTO rides(id,p,d,stage,stamp,data,rev) VALUES(?,?,?,1,?,?,?)",id,p,pick.d.id,now,json(data),rev??0);
+    offer(this,{...data,id,d:pick.d.id});
+    this.audit("dispatch",id);
+  }
   async book(u, q) {
+    if(q.op==="request"){
+      this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM idempotency_keys WHERE owner=? AND op='dispatch' AND expires_at>?)",u.id,Date.now());
+      this.guard("SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE p=? AND stage<6)",u.id);
+    }
     check(q.favorite == null || typeof q.favorite === "boolean");
     check(q.favorite !== true || typeof q.target === "string", "Choose a saved favorite driver first.");
     const pickupNote = typeof q.pickupNote === "string"
@@ -1033,8 +1096,11 @@ class Pilot {
       this.audit("groupRequest",groupId,invoice);
       return this.finishBooking(u,q);
     }
-    const choices = await this.choices(u, q, price),
-      pick = choices.find((x) => q.target == null || x.card.ref === q.target);
+    const search=q.op==="request" && q.progressive===true && q.target==null && q.pedicab!=="shared"
+      ? {started:Date.now(),limit:limitFor(pickupPos,this.env)} : null;
+    const choices = await this.choices(u,q,price,this.rate,search?radius(search):5);
+    const pick=search?await this.selectPickup(choices,{...q,skipped:[]},search,u.id):
+      choices.find((x) => q.target == null || x.card.ref === q.target);
     if (q.op === "preview" || q.op === "discover") {
       const card = pick?.card;
       if (card?.tag && card.tag !== q.known)
@@ -1064,7 +1130,7 @@ class Pilot {
       if (cached) return cached;
     }
     check(
-      pick && PAY_METHODS.includes(q.method),
+      (pick || search) && PAY_METHODS.includes(q.method),
       q.favorite === true ? "Your favorite driver is unavailable. Choose another driver or find a nearby ride." : "Driver unavailable. Select again.",
     );
     if(q.pedicab==="shared"){
@@ -1093,14 +1159,21 @@ class Pilot {
       ...(pickupNote ? { pickupNote } : {}),
       ...price,
       rate: this.rate,
-      ...(this.enabled ? {monetized:true,waived:pick.waived} : {}),
+      ...(this.enabled ? {monetized:true,waived:pick?.waived} : {}),
       direct: !!q.target || q.pedicab==="shared",
       ...(q.favorite === true ? { favorite: true } : {}),
-      km: pick.km,
-      confirmLocation: needsFix(pick.d),
-      expires: Date.now() + (q.favorite === true ? FAVORITE_POLICY.responseSeconds * 1000 : 600000),
-      rotate: Date.now() + 45000,
+      km: pick?.km,
+      ...(search?{search}:{}),
+      confirmLocation: pick && (needsFix(pick.d)||!!search),
+      expires: search ? search.started+120000 : Date.now() + (q.favorite === true ? FAVORITE_POLICY.responseSeconds * 1000 : 600000),
+      rotate: Date.now() + 20000,
     };
+    if(!pick){
+      this.guardFare(q,policy,saved);
+      this.queueSearch({...data,id:tid,p:u.id,s:1});
+      this.audit("search",tid);
+      return this.finishBooking(u,q);
+    }
     pick.d.lastOfferedAt = Date.now();
     this.save(pick.d);
     this.guardFare(q,policy,saved);
@@ -1196,24 +1269,41 @@ class Pilot {
     if(t.groupId){await this.cancelAssignment(t);return}
     if (!t.direct && t.expires > Date.now() && !t.extra) {
       const skipped = [...(t.skipped || []), t.d];
-      const candidate = (await this.choices({ id: t.p }, t, t, t.rate)).find(
+      if(t.search){
+        const start=t.pin||t.pickupPos||points[t.a];
+        if(!this.serves(start)||!this.serves(t.destPin||t.destPos||points[t.b])){
+          this.close(t,d,false);return;
+        }
+        t.search.limit=Math.min(t.search.limit,limitFor(start,this.env));
+        this.guardArea();
+      }
+      const candidate = (await this.choices({ id: t.p }, t, t, t.rate,t.search?radius(t.search):5)).find(
         (r) => !skipped.includes(r.d.id) && (t.monetized ? r.waived || (r.d.serviceCents||0)>=feeFor(t) : r.d.balance >= feeFor(t)),
       );
       if (candidate) {
         candidate.d.lastOfferedAt = Date.now();
         this.save(candidate.d);
-        offer(this,{...t,d:candidate.d.id,rotate:Date.now()+45000});
+        offer(this,{...t,d:candidate.d.id,rotate:Date.now()+20000});
         this.store({
           ...t,
           d: candidate.d.id,
           ...(t.monetized ? {waived:candidate.waived} : {}),
           skipped,
           km: candidate.km,
-          confirmLocation: needsFix(candidate.d),
-          rotate: Date.now() + 45000,
+          confirmLocation: needsFix(candidate.d)||!!t.search,
+          rotate: Date.now() + 20000,
         });
         notify(this,t.p,"search",t.id,"Finding another driver","Your request is still active.",1,t.expires);
         this.audit("reassign", t.id);
+        return;
+      }
+      if(t.search){
+        // Release only the unaccepted offer. Preserve its request and skipped
+        // drivers atomically. A concurrent accept/cancel invalidates this guard.
+        this.guard("SELECT 1 FROM rides WHERE id=? AND stage=1 AND rev=?",t.id,t.rev);
+        this.add("DELETE FROM rides WHERE id=? AND stage=1 AND rev=?",t.id,t.rev);
+        const {d:previous,rev,...pending}=t;
+        this.queueSearch({...pending,skipped,rev:rev+1});
         return;
       }
     }
@@ -1368,6 +1458,21 @@ class Pilot {
       return this.bindBrowser(result, this.browser.persistent, row.sessionExpiry - Date.now());
     }
     let t = await this.active(u);
+    if(!driver&&!t&&(op==="get"||op==="cancel")){
+      const pending=await this.pendingSearch(u.id);
+      if(pending&&op==="cancel"){
+        check(q.id===pending.id&&q.s===1);
+        this.removeSearch(pending);
+        this.audit("cancelSearch",pending.id);
+        await this.commit();
+        return this.state(u);
+      }
+      if(pending&&pending.search.next<=Date.now()){
+        await this.resumeSearch(pending);
+        await this.commit();
+        t=await this.active(u);
+      }
+    }
     if(op==="shiftFix"){
       const now=Date.now();
       if(!driver || !online(u) || t || u.shiftSession!==this.session ||
@@ -1379,7 +1484,7 @@ class Pilot {
         this.save(u);await this.commit();
         return {stop:true};
       }
-      if(fix.time>(u.matchingAt||0) && now-u.matchingWrittenAt>=MATCH_WRITE){
+      if(plausible(u,fix) && fix.time>(u.matchingAt||0) && now-u.matchingWrittenAt>=MATCH_WRITE){
         storeMatching(u,fix,now);
         // Without a live push registration never advertise a background device.
         const device=await this.first("SELECT proof,until_ms FROM alert_devices WHERE owner=? AND role='driver' AND session=? AND until_ms>?",u.id,this.session,now);
@@ -1479,7 +1584,7 @@ class Pilot {
           // Use existing polls and limit writes to one per 15 seconds.
           // No passenger location is collected by this operation.
           const fix = !t && u.matchingSource === "gps" ? matchingFix(q.matchingFix, now) : null;
-          if (fix && fix.time > (u.matchingAt || 0) &&
+          if (fix && plausible(u,fix) && fix.time > (u.matchingAt || 0) &&
               now - (u.matchingWrittenAt || 0) >= MATCH_WRITE) {
             storeMatching(u, fix, now);
             changed = true;
@@ -1861,7 +1966,9 @@ class Pilot {
       }
       if(driver && op==="accept" && t.s===1 && (t.confirmLocation || needsFix(d))){
         const fix=matchingFix(q.matchingFix);
-        check(fix && this.serves(fix.pos) && distance(d.parkPoint || d.pin || points[d.zone],fix.pos)<=0.25,
+        check(fix && this.serves(fix.pos) &&
+          (!t.search||distance(fix.pos,t.pin||t.pickupPos||points[t.a])<=radius(t.search)) &&
+          distance(d.parkPoint || d.pin || points[d.zone],fix.pos)<=0.25,
           "Confirm GPS near your waiting point or decline this request.");
         storeMatching(d,fix);
         d.seen=Date.now();
@@ -2373,7 +2480,8 @@ class Pilot {
         if(this.pair && ((row.p===this.pair.passenger)!==(row.d===this.pair.driver)))continue;
         const pilot=new Pilot(this.env);
         pilot.pair=this.pair;
-        const area=await pilot.first("SELECT paused FROM service_area WHERE id=1");
+        const area=await pilot.first("SELECT paused,rev FROM service_area WHERE id=1");
+        pilot.areaRev=area?.rev||0;
         pilot.paused=new Set(JSON.parse(area?.paused || "[]"));
         pilot.actor="dispatch";
         const config=await pilot.first("SELECT enabled FROM revenue_config WHERE id=1");
@@ -2383,6 +2491,8 @@ class Pilot {
           await pilot.commit();
         }catch(error){if(error.status!==409)throw error}
       }
+      // Remove expired pickup coordinates even if the passenger never returns.
+      await this.sql("DELETE FROM idempotency_keys WHERE rowid IN (SELECT rowid FROM idempotency_keys WHERE expires_at<=? AND op='dispatch' LIMIT 25)",now).run();
       // Bound background work on the free plan. Reuse the existing alert clock.
       if(new Date(now).getUTCMinutes()%15===0){
         const day=new Date(now).toISOString().slice(0,10);
