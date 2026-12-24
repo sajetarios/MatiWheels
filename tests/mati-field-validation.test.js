@@ -13,6 +13,7 @@ import {
 import {
   ACCESS_WAYPOINTS,
   FORD,
+  REVIEW_ONLY_WAYS,
   originalPinWarning,
   routeCaution,
 } from "../maps/navigation-lab/access-waypoints.mjs";
@@ -83,6 +84,74 @@ test("both profiles route to explicit Dahican road node while the original beach
     /271 m/,
   );
   assert.equal(routeCaution(null, [{ key: "wp:dahican" }]).previewOnly, false);
+});
+test("Dahican paved turn-off stops on the named road; closer lane is simulation-only in both directions", () => {
+  const paved = ACCESS_WAYPOINTS["wp:dahican-amihan-turnoff"];
+  const lane = ACCESS_WAYPOINTS["wp:dahican-amihan-lane"];
+  const highway = dataset.ways.find((w) => w[0] === paved.roadWayId);
+  const service = dataset.ways.find((w) => w[0] === lane.roadWayId);
+  assert.equal(highway[2].name, "Dahican-Lawigan Road");
+  assert.equal(highway[2].surface, "concrete");
+  assert.equal(service[2].highway, "service");
+  assert.equal(service[1][0], paved.nodeId);
+  assert.equal(service[1].at(-1), lane.nodeId);
+  assert.ok(REVIEW_ONLY_WAYS[lane.roadWayId]);
+  assert.equal(routeCaution(null, [{ key: "wp:dahican-amihan-turnoff" }]).previewOnly, false);
+  assert.equal(routeCaution(null, [{ key: "wp:dahican-amihan-lane" }]).previewOnly, true);
+  assert.equal(routeCaution(null, [{ key: "custom", point: lane.point }]).previewOnly, true);
+  assert.equal(
+    routeCaution({ segments: [], snap: { destination: { location: lane.point } } }, []).previewOnly,
+    true,
+  );
+  const laneInterior = placePoint(dataset.nodes.find((n) => n[0] === 2185525744));
+  for (const profile of ["car", "motorcycle"]) {
+    const graph = buildGraph(dataset, profile);
+    const custom = calculateRoute(graph, bus, laneInterior);
+    assert.equal(custom.status, "ready");
+    assert.ok(custom.segments.some((s) => s.wayId === lane.roadWayId));
+    assert.equal(routeCaution(custom, [{ key: "custom", point: laneInterior }]).previewOnly, true);
+    for (const [key, wp, outbound, inbound] of [
+      ["wp:dahican-amihan-turnoff", paved, 12862, 15482],
+      ["wp:dahican-amihan-lane", lane, 13057, 15678],
+    ]) {
+      const out = calculateRoute(graph, bus, wp.point);
+      const back = calculateRoute(graph, wp.point, bus);
+      assert.equal(out.status, "ready");
+      assert.equal(back.status, "ready");
+      assert.equal(out.distanceMeters, outbound);
+      assert.equal(back.distanceMeters, inbound);
+      assert.equal(out.snap.destination.offsetMeters, 0);
+      assert.equal(back.snap.origin.offsetMeters, 0);
+      assert.deepEqual(out.geometry.coordinates.at(-1), [wp.point.lon, wp.point.lat]);
+      assert.deepEqual(back.geometry.coordinates[0], [wp.point.lon, wp.point.lat]);
+      for (const r of [out, back]) {
+        assert.ok(r.geometry.coordinates.every(([lon, lat]) => matiArea.contains([lat, lon])));
+        assert.equal(r.segments.some((s) => s.wayId === lane.roadWayId), wp.previewOnly);
+        assert.equal(routeCaution(r, [{ key }]).previewOnly, wp.previewOnly);
+        // A custom start or destination does not bypass a review-only way.
+        assert.equal(routeCaution(r, [{ key: "custom" }, { key: "custom" }]).previewOnly, wp.previewOnly);
+      }
+      assert.equal(out.segments.at(-1).wayId, wp.roadWayId);
+    }
+  }
+});
+test("northern Magum-Cabuaya corridor remains incomplete and excludes its severely deteriorated mapped way", () => {
+  const north = dataset.ways.find((w) => w[0] === 301605799);
+  assert.equal(north[2].name, "Magum-Cabuaya Road");
+  assert.equal(north[2].smoothness, "horrible");
+  const northEnd = dataset.nodes.find((n) => n[0] === 11662755470);
+  const northernAllowedEnd = dataset.nodes.find((n) => n[0] === 8621246590);
+  assert.ok(north[1].includes(northEnd[0]));
+  assert.ok(north[1].includes(northernAllowedEnd[0]));
+  // Straight-line gap, not a route, and no implied road travel across it.
+  assert.equal(Math.round(meters(placePoint(northEnd), school)), 17730);
+  for (const profile of ["car", "motorcycle"]) {
+    const graph = buildGraph(dataset, profile);
+    assert.equal(graph.edges.some((e) => e.way === north[0]), false);
+    assert.equal(calculateRoute(graph, bus, placePoint(northernAllowedEnd)).status, "ready");
+    assert.equal(calculateRoute(graph, bus, placePoint(northEnd)).status, "unavailable");
+    assert.equal(calculateRoute(graph, bus, school).reason, "no-permitted-connected-road");
+  }
 });
 test("mapped Cabuaya ford remains blocked; actual 128 km approach is simulation-only and not school arrival", () => {
   const ford = dataset.nodes.find((n) => n[0] === FORD.nodeId);
@@ -162,6 +231,13 @@ test("field report aggregates only explicit live metrics and manual checks, not 
   assert.match(r.evidence, /not independently verified/);
   assert.throws(() =>
     startFieldReport("iphone-safari", "cabuaya-approach", "car"),
+  );
+  assert.throws(() =>
+    startFieldReport("iphone-safari", "dahican-amihan-lane", "car"),
+  );
+  assert.equal(
+    startFieldReport("android-chrome", "dahican-amihan-turnoff", "car").scenario,
+    "dahican-amihan-turnoff",
   );
 });
 test("field preview export is only the static allowlist and header template; no production files or credentials", async () => {

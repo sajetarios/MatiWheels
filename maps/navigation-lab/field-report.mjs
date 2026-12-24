@@ -22,6 +22,7 @@ const scenarios = new Set([
   "baywalk-campus",
   "market",
   "dahican-approach",
+  "dahican-amihan-turnoff",
   "custom",
 ]);
 export function startFieldReport(device, scenario, profile) {

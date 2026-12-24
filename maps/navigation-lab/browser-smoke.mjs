@@ -89,6 +89,22 @@ try {
   await preset("dahican", "error");
   assert.match(await text("route-message"), /60 m/);
   assert.equal(await text("distance"), "—");
+  await preset("dahican-amihan-turnoff");
+  assert.equal(await text("distance"), "12.9 km");
+  assert.match(await text("route-caution"), /not a stopping place/);
+  assert.ok(await page.locator("#gps-start").isEnabled());
+  await preset("dahican-amihan-lane");
+  assert.equal(await text("distance"), "13.1 km");
+  assert.match(await text("route-caution"), /Simulation only/);
+  assert.ok(await page.locator("#gps-start").isDisabled());
+  assert.ok(await page.locator("#simulate").isEnabled());
+  // A user switch to custom coordinates must not remove a review-only guard.
+  await page.fill("#to-lat", "6.9238987");
+  await page.fill("#to-lon", "126.2800486");
+  assert.equal(await page.locator("#to-place").inputValue(), "custom");
+  await page.click("#calculate");
+  await waitRoute("success");
+  assert.ok(await page.locator("#gps-start").isDisabled());
   await preset("dahican-approach");
   assert.equal(await text("distance"), "12.5 km");
   assert.match(await text("route-caution"), /not a verified public entrance/);

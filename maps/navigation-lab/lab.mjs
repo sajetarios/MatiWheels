@@ -17,6 +17,8 @@ const presets = new Map([
   ["baywalk-campus", [0, 5]],
   ["market", [3, 1]],
   ["dahican", [3, 4]],
+  ["dahican-amihan-turnoff", [3, "wp:dahican-amihan-turnoff"]],
+  ["dahican-amihan-lane", [3, "wp:dahican-amihan-lane"]],
   ["dahican-approach", [3, "wp:dahican"]],
   ["cabuaya-approach", [3, "wp:cabuaya"]],
   [
