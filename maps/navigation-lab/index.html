@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#102b36" />
+    <title>Mati Maps · Navigation Lab</title>
+    <link rel="stylesheet" href="./lab.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Mati Maps navigation lab home"
+        ><span class="brand-mark" aria-hidden="true">⌁</span
+        ><span>Mati Maps<small>Navigation Lab</small></span></a
+      >
+      <div class="header-status">
+        <span id="data-status" class="data-status" role="status"
+          >Loading local roads…</span
+        ><span class="local-label">LOCAL TEST ONLY</span>
+      </div>
+    </header>
+    <main class="workspace">
+      <section class="planner panel" aria-labelledby="plan-title">
+        <header class="panel-heading">
+          <div>
+            <h1 id="plan-title">Plan a route</h1>
+            <p>Explore Mati’s mapped road network.</p>
+          </div>
+        </header>
+        <form id="planner-form">
+          <label class="label" for="profile">Vehicle</label>
+          <div class="vehicle-select">
+            <label
+              ><input
+                type="radio"
+                name="profile"
+                value="car"
+                id="profile"
+                checked
+              /><span>Car</span></label
+            ><label
+              ><input type="radio" name="profile" value="motorcycle" /><span
+                >Motorcycle</span
+              ></label
+            >
+          </div>
+          <label class="label" for="preset">Test journey</label>
+          <select id="preset">
+            <option value="baywalk-campus">Baywalk → DOrSU</option>
+            <option value="market">Bus Terminal → Public Market</option>
+            <option value="dahican">Dahican Beach access check</option>
+            <option value="cabuaya">Cabuaya coverage check</option>
+            <option value="custom">Custom journey</option>
+          </select>
+          <div class="endpoint-group">
+            <fieldset>
+              <legend><span class="endpoint-dot from-dot"></span>Start</legend>
+              <label class="sr-only" for="from-place">Starting place</label
+              ><select id="from-place" aria-label="Starting place"></select>
+              <div class="coordinates">
+                <label
+                  >Latitude<input
+                    id="from-lat"
+                    type="number"
+                    step="any"
+                    min="-90"
+                    max="90"
+                    required
+                    inputmode="decimal" /></label
+                ><label
+                  >Longitude<input
+                    id="from-lon"
+                    type="number"
+                    step="any"
+                    min="-180"
+                    max="180"
+                    required
+                    inputmode="decimal"
+                /></label>
+              </div>
+              <div class="inline-actions">
+                <button class="text-button" type="button" id="pick-from">
+                  Pick on map</button
+                ><button
+                  class="text-button"
+                  type="button"
+                  id="use-fix"
+                  disabled
+                >
+                  Use GPS fix
+                </button>
+              </div>
+            </fieldset>
+            <button
+              class="swap"
+              type="button"
+              id="swap"
+              aria-label="Swap start and destination"
+              title="Swap start and destination"
+            >
+              ⇅
+            </button>
+            <fieldset>
+              <legend>
+                <span class="endpoint-dot to-dot"></span>Destination
+              </legend>
+              <label class="sr-only" for="to-place">Destination place</label
+              ><select id="to-place" aria-label="Destination place"></select>
+              <div class="coordinates">
+                <label
+                  >Latitude<input
+                    id="to-lat"
+                    type="number"
+                    step="any"
+                    min="-90"
+                    max="90"
+                    required
+                    inputmode="decimal" /></label
+                ><label
+                  >Longitude<input
+                    id="to-lon"
+                    type="number"
+                    step="any"
+                    min="-180"
+                    max="180"
+                    required
+                    inputmode="decimal"
+                /></label>
+              </div>
+              <div class="inline-actions">
+                <button class="text-button" type="button" id="pick-to">
+                  Pick on map
+                </button>
+              </div>
+            </fieldset>
+          </div>
+          <button id="calculate" type="submit" class="primary" disabled>
+            Calculate route <span aria-hidden="true">→</span>
+          </button>
+          <div id="route-message" class="message" role="status">
+            The road data is loading locally.
+          </div>
+        </form>
+        <section class="route-summary" aria-labelledby="summary-title">
+          <h2 id="summary-title">Route estimate</h2>
+          <div class="stats">
+            <div>
+              <span class="metric" id="distance">—</span
+              ><span>Road distance</span>
+            </div>
+            <div>
+              <span class="metric" id="eta">—</span><span>Static ETA</span>
+            </div>
+          </div>
+          <div class="detail-row">
+            <span>Turn instructions</span><strong id="step-count">—</strong>
+          </div>
+          <div class="detail-row">
+            <span>Start / destination snap</span><strong id="snaps">—</strong>
+          </div>
+          <p class="quiet">No live traffic or verified driveway access.</p>
+        </section>
+      </section>
+      <section
+        class="map-panel panel"
+        aria-label="Interactive OpenStreetMap road map"
+      >
+        <div class="map-top">
+          <div>
+            <h2>Mati City</h2>
+            <p id="map-instruction">Drag to pan · scroll or use +/− to zoom</p>
+          </div>
+          <button class="secondary compact" id="fit" type="button">
+            Fit route
+          </button>
+        </div>
+        <div class="mobile-guide" id="mobile-guide" hidden>
+          <div>
+            <span id="mobile-guide-status">SIMULATION</span
+            ><strong id="mobile-guide-instruction">Waiting for a fix</strong
+            ><small id="mobile-guide-metrics">—</small>
+          </div>
+          <button
+            type="button"
+            class="mobile-guide-action"
+            id="mobile-guide-action"
+          >
+            Pause
+          </button>
+        </div>
+        <div id="map-wrap" class="map-wrap">
+          <canvas
+            id="map"
+            role="img"
+            aria-label="Road network map with planned route and GPS position. Use coordinate fields to select endpoints without a pointer."
+          ></canvas>
+          <div id="map-loading" class="map-loading">
+            <span class="spinner"></span>Preparing OSM roads…
+          </div>
+          <div class="map-controls">
+            <button
+              class="map-button"
+              id="zoom-in"
+              type="button"
+              aria-label="Zoom in"
+            >
+              +</button
+            ><button
+              class="map-button"
+              id="zoom-out"
+              type="button"
+              aria-label="Zoom out"
+            >
+              −</button
+            ><button
+              class="map-button home"
+              id="overview"
+              type="button"
+              aria-label="Reset map to Mati City"
+              title="Mati City overview"
+            >
+              ⌂
+            </button>
+          </div>
+          <div class="north" title="North"><span>▲</span>N</div>
+          <div class="map-bottom">
+            <div class="map-legend">
+              <span><i class="line road"></i>Road</span
+              ><span><i class="line route"></i>Route</span
+              ><span><i class="dot gps"></i>GPS</span
+              ><span><i class="dot snap"></i>Snapped point</span>
+            </div>
+            <div class="scale">
+              <span id="scale-label">—</span><i id="scale-bar"></i>
+            </div>
+          </div>
+        </div>
+        <div class="attribution">
+          <span
+            >Road-only map · shaded polygons = Mati coverage ·
+            <a
+              href="https://www.openstreetmap.org/copyright"
+              target="_blank"
+              rel="noopener noreferrer"
+              >© OpenStreetMap contributors</a
+            >
+            ·
+            <a
+              href="https://opendatacommons.org/licenses/odbl/1-0/"
+              target="_blank"
+              rel="noopener noreferrer"
+              >ODbL 1.0</a
+            ></span
+          ><span>Boundaries: NAMRIA/PSA via OCHA COD-AB · CC BY-IGO 3.0</span>
+        </div>
+      </section>
+      <aside class="navigation panel" aria-labelledby="navigation-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="navigation-title">Navigation test</h2>
+            <p id="mode-label">Select a route to begin.</p>
+          </div>
+        </div>
+        <div class="turn-panel" id="turn-panel">
+          <div class="turn-status" id="guidance-status" role="status">
+            WAITING FOR ROUTE
+          </div>
+          <div class="turn-main">
+            <span id="turn-symbol" class="turn-symbol" aria-hidden="true"
+              >↗</span
+            >
+            <div>
+              <strong id="turn-distance">—</strong>
+              <h3 id="instruction">No active guidance</h3>
+            </div>
+          </div>
+          <div class="turn-stats">
+            <div><b id="remaining-distance">—</b><span>Remaining</span></div>
+            <div><b id="remaining-time">—</b><span>Est. time</span></div>
+          </div>
+          <progress
+            id="progress"
+            max="100"
+            value="0"
+            aria-label="Route progress"
+          ></progress>
+        </div>
+        <div class="test-controls">
+          <h3>Simulate a drive</h3>
+          <div class="button-row">
+            <button id="simulate" class="primary" type="button" disabled>
+              Start simulation</button
+            ><button id="stop" class="secondary" type="button" disabled>
+              Stop
+            </button>
+          </div>
+          <div class="playback">
+            <label for="speed">Playback</label
+            ><select id="speed">
+              <option value="1">1×</option>
+              <option value="4">4×</option>
+              <option value="16" selected>16×</option>
+              <option value="32">32×</option>
+            </select>
+          </div>
+          <p class="quiet">
+            Synthetic positions follow the calculated road. Not live GPS or
+            measured travel time.
+          </p>
+          <details>
+            <summary>GPS fault tests</summary>
+            <div class="fault-actions">
+              <button class="secondary" id="weak-fix" type="button" disabled>
+                Weak accuracy</button
+              ><button class="secondary" id="off-route" type="button" disabled>
+                Off-route twice
+              </button>
+            </div>
+            <p class="quiet">
+              Pauses simulation and injects test fixes. Resume to recover.
+            </p>
+          </details>
+        </div>
+        <div class="test-controls gps-controls">
+          <h3>Live GPS test</h3>
+          <div class="button-row">
+            <button class="secondary" id="gps-start" type="button" disabled>
+              Enable GPS</button
+            ><button class="secondary" id="gps-stop" type="button" disabled>
+              Stop GPS
+            </button>
+          </div>
+          <div id="gps-status" class="quiet" role="status">
+            Location is off. Positions stay in this tab.
+          </div>
+          <label class="follow"
+            ><input id="follow" type="checkbox" checked /> Follow position on
+            map</label
+          ><button class="secondary wide" id="reroute" type="button" disabled>
+            Recalculate from GPS
+          </button>
+        </div>
+        <section class="steps-section">
+          <h3>Turn-by-turn steps <span id="steps-label">0</span></h3>
+          <ol id="steps" class="steps">
+            <li class="empty">Calculate a route to view maneuvers.</li>
+          </ol>
+        </section>
+      </aside>
+    </main>
+    <footer class="footer">
+      <span
+        >Development only · No production navigation, dispatch, fares or
+        tracking</span
+      ><span id="source-info">OSM snapshot · Dec 23, 2026</span>
+    </footer>
+    <script src="../../web/coverage.js"></script>
+    <script src="../../web/locations.js"></script>
+    <script type="module" src="./lab.mjs"></script>
+  </body>
+</html>

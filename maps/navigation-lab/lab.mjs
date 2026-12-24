@@ -1,0 +1,729 @@
+import { startGuidance, advanceGuidance } from "../road-routing/guidance.mjs";
+import { RoadMap } from "./road-map.mjs";
+import { makeSimulation, simulatedFix, syntheticFault } from "./simulation.mjs";
+const $ = (id) => document.getElementById(id);
+const rows = globalThis.matiLocations;
+const presets = new Map([
+  ["baywalk-campus", [0, 5]],
+  ["market", [3, 1]],
+  ["dahican", [3, 4]],
+  [
+    "cabuaya",
+    [3, rows.findIndex((row) => row[0] === "Cabuaya Integrated School")],
+  ],
+]);
+const turnIcon = (type) =>
+  ({
+    depart: "↑",
+    arrive: "●",
+    left: "←",
+    right: "→",
+    "slight-left": "↖",
+    "slight-right": "↗",
+    "sharp-left": "↰",
+    "sharp-right": "↱",
+    uturn: "↶",
+    continue: "↑",
+    "roundabout-enter": "⟳",
+    "roundabout-exit": "↗",
+  })[type] || "↑";
+const statusLabel = {
+  "waiting-for-gps": "WAITING FOR GPS",
+  guiding: "ON ROUTE",
+  "checking-position": "CHECKING POSITION",
+  "off-route": "OFF ROUTE",
+  "gps-unavailable": "GPS UNAVAILABLE",
+  arrived: "ARRIVED",
+};
+const reasons = {
+  "outside-mati-service-area":
+    "Start and destination must be within the Mati service area.",
+  "no-permitted-connected-road":
+    "No permitted connected road route was found. No artificial connector has been drawn.",
+  "routing-unavailable":
+    "The local router could not calculate a route. Try again.",
+  "invalid-parameters": "Enter valid latitude and longitude values.",
+  "no-nearby-permitted-road":
+    "A selected point is farther than 60 m from a permitted road. Choose a verified road access point.",
+  "search-budget-exceeded":
+    "The local routing search reached its safety budget. Try a shorter journey.",
+  "outside-road-extract":
+    "A selected point is outside the downloaded OSM road extract.",
+  "invalid-coordinate": "Enter valid latitude and longitude values.",
+  "no-road-near-origin":
+    "No permitted road close enough to the starting point.",
+  "no-road-near-destination":
+    "No permitted road close enough to the destination.",
+  "origin-too-far-from-road":
+    "Start is farther than 60 m from a permitted road.",
+  "destination-too-far-from-road":
+    "Destination is farther than 60 m from a permitted road.",
+};
+const distance = (m) =>
+  Number.isFinite(m)
+    ? m >= 1000
+      ? `${(m / 1000).toFixed(m >= 10000 ? 1 : 2)} km`
+      : `${Math.max(0, Math.round(m))} m`
+    : "—";
+const duration = (s) =>
+  !Number.isFinite(s)
+    ? "—"
+    : s < 60
+      ? `${Math.round(s)} sec`
+      : s < 3600
+        ? `${Math.ceil(s / 60)} min`
+        : `${Math.floor(s / 3600)}h ${Math.ceil((s % 3600) / 60)}m`;
+let ready = false,
+  busy = false,
+  route = null,
+  requestId = 0,
+  pickMode = null;
+let guidance = startGuidance(),
+  mode = "idle",
+  sim = null,
+  simTimer = null,
+  simPaused = false,
+  watchId = null,
+  gpsError = null,
+  liveFix = null,
+  liveEpoch = 0,
+  lastFix = null;
+const map = new RoadMap(
+  $("map"),
+  pickEndpoint,
+  () => {
+    $("follow").checked = false;
+  },
+  $("scale-label"),
+  $("scale-bar"),
+);
+let worker;
+function message(text, variant = "") {
+  $("route-message").textContent = text;
+  $("route-message").className = `message ${variant}`;
+}
+function reliable(fix) {
+  return (
+    !!fix &&
+    Number.isFinite(fix.lat) &&
+    Number.isFinite(fix.lon) &&
+    Math.abs(fix.lat) <= 90 &&
+    Math.abs(fix.lon) <= 180 &&
+    Number.isFinite(fix.accuracy) &&
+    fix.accuracy > 0 &&
+    fix.accuracy <= 35 &&
+    fix.timestamp >= Date.now() - 20000 &&
+    fix.timestamp <= Date.now() + 5000
+  );
+}
+function fillPlaces() {
+  const indices = rows
+    .map((row, index) => ({ name: row[0], index }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const endpoint of ["from", "to"]) {
+    const select = $(`${endpoint}-place`);
+    select.append(new Option("Custom coordinates", "custom"));
+    for (const { name, index } of indices)
+      select.append(new Option(name, String(index)));
+  }
+}
+function setEndpoint(which, index, p = null) {
+  if (Number.isInteger(index) && index >= 0 && index < rows.length) {
+    const [, lat, lon] = rows[index];
+    $(`${which}-place`).value = String(index);
+    p = { lat, lon };
+  } else $(`${which}-place`).value = "custom";
+  $(`${which}-lat`).value = p ? p.lat.toFixed(7) : "";
+  $(`${which}-lon`).value = p ? p.lon.toFixed(7) : "";
+}
+function endpoint(which) {
+  const latText = $(`${which}-lat`).value,
+    lonText = $(`${which}-lon`).value;
+  if (!latText || !lonText) return null;
+  const point = { lat: Number(latText), lon: Number(lonText) };
+  if (
+    !Number.isFinite(point.lat) ||
+    !Number.isFinite(point.lon) ||
+    Math.abs(point.lat) > 90 ||
+    Math.abs(point.lon) > 180
+  )
+    return null;
+  const i = $(`${which}-place`).value;
+  return {
+    point,
+    name:
+      i === "custom"
+        ? which === "from"
+          ? "Custom start"
+          : "Custom destination"
+        : rows[Number(i)][0],
+  };
+}
+function refreshPins() {
+  map.setEndpoints({ from: endpoint("from"), to: endpoint("to") });
+}
+function choosePreset(key) {
+  const pair = presets.get(key);
+  if (pair && pair.every((x) => x >= 0)) {
+    setEndpoint("from", pair[0]);
+    setEndpoint("to", pair[1]);
+  }
+  invalidate();
+}
+function setPick(which) {
+  pickMode = pickMode === which ? null : which;
+  map.select(pickMode);
+  $("map-instruction").textContent = pickMode
+    ? `Tap the map to select ${pickMode === "from" ? "a starting point" : "a destination"}. Use the pick button to cancel.`
+    : "Drag to pan · scroll or use +/− to zoom";
+  $("pick-from").textContent =
+    pickMode === "from" ? "Cancel pick" : "Pick on map";
+  $("pick-to").textContent = pickMode === "to" ? "Cancel pick" : "Pick on map";
+  if (pickMode && innerWidth <= 680)
+    $("map-wrap").scrollIntoView({ block: "center", behavior: "instant" });
+}
+function pickEndpoint(which, point) {
+  setPick(which);
+  setEndpoint(which, -1, point);
+  $("preset").value = "custom";
+  invalidate();
+}
+function resetGuidance(clearFix = true) {
+  guidance = startGuidance();
+  if (clearFix) {
+    lastFix = null;
+    map.setFix(null, null);
+  }
+}
+function pauseSimulation() {
+  if (simTimer !== null) {
+    clearInterval(simTimer);
+    simTimer = null;
+  }
+  if (sim) simPaused = true;
+}
+function clearSimulation() {
+  pauseSimulation();
+  sim = null;
+  simPaused = false;
+  if (mode === "simulation") {
+    mode = "idle";
+    resetGuidance();
+  }
+}
+function stopGps() {
+  liveEpoch++;
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  liveFix = null;
+  gpsError = null;
+  if (mode === "live") {
+    mode = "idle";
+    resetGuidance();
+  }
+  refreshControls();
+  updateGuidance();
+}
+function invalidate() {
+  requestId++;
+  busy = false;
+  clearSimulation();
+  route = null;
+  resetGuidance(mode !== "live");
+  map.setRoute(null);
+  if (mode === "live" && liveFix) map.setFix(liveFix, null);
+  refreshPins();
+  renderRoute();
+  updateGuidance();
+  refreshControls();
+  message(
+    ready
+      ? "Calculate a route for the selected endpoints."
+      : "The road data is loading locally.",
+  );
+}
+function refreshControls() {
+  const hasRoute = !!route && !busy,
+    running = mode === "simulation" && simTimer !== null,
+    gps = mode === "live";
+  $("calculate").disabled = !ready || busy;
+  $("calculate").firstChild.textContent = busy
+    ? "Calculating… "
+    : "Calculate route ";
+  $("simulate").disabled = !hasRoute;
+  $("simulate").textContent = running
+    ? "Pause simulation"
+    : sim && simPaused && !sim.done
+      ? "Resume simulation"
+      : "Start simulation";
+  $("stop").disabled = mode !== "simulation";
+  $("weak-fix").disabled = mode !== "simulation" || !sim || sim.done;
+  $("off-route").disabled = $("weak-fix").disabled;
+  $("gps-start").disabled =
+    !ready || gps || !navigator.geolocation || !isSecureContext;
+  $("gps-stop").disabled = !gps;
+  const canUse = gps && reliable(liveFix);
+  $("use-fix").disabled = !canUse;
+  $("reroute").disabled = !hasRoute || !canUse || !guidance.rerouteRequired;
+  $("fit").disabled = !ready;
+  $("fit").textContent = route ? "Fit route" : "Fit endpoints";
+  $("mode-label").textContent =
+    mode === "simulation"
+      ? `SIMULATION · ${simPaused ? "paused" : sim?.done ? "finished" : "running"}`
+      : gps
+        ? "LIVE GPS · device only"
+        : "Route preview · no GPS tracking";
+  $("mobile-guide").hidden = !route || mode === "idle";
+  $("mobile-guide-status").textContent =
+    mode === "simulation"
+      ? `SIMULATION · ${simPaused ? "PAUSED" : sim?.done ? "FINISHED" : "RUNNING"}`
+      : "LIVE GPS TEST";
+  $("mobile-guide-action").textContent =
+    mode === "simulation"
+      ? running
+        ? "Pause"
+        : sim?.done
+          ? "Restart"
+          : "Resume"
+      : "Stop GPS";
+  $("gps-status").textContent = gps
+    ? gpsError ||
+      (liveFix
+        ? `Accuracy ±${Math.round(liveFix.accuracy)} m · ${reliable(liveFix) ? "usable fix" : "weak or stale fix"}`
+        : "Waiting for a device location…")
+    : !isSecureContext
+      ? "GPS requires a secure preview origin."
+      : !navigator.geolocation
+        ? "Device location is not supported by this browser."
+        : "Location is off. Positions stay in this tab.";
+}
+function calculate() {
+  const from = endpoint("from"),
+    to = endpoint("to"),
+    profile = document.querySelector('input[name="profile"]:checked').value;
+  if (!ready || !from || !to || busy) return;
+  clearSimulation();
+  resetGuidance(mode !== "live");
+  route = null;
+  map.setRoute(null);
+  if (mode === "live" && liveFix) map.setFix(liveFix, null);
+  busy = true;
+  const id = ++requestId;
+  renderRoute();
+  updateGuidance();
+  refreshControls();
+  message("Calculating from the verified local road graph…");
+  worker.postMessage({
+    type: "route",
+    requestId: id,
+    from: from.point,
+    to: to.point,
+    profile,
+  });
+}
+function routeResult(result) {
+  busy = false;
+  if (result.status !== "ready") {
+    route = null;
+    map.setRoute(null);
+    renderRoute();
+    updateGuidance();
+    refreshControls();
+    const reason = result.reason || "routing-unavailable";
+    const fallback = /snap|road-near|too-far|off-road/.test(reason)
+      ? "A selected point is not within 60 m of a permitted road. Choose a verified road access point."
+      : "No valid road route could be calculated. Choose different endpoints.";
+    message(reasons[reason] || fallback, "error");
+    return;
+  }
+  route = result;
+  resetGuidance(mode !== "live");
+  map.setRoute(route);
+  map.fit(false);
+  renderRoute();
+  message(
+    "Route ready. Snap offsets shown below; no road-access connector has been invented.",
+    "success",
+  );
+  if (mode === "live" && reliable(liveFix)) processFix(liveFix, Date.now());
+  else updateGuidance();
+  refreshControls();
+}
+function renderRoute() {
+  $("distance").textContent = distance(route?.distanceMeters);
+  $("eta").textContent = duration(route?.durationSeconds);
+  $("step-count").textContent = route?.steps.length ?? "—";
+  $("snaps").textContent = route
+    ? `${route.snap.origin.offsetMeters} m / ${route.snap.destination.offsetMeters} m`
+    : "—";
+  const ol = $("steps");
+  ol.replaceChildren();
+  $("steps-label").textContent = route?.steps.length || "0";
+  if (!route) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "Calculate a route to view maneuvers.";
+    ol.append(li);
+    return;
+  }
+  route.steps.forEach((step, i) => {
+    const li = document.createElement("li");
+    li.dataset.step = i;
+    const icon = document.createElement("span");
+    icon.className = "step-icon";
+    icon.textContent = turnIcon(step.type);
+    icon.setAttribute("aria-hidden", "true");
+    const text = document.createElement("div");
+    text.className = "step-text";
+    text.append(document.createTextNode(step.instruction));
+    const offset = document.createElement("small");
+    offset.textContent = `${distance(step.offsetMeters)} from start`;
+    text.append(offset);
+    li.append(icon, text);
+    ol.append(li);
+  });
+}
+function updateGuidance() {
+  const step = guidance.next || null,
+    preview = route && mode === "idle",
+    active = route && mode !== "idle";
+  const current = preview ? route.steps[0] : step;
+  $("guidance-status").textContent = noRouteLabel();
+  function noRouteLabel() {
+    if (!route)
+      return mode === "live" ? "GPS ON · PLAN A ROUTE" : "WAITING FOR ROUTE";
+    if (preview) return "ROUTE PREVIEW";
+    return statusLabel[guidance.status] || "WAITING FOR GPS";
+  }
+  $("turn-symbol").textContent =
+    guidance.status === "arrived" && active
+      ? "✓"
+      : guidance.status === "off-route" && active
+        ? "!"
+        : turnIcon(current?.type);
+  $("turn-distance").textContent =
+    guidance.status === "arrived" && active
+      ? "0 m"
+      : preview
+        ? "Start"
+        : distance(guidance.distanceToTurnMeters);
+  const inactive = !route
+    ? "No active guidance"
+    : "Waiting for a usable GPS fix";
+  $("instruction").textContent =
+    guidance.status === "arrived" && active
+      ? "Reached the snapped destination"
+      : guidance.status === "off-route" && active
+        ? mode === "simulation"
+          ? "Test fault: off-route detected"
+          : "Off-route. Stop safely before recalculating."
+        : guidance.status === "checking-position" && active
+          ? "Checking position against expected road"
+          : guidance.status === "gps-unavailable" && active
+            ? "Weak, stale or duplicate position"
+            : current?.instruction || inactive;
+  $("remaining-distance").textContent = distance(
+    preview || guidance.status === "waiting-for-gps"
+      ? route?.distanceMeters
+      : guidance.remainingMeters,
+  );
+  $("remaining-time").textContent = duration(
+    preview || guidance.status === "waiting-for-gps"
+      ? route?.durationSeconds
+      : guidance.remainingSeconds,
+  );
+  $("mobile-guide-instruction").textContent = $("instruction").textContent;
+  $("mobile-guide-metrics").textContent =
+    guidance.status === "arrived"
+      ? "Completed"
+      : guidance.status === "guiding"
+        ? `${$("turn-distance").textContent} to turn · ${$("remaining-distance").textContent} remaining`
+        : "No reliable turn distance";
+  $("progress").value = route?.distanceMeters
+    ? Math.min(100, (guidance.progressMeters / route.distanceMeters) * 100)
+    : guidance.status === "arrived"
+      ? 100
+      : 0;
+  for (const li of $("steps").children) {
+    const i = Number(li.dataset.step),
+      highlighted = !!current && route?.steps[i] === current;
+    li.classList.toggle("active", highlighted);
+    if (highlighted) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
+  }
+}
+function processFix(fix, now) {
+  lastFix = fix;
+  if (route) {
+    try {
+      guidance = advanceGuidance(route, fix, guidance, now);
+    } catch {
+      guidance = { ...startGuidance(), status: "gps-unavailable" };
+    }
+  }
+  // Raw fix and matched point are separate; zoom never modifies geographic position.
+  map.setFix(
+    fix,
+    guidance.status === "guiding" ? guidance.matchedLocation : null,
+    $("follow").checked &&
+      (mode === "simulation" ? fix.accuracy <= 35 : reliable(fix)),
+  );
+  updateGuidance();
+  refreshControls();
+}
+function tick() {
+  if (!sim || mode !== "simulation") return;
+  const fix = simulatedFix(sim, 1);
+  processFix(fix, fix.timestamp);
+  if (sim.done) {
+    pauseSimulation();
+    simPaused = false;
+    refreshControls();
+  }
+}
+function runTimer() {
+  if (simTimer !== null) clearInterval(simTimer);
+  simPaused = false;
+  simTimer = setInterval(tick, 1000 / Number($("speed").value));
+  refreshControls();
+}
+function toggleSimulation() {
+  if (!route || busy) return;
+  if (mode === "simulation" && simTimer !== null) {
+    pauseSimulation();
+    refreshControls();
+    return;
+  }
+  if (mode === "simulation" && sim && simPaused && !sim.done) {
+    runTimer();
+    return;
+  }
+  stopGps();
+  clearSimulation();
+  mode = "simulation";
+  sim = makeSimulation(route);
+  resetGuidance();
+  const fix = simulatedFix(sim, 1, false);
+  processFix(fix, fix.timestamp);
+  if (!sim.done) runTimer();
+  if (innerWidth <= 680)
+    $("mobile-guide").scrollIntoView({ block: "start", behavior: "instant" });
+}
+function inject(kind) {
+  if (mode !== "simulation" || !sim || sim.done) return;
+  pauseSimulation();
+  for (let i = 0; i < (kind === "off-route" ? 2 : 1); i++) {
+    const fix = syntheticFault(simulatedFix(sim, 1, false), kind);
+    processFix(fix, fix.timestamp);
+  }
+  refreshControls();
+}
+function startGps() {
+  if (!ready || mode === "live" || !navigator.geolocation || !isSecureContext)
+    return;
+  clearSimulation();
+  resetGuidance();
+  mode = "live";
+  gpsError = null;
+  liveFix = null;
+  const epoch = ++liveEpoch;
+  try {
+    watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        if (epoch !== liveEpoch || mode !== "live") return;
+        const c = position.coords;
+        liveFix = {
+          lat: c.latitude,
+          lon: c.longitude,
+          accuracy: c.accuracy,
+          speed: c.speed,
+          heading: c.heading,
+          timestamp: position.timestamp,
+        };
+        gpsError = null;
+        processFix(liveFix, Date.now());
+      },
+      (e) => {
+        if (epoch !== liveEpoch || mode !== "live") return;
+        liveFix = null;
+        lastFix = null;
+        map.setFix(null, null);
+        guidance = {
+          ...guidance,
+          status: "gps-unavailable",
+          next: null,
+          distanceToTurnMeters: null,
+          rerouteRequired: false,
+          remainingMeters: null,
+          remainingSeconds: null,
+        };
+        gpsError =
+          e.code === 1
+            ? "Location permission denied. Stop GPS and check browser permissions."
+            : e.code === 3
+              ? "GPS timed out. Waiting for a fresh fix."
+              : "Device location unavailable.";
+        updateGuidance();
+        refreshControls();
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 },
+    );
+  } catch {
+    mode = "idle";
+    gpsError = "Browser location unavailable.";
+  }
+  refreshControls();
+  updateGuidance();
+}
+function fromGps(recalculate) {
+  if (mode !== "live" || !reliable(liveFix)) return;
+  setEndpoint("from", -1, liveFix);
+  $("preset").value = "custom";
+  invalidate();
+  if (recalculate) calculate();
+}
+function fatal(messageText) {
+  ready = false;
+  busy = false;
+  clearSimulation();
+  stopGps();
+  route = null;
+  map.setRoute(null);
+  renderRoute();
+  resetGuidance();
+  updateGuidance();
+  refreshControls();
+  $("data-status").textContent = "Road data unavailable";
+  $("data-status").className = "data-status failed";
+  $("map-loading").hidden = true;
+  message(messageText, "error");
+}
+fillPlaces();
+choosePreset("baywalk-campus");
+try {
+  worker = new Worker(new URL("./route-worker.mjs", import.meta.url), {
+    type: "module",
+  });
+  worker.onmessage = ({ data }) => {
+    if (data.type === "ready") {
+      ready = true;
+      $("data-status").textContent =
+        `${data.counts.nodes.toLocaleString("en-US")} local road nodes`;
+      $("data-status").className = "data-status ready";
+      $("source-info").textContent =
+        `OSM snapshot · ${data.source.snapshot.slice(0, 10)}`;
+      $("map-loading").hidden = true;
+      const labels = [0, 1, 2, 3, 4, 5].map((i) => ({
+        name: rows[i][0],
+        point: { lat: rows[i][1], lon: rows[i][2] },
+      }));
+      map.setData(data.roads, globalThis.matiArea.outlines(), labels);
+      refreshPins();
+      refreshControls();
+      calculate();
+    } else if (data.type === "route" && data.requestId === requestId)
+      routeResult(data.result);
+    else if (data.type === "fatal") fatal(data.message);
+  };
+  worker.onerror = () =>
+    fatal(
+      "The browser could not start the local road worker. Refresh or use a modern browser.",
+    );
+} catch {
+  fatal("The browser could not start the local road worker.");
+}
+$("planner-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  calculate();
+});
+$("preset").addEventListener("change", () => choosePreset($("preset").value));
+for (const end of ["from", "to"]) {
+  $(`${end}-place`).addEventListener("change", () => {
+    const value = $(`${end}-place`).value;
+    if (value !== "custom") setEndpoint(end, Number(value));
+    $("preset").value = "custom";
+    invalidate();
+  });
+  for (const field of ["lat", "lon"])
+    $(`${end}-${field}`).addEventListener("input", () => {
+      $(`${end}-place`).value = "custom";
+      $("preset").value = "custom";
+      invalidate();
+    });
+  $(`pick-${end}`).addEventListener("click", () => setPick(end));
+}
+for (const radio of document.querySelectorAll('input[name="profile"]'))
+  radio.addEventListener("change", invalidate);
+$("swap").addEventListener("click", () => {
+  const a = endpoint("from"),
+    b = endpoint("to"),
+    ai = $("from-place").value,
+    bi = $("to-place").value;
+  setEndpoint("from", bi === "custom" ? -1 : Number(bi), b?.point);
+  setEndpoint("to", ai === "custom" ? -1 : Number(ai), a?.point);
+  $("preset").value = "custom";
+  invalidate();
+});
+$("zoom-in").addEventListener("click", () => map.zoom(1.5));
+$("zoom-out").addEventListener("click", () => map.zoom(1 / 1.5));
+$("overview").addEventListener("click", () => {
+  $("follow").checked = false;
+  map.overview();
+});
+$("fit").addEventListener("click", () => map.fit());
+$("follow").addEventListener("change", () => {
+  if (
+    $("follow").checked &&
+    lastFix &&
+    (mode === "live" ? reliable(lastFix) : lastFix.accuracy <= 35)
+  )
+    map.setFix(lastFix, guidance.matchedLocation || null, true);
+});
+$("simulate").addEventListener("click", toggleSimulation);
+$("stop").addEventListener("click", () => {
+  clearSimulation();
+  updateGuidance();
+  refreshControls();
+});
+$("speed").addEventListener("change", () => {
+  if (simTimer !== null) runTimer();
+});
+$("weak-fix").addEventListener("click", () => inject("weak"));
+$("off-route").addEventListener("click", () => inject("off-route"));
+$("mobile-guide-action").addEventListener("click", () => {
+  if (mode === "simulation") toggleSimulation();
+  else if (mode === "live") stopGps();
+});
+$("gps-start").addEventListener("click", startGps);
+$("gps-stop").addEventListener("click", stopGps);
+$("use-fix").addEventListener("click", () => fromGps(false));
+$("reroute").addEventListener("click", () => fromGps(true));
+setInterval(() => {
+  if (mode === "live" && liveFix && !reliable(liveFix)) {
+    if (Date.now() - liveFix.timestamp > 20000) {
+      guidance = {
+        ...guidance,
+        status: "gps-unavailable",
+        next: null,
+        distanceToTurnMeters: null,
+        rerouteRequired: false,
+        remainingMeters: null,
+        remainingSeconds: null,
+      };
+      updateGuidance();
+    }
+    refreshControls();
+  }
+}, 1000);
+// Location watchers are explicit and never continue when this tab is hidden.
+function suspend() {
+  if (mode === "live") stopGps();
+  if (mode === "simulation") {
+    pauseSimulation();
+    refreshControls();
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) suspend();
+});
+window.addEventListener("pagehide", suspend);
