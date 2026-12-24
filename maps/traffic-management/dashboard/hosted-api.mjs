@@ -1,0 +1,147 @@
+// Hosted adapter of the standalone traffic API. Owner-private test Site only.
+// D1 persists test reports/closures/observations. No Node HTTP server or existing DB.
+const SHA="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
+const TTL=900000, MAX_REVIEW=604800000;
+const reasons=new Set(["flooding","landslide","construction","accident","event","other","congestion"]);
+const evidence=new Set(["official-notice","field-verified"]);
+const profiles=["car","motorcycle"];
+const key=(w,a,b)=>w+":"+Math.min(a,b)+":"+Math.max(a,b);
+const id=v=>Number.isSafeInteger(v)&&v>0;
+class ApiError extends Error { constructor(status,message){super(message);this.status=status;} }
+const fail=(s,r)=>{throw new ApiError(s,r)};
+const object=(o,ks)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).every(k=>ks.includes(k));
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+async function body(r){
+  if(r.headers.get("content-type")?.split(";")[0]!=="application/json")fail(415,"json-required");
+  const reader=r.body?.getReader();if(!reader)fail(400,"invalid-json");
+  const parts=[];let n=0;
+  for(;;){const {value,done}=await reader.read();if(done)break;n+=value.length;if(n>262144){await reader.cancel();fail(413,"body-too-large");}parts.push(value);}
+  const bytes=new Uint8Array(n);let offset=0;for(const p of parts){bytes.set(p,offset);offset+=p.length;}
+  try{return JSON.parse(new TextDecoder().decode(bytes));}catch{fail(400,"invalid-json");}
+}
+// Catalog contains only edges permitted by the pinned routing graph, generated at build time.
+// One way lookup does not require allocating the full road graph at the server.
+function catalogAccess(catalog){
+  const lookup=(k)=>{
+    if(typeof k!=="string"||!/^\d+:\d+:\d+$/.test(k))return null;
+    const [wayId,a,b]=k.split(":").map(Number);
+    if(!id(wayId)||!id(a)||!id(b)||a>=b)return null;
+    const w=catalog[wayId],row=w?.[1].find(x=>x[0]===a&&x[1]===b);
+    if(!row)return null;
+    return {key:k,wayId,nodeA:a,nodeB:b,roadName:w[0],coordinates:[[row[2],row[3]],[row[4],row[5]]],speeds:row.slice(6)};
+  };
+  const directed=(q)=>{
+    const s=lookup(key(q.wayId,q.fromNodeId,q.toNodeId));
+    if(!s)return null;
+    const i=(q.profile==="car"?0:2)+(q.fromNodeId===s.nodeA?0:1),base=s.speeds[i];
+    return base>0?{segment:s,base}:null;
+  };
+  return {lookup,directed,way:(w)=>catalog[w]?.[1].map(row=>lookup(key(Number(w),row[0],row[1])))||[]};
+}
+const activeSql="kind='closure' AND status='confirmed' AND reopenedAt IS NULL";
+const rows=r=>r.results||[];
+const changes=r=>r.meta?.changes||0;
+export function createHostedApi(getCatalog,{clock=Date.now}={}){
+ return async function api(request,env){
+  const url=new URL(request.url),path=url.pathname,method=request.method,now=clock();
+  if(!env.DB)return json({status:"unavailable",reason:"isolated-db-unavailable"},503);
+  // Sites dispatch supplies owner-only authentication, including authorized service access.
+  // Browser mutations additionally require same-origin Origin and JSON. No CORS.
+  if(method==="POST"&&request.headers.get("origin")!==url.origin)return json({status:"unavailable",reason:"same-origin-required"},403);
+  if(method!=="GET"&&method!=="POST")return json({status:"unavailable",reason:"method-not-allowed"},405);
+  const db=env.DB,stmt=(s,...args)=>db.prepare(s).bind(...args);
+  const all=async(s,...args)=>rows(await stmt(s,...args).all());
+  const pin=async()=>{
+    const current=await stmt("SELECT snapshot FROM snapshot_pin LIMIT 1").first();
+    if(current&&current.snapshot!==SHA)fail(503,"snapshot-mismatch");
+    if(!current) await stmt("INSERT OR IGNORE INTO snapshot_pin(snapshot) VALUES(?)",SHA).run();
+  };
+  const state=async()=>{
+    const [c,t,r]=await db.batch([
+      stmt("SELECT id AS reportId,segmentKey,reason,evidence,reviewedAt AS confirmedAt,reviewAt,reopenedAt FROM reports WHERE "+activeSql+" ORDER BY segmentKey"),
+      stmt("SELECT * FROM traffic WHERE expiresAt>? AND observedAt<=? ORDER BY directedKey",now,now),
+      stmt("SELECT COALESCE(MAX(seq),0) AS revision FROM audit")
+    ]);
+    const closures=rows(c).map(c=>({...c,state:c.reviewAt<=now?"review-required":"closed"})),traffic=rows(t);
+    return {closures,traffic,revision:rows(r)[0].revision};
+  };
+  const summary=s=>({revision:s.revision,snapshotSha256:SHA,asOf:now,environment:"isolated-testing",closedSegments:s.closures.length,
+    reviewRequired:s.closures.filter(c=>c.state==="review-required").length,observedDirectedSegments:s.traffic.length,
+    trafficSource:"operator-entered-test-aggregates",realtimeTrafficFeed:false,productionReady:false,
+    nextTrafficExpiry:s.traffic.reduce((v,t)=>v===null?t.expiresAt:Math.min(v,t.expiresAt),null)});
+  const reviewTime=v=>Number.isSafeInteger(v)&&v>now&&v<=now+MAX_REVIEW;
+  try {
+    await pin();
+    if(path==="/v1/health"&&method==="GET"){
+      const s=await state();return json({service:"Mati Maps Traffic Testing API",mode:"owner-private-https",routeCalculation:"device-local",...summary(s)});
+    }
+    if(path==="/v1/admin/reports"&&method==="GET")
+      return json({reports:await all("SELECT * FROM reports ORDER BY (status='pending') DESC,reportedAt DESC,id LIMIT 1000")});
+    if(path==="/v1/advisories"&&method==="GET"){
+      const s=await state(),catalog=catalogAccess(await getCatalog()),closed=new Set(s.closures.map(c=>c.segmentKey));
+      const closures=s.closures.map(c=>{const segment=catalog.lookup(c.segmentKey);if(!segment)fail(503,"stored-segment-invalid");return {...c,segment};});
+      const traffic=s.traffic.map(t=>{
+        const d=catalog.directed(t);if(!d)fail(503,"stored-traffic-invalid");
+        return {...t,segment:d.segment,baseSpeedKph:d.base,
+          level:t.speedKph<=d.base*.5?"heavy":t.speedKph<=d.base*.75?"moderate":"no-significant-slowdown",closed:closed.has(d.segment.key)};
+      });
+      return json({...summary(s),closures,traffic});
+    }
+    if(path==="/v1/segments"&&method==="GET"){
+      const w=url.searchParams.get("wayId");
+      if(!w||!/^\d+$/.test(w))fail(400,"wayId-required");
+      const segments=catalogAccess(await getCatalog()).way(w);
+      if(!segments.length)fail(404,"no-permitted-segments");
+      return json({snapshotSha256:SHA,segments});
+    }
+    if(path==="/v1/route/check"&&method==="POST"){
+      const q=await body(request),catalog=catalogAccess(await getCatalog());
+      if(!object(q,["snapshotSha256","segmentKeys"])||q.snapshotSha256!==SHA||!Array.isArray(q.segmentKeys)||q.segmentKeys.length>10000||q.segmentKeys.some(k=>!catalog.lookup(k)))fail(400,"invalid-route-segments-or-snapshot");
+      const s=await state(),keys=new Set(q.segmentKeys),blockedSegments=s.closures.filter(c=>keys.has(c.segmentKey)).map(c=>c.segmentKey);
+      return json({...summary(s),rerouteRequired:blockedSegments.length>0,blockedSegments});
+    }
+    if(path==="/v1/route"&&method==="POST")return json({status:"unavailable",reason:"route-calculation-device-local",note:"Fetch /v1/advisories, then use the verified browser routing engine; no static fallback."},501);
+    if(path==="/v1/reports"&&method==="POST"){
+      const q=await body(request),catalog=catalogAccess(await getCatalog());
+      if(!object(q,["segmentKey","kind","reason"])||!catalog.lookup(q.segmentKey)||!["closure","congestion"].includes(q.kind)||!reasons.has(q.reason)||(q.kind==="congestion")!==(q.reason==="congestion"))fail(400,"invalid-report");
+      const reportId=crypto.randomUUID(),result=await stmt("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt) SELECT ?,?,?,?,'pending',? WHERE (SELECT COUNT(*) FROM reports WHERE status='pending')<1000",reportId,q.segmentKey,q.kind,q.reason,now).run();
+      if(!changes(result))fail(429,"pending-report-limit");
+      return json({id:reportId,segmentKey:q.segmentKey,status:"pending",revision:(await state()).revision},201);
+    }
+    let m;
+    if(method==="POST"&&(m=/^\/v1\/admin\/reports\/([a-f0-9-]{36})\/review$/.exec(path))){
+      const q=await body(request),r=await stmt("SELECT * FROM reports WHERE id=?",m[1]).first();
+      if(!r)fail(404,"report-not-found");
+      if(r.status!=="pending")fail(409,"already-reviewed");
+      if(!object(q,["decision","evidence","reviewAt"])||!["confirm","dismiss"].includes(q.decision)||q.decision==="confirm"&&!evidence.has(q.evidence)||q.decision==="dismiss"&&(q.evidence!==undefined||q.reviewAt!==undefined))fail(400,"invalid-review");
+      const closed=q.decision==="confirm"&&r.kind==="closure";
+      if(closed?!reviewTime(q.reviewAt):q.reviewAt!==undefined)fail(400,"invalid-review-time");
+      const status=q.decision==="confirm"?"confirmed":"dismissed";
+      // The conditional update plus partial unique index atomically rejects duplicate closures.
+      let result;
+      try{result=await stmt("UPDATE reports SET status=?,reviewedAt=?,evidence=?,reviewAt=? WHERE id=? AND status='pending'",status,now,q.evidence??null,q.reviewAt??null,m[1]).run();}
+      catch(e){if(String(e).includes("UNIQUE"))fail(409,"already-closed");throw e;}
+      if(!changes(result))fail(409,"already-reviewed");
+      return json({id:m[1],status,revision:(await state()).revision});
+    }
+    if(method==="POST"&&(m=/^\/v1\/admin\/closures\/(\d+:\d+:\d+)\/(renew|reopen)$/.exec(path))){
+      const q=await body(request),renew=m[2]==="renew";
+      if(!object(q,renew?["evidence","reviewAt"]:["evidence"])||!evidence.has(q.evidence)||renew&&!reviewTime(q.reviewAt))fail(400,"invalid-closure-action");
+      const result=renew?await stmt("UPDATE reports SET reviewAt=?,evidence=?,reviewedAt=? WHERE segmentKey=? AND "+activeSql,q.reviewAt,q.evidence,now,m[1]).run():
+        await stmt("UPDATE reports SET reopenedAt=?,evidence=?,reviewedAt=? WHERE segmentKey=? AND "+activeSql,now,q.evidence,now,m[1]).run();
+      if(!changes(result))fail(409,"not-closed");
+      return json({segmentKey:m[1],status:renew?"closed":"reopened",revision:(await state()).revision});
+    }
+    if(method==="POST"&&path==="/v1/admin/traffic"){
+      const q=await body(request);
+      if(!object(q,["profile","wayId","fromNodeId","toNodeId","speedKph","sampleCount","observedAt","evidence"])||!profiles.includes(q.profile)||!id(q.wayId)||!id(q.fromNodeId)||!id(q.toNodeId)||!Number.isFinite(q.speedKph)||q.speedKph<0||q.speedKph>130||!Number.isSafeInteger(q.sampleCount)||q.sampleCount<5||q.sampleCount>100000||!Number.isSafeInteger(q.observedAt)||q.observedAt>now||q.observedAt<=now-TTL||!evidence.has(q.evidence))fail(400,"invalid-aggregate-observation");
+      if(!catalogAccess(await getCatalog()).directed(q))fail(400,"unknown-permitted-directed-segment");
+      const k=q.profile+":"+q.wayId+":"+q.fromNodeId+":"+q.toNodeId,expiresAt=q.observedAt+TTL;
+      const result=await stmt("INSERT INTO traffic VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(directedKey) DO UPDATE SET speedKph=excluded.speedKph,sampleCount=excluded.sampleCount,observedAt=excluded.observedAt,expiresAt=excluded.expiresAt,evidence=excluded.evidence WHERE excluded.observedAt>traffic.observedAt",k,q.profile,q.wayId,q.fromNodeId,q.toNodeId,q.speedKph,q.sampleCount,q.observedAt,expiresAt,q.evidence).run();
+      if(!changes(result))fail(409,"observation-not-newer");
+      return json({directedKey:k,expiresAt,status:"recorded",revision:(await state()).revision},201);
+    }
+    fail(404,"not-found");
+  }catch(e){return json({status:"unavailable",reason:e instanceof ApiError?e.message:"traffic-management-unavailable"},e instanceof ApiError?e.status:503);}
+ };
+}
