@@ -142,7 +142,8 @@
           "Notifications, " +
             n +
             " unread" +
-            (seconds > 0 ? ", " + seconds + " seconds left" : ""),
+            (seconds > 0 ? ", " + seconds + " seconds left" : "") +
+            (state.setupNeeded ? ", phone notifications setup available" : ""),
         );
         for (const el of dialog.querySelectorAll("[data-until]")) {
           const left = Math.ceil((+el.dataset.until - Date.now()) / 1000);
@@ -182,18 +183,20 @@
         preference = value;
         try { window.localStorage?.setItem(preferenceKey, value); } catch {}
       }
-      let autoAttempted = false, setupShown = false;
+      let autoAttempted = false;
       const deferred = () => preference === "off" ||
         (preference.startsWith("later:") && Number(preference.slice(6)) > Date.now());
-      function showSetup() {
-        if (role === "admin" || setupShown || deferred() || state.hasTrip || document.hidden || dialog.open)
-          return;
-        setupShown = true;
-        settings = asking = true;
-        expanded = false;
-        dialog.scrollTop = 0;
+      function paintSetup(needed) {
+        state.setupNeeded = needed;
+        button.setAttribute("data-push-setup", String(needed));
+        button.title = needed ? "Enable phone notifications" : "Notifications";
+      }
+      function snoozeSetup() {
+        remember("later:" + (Date.now() + 86400000));
+        paintSetup(false);
+        asking = false;
+        tick();
         render();
-        dialog.showModal();
       }
       async function enable(explicit = true) {
         if (enrolling || active !== state) return;
@@ -367,11 +370,7 @@
           if (!data.registered && asking) {
             make(controls, "p", "Enable ride requests, trip updates and messages on this phone. Ride details may appear on the lock screen. This replaces any previous notification account on this device.");
             action(controls, "Enable notifications", () => enable(true)).disabled = enrolling;
-            action(controls, "Not now", () => {
-              remember("later:" + (Date.now() + 86400000));
-              asking = false;
-              render();
-            });
+            action(controls, "Not now", snoozeSetup);
           }
           toggle("Routine updates", !data.muted, async () => {
             await api("alertMute", { muted: !data.muted });
@@ -462,6 +461,13 @@
           }
           dialog.scrollTop = scroll;
           return;
+        }
+        if (state.setupNeeded) {
+          const setup = make(dialog, "div", "");
+          setup.className = "mw-push-setup";
+          make(setup, "p", "Receive ride requests, trip updates and messages even when the app is closed. Ride details may appear on your lock screen; enabling replaces any prior notification account on this device.");
+          action(setup, "Enable phone notifications", () => enable(true)).disabled = enrolling;
+          action(setup, "Not now", snoozeSetup);
         }
         const tools = make(dialog, "div", "");
         tools.className = "mw-history-tools";
@@ -620,17 +626,17 @@
           items = data.items.filter(
             (a) => a.kind !== "deviceCheck" || a.created + 300000 <= Date.now(),
           );
+          const setupEligible = role !== "admin" && !result.registered && !deferred() &&
+            !state.hasTrip && !document.hidden && !new URLSearchParams(location.hash.slice(1)).has("alert");
+          paintSetup(!!(setupEligible && canAsk));
           state.paintStatus();
           tick();
           if (dialog.open) render();
-          if (role !== "admin" && !data.registered && !deferred() && !state.hasTrip && !document.hidden && !new URLSearchParams(location.hash.slice(1)).has("alert")) {
-            if (autoEligible && !autoAttempted && !dialog.open) {
-              autoAttempted = true;
-              try { await enable(false); }
-              catch { showSetup(); }
-              return;
-            }
-            if (canAsk) showSetup();
+          if (setupEligible && autoEligible && !autoAttempted && !dialog.open) {
+            autoAttempted = true;
+            // A failed enrollment leaves the non-blocking setup action available.
+            try { await enable(false); } catch {}
+            return;
           }
           const params = new URLSearchParams(location.hash.slice(1)),
             a = items.find((x) => x.event === params.get("alert"));

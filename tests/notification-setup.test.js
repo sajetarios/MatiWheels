@@ -63,7 +63,10 @@ async function inbox({android=false,configured=true,permission='default',rotated
   if(automatic){
     // mount() starts an async refresh; flush any overlapping completion.
     await new Promise(resolve=>setTimeout(resolve,15))
-    return {events,ready:ctx.mwAlerts.ready('synthetic'),setup:body.all().some(el=>el.textContent==='Enable notifications'),
+    return {events,ready:ctx.mwAlerts.ready('synthetic'),setup:bell.attrs['data-push-setup']==='true',
+      dialogOpen:!!body.children[0].open,openInbox:()=>bell.onclick(),
+      hasSetupAction:()=>body.all().some(el=>el.textContent==='Enable phone notifications'),
+      enableFromInbox:()=>click('Enable phone notifications'),
       turnOff:()=>click('Phone notifications'),pref:()=>pref}
   }
   bell.onclick()
@@ -110,8 +113,13 @@ test('missing push configuration is explained before requesting device permissio
 test('new ride account receives a direct enable prompt without a silent system permission request',async()=>{
   const r=await inbox({automatic:true})
   assert.equal(r.setup,true)
+  assert.equal(r.dialogOpen,false) // Keep ride controls usable on initial load.
   assert.equal(r.ready,false)
   assert.ok(!r.events.includes('permit'))
+  r.openInbox()
+  assert.equal(r.hasSetupAction(),true)
+  await r.enableFromInbox()
+  assert.ok(r.events.includes('permit') && r.events.includes('alertRegister'))
 })
 test('already granted web permission automatically registers a new device',async()=>{
   const r=await inbox({automatic:true,permission:'granted'})
