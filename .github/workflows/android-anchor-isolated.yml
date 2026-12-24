@@ -7,28 +7,58 @@ permissions:
   contents: read
 jobs:
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Download approved APK and public frontend assets (no API requests)
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download approved APK and build local frontend fixture
         run: |
           set -euo pipefail
-          mkdir -p fixture
           curl -fsSL --retry 2 https://matiwheels.com/downloads/MatiWheels.apk -o official.apk
           echo 'c1b27e6b81e1b4c8b49293c327e7546233213fcd10bd518f211c623c9e7e1442  official.apk' | sha256sum -c -
+          npm ci --no-audit --no-fund
+          node cloud/build.js --official
+          ln -s "$PWD/out/official" fixture
+          mkdir -p fixture/mw-map-hotfix-f6de26b/anchors-v2
+          cat > fixture/mw-map-hotfix-f6de26b/anchors-v2/anchor.js <<'JS'
+          (()=>{
+           const vehicles=globalThis.mwNearbyVehicles;
+           if(!vehicles||typeof vehicles.normalize!=='function'||vehicles.exactAnchorV2)return;
+           const normalize=vehicles.normalize;
+           vehicles.normalize=function(...args){
+            const rows=normalize.apply(this,args);
+            for(const row of rows)row.offset=[0,0];
+            return rows;
+           };
+           vehicles.exactAnchorV2=true;
+          })();
+          JS
+          cat > fixture/mw-map-hotfix-f6de26b/anchors-v2/anchor.css <<'CSS'
+          /* Let Leaflet/MapLibre position the outer marker; never translate the car icon. */
+          .mw-nearby-driver .mw-nearby-pin{position:absolute!important;inset:1px!important;transform:none!important;}
+          .mw-nearby-driver .mw-nearby-link{display:none!important;}
+          /* Waiting for requests is not a pickup. Keep the confirmed own car visible. */
+          #app[data-waiting="true"] #map:has(.mw-nearby-driver[data-own="true"]) .leaflet-marker-icon.mw-dot[title="Pickup"],
+          #app[data-waiting="true"] #map:has(.mw-nearby-driver[data-own="true"]) .leaflet-marker-icon.mw-waiting-point{display:none!important;}
+          CSS
           python <<'PY'
-          import pathlib, re, urllib.request, urllib.parse
+          import pathlib,re
           root=pathlib.Path('fixture')
-          origin='https://app.matiwheels.com'
-          for name,route in [('passenger','/?login=1&refresh=1'),('driver','/driver/')]:
-              html=urllib.request.urlopen(origin+route,timeout=35).read().decode()
-              assert '/mw-map-hotfix-f6de26b/anchors-v2/anchor.js' in html and '/mw-map-hotfix-f6de26b/anchors-v2/anchor.css' in html, route
+          for name,file in [('passenger','index.html'),('driver','driver/index.html')]:
+              html=(root/file).read_text()
+              street=r'<script\b[^>]*\bsrc=["\'](/(?:static|mw-map-hotfix-f6de26b)/[0-9a-f]{24}/streets\.js)["\'][^>]*>\s*</script>'
+              style=r'<link\b[^>]*\bhref=["\'](/(?:static|mw-map-hotfix-f6de26b)/[0-9a-f]{24}/map\.css)["\'][^>]*>'
+              a,b=re.search(street,html),re.search(style,html)
+              assert a and b
+              assert (root/a[1][1:]).exists() and (root/b[1][1:]).exists()
+              html=html.replace(a[0],a[0]+'<script src="/mw-map-hotfix-f6de26b/anchors-v2/anchor.js"></script>').replace(b[0],b[0]+'<link rel="stylesheet" href="/mw-map-hotfix-f6de26b/anchors-v2/anchor.css">')
               (root/(name+'.html')).write_text(html)
-              for path in set(re.findall(r'(?:src|href)=["\'](/(?:static|mw-map-hotfix-f6de26b)/[^"\']+)["\']',html)):
-                  if not re.fullmatch(r'/(?:static|mw-map-hotfix-f6de26b)/[a-zA-Z0-9_./-]+',path) or '..' in path: continue
-                  file=root/path[1:];file.parent.mkdir(parents=True,exist_ok=True)
-                  if not file.exists(): file.write_bytes(urllib.request.urlopen(origin+path,timeout=35).read())
-              print('Verified active anchor scripts in', route)
+              print('Local fixture assembled for',name,a[1],b[1])
           PY
       - name: Prepare Android emulator
         run: |
