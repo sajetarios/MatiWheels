@@ -134,7 +134,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mw-pages-deploy"
           cd "$RUNNER_TEMP/mw-pages-deploy"
           "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" pages deploy "$GITHUB_WORKSPACE/out/pages" --project-name "$CF_PROJECT" --branch "$CF_BRANCH" --commit-hash "$GITHUB_SHA"
-      - name: Verify the published production release
+      - name: Verify the private pilot release and Access enforcement
         env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_PROJECT: ${{ vars.MW_PAGES_PROJECT }}
-        run: node cloud/verify-production.js
+        run: node cloud/verify-private-pilot.js
