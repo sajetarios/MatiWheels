@@ -245,6 +245,55 @@ test("guidance tracks route progress, ignores inaccurate/stale fixes and gives t
   assert.equal(state.status, "arrived");
   assert.equal(state.remainingMeters, 0);
 });
+test("unknown mobile GPS speed requires fresh stable endpoint fixes and keeps confirmed arrival stable", () => {
+  const route = calculateRoute(
+    buildGraph(data([way(100, [1, 2]), way(200, [2, 3])])),
+    start,
+    end,
+  );
+  const startedAt = 1700000000000;
+  let state = startGuidance();
+  const fix = (point, seconds, speed = null, accuracy = 5) => {
+    const timestamp = startedAt + seconds * 1000;
+    state = advanceGuidance(
+      route,
+      { ...point, accuracy, speed, heading: null, timestamp },
+      state,
+      timestamp,
+    );
+    return state.status;
+  };
+  assert.equal(fix(start, 0), "guiding");
+  assert.equal(fix(junction, 15), "guiding");
+  assert.equal(fix(end, 30), "guiding", "one unknown-speed location is not arrival");
+  assert.equal(fix(end, 31), "guiding", "confirmation must span at least two seconds");
+  assert.equal(fix(end, 32, null, 50), "gps-unavailable");
+  assert.equal(fix(end, 33), "guiding", "weak fixes reset confirmation");
+  assert.equal(fix(end, 35, 8), "guiding", "reported motion cannot confirm arrival");
+  assert.equal(fix(end, 36), "guiding");
+  assert.equal(fix({ lat: end.lat - 0.00008, lon: end.lon }, 38), "guiding", "moving endpoint fixes must not confirm arrival");
+  assert.equal(fix(end, 40), "guiding");
+  assert.equal(fix(end, 42), "arrived");
+  assert.equal(fix(end, 43), "arrived", "stationary unknown-speed callbacks must not undo arrival");
+  assert.equal(state.remainingMeters, 0);
+});
+test("weak GPS interrupts consecutive off-route confirmation and hides stale turn metrics", () => {
+  const route = calculateRoute(
+    buildGraph(data([way(100, [1, 2]), way(200, [2, 3])])),
+    start,
+    end,
+  );
+  let g = startGuidance();
+  const next = (point, timestamp, accuracy) =>
+    (g = advanceGuidance(route, { ...point, timestamp, accuracy, speed: null }, g, timestamp));
+  assert.equal(next(start, 10000, 5).status, "guiding");
+  assert.equal(next(p(6.96, 126.21), 12000, 5).status, "checking-position");
+  assert.equal(next(p(6.96, 126.21), 13000, 80).status, "gps-unavailable");
+  assert.equal(g.remainingMeters, null);
+  assert.equal(g.matchedLocation, null);
+  assert.equal(next(p(6.96, 126.21), 14000, 5).status, "checking-position");
+  assert.equal(next(p(6.96, 126.21), 15000, 5).status, "off-route");
+});
 test("two reliable off-route observations request rerouting, not a fabricated connector", () => {
   const route = calculateRoute(
     buildGraph(data([way(100, [1, 2]), way(200, [2, 3])])),

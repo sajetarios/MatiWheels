@@ -199,6 +199,19 @@ function reliable(fix) {
     fix.timestamp <= Date.now() + 5000
   );
 }
+function gpsBlockedReason() {
+  if (!isSecureContext) return "GPS requires a secure preview origin.";
+  if (!navigator.geolocation)
+    return "Device location is not supported by this browser.";
+  try {
+    const policy = document.permissionsPolicy || document.featurePolicy;
+    if (policy?.allowsFeature && !policy.allowsFeature("geolocation"))
+      return "Location is blocked by this preview frame. Open the HTTPS link directly in Safari or Chrome.";
+  } catch {
+    // Not all browsers implement permission-policy introspection.
+  }
+  return null;
+}
 function fillPlaces() {
   const indices = rows
     .map((row, index) => ({ name: row[0], index }))
@@ -314,6 +327,26 @@ function stopGps() {
   refreshControls();
   updateGuidance();
 }
+function markGpsUnavailable(reason) {
+  liveFix = null;
+  lastFix = null;
+  map.setFix(null, null);
+  guidance = {
+    ...guidance,
+    status: "gps-unavailable",
+    badFixes: 0,
+    arrivalCandidate: null,
+    next: null,
+    distanceToTurnMeters: null,
+    rerouteRequired: false,
+    remainingMeters: null,
+    remainingSeconds: null,
+    matchedLocation: null,
+  };
+  gpsError = reason;
+  updateGuidance();
+  refreshControls();
+}
 function invalidate(preserveReport = false) {
   if (fieldRecording && preserveReport !== true) finishField();
   requestId++;
@@ -341,7 +374,8 @@ function invalidate(preserveReport = false) {
 function refreshControls() {
   const hasRoute = !!route && !busy,
     running = mode === "simulation" && simTimer !== null,
-    gps = mode === "live";
+    gps = mode === "live",
+    gpsBlocked = gpsBlockedReason();
   $("calculate").disabled = !ready || busy;
   $("calculate").firstChild.textContent = busy
     ? "Calculating… "
@@ -360,8 +394,7 @@ function refreshControls() {
     busy ||
     gps ||
     activeCaution().previewOnly ||
-    !navigator.geolocation ||
-    !isSecureContext;
+    !!gpsBlocked;
   $("gps-stop").disabled = !gps;
   const canUse = gps && reliable(liveFix);
   $("use-fix").disabled = !canUse;
@@ -394,11 +427,7 @@ function refreshControls() {
         (liveFix
           ? `Accuracy ±${Math.round(liveFix.accuracy)} m · ${reliable(liveFix) ? "usable fix" : "weak or stale fix"}`
           : "Waiting for a device location…")
-      : !isSecureContext
-        ? "GPS requires a secure preview origin."
-        : !navigator.geolocation
-          ? "Device location is not supported by this browser."
-          : "Location is off. Positions stay in this tab.";
+      : gpsBlocked || gpsError || "Location is off. Positions stay in this tab.";
 }
 function calculate() {
   const from = endpoint("from"),
@@ -643,8 +672,7 @@ function startGps() {
     busy ||
     mode === "live" ||
     activeCaution().previewOnly ||
-    !navigator.geolocation ||
-    !isSecureContext
+    gpsBlockedReason()
   )
     return;
   clearSimulation();
@@ -680,36 +708,23 @@ function startGps() {
       },
       (e) => {
         if (epoch !== liveEpoch || mode !== "live") return;
-        liveFix = null;
-        lastFix = null;
-        map.setFix(null, null);
-        guidance = {
-          ...guidance,
-          status: "gps-unavailable",
-          next: null,
-          distanceToTurnMeters: null,
-          rerouteRequired: false,
-          remainingMeters: null,
-          remainingSeconds: null,
-        };
         if (fieldRecording && e.code === 1) {
           fieldReport.permissionErrors++;
           fieldStatus();
         }
-        gpsError =
+        markGpsUnavailable(
           e.code === 1
             ? "Location permission denied. Stop GPS and check browser permissions."
             : e.code === 3
               ? "GPS timed out. Waiting for a fresh fix."
-              : "Device location unavailable.";
-        updateGuidance();
-        refreshControls();
+              : "Device location unavailable.",
+        );
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 },
     );
   } catch {
     mode = "idle";
-    gpsError = "Browser location unavailable.";
+    gpsError = "Location could not start. Open this preview directly in your browser and check location permissions.";
   }
   refreshControls();
   updateGuidance();
@@ -860,18 +875,10 @@ $("reroute").addEventListener("click", () => fromGps(true));
 setInterval(() => {
   if (mode === "live" && liveFix && !reliable(liveFix)) {
     if (Date.now() - liveFix.timestamp > 20000) {
-      guidance = {
-        ...guidance,
-        status: "gps-unavailable",
-        next: null,
-        distanceToTurnMeters: null,
-        rerouteRequired: false,
-        remainingMeters: null,
-        remainingSeconds: null,
-      };
-      updateGuidance();
+      markGpsUnavailable("No fresh GPS fix for 20 seconds. Waiting for a new device location.");
+    } else {
+      refreshControls();
     }
-    refreshControls();
   }
 }, 1000);
 // Location watchers are explicit and never continue when this tab is hidden.

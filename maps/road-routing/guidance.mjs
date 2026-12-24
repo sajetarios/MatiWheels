@@ -33,8 +33,13 @@ export function advanceGuidance(
     progressMeters: progress,
     status: "gps-unavailable",
     reason,
+    badFixes: 0,
+    arrivalCandidate: null,
     next: null,
     distanceToTurnMeters: null,
+    remainingMeters: null,
+    remainingSeconds: null,
+    matchedLocation: null,
     rerouteRequired: false,
   });
   if (
@@ -153,14 +158,37 @@ export function advanceGuidance(
   }
   const progressed = Math.min(offset, Math.max(progress, best.position)),
     remaining = Math.max(0, offset - progressed);
-  if (
+  const nearEnd =
     end &&
     remaining <= 15 &&
     meters(fix, end) <= 12 &&
-    fix.accuracy <= 15 &&
-    speed !== null &&
-    speed <= 2
-  )
+    fix.accuracy <= 15;
+  // Mobile browsers can return null for speed, especially when stationary.
+  // Require a consistent, independent near-end observation rather than treating
+  // unknown speed as zero or declaring arrival on a single GPS sample.
+  let arrivalCandidate = null;
+  let stoppedNearEnd =
+    nearEnd &&
+    ((speed !== null && speed <= 2) ||
+      (fix.speed == null && old.status === "arrived"));
+  if (nearEnd && fix.speed == null && !stoppedNearEnd) {
+    const candidate = old.arrivalCandidate;
+    const elapsed = candidate ? (fix.timestamp - candidate.timestamp) / 1000 : 0;
+    const movement = candidate ? meters(fix, candidate) : Infinity;
+    if (
+      candidate &&
+      elapsed > 0 &&
+      elapsed <= 20 &&
+      movement <= 8 &&
+      movement <= Math.max(2, 2 * elapsed)
+    ) {
+      arrivalCandidate = candidate;
+      stoppedNearEnd = elapsed >= 2 && movement / elapsed <= 2;
+    } else {
+      arrivalCandidate = { lat: fix.lat, lon: fix.lon, timestamp: fix.timestamp };
+    }
+  }
+  if (stoppedNearEnd)
     return {
       progressMeters: progressed,
       fixAt: fix.timestamp,
@@ -187,6 +215,7 @@ export function advanceGuidance(
     progressMeters: progressed,
     fixAt: fix.timestamp,
     badFixes: 0,
+    arrivalCandidate,
     status: "guiding",
     motionSpeed: speed,
     reason: null,
