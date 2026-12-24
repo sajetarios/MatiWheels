@@ -1,0 +1,203 @@
+name: Isolated signed APK map-anchor test
+on:
+  push:
+    branches: ['test/android-driver-anchor-20261224']
+    paths: ['.github/workflows/android-anchor-isolated.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download approved APK and public frontend assets (no API requests)
+        run: |
+          set -euo pipefail
+          mkdir -p fixture
+          curl -fsSL --retry 2 https://matiwheels.com/downloads/MatiWheels.apk -o official.apk
+          echo 'c1b27e6b81e1b4c8b49293c327e7546233213fcd10bd518f211c623c9e7e1442  official.apk' | sha256sum -c -
+          python <<'PY'
+          import pathlib, re, urllib.request, urllib.parse
+          root=pathlib.Path('fixture')
+          origin='https://app.matiwheels.com'
+          for name,route in [('passenger','/?login=1&refresh=1'),('driver','/driver/')]:
+              html=urllib.request.urlopen(origin+route,timeout=35).read().decode()
+              assert '/mw-map-hotfix-f6de26b/anchors-v2/anchor.js' in html and '/mw-map-hotfix-f6de26b/anchors-v2/anchor.css' in html, route
+              (root/(name+'.html')).write_text(html)
+              for path in set(re.findall(r'(?:src|href)=["\'](/(?:static|mw-map-hotfix-f6de26b)/[^"\']+)["\']',html)):
+                  if not re.fullmatch(r'/(?:static|mw-map-hotfix-f6de26b)/[a-zA-Z0-9_./-]+',path) or '..' in path: continue
+                  file=root/path[1:];file.parent.mkdir(parents=True,exist_ok=True)
+                  if not file.exists(): file.write_bytes(urllib.request.urlopen(origin+path,timeout=35).read())
+              print('Verified active anchor scripts in', route)
+          PY
+      - name: Prepare Android emulator
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          image='system-images;android-33;default;x86_64'
+          sdkmanager "$image" >/dev/null
+          echo no | avdmanager create avd -n AnchorTest -k "$image" --force
+          emulator -avd AnchorTest -no-window -no-audio -no-boot-anim -no-snapshot -writable-system -gpu swiftshader_indirect -no-metrics > emulator.log 2>&1 &
+          adb wait-for-device
+          timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 3; done'
+          adb root
+          adb wait-for-device
+          adb disable-verity
+          adb reboot
+          adb wait-for-device
+          timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 3; done'
+          adb root
+          adb wait-for-device
+          adb remount
+      - name: Start isolated HTTPS fixture
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout ca.key -out ca.pem -subj '/CN=Disposable Android anchor test CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'
+          openssl req -new -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj '/CN=app.matiwheels.com'
+          printf 'subjectAltName=DNS:app.matiwheels.com\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n' > ext.cnf
+          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -out server.pem -extfile ext.cnf
+          hash=$(openssl x509 -subject_hash_old -noout -in ca.pem)
+          adb push ca.pem "/system/etc/security/cacerts/$hash.0"
+          adb shell chmod 644 "/system/etc/security/cacerts/$hash.0"
+          adb shell restorecon "/system/etc/security/cacerts/$hash.0"
+          adb shell ls -l "/system/etc/security/cacerts/$hash.0"
+          # Force the disposable emulator's app-origin resolution to the fixture host.
+          adb shell 'echo "10.0.2.2 app.matiwheels.com" >> /system/etc/hosts'
+          cat > fixture.py <<'PY'
+          import http.server, pathlib, ssl, threading, socket, socketserver, select, time, json, mimetypes, urllib.parse, re
+          ROOT=pathlib.Path('fixture').resolve()
+          P=[6.95012,126.21707]
+          now=int(time.time()*1000)
+          role='passenger'
+          def records(role):
+              return [dict(ref='test-car-'+str(v),vehicle=v,point=P,locationAt=now,availableUntil=now+3600000,stationary=True,own=role=='driver' and v==0,status='available') for v in range(3)]
+          def state(role):
+              return dict(role=role,name='Synthetic Android map tester',approved=1,register=False,history=[],alertsAvailable=False,vehicle=0,online=role=='driver',balance=5000,currentRate=12,matchingPoint=P,matchingSource='manual',matchingReady=True,availableUntil=now+3600000,check=dict(state='approved',expires=now+86400000,vehicle=dict(make='Synthetic',model='Test car',color='Blue',number='TEST-ONLY',seats=6)))
+          BOOT=r"""<script>
+          (() => {
+            const role = ROLE;
+            const token='mwp.'+'a'.repeat(32);
+            sessionStorage.setItem('mwOfficial:'+role,token);
+            localStorage.setItem('mw.official.remember.'+role,token);
+            localStorage.setItem('mw.official.lastRole',role);
+            Object.defineProperty(navigator,'geolocation',{value:{
+              getCurrentPosition(ok){queueMicrotask(()=>ok({timestamp:Date.now(),coords:{latitude:6.95012,longitude:126.21707,accuracy:10}}));},
+              watchPosition(){return 1;},clearWatch(){}
+            }});
+            let leaflet;
+            Object.defineProperty(window,'L',{configurable:true,get(){return leaflet;},set(value){
+              leaflet=value;
+              if(!value?.map)return;
+              const create=value.map;
+              value.map=function(...args){const map=create.apply(this,args);if(map.getContainer().id==='map')window.testMap=map;return map;};
+            }});
+            const delay=ms=>new Promise(r=>setTimeout(r,ms));
+            const report=x=>fetch('/__result',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(x)});
+            async function test(){
+              try{
+                const start=Date.now();
+                while(!window.testMap||document.querySelectorAll('#map .mw-nearby-driver').length!==3){
+                  if(Date.now()-start>45000)throw Error('Real portal did not render the three synthetic markers');
+                  await delay(200);
+                }
+                const map=window.testMap, point=[6.95012,126.21707], errors=[];
+                if(!window.mwNearbyVehicles.exactAnchorV2)throw Error('Anchor patch not executed');
+                for(const zoom of [17,13,19,15,17]){
+                  map.setZoom(zoom,{animate:false});await delay(250);
+                  const pos=map.latLngToContainerPoint(point),box=map.getContainer().getBoundingClientRect();
+                  const pins=[...document.querySelectorAll('#map .mw-nearby-pin')];
+                  if(pins.length!==3)throw Error('Missing markers at zoom '+zoom);
+                  for(const pin of pins){
+                    const b=pin.getBoundingClientRect();
+                    const err=Math.hypot(b.left+b.width/2-box.left-pos.x,b.top+b.height/2-box.top-pos.y);
+                    errors.push({zoom,vehicle:pin.parentElement.dataset.vehicle,px:err});
+                    if(b.width<10||b.height<10||err>1.5)throw Error('Marker drift at zoom '+zoom+': '+err+' CSS px');
+                  }
+                }
+                await report({role,pass:true,errors,userAgent:navigator.userAgent});
+                if(role==='passenger')location.href='/driver/';
+              }catch(e){await report({role,pass:false,error:String(e)});}
+            }
+            window.addEventListener('load',test);
+          })();
+          </script>"""
+          class Web(http.server.BaseHTTPRequestHandler):
+              def send(self,status,data,kind):
+                  self.send_response(status);self.send_header('Content-Type',kind);self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(data)
+              def do_GET(self):
+                  global role
+                  path=urllib.parse.urlsplit(self.path).path
+                  if path in ('/','/passenger/','/driver/'):
+                      role='driver' if path=='/driver/' else 'passenger'
+                      html=(ROOT/(role+'.html')).read_text()
+                      html=re.sub(r'<meta[^>]+http-equiv=["\']Content-Security-Policy["\'][^>]*>','',html,flags=re.I)
+                      html=re.sub(r'<head[^>]*>',lambda m:m[0]+BOOT.replace('ROLE',json.dumps(role)),html,count=1,flags=re.I)
+                      return self.send(200,html.encode(),'text/html; charset=utf-8')
+                  if path.startswith('/mati/') and path.endswith('.svg'):
+                      return self.send(200,b'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#dce7d6"/></svg>','image/svg+xml')
+                  file=(ROOT/path.lstrip('/')).resolve()
+                  if file.is_relative_to(ROOT) and file.is_file():
+                      return self.send(200,file.read_bytes(),mimetypes.guess_type(file)[0] or 'application/octet-stream')
+                  return self.send(404,b'','text/plain')
+              def do_POST(self):
+                  body=self.rfile.read(int(self.headers.get('Content-Length',0)))
+                  if self.path=='/__result':
+                      result=json.loads(body); print('ANDROID RESULT',json.dumps(result),flush=True)
+                      pathlib.Path('result-'+result['role']+'.json').write_text(json.dumps(result))
+                      return self.send(200,b'{}','application/json')
+                  if self.path=='/api/app':
+                      data=json.loads(body);op=data.get('op')
+                      if op=='nearby': answer=dict(drivers=records(role),radiusKm=5,updatedAt=now)
+                      elif op in ('preview','discover'): answer=dict(available=None,choices=[],sponsored=[],monthlyTopRated=[])
+                      elif op in ('previous','alerts'): answer=dict(drivers=[],items=[],registered=False)
+                      else: answer=state(role)
+                      return self.send(200,json.dumps(answer).encode(),'application/json')
+                  return self.send(404,b'{}','application/json')
+          server=http.server.ThreadingHTTPServer(('0.0.0.0',443),Web)
+          context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain('server.pem','server.key');server.socket=context.wrap_socket(server.socket,server_side=True)
+          server.serve_forever()
+          PY
+          sudo python -u fixture.py > fixture.log 2>&1 &
+          sleep 2
+          curl -fsS --cacert ca.pem --resolve app.matiwheels.com:443:127.0.0.1 'https://app.matiwheels.com/' > /dev/null
+          adb reboot
+          adb wait-for-device
+          timeout 180 bash -c 'until [[ $(adb shell getprop sys.boot_completed | tr -d "\r") == 1 ]]; do sleep 3; done'
+          adb root
+          adb wait-for-device
+          # Disposable guest network: deny every non-loopback destination except the local fixture host.
+          adb shell iptables -I OUTPUT 1 -d 10.0.2.2 -j ACCEPT
+          adb shell iptables -I OUTPUT 2 -o lo -j ACCEPT
+          adb shell iptables -I OUTPUT 3 -j REJECT
+          adb shell ip6tables -I OUTPUT 1 -o lo -j ACCEPT
+          adb shell ip6tables -I OUTPUT 2 -j REJECT
+          adb shell iptables -L OUTPUT -n | head -12
+          adb shell ping -c 1 -W 1 app.matiwheels.com || true
+          adb shell dumpsys webviewupdate | head -30
+      - name: Run the real signed APK in Android and measure both portals
+        run: |
+          set -euo pipefail
+          adb install official.apk
+          adb shell input keyevent 82
+          adb shell am start -n ph.matiwheels.pilot.passenger/ph.matiwheels.HybridActivity
+          timeout 150 bash -c 'until [[ -f result-passenger.json ]]; do sleep 2; done'
+          cat result-passenger.json
+          python -c 'import json; assert json.load(open("result-passenger.json"))["pass"]'
+          timeout 90 bash -c 'until [[ -f result-driver.json ]]; do sleep 2; done'
+          cat result-driver.json
+          python -c 'import json; assert json.load(open("result-driver.json"))["pass"]'
+      - name: Show diagnostics and screenshot
+        if: always()
+        run: |
+          cat fixture.log 2>/dev/null | tail -70 || true
+          adb logcat -d -t 250 2>/dev/null | tail -80 || true
+          adb exec-out screencap -p > android.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-anchor-test-evidence
+          path: |
+            result-*.json
+            fixture.log
+            android.png
+            emulator.log
