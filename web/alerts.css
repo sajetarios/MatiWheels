@@ -305,3 +305,30 @@ body .mw-bell small:empty {display:none}
 body .mw-bell small::before {content:none}
 body .mw-bell small {color:inherit}
 body dialog.mw-inbox button:focus-visible {outline:2px solid #b5d94c;outline-offset:-2px}
+
+/* Opt-in is prominent without interrupting the map or ride controls. */
+body button.mw-bell[data-push-setup="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: 5px;
+  left: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffc857;
+  pointer-events: none;
+}
+body dialog.mw-inbox .mw-push-setup {
+  background: rgba(255, 200, 87, .08);
+  border: 1px solid rgba(255, 200, 87, .32);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 10px 0;
+}
+body dialog.mw-inbox .mw-push-setup p {
+  margin: 0 0 8px;
+}
+body dialog.mw-inbox .mw-push-setup button:first-of-type {
+  background: #ffc857;
+  color: #20180b;
+}
