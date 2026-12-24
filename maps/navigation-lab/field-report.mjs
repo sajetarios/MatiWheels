@@ -33,7 +33,7 @@ export function startFieldReport(device, scenario, profile) {
   )
     throw Error("Select a test device and journey");
   return {
-    schema: 1,
+    schema: 2,
     type: "mati-navigation-lab-field-report",
     evidence:
       "self-reported browser test; physical device not independently verified",
@@ -44,6 +44,7 @@ export function startFieldReport(device, scenario, profile) {
     fixes: 0,
     usableFixes: 0,
     weakFixes: 0,
+    ignoredFixes: 0,
     minAccuracyMeters: null,
     maxAccuracyMeters: null,
     guidanceCounts: {},
@@ -69,6 +70,12 @@ export function observeFieldFix(report, accuracy, usable, status) {
   }
   if (statuses.has(status))
     report.guidanceCounts[status] = (report.guidanceCounts[status] || 0) + 1;
+}
+// Ignored callbacks have no independent accuracy or guidance observation.
+export function observeIgnoredFieldFix(report) {
+  if (!report) return;
+  report.fixes++;
+  report.ignoredFixes++;
 }
 export function setFieldCheck(report, key, value) {
   if (

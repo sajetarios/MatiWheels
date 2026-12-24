@@ -9,8 +9,10 @@ import {
 import {
   startFieldReport,
   observeFieldFix,
+  observeIgnoredFieldFix,
   setFieldCheck,
 } from "./field-report.mjs";
+import { classifyDeviceFix, isUsableDeviceFix, deviceFixExpired } from "./gps-quality.mjs";
 const $ = (id) => document.getElementById(id);
 const rows = globalThis.matiLocations;
 const presets = new Map([
@@ -101,6 +103,8 @@ let guidance = startGuidance(),
   gpsError = null,
   liveFix = null,
   liveEpoch = 0,
+  lastLiveTimestamp = null,
+  liveStartedAt = null,
   lastFix = null;
 const map = new RoadMap(
   $("map"),
@@ -130,7 +134,7 @@ function fieldStatus() {
   $("field-download").disabled = fieldRecording || !fieldReport;
   $("field-checks").hidden = !fieldReport;
   $("field-status").textContent = fieldReport
-    ? `${fieldRecording ? "Recording live GPS quality" : "Report ready (self-reported)"} · ${fieldReport.fixes} fixes · ${fieldReport.usableFixes} usable · ${fieldReport.weakFixes} weak`
+    ? `${fieldRecording ? "Recording live GPS quality" : "Report ready (self-reported)"} · ${fieldReport.fixes} fixes · ${fieldReport.usableFixes} usable · ${fieldReport.weakFixes} weak · ${fieldReport.ignoredFixes} ignored`
     : "Not recording. Only live GPS fixes count.";
 }
 function startField() {
@@ -188,18 +192,7 @@ function message(text, variant = "") {
   $("route-message").className = `message ${variant}`;
 }
 function reliable(fix) {
-  return (
-    !!fix &&
-    Number.isFinite(fix.lat) &&
-    Number.isFinite(fix.lon) &&
-    Math.abs(fix.lat) <= 90 &&
-    Math.abs(fix.lon) <= 180 &&
-    Number.isFinite(fix.accuracy) &&
-    fix.accuracy > 0 &&
-    fix.accuracy <= 35 &&
-    fix.timestamp >= Date.now() - 20000 &&
-    fix.timestamp <= Date.now() + 5000
-  );
+  return isUsableDeviceFix(fix);
 }
 function gpsBlockedReason() {
   if (!isSecureContext) return "GPS requires a secure preview origin.";
@@ -321,6 +314,8 @@ function stopGps() {
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
   watchId = null;
   liveFix = null;
+  lastLiveTimestamp = null;
+  liveStartedAt = null;
   gpsError = null;
   if (mode === "live") {
     mode = "idle";
@@ -682,13 +677,15 @@ function startGps() {
   mode = "live";
   gpsError = null;
   liveFix = null;
+  lastLiveTimestamp = null;
+  liveStartedAt = Date.now();
   const epoch = ++liveEpoch;
   try {
     watchId = navigator.geolocation.watchPosition(
       (position) => {
         if (epoch !== liveEpoch || mode !== "live") return;
         const c = position.coords;
-        liveFix = {
+        const incoming = {
           lat: c.latitude,
           lon: c.longitude,
           accuracy: c.accuracy,
@@ -696,13 +693,26 @@ function startGps() {
           heading: c.heading,
           timestamp: position.timestamp,
         };
+        const now = Date.now();
+        const quality = classifyDeviceFix(incoming, lastLiveTimestamp, now);
+        if (quality === "ignored") {
+          // Keep the latest independent fix; do not refresh its age or count
+          // duplicate/out-of-order callbacks as new navigation evidence.
+          if (fieldRecording) {
+            observeIgnoredFieldFix(fieldReport);
+            fieldStatus();
+          }
+          return;
+        }
+        lastLiveTimestamp = incoming.timestamp;
+        liveFix = incoming;
         gpsError = null;
-        processFix(liveFix, Date.now());
+        processFix(liveFix, now);
         if (fieldRecording) {
           observeFieldFix(
             fieldReport,
             liveFix.accuracy,
-            reliable(liveFix),
+            quality === "usable",
             guidance.status,
           );
           fieldStatus();
@@ -875,12 +885,14 @@ $("gps-stop").addEventListener("click", stopGps);
 $("use-fix").addEventListener("click", () => fromGps(false));
 $("reroute").addEventListener("click", () => fromGps(true));
 setInterval(() => {
-  if (mode === "live" && liveFix && !reliable(liveFix)) {
-    if (Date.now() - liveFix.timestamp > 20000) {
-      markGpsUnavailable("No fresh GPS fix for 20 seconds. Waiting for a new device location.");
-    } else {
-      refreshControls();
-    }
+  if (mode !== "live") return;
+  const now = Date.now();
+  if (
+    (liveFix || !gpsError) && deviceFixExpired(liveFix, liveStartedAt, now)
+  ) {
+    markGpsUnavailable("No fresh GPS fix for 20 seconds. Waiting for a new device location.");
+  } else {
+    refreshControls();
   }
 }, 1000);
 // Location watchers are explicit and never continue when this tab is hidden.

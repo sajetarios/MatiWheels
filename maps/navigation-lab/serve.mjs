@@ -14,6 +14,7 @@ export const allow = [
     "maps/navigation-lab/access-waypoints.mjs",
     "text/javascript; charset=utf-8",
   ],
+  ["maps/navigation-lab/gps-quality.mjs", "text/javascript; charset=utf-8"],
   ["maps/navigation-lab/field-report.mjs", "text/javascript; charset=utf-8"],
   ["maps/road-routing/router.mjs", "text/javascript; charset=utf-8"],
   ["maps/road-routing/guidance.mjs", "text/javascript; charset=utf-8"],

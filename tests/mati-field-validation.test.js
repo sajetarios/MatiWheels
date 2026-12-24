@@ -20,8 +20,14 @@ import {
 import {
   startFieldReport,
   observeFieldFix,
+  observeIgnoredFieldFix,
   setFieldCheck,
 } from "../maps/navigation-lab/field-report.mjs";
+import {
+  classifyDeviceFix,
+  isUsableDeviceFix,
+  deviceFixExpired,
+} from "../maps/navigation-lab/gps-quality.mjs";
 import { exportFieldPreview } from "../maps/navigation-lab/export-static.mjs";
 import { allow } from "../maps/navigation-lab/serve.mjs";
 import "../web/coverage.js";
@@ -211,10 +217,14 @@ test("field report aggregates only explicit live metrics and manual checks, not 
   observeFieldFix(r, 5, true, "guiding");
   observeFieldFix(r, 60, false, "gps-unavailable");
   observeFieldFix(r, 10, true, "off-route");
+  observeIgnoredFieldFix(r);
+  observeIgnoredFieldFix(r);
   setFieldCheck(r, "zoom-anchor", "pass");
   setFieldCheck(r, "arrival", "fail");
   setFieldCheck(r, "unrecognized", "pass");
-  assert.equal(r.fixes, 3);
+  assert.equal(r.schema, 2);
+  assert.equal(r.fixes, 5);
+  assert.equal(r.ignoredFixes, 2);
   assert.equal(r.usableFixes, 2);
   assert.equal(r.weakFixes, 1);
   assert.equal(r.minAccuracyMeters, 5);
@@ -239,6 +249,37 @@ test("field report aggregates only explicit live metrics and manual checks, not 
     startFieldReport("android-chrome", "dahican-amihan-turnoff", "car").scenario,
     "dahican-amihan-turnoff",
   );
+});
+test("mobile callback quality ignores duplicates, time reversals, expired and malformed coordinates", () => {
+  const now = 1800000000000;
+  const fix = { lat: 6.95, lon: 126.21, accuracy: 5, speed: null, heading: null, timestamp: now };
+  assert.equal(classifyDeviceFix(fix, null, now), "usable");
+  assert.equal(classifyDeviceFix(fix, now, now), "ignored");
+  assert.equal(classifyDeviceFix({ ...fix, timestamp: now - 1 }, now, now), "ignored");
+  assert.equal(classifyDeviceFix({ ...fix, accuracy: 100 }, now, now), "ignored");
+  assert.equal(classifyDeviceFix({ ...fix, timestamp: now + 1, accuracy: 100 }, now, now + 1), "weak");
+  assert.equal(classifyDeviceFix({ ...fix, timestamp: now + 2 }, now + 1, now + 2), "usable");
+  for (const bad of [
+    { timestamp: now - 20001 }, { timestamp: now + 5001 },
+    { timestamp: Infinity }, { timestamp: "1800000000000" },
+    { lat: NaN }, { lon: 181 }, { accuracy: 0 }, { accuracy: Infinity },
+  ]) {
+    assert.equal(classifyDeviceFix({ ...fix, ...bad }, null, now), "ignored");
+    assert.equal(isUsableDeviceFix({ ...fix, ...bad }, now), false);
+  }
+  assert.equal(isUsableDeviceFix({ ...fix, accuracy: 36 }, now), false);
+  assert.equal(isUsableDeviceFix({ ...fix, accuracy: 35 }, now), true);
+  assert.equal(classifyDeviceFix({ ...fix, timestamp: now + 1000 }, now, now + 1000), "usable");
+});
+test("GPS silence and repeated callbacks cannot extend a live fix deadline", () => {
+  const startedAt = 1800000000000;
+  const fix = { lat: 6.95, lon: 126.21, accuracy: 5, timestamp: startedAt + 1000 };
+  assert.equal(deviceFixExpired(null, startedAt, startedAt + 20000), false);
+  assert.equal(deviceFixExpired(null, startedAt, startedAt + 20001), true);
+  assert.equal(classifyDeviceFix(fix, fix.timestamp, startedAt + 20000), "ignored");
+  assert.equal(deviceFixExpired(fix, startedAt, fix.timestamp + 20000), false);
+  assert.equal(deviceFixExpired(fix, startedAt, fix.timestamp + 20001), true);
+  assert.equal(isUsableDeviceFix(fix, fix.timestamp + 20001), false);
 });
 test("field preview export is only the static allowlist and header template; no production files or credentials", async () => {
   const temp = await mkdtemp(join(tmpdir(), "mati-field-export-test-"));
