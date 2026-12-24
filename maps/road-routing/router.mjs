@@ -644,6 +644,8 @@ function assemble(graph, pieces, start, end, best, visited) {
     geometry.push([p.b.lon, p.b.lat]);
     segments.push({
       wayId: e.way,
+      fromNodeId: e.from,
+      toNodeId: e.to,
       roadName: e.name || null,
       roadType: e.roadType,
       meters: p.meters,
