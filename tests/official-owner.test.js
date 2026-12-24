@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { ownerOrigin, ownerIdentity } from "../cloud/official-owner.js";
 import { isolate } from "../cloud/isolation.js";
 test("owner routes require dedicated Access assertion, even with correct bindings", async () => {
@@ -279,6 +280,14 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
     const html = await page.text();
     assert.match(html, /data-passkey="none"/);
     if (shared) {
+    assert.ok(html.includes("mwOwnerPairSetup"));
+    assert.ok(!html.includes('button(sessionActions,"Set up a passkey",async()=>{'));
+    const adminScript=[...html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)]
+      .map(m=>m[1]).find(script=>script.includes("function mwOwnerPairSetup()"));
+    assert.ok(adminScript);
+    new vm.Script(adminScript); // The actual served admin script parses.
+    const helper=adminScript.slice(adminScript.indexOf("const privateConsole ="),adminScript.indexOf("const $ ="));
+    await verifyFrontendPair(helper);
       const nonce = page.headers.get("Content-Security-Policy").match(/'nonce-([a-f0-9]+)'/)[1];
       assert.equal(html.includes("MW_REQUEST_NONCE"), false);
       assert.equal(html.includes("<script src="), false);
@@ -335,12 +344,12 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
     assert.equal((await pre({credential:null})).status,403);
     assert.equal((await pre({challenge:"invalid"})).status,403);
     assert.equal((await pre({}, {}, "incorrect")).status,403);
-    const sessionCall = (proof, extra = {}, op = "unlock", cookie = "") =>
+    const sessionCall = (proof, extra = {}, op = "unlock", cookie = "", fields = {}) =>
       adminWorker.fetch(new Request(origin + "/session", {
         method: "POST",
         headers: { Origin: origin, "X-MW-Browser": "1", "Content-Type": "application/json",
           "Cf-Access-Jwt-Assertion": jwt, "CF-Connecting-IP": "192.0.2.60", Cookie: cookie, ...extra },
-        body: JSON.stringify({op, sessionProof: proof}),
+        body: JSON.stringify({op, ...fields, sessionProof: proof}),
       }), cfg);
     for (const extra of [{ Origin: "https://matiwheels.com" }, { Authorization: "Bearer unexpected" },
       {"Cf-Access-Jwt-Assertion": ""}, {"Sec-Fetch-Site":"cross-site"}])
@@ -355,10 +364,40 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
     assert.equal((await sessionCall(earlyToken, {}, "list", earlyCookie)).status,200);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,200);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie,{"Cf-Access-Jwt-Assertion":""})).status,403);
+    // Dedicated browser session transport must enforce exactly the same
+    // identity, origin, selector, and HttpOnly cookie protections as legacy POST.
     assert.equal((await act({op:"ownerPair"},earlyToken,"")).status,403);
-    assert.equal((await act({op:"ownerPair"},earlyToken,earlyCookie)).status,200);
-    assert.equal((await act({op:"lock"},earlyToken,earlyCookie)).status,200);
+    assert.equal((await sessionCall(earlyToken, {}, "ownerPair")).status,403);
+    assert.equal((await sessionCall(earlyToken, {}, "lock")).status,403);
+    for (const op of ["ownerPair", "lock"]) {
+      for (const headers of [
+        {Origin:"https://app.matiwheels.com"},
+        {"Cf-Access-Jwt-Assertion":""},
+        {"Cf-Access-Jwt-Assertion":await signAdmin({aud:[aud],sub:"another"})},
+        {"Sec-Fetch-Site":"cross-site"},
+        {Authorization:"Bearer "+earlyToken}
+      ]) assert.equal((await sessionCall(earlyToken,headers,op,earlyCookie)).status,403);
+      assert.equal((await sessionCall("mwa."+"a".repeat(32),{},op,earlyCookie)).status,403);
+      assert.equal((await sessionCall(env.OFFICIAL_ADMIN_KEY,{},op,earlyCookie)).status,403);
+    }
+    assert.equal((await sessionCall(earlyToken,{}, "approve",earlyCookie)).status,403);
+    const pairResponse=await sessionCall(earlyToken,{}, "ownerPair",earlyCookie);
+    assert.equal(pairResponse.status,200);
+    const setup=await pairResponse.json();
+    assert.match(setup.code,/^[a-f0-9]{32}$/);
+    const locked=await sessionCall(earlyToken,{}, "lock",earlyCookie);
+    assert.equal(locked.status,200);
+    assert.match(locked.headers.get("Set-Cookie"),/Max-Age=0/);
+    assert.equal((await sessionCall(earlyToken,{}, "ownerPair",earlyCookie)).status,403);
+    assert.equal((await sessionCall(earlyToken,{}, "lock",earlyCookie)).status,403);
     assert.equal((await act({op:"ownerPair"},earlyToken,earlyCookie)).status,403);
+    const registration=await sessionCall("",{}, "ownerBegin","",{code:setup.code});
+    assert.equal(registration.status,200);
+    const setupOptions=await registration.json();
+    assert.equal(setupOptions.rp.id,"matiwheels.com");
+    assert.equal(setupOptions.authenticatorSelection.userVerification,"required");
+    assert.equal((await sessionCall("",{}, "ownerBegin","",{code:setup.code})).status,403);
+    assert.equal((await sessionCall(env.OFFICIAL_ADMIN_KEY,{}, "ownerRegister","",{challenge:setupOptions.challenge,credential:{}})).status,403);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,403);
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM official_owner_key").get().n,0);
     assert.equal(db.sqlite.prepare("SELECT count(*) n FROM audit WHERE action='ownerBackupVerified'").get().n,1);
@@ -525,4 +564,60 @@ function createDB(
       }
     },
   };
+}
+
+// Exercise the exact helper served by the patched production bundle.
+async function verifyFrontendPair(source) {
+  const selector="mwa."+"c".repeat(32), code="a".repeat(32), origin="https://admin.matiwheels.com";
+  function context(replies,online=true){
+    const calls=[],removed=[],navigation=[],button={},message={};
+    const context=vm.createContext({
+      document:{querySelector:s=>s.includes("button")?button:message},
+      location:{origin,replace:href=>navigation.push(href)},
+      key:selector,portalSessions:{remove:(...args)=>removed.push(args)},navigator:{onLine:online},AbortSignal,
+      fetch:async (url,options)=>{
+        calls.push(JSON.parse(options.body));
+        assert.equal(url,"/session");
+        assert.equal(options.method,"POST");
+        assert.equal(options.credentials,"same-origin");
+        assert.equal(options.mode,"same-origin");
+        assert.equal(options.redirect,"manual");
+        assert.equal(options.cache,"no-store");
+        assert.equal(options.referrerPolicy,"same-origin");
+        assert.equal(options.headers.Authorization,undefined);
+        assert.equal(options.headers["X-MW-Browser"],"1");
+        assert.equal(JSON.parse(options.body).sessionProof,selector);
+        const reply=replies.shift();
+        if(reply instanceof Error)throw reply;
+        return await reply;
+      }
+    });
+    vm.runInContext(source,context);
+    return {context,calls,removed,navigation,button,message,setup:()=>vm.runInContext("mwOwnerPairSetup()",context)};
+  }
+  const good=context([Response.json({code}),Response.json({})]);
+  await good.setup();
+  assert.deepEqual(good.calls.map(q=>q.op),["ownerPair","lock"]);
+  assert.deepEqual(good.removed,[["admin",selector]]);
+  assert.deepEqual(good.navigation,["/?setup=1#pair="+code]);
+  assert.equal(good.context.key,"");
+  for(const reply of [Response.json({code:"bad"}),Response.json({error:"Denied"},{status:403}),new Response(null,{status:302}),new TypeError("Load failed")]){
+    const bad=context([reply]);await bad.setup();
+    assert.equal(bad.calls.length,1);assert.equal(bad.removed.length,0);assert.equal(bad.navigation.length,0);
+    assert.equal(bad.button.disabled,false);assert.match(bad.message.textContent,/Could not start passkey setup/);
+  }
+  const badLock=context([Response.json({code}),Response.json({error:"Denied"},{status:403})]);
+  await badLock.setup();
+  assert.equal(badLock.calls.length,2);assert.equal(badLock.navigation.length,0);assert.equal(badLock.removed.length,0);
+  assert.match(badLock.message.textContent,/Could not confirm secure session closure/);
+  let resolve;
+  const pending=context([new Promise(r=>resolve=r),Response.json({})]);
+  const work=pending.setup();await pending.setup();
+  assert.equal(pending.calls.length,1);assert.equal(pending.button.disabled,true);
+  vm.runInContext("mwOwnerPairPaint()",pending.context);assert.match(pending.message.textContent,/setup code/);
+  resolve(Response.json({code}));await work;assert.equal(pending.calls.length,2);
+  let confirm;
+  const changed=context([new Promise(r=>confirm=r)]);
+  const request=changed.setup();changed.context.key="";confirm(Response.json({code}));await request;
+  assert.equal(changed.calls.length,1);assert.equal(changed.navigation.length,0);
 }
