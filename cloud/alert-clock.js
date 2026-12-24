@@ -1,5 +1,10 @@
 // No public fetch handler. Retry without waiting for a user to open an app.
 import { sign } from "./security.js";
+const dispatchUrls = {
+  pilot: "https://matiwheels-pilot.pages.dev/api/pilot",
+  official: "https://app.matiwheels.com/api/pilot",
+  deviceTest: "https://matiwheels-alert-test.pages.dev/api/pilot",
+};
 export function clock(deviceTest) {
   return {
     async scheduled(event, env) {
@@ -8,12 +13,13 @@ export function clock(deviceTest) {
         env.MW_ALERT_CLOCK.length < 32
       )
         throw Error("Missing clock credential");
+      const target = deviceTest ? "deviceTest" : (env.MW_ALERT_TARGET || "pilot");
+      if (!deviceTest && !["pilot", "official"].includes(target))
+        throw Error("Invalid alert dispatcher target");
       const time = Date.now();
       const token = await sign(env.MW_ALERT_CLOCK, "clock:" + time);
       const response = await fetch(
-        deviceTest
-          ? "https://matiwheels-alert-test.pages.dev/api/pilot"
-          : "https://matiwheels-pilot.pages.dev/api/pilot",
+        dispatchUrls[target],
         {
           method: "POST",
           headers: {
@@ -32,3 +38,4 @@ export function clock(deviceTest) {
   };
 }
 export default clock(false);
+

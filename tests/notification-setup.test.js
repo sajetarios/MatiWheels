@@ -16,12 +16,13 @@ class Element {
   querySelector(selector){return selector==='[role=status]'?this.children[1]:this.children[0].children[1]}
   all(){return [this,...this.children.flatMap(child=>child.all())]}
 }
-async function inbox({android=false,configured=true,permission='default',rotated=false}={}){
+async function inbox({android=false,configured=true,permission='default',rotated=false,automatic=false,preference='',foreign=false,allowed=false}={}){
   const body=new Element(), events=[], store=new Map()
-  let registered=false, bell
+  let registered=false, bell, pref=preference
   const cache={
     put:(k,v)=>store.set(k,v),delete:k=>store.delete(k),match:k=>store.get(k)?.clone()
   }
+  if(foreign)store.set('/.mw-account',new Response('other-account'))
   let sub=rotated?{options:{applicationServerKey:new Uint8Array([9]).buffer},
     unsubscribe:async()=>{events.push('unsubscribe');sub=null;return true}}:null
   const worker={pushManager:{getSubscription:async()=>sub,subscribe:async()=>{
@@ -30,7 +31,8 @@ async function inbox({android=false,configured=true,permission='default',rotated
   }},getNotifications:async()=>{throw Error('Unavailable')}}
   const ctx={document:{body,createElement:()=>new Element(),createElementNS:()=>new Element(),addEventListener(){}},
     addEventListener(){},crypto,TextEncoder,Response,btoa,atob,setTimeout,clearTimeout,setInterval(){},
-    location:{hash:''},URLSearchParams,caches:{open:async()=>cache},
+    location:{hash:''},URLSearchParams,caches:{open:async()=>cache,delete:async()=>{store.clear();return true}},
+    localStorage:{getItem:()=>pref,setItem:(_,v)=>{pref=v}},
     navigator:{serviceWorker:{addEventListener(){},register:async()=>worker,ready:Promise.resolve(worker),getRegistration:async()=>worker}},
     PushManager:class {},Notification:{permission,requestPermission:async()=>{
       events.push('permit')
@@ -52,14 +54,20 @@ async function inbox({android=false,configured=true,permission='default',rotated
       await ctx.mwAlerts.refreshNative()
       registered=true
     }
-    return {enabled:registered}
+    return {enabled:registered,allowed}
   }}
   runInNewContext(source,ctx)
   ctx.mwAlerts.mount(android?'driver':'passenger','synthetic',{before:b=>{bell=b}})
   await ctx.mwAlerts.refreshNative()
+  const click=name=>body.all().find(el=>el.attrs['aria-label']===name||el.textContent===name).onclick()
+  if(automatic){
+    // mount() starts an async refresh; flush any overlapping completion.
+    await new Promise(resolve=>setTimeout(resolve,15))
+    return {events,ready:ctx.mwAlerts.ready('synthetic'),setup:body.all().some(el=>el.textContent==='Enable notifications'),
+      turnOff:()=>click('Phone notifications'),pref:()=>pref}
+  }
   bell.onclick()
   await ctx.mwAlerts.refreshNative()
-  const click=name=>body.all().find(el=>el.attrs['aria-label']===name||el.textContent===name).onclick()
   await click('Notification settings')
   await click('Phone notifications')
   assert.ok(!registered)
@@ -95,5 +103,46 @@ test('missing push configuration is explained before requesting device permissio
     assert.equal(ready,false)
     assert.match(message,/not configured/)
     assert.ok(!events.includes('permit')&&!events.includes('pushOn'))
+  }
+})
+
+
+test('new ride account receives a direct enable prompt without a silent system permission request',async()=>{
+  const r=await inbox({automatic:true})
+  assert.equal(r.setup,true)
+  assert.equal(r.ready,false)
+  assert.ok(!r.events.includes('permit'))
+})
+test('already granted web permission automatically registers a new device',async()=>{
+  const r=await inbox({automatic:true,permission:'granted'})
+  assert.equal(r.ready,true)
+  assert.ok(r.events.includes('alertRegister'))
+  assert.ok(!r.events.includes('permit'))
+})
+test('auto-enrollment never takes over another browser account',async()=>{
+  const r=await inbox({automatic:true,permission:'granted',foreign:true})
+  assert.equal(r.ready,false)
+  assert.equal(r.setup,true)
+  assert.ok(!r.events.includes('alertRegister'))
+})
+test('explicit off and deferred permission are respected even if browser permission is granted',async()=>{
+  for(const preference of ['off','later:'+(Date.now()+86400000)]){
+    const r=await inbox({automatic:true,permission:'granted',preference})
+    assert.equal(r.ready,false)
+    assert.equal(r.setup,false)
+    assert.ok(!r.events.includes('alertRegister'))
+  }
+})
+test('Android already allowed by OS enrolls automatically with native permission status',async()=>{
+  const r=await inbox({automatic:true,android:true,allowed:true})
+  assert.equal(r.ready,true)
+  assert.ok(r.events.includes('pushOn'))
+})
+test('server missing push credentials never requests permissions automatically',async()=>{
+  for(const android of [false,true]){
+    const r=await inbox({automatic:true,android,configured:false,allowed:true,permission:'granted'})
+    assert.equal(r.ready,false)
+    assert.equal(r.setup,false)
+    assert.ok(!r.events.includes('pushOn')&&!r.events.includes('permit'))
   }
 })

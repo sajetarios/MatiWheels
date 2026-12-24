@@ -57,6 +57,7 @@
         active.lastMessage = trip?.messages?.at(-1)?.at;
         active.trip = trip?.id + ":" + trip?.s;
         active.until = trip?.offerUntil;
+        active.hasTrip = !!trip?.id;
         return;
       }
       reset();
@@ -81,6 +82,7 @@
         dialog,
         trip: trip?.id + ":" + trip?.s,
         until: trip?.offerUntil,
+        hasTrip: !!trip?.id,
       });
       const android = role === 'admin' ? null : window.mwAndroid || window.mwIOS;
       const native = op => android.send(op, role, token);
@@ -171,7 +173,29 @@
         await refresh();
       }
       let enrolling = false, asking = false;
-      async function enable() {
+      // Default to enabled for ride accounts; OS permission is always required.
+      // A deliberate opt-out stays off across sign-ins on this device.
+      const preferenceKey = "mw-phone-notifications:" + role;
+      let preference = "";
+      try { preference = window.localStorage?.getItem(preferenceKey) || ""; } catch {}
+      function remember(value) {
+        preference = value;
+        try { window.localStorage?.setItem(preferenceKey, value); } catch {}
+      }
+      let autoAttempted = false, setupShown = false;
+      const deferred = () => preference === "off" ||
+        (preference.startsWith("later:") && Number(preference.slice(6)) > Date.now());
+      function showSetup() {
+        if (role === "admin" || setupShown || deferred() || state.hasTrip || document.hidden || dialog.open)
+          return;
+        setupShown = true;
+        settings = asking = true;
+        expanded = false;
+        dialog.scrollTop = 0;
+        render();
+        dialog.showModal();
+      }
+      async function enable(explicit = true) {
         if (enrolling || active !== state) return;
         enrolling = true;
         ++sequence; // Ignore an older inbox response while system permission UI is open.
@@ -186,6 +210,7 @@
         } finally {
           enrolling = false;
         }
+        if (explicit) remember("on");
         asking = false;
         await refresh();
       }
@@ -319,6 +344,9 @@
               render();
               return;
             }
+            // Save the user's intent before removal so reconnects cannot
+            // silently undo an explicit opt-out.
+            remember("off");
             await api("alertRemove");
             if (android) await native('pushOff');
             else {
@@ -328,10 +356,22 @@
             }
             await refresh();
           });
+          if (!data.registered) {
+            if (window.mwAndroid && data.androidConfigured === false || !android && !data.publicKey)
+              make(controls, "p", "Push delivery is temporarily unavailable. Your notification inbox still works.");
+            else if (!android && (!window.Notification || !window.PushManager || !navigator.serviceWorker))
+              make(controls, "p", "On iPhone, add MatiWheels to your Home Screen in Safari and open it there.");
+            else if (!android && Notification.permission === "denied")
+              make(controls, "p", "Notifications are blocked. Allow them in your phone or browser settings, then retry.");
+          }
           if (!data.registered && asking) {
-            make(controls, "p", "Ride details may appear on your lock screen. Enabling replaces the previous notification account on this device.");
-            action(controls, "Enable notifications", enable).disabled = enrolling;
-            action(controls, "Cancel", () => { asking = false; render(); });
+            make(controls, "p", "Enable ride requests, trip updates and messages on this phone. Ride details may appear on the lock screen. This replaces any previous notification account on this device.");
+            action(controls, "Enable notifications", () => enable(true)).disabled = enrolling;
+            action(controls, "Not now", () => {
+              remember("later:" + (Date.now() + 86400000));
+              asking = false;
+              render();
+            });
           }
           toggle("Routine updates", !data.muted, async () => {
             await api("alertMute", { muted: !data.muted });
@@ -513,17 +553,21 @@
         try {
           const result = await api("alerts");
           if (id !== sequence) return;
+          let autoEligible = false, canAsk = false;
           if (android) {
             const status = await native('pushStatus');
             if (id !== sequence || active !== state) return;
             if (status.open && !dialog.open) { settings = false; dialog.showModal(); }
-            if (status.renew && result.registered && !state.renewing) {
+            if (!deferred() && status.renew && result.registered && !state.renewing) {
               state.renewing = true;
               try { await native('pushOn'); status.enabled = true; }
               catch { status.enabled = false; }
               finally { state.renewing = false; }
             }
             result.registered = result.registered && status.enabled;
+            canAsk = !window.mwAndroid || result.androidConfigured !== false;
+            // Older native builds can still use the explicit permission flow.
+            autoEligible = !!(window.mwAndroid && result.androidConfigured && status.allowed && !result.registered);
           } else if (window.caches && window.crypto?.subtle) {
             const cache = await caches.open("mw-device-v1");
             const selector = await (await cache.match("/.mw-account"))?.text();
@@ -549,12 +593,25 @@
               )
                 result.deviceCheck.local = receipt;
             }
-            result.registered =
-              result.registered &&
-              selector === current &&
-              !!(await cache.match("/.mw-device")) &&
-              window.Notification?.permission === "granted" &&
-              !!(await (await navigator.serviceWorker?.getRegistration("/"))?.pushManager?.getSubscription());
+            const subscription = await (await navigator.serviceWorker?.getRegistration("/"))?.pushManager?.getSubscription();
+            const permission = window.Notification?.permission;
+            canAsk = !!(result.publicKey && window.Notification && window.PushManager && navigator.serviceWorker && permission !== "denied");
+            // Never silently replace another account's subscription, even if
+            // permission has already been granted for this origin.
+            const owns = selector === current;
+            const oldKey = subscription?.options?.applicationServerKey;
+            let keyMatches = true;
+            if (oldKey && result.publicKey) {
+              try {
+                const old = btoa(String.fromCharCode(...new Uint8Array(oldKey))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+                keyMatches = old === result.publicKey.trim().replace(/=+$/, "");
+              } catch { keyMatches = false; }
+            }
+            result.registered = !!(result.registered && owns &&
+              (await cache.match("/.mw-device")) && permission === "granted" &&
+              subscription && keyMatches);
+            autoEligible = !!(canAsk && permission === "granted" && !result.registered &&
+              (owns || (!selector && !subscription)));
           }
           if (id !== sequence || active !== state) return;
           if (result.registered) asking = false;
@@ -566,6 +623,15 @@
           state.paintStatus();
           tick();
           if (dialog.open) render();
+          if (role !== "admin" && !data.registered && !deferred() && !state.hasTrip && !document.hidden && !new URLSearchParams(location.hash.slice(1)).has("alert")) {
+            if (autoEligible && !autoAttempted && !dialog.open) {
+              autoAttempted = true;
+              try { await enable(false); }
+              catch { showSetup(); }
+              return;
+            }
+            if (canAsk) showSetup();
+          }
           const params = new URLSearchParams(location.hash.slice(1)),
             a = items.find((x) => x.event === params.get("alert"));
           if (a) {

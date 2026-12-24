@@ -170,6 +170,7 @@ public final class HybridActivity extends Activity {
    }
   }
   else if(op.equals("pushStatus")){
+   result.put("allowed",alertsAllowed());
    result.put("enabled",alertsAllowed()&&prefs.contains("secret")&&fingerprint.equals(prefs.getString("session","")));
    result.put("renew",alertsAllowed()&&prefs.getBoolean("renew",false));
    result.put("open",openInbox);openInbox=false;
