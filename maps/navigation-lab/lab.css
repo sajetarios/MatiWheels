@@ -1025,3 +1025,55 @@ input[type="checkbox"] {
     height: clamp(310px, 52dvh, 430px);
   }
 }
+
+.route-caution {
+  font-size: 12px;
+  line-height: 1.45;
+  background: #fff5e8;
+  color: #85450c;
+  border: 1px solid #eacfae;
+  border-radius: 8px;
+  padding: 10px;
+  margin: 10px 0;
+}
+.route-caution[hidden] {
+  display: none;
+}
+.field-section .label {
+  margin: 12px 0 5px;
+}
+.field-actions {
+  margin: 12px 0;
+}
+.field-section #field-checks label {
+  display: grid;
+  gap: 4px;
+  margin: 9px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.field-section #field-checks select {
+  font-size: 12px;
+  min-height: 34px;
+}
+.field-section #field-download {
+  margin-top: 10px;
+}
+.field-section details {
+  margin-top: 0;
+}
+.field-section #field-status {
+  margin: 8px 0;
+}
+.field-section button {
+  font-size: 11px;
+}
+@media (min-width: 681px) and (max-width: 1100px) {
+  .field-section {
+    grid-column: 2;
+    grid-row: 4;
+  }
+  .steps-section {
+    grid-row: 2 / span 3;
+  }
+}

@@ -1,12 +1,24 @@
 import { startGuidance, advanceGuidance } from "../road-routing/guidance.mjs";
 import { RoadMap } from "./road-map.mjs";
 import { makeSimulation, simulatedFix, syntheticFault } from "./simulation.mjs";
+import {
+  ACCESS_WAYPOINTS,
+  routeCaution,
+  originalPinWarning,
+} from "./access-waypoints.mjs";
+import {
+  startFieldReport,
+  observeFieldFix,
+  setFieldCheck,
+} from "./field-report.mjs";
 const $ = (id) => document.getElementById(id);
 const rows = globalThis.matiLocations;
 const presets = new Map([
   ["baywalk-campus", [0, 5]],
   ["market", [3, 1]],
   ["dahican", [3, 4]],
+  ["dahican-approach", [3, "wp:dahican"]],
+  ["cabuaya-approach", [3, "wp:cabuaya"]],
   [
     "cabuaya",
     [3, rows.findIndex((row) => row[0] === "Cabuaya Integrated School")],
@@ -98,6 +110,77 @@ const map = new RoadMap(
   $("scale-bar"),
 );
 let worker;
+let fieldReport = null,
+  fieldRecording = false;
+function activeCaution() {
+  return routeCaution(route, [endpoint("from"), endpoint("to")]);
+}
+function updateCaution() {
+  const c = activeCaution();
+  $("route-caution").hidden = !c.notes.length;
+  $("route-caution").textContent = c.notes.join(" ");
+}
+function fieldStatus() {
+  $("field-device").disabled = fieldRecording;
+  $("field-scenario").disabled = fieldRecording;
+  $("field-start").disabled = fieldRecording;
+  $("field-stop").disabled = !fieldRecording;
+  $("field-download").disabled = fieldRecording || !fieldReport;
+  $("field-checks").hidden = !fieldReport;
+  $("field-status").textContent = fieldReport
+    ? `${fieldRecording ? "Recording live GPS quality" : "Report ready (self-reported)"} · ${fieldReport.fixes} fixes · ${fieldReport.usableFixes} usable · ${fieldReport.weakFixes} weak`
+    : "Not recording. Only live GPS fixes count.";
+}
+function startField() {
+  if (activeCaution().previewOnly) {
+    $("field-status").textContent =
+      "This route is simulation-only and cannot be a road test.";
+    return;
+  }
+  fieldReport = startFieldReport(
+    $("field-device").value,
+    $("field-scenario").value,
+    document.querySelector('input[name="profile"]:checked').value,
+  );
+  fieldRecording = true;
+  for (const select of $("field-checks").querySelectorAll("select"))
+    select.value = "not-tested";
+  fieldStatus();
+}
+function finishField() {
+  fieldRecording = false;
+  fieldStatus();
+}
+function downloadField() {
+  if (!fieldReport || fieldRecording) return;
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(fieldReport, null, 2)], {
+      type: "application/json",
+    }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "mati-navigation-field-report.json";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+for (const select of $("field-checks").querySelectorAll("select")) {
+  for (const [label, value] of [
+    ["Not tested", "not-tested"],
+    ["Pass", "pass"],
+    ["Fail", "fail"],
+  ])
+    select.append(new Option(label, value));
+  select.addEventListener("change", () =>
+    setFieldCheck(fieldReport, select.dataset.check, select.value),
+  );
+}
+$("field-start").addEventListener("click", startField);
+$("field-stop").addEventListener("click", finishField);
+$("field-download").addEventListener("click", downloadField);
+
 function message(text, variant = "") {
   $("route-message").textContent = text;
   $("route-message").className = `message ${variant}`;
@@ -123,12 +206,17 @@ function fillPlaces() {
   for (const endpoint of ["from", "to"]) {
     const select = $(`${endpoint}-place`);
     select.append(new Option("Custom coordinates", "custom"));
+    for (const [key, info] of Object.entries(ACCESS_WAYPOINTS))
+      select.append(new Option(info.label, key));
     for (const { name, index } of indices)
       select.append(new Option(name, String(index)));
   }
 }
 function setEndpoint(which, index, p = null) {
-  if (Number.isInteger(index) && index >= 0 && index < rows.length) {
+  if (Object.hasOwn(ACCESS_WAYPOINTS, index)) {
+    $(`${which}-place`).value = index;
+    p = ACCESS_WAYPOINTS[index].point;
+  } else if (Number.isInteger(index) && index >= 0 && index < rows.length) {
     const [, lat, lon] = rows[index];
     $(`${which}-place`).value = String(index);
     p = { lat, lon };
@@ -151,8 +239,10 @@ function endpoint(which) {
   const i = $(`${which}-place`).value;
   return {
     point,
-    name:
-      i === "custom"
+    key: i,
+    name: Object.hasOwn(ACCESS_WAYPOINTS, i)
+      ? ACCESS_WAYPOINTS[i].label
+      : i === "custom"
         ? which === "from"
           ? "Custom start"
           : "Custom destination"
@@ -164,7 +254,7 @@ function refreshPins() {
 }
 function choosePreset(key) {
   const pair = presets.get(key);
-  if (pair && pair.every((x) => x >= 0)) {
+  if (pair && pair.every((x) => x >= 0 || Object.hasOwn(ACCESS_WAYPOINTS, x))) {
     setEndpoint("from", pair[0]);
     setEndpoint("to", pair[1]);
   }
@@ -224,7 +314,8 @@ function stopGps() {
   refreshControls();
   updateGuidance();
 }
-function invalidate() {
+function invalidate(preserveReport = false) {
+  if (fieldRecording && preserveReport !== true) finishField();
   requestId++;
   busy = false;
   clearSimulation();
@@ -233,6 +324,11 @@ function invalidate() {
   map.setRoute(null);
   if (mode === "live" && liveFix) map.setFix(liveFix, null);
   refreshPins();
+  if (activeCaution().previewOnly) {
+    if (mode === "live") stopGps();
+    if (fieldRecording) finishField();
+  }
+  updateCaution();
   renderRoute();
   updateGuidance();
   refreshControls();
@@ -260,7 +356,12 @@ function refreshControls() {
   $("weak-fix").disabled = mode !== "simulation" || !sim || sim.done;
   $("off-route").disabled = $("weak-fix").disabled;
   $("gps-start").disabled =
-    !ready || gps || !navigator.geolocation || !isSecureContext;
+    !ready ||
+    busy ||
+    gps ||
+    activeCaution().previewOnly ||
+    !navigator.geolocation ||
+    !isSecureContext;
   $("gps-stop").disabled = !gps;
   const canUse = gps && reliable(liveFix);
   $("use-fix").disabled = !canUse;
@@ -286,16 +387,18 @@ function refreshControls() {
           ? "Restart"
           : "Resume"
       : "Stop GPS";
-  $("gps-status").textContent = gps
-    ? gpsError ||
-      (liveFix
-        ? `Accuracy ±${Math.round(liveFix.accuracy)} m · ${reliable(liveFix) ? "usable fix" : "weak or stale fix"}`
-        : "Waiting for a device location…")
-    : !isSecureContext
-      ? "GPS requires a secure preview origin."
-      : !navigator.geolocation
-        ? "Device location is not supported by this browser."
-        : "Location is off. Positions stay in this tab.";
+  $("gps-status").textContent = activeCaution().previewOnly
+    ? "Simulation only; live GPS is disabled for this route."
+    : gps
+      ? gpsError ||
+        (liveFix
+          ? `Accuracy ±${Math.round(liveFix.accuracy)} m · ${reliable(liveFix) ? "usable fix" : "weak or stale fix"}`
+          : "Waiting for a device location…")
+      : !isSecureContext
+        ? "GPS requires a secure preview origin."
+        : !navigator.geolocation
+          ? "Device location is not supported by this browser."
+          : "Location is off. Positions stay in this tab.";
 }
 function calculate() {
   const from = endpoint("from"),
@@ -333,16 +436,32 @@ function routeResult(result) {
     const fallback = /snap|road-near|too-far|off-road/.test(reason)
       ? "A selected point is not within 60 m of a permitted road. Choose a verified road access point."
       : "No valid road route could be calculated. Choose different endpoints.";
-    message(reasons[reason] || fallback, "error");
+    message(
+      originalPinWarning(reason, [
+        endpoint("from")?.name,
+        endpoint("to")?.name,
+      ]) ||
+        reasons[reason] ||
+        fallback,
+      "error",
+    );
+    updateCaution();
     return;
   }
   route = result;
+  if (activeCaution().previewOnly) {
+    if (mode === "live") stopGps();
+    if (fieldRecording) finishField();
+  }
+  updateCaution();
   resetGuidance(mode !== "live");
   map.setRoute(route);
   map.fit(false);
   renderRoute();
   message(
-    "Route ready. Snap offsets shown below; no road-access connector has been invented.",
+    activeCaution().previewOnly
+      ? "Route preview ready (simulation only). No crossing or destination access is implied."
+      : "Route ready. Snap offsets shown below; no road-access connector has been invented.",
     "success",
   );
   if (mode === "live" && reliable(liveFix)) processFix(liveFix, Date.now());
@@ -519,7 +638,14 @@ function inject(kind) {
   refreshControls();
 }
 function startGps() {
-  if (!ready || mode === "live" || !navigator.geolocation || !isSecureContext)
+  if (
+    !ready ||
+    busy ||
+    mode === "live" ||
+    activeCaution().previewOnly ||
+    !navigator.geolocation ||
+    !isSecureContext
+  )
     return;
   clearSimulation();
   resetGuidance();
@@ -542,6 +668,15 @@ function startGps() {
         };
         gpsError = null;
         processFix(liveFix, Date.now());
+        if (fieldRecording) {
+          observeFieldFix(
+            fieldReport,
+            liveFix.accuracy,
+            reliable(liveFix),
+            guidance.status,
+          );
+          fieldStatus();
+        }
       },
       (e) => {
         if (epoch !== liveEpoch || mode !== "live") return;
@@ -557,6 +692,10 @@ function startGps() {
           remainingMeters: null,
           remainingSeconds: null,
         };
+        if (fieldRecording && e.code === 1) {
+          fieldReport.permissionErrors++;
+          fieldStatus();
+        }
         gpsError =
           e.code === 1
             ? "Location permission denied. Stop GPS and check browser permissions."
@@ -579,7 +718,7 @@ function fromGps(recalculate) {
   if (mode !== "live" || !reliable(liveFix)) return;
   setEndpoint("from", -1, liveFix);
   $("preset").value = "custom";
-  invalidate();
+  invalidate(true);
   if (recalculate) calculate();
 }
 function fatal(messageText) {
@@ -640,7 +779,11 @@ $("preset").addEventListener("change", () => choosePreset($("preset").value));
 for (const end of ["from", "to"]) {
   $(`${end}-place`).addEventListener("change", () => {
     const value = $(`${end}-place`).value;
-    if (value !== "custom") setEndpoint(end, Number(value));
+    if (value !== "custom")
+      setEndpoint(
+        end,
+        Object.hasOwn(ACCESS_WAYPOINTS, value) ? value : Number(value),
+      );
     $("preset").value = "custom";
     invalidate();
   });
@@ -659,8 +802,24 @@ $("swap").addEventListener("click", () => {
     b = endpoint("to"),
     ai = $("from-place").value,
     bi = $("to-place").value;
-  setEndpoint("from", bi === "custom" ? -1 : Number(bi), b?.point);
-  setEndpoint("to", ai === "custom" ? -1 : Number(ai), a?.point);
+  setEndpoint(
+    "from",
+    bi === "custom"
+      ? -1
+      : Object.hasOwn(ACCESS_WAYPOINTS, bi)
+        ? bi
+        : Number(bi),
+    b?.point,
+  );
+  setEndpoint(
+    "to",
+    ai === "custom"
+      ? -1
+      : Object.hasOwn(ACCESS_WAYPOINTS, ai)
+        ? ai
+        : Number(ai),
+    a?.point,
+  );
   $("preset").value = "custom";
   invalidate();
 });
@@ -717,6 +876,7 @@ setInterval(() => {
 }, 1000);
 // Location watchers are explicit and never continue when this tab is hidden.
 function suspend() {
+  if (fieldRecording) finishField();
   if (mode === "live") stopGps();
   if (mode === "simulation") {
     pauseSimulation();

@@ -92,6 +92,17 @@ self.onmessage = async ({ data }) => {
       if (!graphs.has(profile))
         graphs.set(profile, buildGraph(dataset, profile));
       result = calculateRoute(graphs.get(profile), from, to);
+      if (result.status === "ready") {
+        const points = result.geometry.coordinates;
+        const outsideVertices = points.filter(
+          ([lon, lat]) => !globalThis.matiArea.contains([lat, lon]),
+        ).length;
+        result.coverage = {
+          leavesMati: outsideVertices > 0,
+          outsideVertices,
+          totalVertices: points.length,
+        };
+      }
     }
   } catch {
     /* Fail closed; never substitute a straight-line route. */

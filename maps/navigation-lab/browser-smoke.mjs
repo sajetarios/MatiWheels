@@ -2,7 +2,7 @@
 // dependency changes. GPS is emulated, not a physical device or actual road journey.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createLabServer } from "./serve.mjs";
 const { chromium } = await import(
@@ -74,7 +74,7 @@ try {
   await page.selectOption("#speed", "4");
   await page.click("#simulate");
   await waitStatus("ON ROUTE");
-  await page.locator("details summary").click();
+  await page.locator("details summary").first().click();
   await page.click("#weak-fix");
   await waitStatus("GPS UNAVAILABLE");
   await page.click("#simulate");
@@ -89,8 +89,17 @@ try {
   await preset("dahican", "error");
   assert.match(await text("route-message"), /60 m/);
   assert.equal(await text("distance"), "—");
+  await preset("dahican-approach");
+  assert.equal(await text("distance"), "12.5 km");
+  assert.match(await text("route-caution"), /not a verified public entrance/);
+  assert.equal(await page.locator("#to-place").inputValue(), "wp:dahican");
   await preset("cabuaya", "error");
   assert.match(await text("route-message"), /No permitted connected road/);
+  await preset("cabuaya-approach");
+  assert.equal(await text("distance"), "128.0 km");
+  assert.match(await text("route-caution"), /Simulation-only/);
+  assert.ok(await page.locator("#gps-start").isDisabled());
+  assert.ok(await page.locator("#simulate").isEnabled());
   await page.locator('input[value="motorcycle"] + span').click();
   await preset("market");
   assert.equal(await text("distance"), "409 m");
@@ -101,6 +110,9 @@ try {
     longitude: 126.20773,
     accuracy: 5,
   });
+  await page.locator("#field-details summary").click();
+  await page.selectOption("#field-device", "other");
+  await page.click("#field-start");
   await page.click("#gps-start");
   await waitStatus("ON ROUTE");
   assert.ok(await page.locator("#use-fix").isEnabled());
@@ -126,6 +138,21 @@ try {
     "Location is off. Positions stay in this tab.",
   );
   assert.ok(await page.locator("#use-fix").isDisabled());
+  await page.selectOption('[data-check="gps-stopped"]', "pass");
+  await page.click("#field-stop");
+  const downloaded = page.waitForEvent("download");
+  await page.click("#field-download");
+  const report = JSON.parse(
+    await readFile(await (await downloaded).path(), "utf8"),
+  );
+  assert.equal(report.device, "other");
+  assert.ok(report.fixes >= 3);
+  assert.equal(report.checks["gps-stopped"], "pass");
+  assert.doesNotMatch(
+    JSON.stringify(report),
+    /"(?:lat|lon|latitude|longitude|timestamp|coordinates)"\s*:/,
+  );
+  await page.locator("#field-details summary").click();
   // Narrow responsive layout: verify simulation status and next instruction alongside the map.
   await preset("market");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -155,11 +182,14 @@ try {
   assert.deepEqual(errors, []);
   assert.ok(requests.length > 0);
   assert.deepEqual(
-    requests.filter((url) => !url.startsWith(`${origin}/`)),
+    requests.filter(
+      (url) =>
+        !url.startsWith(`${origin}/`) && !url.startsWith(`blob:${origin}/`),
+    ),
     [],
   );
   console.log(
-    "Chromium smoke passed: desktop/mobile layout, route/car/motorcycle, GPS fault recovery, arrival, unresolved endpoints, emulated live GPS, manual reroute, zoom, no page errors or external requests.",
+    "Chromium smoke passed: desktop/mobile layout, route/car/motorcycle, GPS fault recovery, arrival, original-pin rejection, explicit waypoint routes, preview-only Cabuaya, aggregate report export, emulated live GPS, manual reroute, zoom, no page errors or external requests.",
   );
 } finally {
   if (browser) await browser.close();

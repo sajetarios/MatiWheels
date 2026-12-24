@@ -51,8 +51,14 @@
           <select id="preset">
             <option value="baywalk-campus">Baywalk → DOrSU</option>
             <option value="market">Bus Terminal → Public Market</option>
-            <option value="dahican">Dahican Beach access check</option>
-            <option value="cabuaya">Cabuaya coverage check</option>
+            <option value="dahican">Dahican Beach — original pin check</option>
+            <option value="dahican-approach">
+              Dahican Beach — mapped road approach
+            </option>
+            <option value="cabuaya">Cabuaya — original school pin check</option>
+            <option value="cabuaya-approach">
+              Cabuaya — before ford (simulation only)
+            </option>
             <option value="custom">Custom journey</option>
           </select>
           <div class="endpoint-group">
@@ -140,6 +146,7 @@
           <button id="calculate" type="submit" class="primary" disabled>
             Calculate route <span aria-hidden="true">→</span>
           </button>
+          <p id="route-caution" class="route-caution" hidden></p>
           <div id="route-message" class="message" role="status">
             The road data is loading locally.
           </div>
@@ -343,6 +350,88 @@
             Recalculate from GPS
           </button>
         </div>
+        <section
+          class="field-section test-controls"
+          aria-labelledby="field-title"
+        >
+          <h3 id="field-title">Physical-device test report</h3>
+          <details id="field-details">
+            <summary>Record a supervised field test</summary>
+            <p class="quiet">
+              Passenger or stationary tester only. Records anonymous, aggregate
+              GPS quality and manually checked outcomes. No coordinates,
+              movement trace, name, or upload.
+            </p>
+            <label class="label" for="field-device"
+              >Device/browser (self-reported)</label
+            ><select id="field-device">
+              <option value="android-chrome">Android · Chrome</option>
+              <option value="iphone-safari">iPhone · Safari</option>
+              <option value="other">Other / emulator</option>
+            </select>
+            <label class="label" for="field-scenario">Test journey</label
+            ><select id="field-scenario">
+              <option value="market">Bus Terminal → Public Market</option>
+              <option value="baywalk-campus">Baywalk → DOrSU</option>
+              <option value="dahican-approach">
+                Dahican mapped road approach
+              </option>
+              <option value="custom">Local custom test</option>
+            </select>
+            <div class="button-row field-actions">
+              <button type="button" id="field-start" class="secondary">
+                Start report</button
+              ><button type="button" id="field-stop" class="secondary" disabled>
+                Finish report
+              </button>
+            </div>
+            <p id="field-status" class="quiet" role="status">
+              Not recording. Only live GPS fixes count.
+            </p>
+            <div id="field-checks" hidden>
+              <label
+                >GPS permission<select
+                  data-check="gps-permission"
+                ></select></label
+              ><label
+                >Position follows road<select
+                  data-check="position-on-road"
+                ></select></label
+              ><label
+                >Marker stays aligned when zooming<select
+                  data-check="zoom-anchor"
+                ></select></label
+              ><label
+                >Correct turn instruction<select
+                  data-check="turn-instruction"
+                ></select></label
+              ><label
+                >Off-route warning<select
+                  data-check="off-route-warning"
+                ></select></label
+              ><label
+                >Manual reroute<select
+                  data-check="manual-reroute"
+                ></select></label
+              ><label>Arrival<select data-check="arrival"></select></label
+              ><label
+                >GPS stops<select data-check="gps-stopped"></select
+              ></label>
+            </div>
+            <button
+              class="secondary wide"
+              type="button"
+              id="field-download"
+              disabled
+            >
+              Download report JSON
+            </button>
+            <p class="quiet">
+              Share the report manually only if you want it reviewed. Simulation
+              does not count as physical evidence.
+            </p>
+          </details>
+        </section>
         <section class="steps-section">
           <h3>Turn-by-turn steps <span id="steps-label">0</span></h3>
           <ol id="steps" class="steps">

@@ -3,20 +3,25 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const root = new URL("../../", import.meta.url);
-const allow = [
+export const allow = [
   ["maps/navigation-lab/index.html", "text/html; charset=utf-8"],
   ["maps/navigation-lab/lab.css", "text/css; charset=utf-8"],
   ["maps/navigation-lab/lab.mjs", "text/javascript; charset=utf-8"],
   ["maps/navigation-lab/road-map.mjs", "text/javascript; charset=utf-8"],
   ["maps/navigation-lab/route-worker.mjs", "text/javascript; charset=utf-8"],
   ["maps/navigation-lab/simulation.mjs", "text/javascript; charset=utf-8"],
+  [
+    "maps/navigation-lab/access-waypoints.mjs",
+    "text/javascript; charset=utf-8",
+  ],
+  ["maps/navigation-lab/field-report.mjs", "text/javascript; charset=utf-8"],
   ["maps/road-routing/router.mjs", "text/javascript; charset=utf-8"],
   ["maps/road-routing/guidance.mjs", "text/javascript; charset=utf-8"],
   ["maps/road-routing/mati-osm.json.gz", "application/gzip"],
   ["web/coverage.js", "text/javascript; charset=utf-8"],
   ["web/locations.js", "text/javascript; charset=utf-8"],
 ];
-const CSP =
+export const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 export function createLabServer() {
   const files = new Map(
