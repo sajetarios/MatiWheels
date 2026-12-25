@@ -174,7 +174,7 @@
         await refresh();
       }
       let enrolling = false, asking = false;
-      // Default to enabled for ride accounts; OS permission is always required.
+      // Default to enabled for all portals; OS permission is always required.
       // A deliberate opt-out stays off across sign-ins on this device.
       const preferenceKey = "mw-phone-notifications:" + role;
       let preference = "";
@@ -183,7 +183,11 @@
         preference = value;
         try { window.localStorage?.setItem(preferenceKey, value); } catch {}
       }
-      let autoAttempted = false;
+      let pendingEndpoint = null;
+      let attempts = 0, nextAttempt = 0, offered = false;
+      function syncPreference() {
+        try { preference = window.localStorage?.getItem(preferenceKey) ?? preference; } catch {}
+      }
       const deferred = () => preference === "off" ||
         (preference.startsWith("later:") && Number(preference.slice(6)) > Date.now());
       function paintSetup(needed) {
@@ -213,6 +217,7 @@
         } finally {
           enrolling = false;
         }
+        if (active !== state) return;
         if (explicit) remember("on");
         asking = false;
         await refresh();
@@ -251,8 +256,10 @@
           await subscription.unsubscribe();
           subscription = null;
         }
-        if (!subscription)
+        if (!subscription) {
           subscription = await sw.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: key});
+          pendingEndpoint = subscription.endpoint;
+        }
         const cache = await caches.open("mw-device-v1");
         const selector = await fingerprint(token);
         const result = await api("alertRegister", { subscription });
@@ -262,6 +269,7 @@
         await cache.delete("/.mw-test-result");
         await cache.put("/.mw-device", new Response(result.secret));
         await cache.put("/.mw-account", new Response(selector));
+        pendingEndpoint = null;
       }
       let settings = false,
         expanded = false;
@@ -465,9 +473,14 @@
         if (state.setupNeeded) {
           const setup = make(dialog, "div", "");
           setup.className = "mw-push-setup";
-          make(setup, "p", "Receive ride requests, trip updates and messages even when the app is closed. Ride details may appear on your lock screen; enabling replaces any prior notification account on this device.");
-          action(setup, "Enable phone notifications", () => enable(true)).disabled = enrolling;
-          action(setup, "Not now", snoozeSetup);
+          make(setup, "p", role === "admin" ? "Receive application and safety alerts on this device. Details may appear on the lock screen. Enabling replaces any previous notification account on this device." : "Receive ride requests, trip updates and messages even when the app is closed. Ride details may appear on your lock screen; enabling replaces any prior notification account on this device.");
+          action(setup, "Enable phone notifications", async () => { await enable(true); if (state.registered) dialog.close(); }).disabled = enrolling;
+          action(setup, "Not now", () => { snoozeSetup(); dialog.close(); });
+          action(setup, "Keep off", () => {
+            remember("off");
+            paintSetup(false);
+            dialog.close();
+          });
         }
         const tools = make(dialog, "div", "");
         tools.className = "mw-history-tools";
@@ -559,12 +572,13 @@
         try {
           const result = await api("alerts");
           if (id !== sequence) return;
-          let autoEligible = false, canAsk = false;
+          syncPreference();
+          let autoEligible = false, canAsk = false, needsPermission = false;
           if (android) {
             const status = await native('pushStatus');
             if (id !== sequence || active !== state) return;
             if (status.open && !dialog.open) { settings = false; dialog.showModal(); }
-            if (!deferred() && status.renew && result.registered && !state.renewing) {
+            if (!deferred() && status.allowed === true && status.renew && result.registered && !state.renewing) {
               state.renewing = true;
               try { await native('pushOn'); status.enabled = true; }
               catch { status.enabled = false; }
@@ -573,7 +587,8 @@
             result.registered = result.registered && status.enabled;
             canAsk = !window.mwAndroid || result.androidConfigured !== false;
             // Older native builds can still use the explicit permission flow.
-            autoEligible = !!(window.mwAndroid && result.androidConfigured && status.allowed && !result.registered);
+            autoEligible = !!(canAsk && status.allowed === true && !result.registered);
+            needsPermission = canAsk && status.allowed === false;
           } else if (window.caches && window.crypto?.subtle) {
             const cache = await caches.open("mw-device-v1");
             const selector = await (await cache.match("/.mw-account"))?.text();
@@ -616,8 +631,9 @@
             result.registered = !!(result.registered && owns &&
               (await cache.match("/.mw-device")) && permission === "granted" &&
               subscription && keyMatches);
+            needsPermission = canAsk && permission === "default" && !selector && !subscription;
             autoEligible = !!(canAsk && permission === "granted" && !result.registered &&
-              (owns || (!selector && !subscription)));
+              (owns || (!selector && (!subscription || (pendingEndpoint && subscription.endpoint === pendingEndpoint)))));
           }
           if (id !== sequence || active !== state) return;
           if (result.registered) asking = false;
@@ -626,17 +642,28 @@
           items = data.items.filter(
             (a) => a.kind !== "deviceCheck" || a.created + 300000 <= Date.now(),
           );
-          const setupEligible = role !== "admin" && !result.registered && !deferred() &&
-            !state.hasTrip && !document.hidden && !new URLSearchParams(location.hash.slice(1)).has("alert");
+          syncPreference();
+          if (result.registered) attempts = nextAttempt = 0;
+          const automatic = !result.registered && !deferred() && !document.hidden &&
+            !new URLSearchParams(location.hash.slice(1)).has("alert");
+          const setupEligible = automatic && !state.hasTrip;
           paintSetup(!!(setupEligible && canAsk));
           state.paintStatus();
           tick();
           if (dialog.open) render();
-          if (setupEligible && autoEligible && !autoAttempted && !dialog.open) {
-            autoAttempted = true;
+          if (automatic && autoEligible && Date.now() >= nextAttempt && !dialog.open) {
+            nextAttempt = Date.now() + Math.min(900000, 45000 * 2 ** Math.min(attempts++, 5));
             // A failed enrollment leaves the non-blocking setup action available.
             try { await enable(false); } catch {}
             return;
+          }
+          // Show setup once per sign-in. Only an explicit tap requests OS permission.
+          if (setupEligible && needsPermission && !offered && !dialog.open &&
+              !document.querySelector("dialog[open],input:focus,textarea:focus,select:focus,[contenteditable]:focus")) {
+            offered = true;
+            settings = false;
+            render();
+            dialog.showModal();
           }
           const params = new URLSearchParams(location.hash.slice(1)),
             a = items.find((x) => x.event === params.get("alert"));
