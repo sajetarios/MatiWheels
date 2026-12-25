@@ -408,7 +408,7 @@ function turnPenalty(incoming, out) {
 }
 function snap(graph, p) {
   let best = null;
-  for (const segment of graph.segments) {
+  for (const segment of (graph.snapCandidates ? graph.snapCandidates(p) : graph.segments)) {
     const f = project(p, segment.a, segment.b);
     if (!best || f.distance < best.distance - 1e-5) {
       best = { ...f, segment };
@@ -444,7 +444,7 @@ class MinHeap {
     let i = a.length - 1;
     while (i > 0) {
       let p = (i - 1) >> 1;
-      if (a[p].cost <= x.cost) break;
+      if ((a[p].rank ?? a[p].cost) <= (x.rank ?? x.cost)) break;
       a[i] = a[p];
       i = p;
     }
@@ -459,8 +459,8 @@ class MinHeap {
       let i = 0;
       while (i * 2 + 1 < a.length) {
         let child = i * 2 + 1;
-        if (child + 1 < a.length && a[child + 1].cost < a[child].cost) child++;
-        if (a[child].cost >= end.cost) break;
+        if (child + 1 < a.length && (a[child + 1].rank ?? a[child + 1].cost) < (a[child].rank ?? a[child].cost)) child++;
+        if ((a[child].rank ?? a[child].cost) >= (end.rank ?? end.cost)) break;
         a[i] = a[child];
         i = child;
       }
@@ -491,7 +491,7 @@ function boundsContain(bounds, p) {
     p.lon <= bounds[3]
   );
 }
-export function calculateRoute(graph, from, to) {
+export function calculateRoute(graph, from, to, {heuristic = false} = {}) {
   if (!validPoint(from) || !validPoint(to))
     return noRoute("invalid-coordinate");
   if (
@@ -504,6 +504,7 @@ export function calculateRoute(graph, from, to) {
   if (!start || !end) return noRoute("no-nearby-permitted-road");
   if (start.distance > 60 || end.distance > 60)
     return noRoute("no-nearby-permitted-road");
+  const rank = (node, cost) => cost + (heuristic ? meters(getPoint(graph,node),end.location)/(65/3.6) : 0);
   let best = Infinity,
     final = null;
   const heap = new MinHeap(),
@@ -514,7 +515,7 @@ export function calculateRoute(graph, from, to) {
     if (old && old.cost <= cost) return;
     const state = { node, incoming, cost, prev: null, p };
     states.set(key, state);
-    heap.push({ key, cost });
+    heap.push({ key, cost, rank: rank(node,cost) });
   };
   if (start.node !== undefined) seed(start.node, null, null, 0);
   else
@@ -540,7 +541,7 @@ export function calculateRoute(graph, from, to) {
   for (let next; (next = heap.pop()) !== null; ) {
     const cur = states.get(next.key);
     if (!cur || cur.cost !== next.cost) continue;
-    if (cur.cost >= best) break;
+    if ((next.rank ?? cur.cost) >= best) break;
     if (++visited > 250000) return noRoute("search-budget-exceeded");
     if (end.node !== undefined) {
       if (cur.node === end.node) {
@@ -575,7 +576,7 @@ export function calculateRoute(graph, from, to) {
         p: part(e, getPoint(graph, e.from), getPoint(graph, e.to), 1),
       };
       states.set(e.id, state);
-      heap.push({ key: e.id, cost });
+      heap.push({ key: e.id, cost, rank: rank(e.to,cost) });
     }
   }
   if (!final) return noRoute("no-permitted-connected-road");

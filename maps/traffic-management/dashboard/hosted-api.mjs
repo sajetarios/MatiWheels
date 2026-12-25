@@ -44,8 +44,8 @@ const driverReceipt=r=>({id:r.id,segmentKey:r.segmentKey,kind:r.kind,reason:r.re
 const activeSql="kind='closure' AND status='confirmed' AND reopenedAt IS NULL";
 const rows=r=>r.results||[];
 const changes=r=>r.meta?.changes||0;
-export function createHostedApi(getCatalog,{clock=Date.now}={}){
- return async function api(request,env){
+export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSearch}={}){
+ return async function api(request,env,access){
   const url=new URL(request.url),path=url.pathname,method=request.method,now=clock();
   if(!env.DB)return json({status:"unavailable",reason:"isolated-db-unavailable"},503);
   // Sites dispatch supplies owner-only authentication, including authorized service access.
@@ -75,17 +75,18 @@ export function createHostedApi(getCatalog,{clock=Date.now}={}){
   const reviewTime=v=>Number.isSafeInteger(v)&&v>now&&v<=now+MAX_REVIEW;
   try {
     await pin();
+    if(path==="/v1/access/me"&&method==="GET")return json({role:access.role,environment:"isolated-testing"});
     if(path==="/v1/health"&&method==="GET"){
-      const s=await state();return json({service:"Mati Maps Traffic Testing API",mode:"owner-private-https",routeCalculation:"device-local",...summary(s)});
+      const s=await state();return json({service:"Mati Maps Unified API",version:"3.0.0",mode:"owner-private-https",routeCalculation:"server-and-device-local",...summary(s)});
     }
     if(path==="/v1/admin/reports"&&method==="GET"){
       const reports=await all("SELECT * FROM reports ORDER BY (status='pending') DESC,reportedAt DESC,id LIMIT 1000");
       const catalog=catalogAccess(await getCatalog());
-      return json({reports:reports.map(r=>({...r,segment:catalog.lookup(r.segmentKey)}))});
+      return json({reports:reports.map(({reporterSubject,...r})=>({...r,segment:catalog.lookup(r.segmentKey)}))});
     }
     if(path==="/v1/driver/health"&&method==="GET"){
       await stmt("SELECT source FROM reports LIMIT 1").first();
-      return json({status:"ready",environment:"isolated-testing",snapshotSha256:SHA,access:"owner-private",realtimeTrafficFeed:false});
+      return json({status:"ready",environment:"isolated-testing",snapshotSha256:SHA,access:"private-site",realtimeTrafficFeed:false});
     }
     if(path==="/v1/driver/reports"&&method==="POST"){
       const q=await body(request),catalog=catalogAccess(await getCatalog());
@@ -94,17 +95,17 @@ export function createHostedApi(getCatalog,{clock=Date.now}={}){
         !["closure","congestion"].includes(q.kind)||!reasons.has(q.reason)||(q.kind==="congestion")!==(q.reason==="congestion"))fail(400,"invalid-driver-report");
       // Caller-generated opaque request ID gives safe retry after a lost response.
       // The unique report PK and exact-payload checks prevent duplicate writes or replacement.
-      const result=await stmt("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt,source) SELECT ?,?,?,?,'pending',?,'driver-test' WHERE (SELECT COUNT(*) FROM reports WHERE status='pending')<1000 ON CONFLICT(id) DO NOTHING",q.requestId,q.segmentKey,q.kind,q.reason,now).run();
+      const result=await stmt("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt,source,reporterSubject) SELECT ?,?,?,?,'pending',?,'driver-test',? WHERE (SELECT COUNT(*) FROM reports WHERE status='pending')<1000 ON CONFLICT(id) DO NOTHING",q.requestId,q.segmentKey,q.kind,q.reason,now,access.subject).run();
       const row=await stmt("SELECT * FROM reports WHERE id=?",q.requestId).first();
       if(!row)fail(429,"pending-report-limit");
-      if(row.source!=="driver-test"||row.segmentKey!==q.segmentKey||row.kind!==q.kind||row.reason!==q.reason)fail(409,"request-id-conflict");
+      if(row.source!=="driver-test"||(access.role!=="operator"&&row.reporterSubject!==access.subject)||row.segmentKey!==q.segmentKey||row.kind!==q.kind||row.reason!==q.reason)fail(409,"request-id-conflict");
       return json({...driverReceipt(row),duplicate:!changes(result)},changes(result)?201:200);
     }
     const receiptMatch=/^\/v1\/driver\/reports\/([a-f0-9-]{36})$/.exec(path);
     if(receiptMatch&&method==="GET"){
       if(!uuid(receiptMatch[1]))fail(400,"invalid-report-id");
       const row=await stmt("SELECT * FROM reports WHERE id=? AND source='driver-test'",receiptMatch[1]).first();
-      if(!row)fail(404,"report-not-found");
+      if(!row||(access.role!=="operator"&&row.reporterSubject!==access.subject))fail(404,"report-not-found");
       return json(driverReceipt(row));
     }
     if(path==="/v1/advisories"&&method==="GET"){
@@ -130,7 +131,26 @@ export function createHostedApi(getCatalog,{clock=Date.now}={}){
       const s=await state(),keys=new Set(q.segmentKeys),blockedSegments=s.closures.filter(c=>keys.has(c.segmentKey)).map(c=>c.segmentKey);
       return json({...summary(s),rerouteRequired:blockedSegments.length>0,blockedSegments});
     }
-    if(path==="/v1/route"&&method==="POST")return json({status:"unavailable",reason:"route-calculation-device-local",note:"Fetch /v1/advisories, then use the verified browser routing engine; no static fallback."},501);
+    if(path==="/v1/route"&&method==="POST"){
+      if(!routeService)fail(503,"route-service-unavailable");
+      const q=await body(request),s=await state();
+      const result=await routeService(q,s,summary(s));return json(result.data,result.code);
+    }
+    if(path==="/v1/places/search"&&method==="GET"){
+      const q=url.searchParams.get("q")?.trim(),limit=Number(url.searchParams.get("limit")||10);
+      if(!q||q.length>100||!Number.isInteger(limit)||limit<1||limit>30)fail(400,"invalid-search");
+      const result=placeSearch().search(q);
+      return json({snapshotSha256:SHA,approximate:true,similar:result.similar,places:result.matches.slice(0,limit).map(p=>({id:p.id,name:p.name,category:p.category,barangay:p.barangay,point:{lat:p.point[0],lon:p.point[1]},label:p.label,address:p.address,accessVerified:false}))});
+    }
+    if(path==="/v1/places/reverse"&&method==="POST"){
+      const q=await body(request);
+      if(!object(q,["lat","lon"])||!Number.isFinite(q.lat)||!Number.isFinite(q.lon)||Math.abs(q.lat)>90||Math.abs(q.lon)>180)fail(400,"invalid-coordinate");
+      if(!globalThis.matiArea.contains([q.lat,q.lon]))fail(422,"outside-mati-service-area");
+      return json({...placeSearch().reverseGeocode([q.lat,q.lon]),accessVerified:false,snapshotSha256:SHA});
+    }
+    if(path==="/v1/map/manifest"&&method==="GET")return json({version:"3.0.0",snapshotSha256:SHA,snapshot:"2026-12-23T00:24:18Z",profiles,
+      attribution:"© OpenStreetMap contributors",license:"ODbL-1.0",roadData:"/assets/mati-osm.json.gz",coverage:"Mati City, Davao Oriental, Philippines",advisories:"/v1/advisories",productionReady:false});
+
     if(path==="/v1/reports"&&method==="POST"){
       const q=await body(request),catalog=catalogAccess(await getCatalog());
       if(!object(q,["segmentKey","kind","reason"])||!catalog.lookup(q.segmentKey)||!["closure","congestion"].includes(q.kind)||!reasons.has(q.reason)||(q.kind==="congestion")!==(q.reason==="congestion"))fail(400,"invalid-report");

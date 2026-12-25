@@ -1,5 +1,7 @@
 # Mati Maps Navigation Lab
 
+Version 3 also hosts this lab under the same private traffic API service at `/navigation`. See [unified API release](../standalone/README.md) for connected advisories and server routes. The original standalone static preview remains available as a separate legacy test.
+
 A standalone **development-only** navigation testing interface for the Mati City OSM routing prototype. It is not imported by or integrated with the existing MatiWheels booking backend, Worker, PWA, APK, passenger, driver, accounts, dispatch, production map endpoints, or deployment pipeline. This work is isolated to `maps/navigation-lab/` and focused tests in `tests/`. See [field-test protocol and access-point evidence](FIELD-TEST.md) for the explicit Dahican and Cabuaya waypoint options and the separate secure-preview export.
 
 ## Launch the lab

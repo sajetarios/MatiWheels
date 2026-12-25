@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mati Maps API · v3</title><link rel="stylesheet" href="/assets/dashboard.css"></head><body>
+<header class="topbar"><div class="brand"><div><strong>Mati Maps API</strong><small>VERSION 3 · PRIVATE PILOT</small></div></div><div class="topright"><a class="quiet report-link" href="/">Dashboard</a><a class="quiet report-link" href="/navigation">Navigation</a><a class="quiet report-link" href="/driver-report">Report incident</a></div></header>
+<main><section class="intro"><div><h1>One Mati Maps service</h1><p>OpenStreetMap roads, place lookup, driving routes and road incident management. No connection to the existing MatiWheels backend.</p></div></section><div class="notice">Private testing only. No verified live traffic feed or field-certified route access. Do not use for real transport dispatch yet.</div>
+<section class="panel records"><div class="panelhead"><h2>API reference</h2></div><div class="table-scroll"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead><tbody>
+<tr><td>GET</td><td><a href="/v1/health">/v1/health</a></td><td>Health, snapshot and current traffic revision</td></tr>
+<tr><td>GET</td><td><a href="/v1/map/manifest">/v1/map/manifest</a></td><td>Map snapshot, attribution, profiles and download URL</td></tr>
+<tr><td>GET</td><td><a href="/v1/places/search?q=Dahican">/v1/places/search?q=Dahican</a></td><td>Search local catalog; approximate locations</td></tr>
+<tr><td>POST</td><td>/v1/places/reverse</td><td>Approximate nearby landmark and barangay; JSON lat/lon</td></tr>
+<tr><td>POST</td><td>/v1/route</td><td>Traffic-aware car/motorcycle route, geometry, steps, caution and ETA</td></tr>
+<tr><td>GET</td><td><a href="/v1/advisories">/v1/advisories</a></td><td>Confirmed test closures and fresh directional observations</td></tr>
+<tr><td>POST</td><td>/v1/route/check</td><td>Check snapshot and segment keys for closures</td></tr>
+<tr><td>GET</td><td>/v1/segments?wayId=159475229</td><td>Exact eligible OSM segments</td></tr>
+<tr><td>POST</td><td>/v1/driver/reports</td><td>Pending incident; UUID v4 requestId, segmentKey, kind, reason</td></tr>
+<tr><td>GET</td><td>/v1/driver/reports/:id</td><td>Receipt status</td></tr>
+<tr><td>GET / POST</td><td>/v1/admin/…</td><td>Operator reports, review, renew, reopen, test traffic</td></tr>
+</tbody></table></div></section>
+<section class="panel records"><div class="panelhead"><h2>Route request example</h2></div><div class="formbody"><p>POST /v1/route · JSON body. Requests require the private Site's authentication; POST also requires same-origin Origin and application/json. The browser navigation calculates locally and retrieves advisories without uploading GPS fixes.</p><pre>{"from":{"lat":6.95012,"lon":126.21707},
+ "to":{"lat":6.93227,"lon":126.25522},
+ "profile":"car"}</pre><p>422 means the route cannot be calculated under the mapped permissions; do not draw a straight-line substitute. A returned caution may prohibit live guidance. No report does not mean a road is open.</p></div></section>
+<footer>© OpenStreetMap contributors · ODbL 1.0 · Coverage NAMRIA/PSA via OCHA, CC BY-IGO 3.0. Data snapshot 23 December 2026.</footer></main></body></html>

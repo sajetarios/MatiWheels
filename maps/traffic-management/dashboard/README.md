@@ -1,4 +1,6 @@
-# Separate Mati Maps Traffic Management Dashboard
+# Mati Maps Traffic Management Dashboard
+
+**Version 3 supersedes the version 1–2 hosting limitations below.** See [unified API release](../../standalone/README.md) for the current server-side route API, integrated live-GPS test navigation and role checks. Prior version details are retained for history.
 
 Owner-private HTTPS **test environment**. All records entered here are simulated
 testing records, not confirmed actual road conditions. Public or production
@@ -23,9 +25,7 @@ Architecture:
 - Cloudflare's server memory limit cannot accommodate the measured full routing
   graphs. Route calculation therefore runs in the dashboard's browser worker
   using the unchanged OSM router and traffic overlay, verified data SHA and
-  current HTTPS advisories. No route coordinates are collected. The hosted
-  /v1/route endpoint explicitly returns 501 with device-local guidance; the
-  local development Node API still supports server-side /v1/route.
+  current HTTPS advisories. No route coordinates are collected. Version 1–2 returned 501 for hosted /v1/route; version 3 replaces this with a compact, verified server route calculation. The local development Node API also supports server-side /v1/route.
   The dashboard refreshes current advisories on writes and every 30 seconds,
   recalculates on changes, and removes the route on an API failure.
 - Real OSM road geometry, route selection, segment lookup, closure review and

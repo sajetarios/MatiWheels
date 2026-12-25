@@ -5,6 +5,7 @@ import {
   profiles,
 } from "../road-routing/router.mjs";
 import "../../web/coverage.js";
+const MANAGED = new URL(import.meta.url).searchParams.has("managed");
 const SNAPSHOT_SHA =
   "68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
 const point = (p) =>
@@ -18,7 +19,7 @@ const graphs = new Map();
 async function boot() {
   const response = await fetch(
     new URL("../road-routing/mati-osm.json.gz", import.meta.url),
-    { cache: "no-store", credentials: "omit" },
+    { cache: "no-store", credentials: MANAGED ? "same-origin" : "omit" },
   );
   if (!response.ok) throw Error("Road snapshot unavailable");
   const bytes = await response.arrayBuffer();
@@ -91,7 +92,22 @@ self.onmessage = async ({ data }) => {
     else {
       if (!graphs.has(profile))
         graphs.set(profile, buildGraph(dataset, profile));
-      result = calculateRoute(graphs.get(profile), from, to);
+      let graph=graphs.get(profile), advisory, segmentKey;
+      if(MANAGED){
+        const response=await fetch("/v1/advisories",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000)});
+        if(!response.ok)throw Error("management unavailable");
+        advisory=await response.json();
+        if(advisory.snapshotSha256!==SNAPSHOT_SHA||advisory.environment!=="isolated-testing"||
+           !Number.isSafeInteger(advisory.revision)||!Number.isFinite(advisory.asOf)||Math.abs(Date.now()-advisory.asOf)>60000)throw Error("management unavailable");
+        const overlay=await import("../traffic-management/overlay.mjs");segmentKey=overlay.segmentKey;
+        graph=overlay.applyOverlay(graph,advisory.closures,advisory.traffic.filter(t=>t.expiresAt>Date.now())).graph;
+      }
+      result = calculateRoute(graph, from, to);
+      if(MANAGED&&result.status==="ready"){
+        result.management={revision:advisory.revision,asOf:advisory.asOf,nextTrafficExpiry:advisory.nextTrafficExpiry};
+        result.segmentKeys=[...new Set(result.segments.map(s=>segmentKey(s.wayId,s.fromNodeId,s.toNodeId)))];
+        result.etaKind=advisory.traffic.length?"test-traffic-estimate":"static-estimate";
+      }
       if (result.status === "ready") {
         const points = result.geometry.coordinates;
         const outsideVertices = points.filter(

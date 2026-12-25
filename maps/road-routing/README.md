@@ -1,5 +1,7 @@
 # Mati Maps OSM road routing — standalone development prototype
 
+See [unified API v3](../standalone/README.md) for the separate hosted compact server-side route adapter, map/place APIs, traffic management and navigation interface. The below documentation describes the original standalone Node routing module.
+
 This directory is independent of the existing Cloudflare Worker, booking, user accounts, approvals, live tracking, dispatch, PWA and APK. Nothing in the existing backend imports this code, and no production configuration or database is needed or changed. This is a separate development route API and device-local guidance engine, not a production navigation service. The previous `/api/maps/v1` endpoints are unchanged.
 
 ## Actual source data and data license

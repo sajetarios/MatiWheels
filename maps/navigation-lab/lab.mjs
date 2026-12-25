@@ -13,6 +13,7 @@ import {
   setFieldCheck,
 } from "./field-report.mjs";
 import { classifyDeviceFix, isUsableDeviceFix, deviceFixExpired } from "./gps-quality.mjs";
+const MANAGED=new URL(import.meta.url).searchParams.has("managed");
 const $ = (id) => document.getElementById(id);
 const rows = globalThis.matiLocations;
 const presets = new Map([
@@ -450,6 +451,21 @@ function calculate() {
     profile,
   });
 }
+let managementCheck=false;
+async function verifyManagement(){
+  if(!MANAGED||!route?.management||managementCheck)return;
+  managementCheck=true;const captured=route;
+  try{
+    const res=await fetch("/v1/advisories",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000)});
+    if(!res.ok)throw Error("unavailable");
+    const a=await res.json();
+    if(a.snapshotSha256!=="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35"||a.environment!=="isolated-testing"||!Number.isFinite(a.asOf)||Math.abs(Date.now()-a.asOf)>60000||a.revision!==captured.management.revision||
+      (captured.management.nextTrafficExpiry!==null&&captured.management.nextTrafficExpiry<=Date.now()))throw Error("changed");
+  }catch{
+    if(route===captured){stopGps();invalidate();message("Road advisory status changed or is unavailable. Guidance paused. Stop safely and calculate a fresh route.","error");}
+  }finally{managementCheck=false}
+}
+if(MANAGED){setInterval(verifyManagement,15000);window.addEventListener("online",verifyManagement);window.addEventListener("offline",()=>{if(route){stopGps();invalidate();message("Connection lost. Guidance paused until fresh advisory data is available.","error")}});document.addEventListener("visibilitychange",()=>{if(!document.hidden)verifyManagement()});}
 function routeResult(result) {
   busy = false;
   if (result.status !== "ready") {
@@ -475,6 +491,7 @@ function routeResult(result) {
     return;
   }
   route = result;
+  if(MANAGED)verifyManagement();
   if (activeCaution().previewOnly) {
     if (mode === "live") stopGps();
     if (fieldRecording) finishField();
@@ -487,7 +504,7 @@ function routeResult(result) {
   message(
     activeCaution().previewOnly
       ? "Route preview ready (simulation only). No crossing or destination access is implied."
-      : "Route ready. Snap offsets shown below; no road-access connector has been invented.",
+      : MANAGED ? "Route ready with current isolated road advisories. No artificial connector or verified live traffic claim." : "Route ready. Snap offsets shown below; no road-access connector has been invented.",
     "success",
   );
   if (mode === "live" && reliable(liveFix)) processFix(liveFix, Date.now());
@@ -767,7 +784,7 @@ function fatal(messageText) {
 fillPlaces();
 choosePreset("baywalk-campus");
 try {
-  worker = new Worker(new URL("./route-worker.mjs", import.meta.url), {
+  worker = new Worker(new URL(MANAGED?"./route-worker.mjs?managed=1":"./route-worker.mjs", import.meta.url), {
     type: "module",
   });
   worker.onmessage = ({ data }) => {

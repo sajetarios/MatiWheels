@@ -5,6 +5,8 @@ import {resolve,dirname} from "node:path";
 import {fileURLToPath} from "node:url";
 import {gzipSync,gunzipSync} from "node:zlib";
 import {createHash} from "node:crypto";
+import {createRequire} from "node:module";
+import {packGraph} from "../../standalone/compact-graph.mjs";
 import {buildGraph} from "../../road-routing/router.mjs";
 import "../../../web/coverage.js";
 const here=dirname(fileURLToPath(import.meta.url)),root=resolve(here,"../../..");
@@ -13,9 +15,12 @@ const out=resolve(arg("--out")||"dist"),manifest=arg("--manifest")||resolve(root
 const roadPath=resolve(root,"maps/road-routing/mati-osm.json.gz"),bytes=readFileSync(roadPath);
 const SHA="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
 if(createHash("sha256").update(bytes).digest("hex")!==SHA)throw Error("Wrong road snapshot");
-const dataset=JSON.parse(gunzipSync(bytes)),catalog=Object.create(null),index=new Map();
+const dataset=JSON.parse(gunzipSync(bytes)),catalog=Object.create(null),index=new Map(),compiled={};
 for(const [i,profile] of ["car","motorcycle"].entries()){
  const graph=buildGraph(dataset,profile);
+ const {buffer,meta}=packGraph(graph);
+ const compact=gzipSync(Buffer.from(buffer),{level:9});
+ compiled[profile]={meta,data:compact.toString("base64"),sha:createHash("sha256").update(compact).digest("hex")};
  for(const e of graph.edges){
   const a=Math.min(e.from,e.to),b=Math.max(e.from,e.to),k=e.way+":"+a+":"+b;
   let r=index.get(k);
@@ -39,33 +44,61 @@ const assetMap={
  "/assets/coverage.js":["text/javascript; charset=utf-8",resolve(root,"web/coverage.js")],
  "/assets/mati-osm.json.gz":["application/gzip",roadPath]
 };
+for(const file of ["index.html","lab.css","lab.mjs","road-map.mjs","route-worker.mjs","simulation.mjs","access-waypoints.mjs","gps-quality.mjs","field-report.mjs"]){
+ assetMap["/maps/navigation-lab/"+file]=[file.endsWith(".html")?"text/html; charset=utf-8":file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8",resolve(root,"maps/navigation-lab",file)];
+}
+assetMap["/maps/road-routing/guidance.mjs"]=["text/javascript; charset=utf-8",resolve(root,"maps/road-routing/guidance.mjs")];
+assetMap["/web/locations.js"]=["text/javascript; charset=utf-8",resolve(root,"web/locations.js")];
+assetMap["/docs"]=["text/html; charset=utf-8",resolve(root,"maps/standalone/api-docs.html")];
 const assets=Object.fromEntries(Object.entries(assetMap).map(([u,[mime,f]])=>[u,[mime,readFileSync(f).toString("base64")]]));
-const hosted=readFileSync(resolve(here,"hosted-api.mjs"),"utf8");
+const nav=readFileSync(resolve(root,"maps/navigation-lab/index.html"),"utf8").replace('src="./lab.mjs"','src="./lab.mjs?managed=1"').replace("LOCAL TEST ONLY","PRIVATE HTTPS TEST").replace('<div class="header-status">','<div class="header-status"><a href="/">Dashboard</a> <a href="/driver-report">Report incident</a>');
+assets["/maps/navigation-lab/index.html"]=["text/html; charset=utf-8",Buffer.from(nav).toString("base64")];
+const require=createRequire(import.meta.url),{buildSync}=require(process.env.MATI_ESBUILD_PATH||"esbuild");
 const packedBytes=gzipSync(Buffer.from(JSON.stringify(catalog)),{level:9});
 const packed=packedBytes.toString("base64"),catalogSha=createHash("sha256").update(packedBytes).digest("hex");
-const server=hosted+"\nconst ASSETS="+JSON.stringify(assets)+";\nconst CATALOG="+JSON.stringify(packed)+";\nconst CATALOG_SHA="+JSON.stringify(catalogSha)+`; 
-const decode=value=>Uint8Array.from(atob(value),c=>c.charCodeAt(0));
+const entry='import {createHostedApi} from "./maps/traffic-management/dashboard/hosted-api.mjs";\nimport {createRouteService} from "./maps/standalone/route-service.mjs";\nimport {resolveAccess,operatorPath} from "./maps/standalone/access.mjs";\nimport "./web/coverage.js";\nimport "./web/locations.js";\nconst SHA='+JSON.stringify(SHA)+';\nconst COMPILED='+JSON.stringify(compiled)+';\nconst ASSETS='+JSON.stringify(assets)+";\nconst CATALOG="+JSON.stringify(packed)+";\nconst CATALOG_SHA="+JSON.stringify(catalogSha)+`; 
+const decode=value=>{if(Uint8Array.fromBase64)return Uint8Array.fromBase64(value);const s=atob(value),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a;};
+let cachedProfile,cachedGraph;
+async function loadCompiled(profile){
+ if(cachedProfile===profile&&cachedGraph)return cachedGraph;
+ const p=COMPILED[profile],bytes=decode(p.data);
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
+ if(hash!==p.sha)throw Error("Compiled graph checksum mismatch");
+ const buffer=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+ cachedProfile=profile;cachedGraph={buffer,meta:p.meta};return cachedGraph;
+}
+const routeService=createRouteService(loadCompiled,globalThis.matiArea);
+let places;const placeSearch=()=>places??=globalThis.matiPlaceSearch.create();
 let catalogPromise;
 async function getCatalog(){
  if(!catalogPromise)catalogPromise=(async()=>JSON.parse(await new Response(new Blob([decode(CATALOG)]).stream().pipeThrough(new DecompressionStream("gzip"))).text()))();
  return catalogPromise;
 }
-const api=createHostedApi(getCatalog);
+const api=createHostedApi(getCatalog,{routeService,placeSearch});
 export default {async fetch(request,env){
- const url=new URL(request.url),path=url.pathname;
- if(path.startsWith("/v1/"))return api(request,env);
+ const url=new URL(request.url);let path=url.pathname;
+ if(path==="/navigation"||path==="/maps/navigation-lab")return Response.redirect(new URL("/maps/navigation-lab/",request.url),302);
+ if(path==="/maps/navigation-lab/")path="/maps/navigation-lab/index.html";
+ const aliases={"/maps/road-routing/router.mjs":"/assets/router.mjs","/maps/road-routing/mati-osm.json.gz":"/assets/mati-osm.json.gz","/maps/traffic-management/overlay.mjs":"/assets/overlay.mjs","/web/coverage.js":"/assets/coverage.js"};
+ path=aliases[path]||path;
+ const access=await resolveAccess(request,env);
+ if(access.role==="unconfigured"||access.role==="denied")return new Response("Access unavailable",{status:403});
+ if(access.role!=="operator"&&operatorPath(path))return new Response(path.startsWith("/v1/")?JSON.stringify({status:"unavailable",reason:"operator-required"}):"Operator access required. Open /driver-report or /navigation.",{status:403,headers:{"Content-Type":path.startsWith("/v1/")?"application/json":"text/plain; charset=utf-8","Cache-Control":"no-store"}});
+ if(path.startsWith("/v1/"))return api(request,env,access);
  if(path==="/assets/report-catalog.json.gz"&&request.method==="GET")
    return new Response(decode(CATALOG),{headers:{"Content-Type":"application/gzip","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Mati-Road-Snapshot":SHA,"X-Mati-Catalog-SHA256":CATALOG_SHA}});
  if(path==="/driver-report/"&&request.method==="GET")return Response.redirect(new URL("/driver-report",request.url),302);
  const asset=Object.hasOwn(ASSETS,path)?ASSETS[path]:null;
  if(!asset||request.method!=="GET")return new Response("Not found",{status:404});
  return new Response(decode(asset[1]),{headers:{"Content-Type":asset[0],"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
-  "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'","Permissions-Policy":path==="/driver-report"?"geolocation=(self), camera=(), microphone=()":"geolocation=(), camera=(), microphone=()"}});
+  "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'","Permissions-Policy":(path==="/driver-report"||path==="/maps/navigation-lab/index.html")?"geolocation=(self), camera=(), microphone=()":"geolocation=(), camera=(), microphone=()"}});
 }};
 `;
+const server=buildSync({stdin:{contents:entry,resolveDir:root,sourcefile:"mati-standalone-entry.mjs"},bundle:true,format:"esm",platform:"browser",target:"es2022",write:false,minify:true}).outputFiles[0].text;
 mkdirSync(resolve(out,"server"),{recursive:true});mkdirSync(resolve(out,".openai"),{recursive:true});mkdirSync(resolve(out,"drizzle"),{recursive:true});
 writeFileSync(resolve(out,"server/index.js"),server);
 const m=JSON.parse(readFileSync(manifest,"utf8"));if(!m.project_id||m.d1!=="DB"||m.static)throw Error("Expected separate Worker project manifest with DB binding");
 copyFileSync(manifest,resolve(out,".openai/hosting.json"));copyFileSync(resolve(here,"schema.sql"),resolve(out,"drizzle/0000_traffic_dashboard.sql"));
 copyFileSync(resolve(here,"driver-schema.sql"),resolve(out,"drizzle/0001_driver_reporting.sql"));
+copyFileSync(resolve(here,"role-schema.sql"),resolve(out,"drizzle/0002_reporter_access.sql"));
 console.log(JSON.stringify({workerBytes:Buffer.byteLength(server),permittedSegments:index.size,catalogWays:Object.keys(catalog).length,snapshot:SHA}));
