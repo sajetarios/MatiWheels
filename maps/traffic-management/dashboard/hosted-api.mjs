@@ -25,10 +25,10 @@ function catalogAccess(catalog){
   const lookup=(k)=>{
     if(typeof k!=="string"||!/^\d+:\d+:\d+$/.test(k))return null;
     const [wayId,a,b]=k.split(":").map(Number);
-    if(!id(wayId)||!id(a)||!id(b)||a>=b)return null;
+    if(!id(wayId)||!id(a)||!id(b)||a>=b||k!==key(wayId,a,b))return null;
     const w=catalog[wayId],row=w?.[1].find(x=>x[0]===a&&x[1]===b);
     if(!row)return null;
-    return {key:k,wayId,nodeA:a,nodeB:b,roadName:w[0],coordinates:[[row[2],row[3]],[row[4],row[5]]],speeds:row.slice(6)};
+    return {key:k,wayId,nodeA:a,nodeB:b,roadName:w[0],coordinates:[[row[2],row[3]],[row[4],row[5]]],speeds:row.slice(6,10),barangay:row[10]||null};
   };
   const directed=(q)=>{
     const s=lookup(key(q.wayId,q.fromNodeId,q.toNodeId));
@@ -38,6 +38,9 @@ function catalogAccess(catalog){
   };
   return {lookup,directed,way:(w)=>catalog[w]?.[1].map(row=>lookup(key(Number(w),row[0],row[1])))||[]};
 }
+const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
+const driverReceipt=r=>({id:r.id,segmentKey:r.segmentKey,kind:r.kind,reason:r.reason,status:r.reopenedAt?"reopened":r.status,
+  reportedAt:r.reportedAt,reviewedAt:r.reviewedAt??null,reviewAt:r.reviewAt??null,reopenedAt:r.reopenedAt??null,source:"driver-test",environment:"isolated-testing"});
 const activeSql="kind='closure' AND status='confirmed' AND reopenedAt IS NULL";
 const rows=r=>r.results||[];
 const changes=r=>r.meta?.changes||0;
@@ -75,8 +78,35 @@ export function createHostedApi(getCatalog,{clock=Date.now}={}){
     if(path==="/v1/health"&&method==="GET"){
       const s=await state();return json({service:"Mati Maps Traffic Testing API",mode:"owner-private-https",routeCalculation:"device-local",...summary(s)});
     }
-    if(path==="/v1/admin/reports"&&method==="GET")
-      return json({reports:await all("SELECT * FROM reports ORDER BY (status='pending') DESC,reportedAt DESC,id LIMIT 1000")});
+    if(path==="/v1/admin/reports"&&method==="GET"){
+      const reports=await all("SELECT * FROM reports ORDER BY (status='pending') DESC,reportedAt DESC,id LIMIT 1000");
+      const catalog=catalogAccess(await getCatalog());
+      return json({reports:reports.map(r=>({...r,segment:catalog.lookup(r.segmentKey)}))});
+    }
+    if(path==="/v1/driver/health"&&method==="GET"){
+      await stmt("SELECT source FROM reports LIMIT 1").first();
+      return json({status:"ready",environment:"isolated-testing",snapshotSha256:SHA,access:"owner-private",realtimeTrafficFeed:false});
+    }
+    if(path==="/v1/driver/reports"&&method==="POST"){
+      const q=await body(request),catalog=catalogAccess(await getCatalog());
+      const seg=q&&catalog.lookup(q.segmentKey);
+      if(!object(q,["requestId","segmentKey","kind","reason"])||!uuid(q.requestId)||!seg?.barangay||
+        !["closure","congestion"].includes(q.kind)||!reasons.has(q.reason)||(q.kind==="congestion")!==(q.reason==="congestion"))fail(400,"invalid-driver-report");
+      // Caller-generated opaque request ID gives safe retry after a lost response.
+      // The unique report PK and exact-payload checks prevent duplicate writes or replacement.
+      const result=await stmt("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt,source) SELECT ?,?,?,?,'pending',?,'driver-test' WHERE (SELECT COUNT(*) FROM reports WHERE status='pending')<1000 ON CONFLICT(id) DO NOTHING",q.requestId,q.segmentKey,q.kind,q.reason,now).run();
+      const row=await stmt("SELECT * FROM reports WHERE id=?",q.requestId).first();
+      if(!row)fail(429,"pending-report-limit");
+      if(row.source!=="driver-test"||row.segmentKey!==q.segmentKey||row.kind!==q.kind||row.reason!==q.reason)fail(409,"request-id-conflict");
+      return json({...driverReceipt(row),duplicate:!changes(result)},changes(result)?201:200);
+    }
+    const receiptMatch=/^\/v1\/driver\/reports\/([a-f0-9-]{36})$/.exec(path);
+    if(receiptMatch&&method==="GET"){
+      if(!uuid(receiptMatch[1]))fail(400,"invalid-report-id");
+      const row=await stmt("SELECT * FROM reports WHERE id=? AND source='driver-test'",receiptMatch[1]).first();
+      if(!row)fail(404,"report-not-found");
+      return json(driverReceipt(row));
+    }
     if(path==="/v1/advisories"&&method==="GET"){
       const s=await state(),catalog=catalogAccess(await getCatalog()),closed=new Set(s.closures.map(c=>c.segmentKey));
       const closures=s.closures.map(c=>{const segment=catalog.lookup(c.segmentKey);if(!segment)fail(503,"stored-segment-invalid");return {...c,segment};});

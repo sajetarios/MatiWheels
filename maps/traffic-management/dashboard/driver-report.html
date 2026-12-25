@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Mati Maps · Report road incident</title><link rel="stylesheet" href="/assets/driver-report.css"></head>
+<body>
+<header><div class="brand"><span class="logo" aria-hidden="true">M</span><div><b>Mati Maps</b><small>Driver reporting</small></div></div><span class="private">PRIVATE TEST</span></header>
+<main>
+<section class="intro"><h1>Report a road incident</h1><p>Help the operator review road blockages and traffic issues in Mati City.</p><div id="connection" role="status" class="connection">Connecting to test service…</div></section>
+<div class="notice"><strong>Only report when safely stopped.</strong> This is an owner-only test interface; reports are not emergency alerts or verified live road conditions.</div>
+<section class="panel" aria-labelledby="loc-heading"><div class="head"><div><h2 id="loc-heading">Incident location</h2><p>Find the affected road and select its exact segment.</p></div></div><div class="body">
+<button id="gps" type="button" class="gps" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg> Use my location (optional)</button><p class="privacy">One-time GPS only. Your raw location stays on this device.</p>
+<form id="search-form" class="search"><label for="search">Road name, barangay or OSM way ID</label><div class="searchbar"><input id="search" type="search" placeholder="e.g. Dahican-Lawigan Road" autocomplete="off"><button id="search-button" class="secondary" type="submit" disabled>Find</button></div></form>
+<div id="search-results" class="results" role="region" aria-label="Matching roads" hidden></div>
+<div class="testplaces"><span>Quick test areas</span><div><button type="button" data-place="terminal" disabled>Bus Terminal</button><button type="button" data-place="dahican" disabled>Dahican turn-off</button><button type="button" data-place="baywalk" disabled>Baywalk</button></div></div>
+<div class="map-frame"><canvas id="map" aria-label="Mati City road map. Use the search or GPS result buttons for keyboard-accessible selections."></canvas><div class="zoom"><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="zoom-out" type="button" aria-label="Zoom out">−</button><button id="reset-map" type="button" aria-label="Reset map view">Fit</button></div><div class="legend"><span class="line"></span> Mapped eligible roads <span class="line selected"></span> Selected</div><span class="attribution">© OpenStreetMap contributors</span></div>
+<p id="location-message" role="status" class="message">Loading the verified road catalog…</p>
+<div id="candidates" class="candidates" aria-label="Candidate road segments"></div>
+<div id="chosen" class="chosen" hidden><span>Selected road segment</span><strong id="chosen-name"></strong><small id="chosen-detail"></small></div>
+</div></section>
+<form id="incident-form" class="panel" aria-labelledby="report-heading"><div class="head"><div><h2 id="report-heading">What happened?</h2><p>Choose the incident. The operator must verify any blockage before a route is changed.</p></div></div><div class="body"><fieldset><legend class="sr-only">Incident type</legend><div class="incident-grid">
+<label><input type="radio" name="reason" value="construction"><span class="incident-icon" aria-hidden="true">▧</span><span>Construction</span></label>
+<label><input type="radio" name="reason" value="flooding"><span class="incident-icon" aria-hidden="true">≈</span><span>Flooding</span></label>
+<label><input type="radio" name="reason" value="accident"><span class="incident-icon" aria-hidden="true">!</span><span>Accident</span></label>
+<label><input type="radio" name="reason" value="landslide"><span class="incident-icon" aria-hidden="true">▴</span><span>Landslide</span></label>
+<label><input type="radio" name="reason" value="event"><span class="incident-icon" aria-hidden="true">◎</span><span>Road event</span></label>
+<label><input type="radio" name="reason" value="other"><span class="incident-icon" aria-hidden="true">⊘</span><span>Other blockage</span></label>
+<label class="wide"><input type="radio" name="reason" value="congestion"><span class="incident-icon" aria-hidden="true">≋</span><span>Slow traffic <small>Advisory only; no automatic closure</small></span></label>
+</div></fieldset>
+<div id="impact" class="impact" hidden></div>
+<label class="confirm"><input type="checkbox" id="confirm"><span>I checked the mapped segment and understand this is a <strong>test report</strong>.</span></label>
+<button type="submit" id="submit" class="primary" disabled>Send test report</button><p class="privacy">Only the selected OSM segment, incident type and a random receipt ID are sent. No name, phone or GPS trace.</p>
+<p id="submit-message" class="message" role="status"></p></div></form>
+<section id="receipt" class="panel receipt" hidden aria-labelledby="receipt-heading"><div class="body"><span class="receipt-label">REPORT RECEIPT</span><h2 id="receipt-heading">Pending review</h2><p id="receipt-description"></p><div id="receipt-id" class="receipt-id"></div><div class="receipt-actions"><button id="check-status" class="secondary" type="button">Check status</button><button id="retry" class="primary" type="button" hidden>Retry same report</button><button id="new-report" class="secondary" type="button" hidden>New test report</button></div><p id="receipt-message" class="message" role="status"></p></div></section>
+<footer>Isolated Mati Maps test service · OSM data © OpenStreetMap contributors, ODbL · NAMRIA/PSA via OCHA, CC BY-IGO 3.0.</footer>
+</main><script type="module" src="/assets/driver-report.js"></script></body></html>

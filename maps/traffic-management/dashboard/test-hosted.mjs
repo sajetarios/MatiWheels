@@ -1,10 +1,17 @@
 import {Miniflare,convertV4MiniflareOptions} from "miniflare";
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
+import {createHash,randomUUID} from "node:crypto";
+import {gunzipSync} from "node:zlib";
+import {flattenCatalog,gpsCandidates,roadSearch} from "./report-location.mjs";
 const site=process.cwd(),mf=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:site+"/dist/server/index.js",compatibilityDate:"2026-12-01",d1Databases:{DB:"mati-traffic-private-test"}}));
 try{
  const db=await mf.getD1Database("DB");
  for(const sql of readFileSync(site+"/dist/drizzle/0000_traffic_dashboard.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
+ // Prove the additive migration preserves an existing operator report.
+ const legacy=randomUUID();
+ await db.prepare("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt) VALUES(?,?,?,?,?,?)").bind(legacy,"159475229:6108342927:13631356757","closure","construction","dismissed",Date.now()-1000).run();
+ for(const sql of readFileSync(site+"/dist/drizzle/0001_driver_reporting.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
  const base="https://test.invalid",req=async(path,data,origin=base)=>{const r=await mf.dispatchFetch(base+path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},body:JSON.stringify(data)});return {status:r.status,data:await r.json()}};
  let h=await req("/v1/health");assert.equal(h.status,200);assert.equal(h.data.environment,"isolated-testing");
  let a=await req("/v1/advisories");assert.equal(a.status,200);assert.equal(a.data.closedSegments,0);
@@ -23,7 +30,36 @@ try{
  assert.equal((await req("/v1/admin/traffic",o)).status,201);assert.equal((await req("/v1/admin/traffic",o)).status,409);
  a=await req("/v1/advisories");assert.equal(a.data.traffic.length,1);assert.equal(a.data.traffic[0].level,"heavy");
  assert.equal((await req("/v1/route",{})).status,501);
+ const driverHealth=await req("/v1/driver/health");assert.equal(driverHealth.status,200);assert.equal(driverHealth.data.access,"owner-private");
+ const catalogRes=await mf.dispatchFetch(base+"/assets/report-catalog.json.gz");assert.equal(catalogRes.status,200);
+ const catalogBytes=Buffer.from(await catalogRes.arrayBuffer()),packed=JSON.parse(gunzipSync(catalogBytes)),segments=flattenCatalog(packed);
+ assert.equal(createHash("sha256").update(catalogBytes).digest("hex"),catalogRes.headers.get("X-Mati-Catalog-SHA256"));
+ assert.equal(catalogRes.headers.get("X-Mati-Road-Snapshot"),h.data.snapshotSha256);
+ assert.ok(segments.length>1000&&segments.length<63228);assert.ok(roadSearch(segments,"Dahican").length);
+ const gps=gpsCandidates(segments,{lat:6.95744,lon:126.20773,accuracy:5,timestamp:Date.now()});assert.equal(gps.status,"choose-segment");
+ const driverSeg=gps.candidates[0].segment,requestId=randomUUID();
+ const payload={requestId,segmentKey:driverSeg.key,kind:"closure",reason:"flooding"};
+ assert.equal((await req("/v1/driver/reports",payload,"https://malicious.invalid")).status,403);
+ assert.equal((await req("/v1/driver/reports",{...payload,rawGPS:{lat:6.95,lon:126.2}})).status,400);
+ assert.equal((await req("/v1/driver/reports",{...payload,segmentKey:"0"+driverSeg.key})).status,400);
+ const outside=Object.entries(packed).flatMap(([way,[,rr]])=>rr.filter(row=>!row[10]).map(row=>way+":"+row[0]+":"+row[1]))[0];
+ assert.ok(outside);assert.equal((await req("/v1/driver/reports",{...payload,segmentKey:outside})).status,400);
+ let d=await req("/v1/driver/reports",payload);assert.equal(d.status,201);assert.equal(d.data.source,"driver-test");assert.equal(d.data.status,"pending");
+ assert.equal((await req("/v1/driver/reports",payload)).status,200);assert.equal((await req("/v1/driver/reports",{...payload,reason:"accident"})).status,409);
+ const queue=(await req("/v1/admin/reports")).data.reports;
+ assert.equal(queue.filter(r=>r.id===requestId).length,1);assert.equal(queue.find(r=>r.id===requestId).source,"driver-test");
+ assert.equal(queue.find(r=>r.id===legacy).source,"operator");assert.equal(queue.find(r=>r.id===legacy).status,"dismissed");
+ assert.equal((await req("/v1/driver/reports/"+legacy)).status,404);
+ assert.equal((await req("/v1/route/check",{snapshotSha256:h.data.snapshotSha256,segmentKeys:[driverSeg.key]})).data.rerouteRequired,false);
+ assert.equal((await req("/v1/admin/reports/"+requestId+"/review",{decision:"confirm",evidence:"field-verified",reviewAt:Date.now()+3600000})).status,200);
+ assert.equal((await req("/v1/driver/reports/"+requestId)).data.status,"confirmed");
+ assert.equal((await req("/v1/route/check",{snapshotSha256:h.data.snapshotSha256,segmentKeys:[driverSeg.key]})).data.rerouteRequired,true);
+ assert.equal((await req("/v1/admin/closures/"+driverSeg.key+"/reopen",{evidence:"field-verified"})).status,200);
+ assert.equal((await req("/v1/driver/reports/"+requestId)).data.status,"reopened");
  const page=await mf.dispatchFetch(base+"/");assert.equal(page.status,200);assert.match(await page.text(),/Road network control/);
  const gz=await mf.dispatchFetch(base+"/assets/mati-osm.json.gz");assert.equal(gz.status,200);assert.equal((await gz.arrayBuffer()).byteLength,890780);
+ const driverPage=await mf.dispatchFetch(base+"/driver-report");assert.equal(driverPage.status,200);assert.match(await driverPage.text(),/Report a road incident/);assert.match(driverPage.headers.get("Permissions-Policy"),/geolocation=\(self\)/);assert.match(page.headers.get("Permissions-Policy"),/geolocation=\(\)/);
+ const script=await mf.dispatchFetch(base+"/assets/driver-report.js");assert.equal(script.status,200);assert.doesNotMatch(await script.text(),/\/v1\/admin\//);
+ console.log("Driver integration passed: additive migration, exact local catalog and GPS selection, owner-private report intake, idempotency, no raw GPS, outside-coverage rejection, pending/confirm/reopen receipt and route checks.");
  console.log("Hosted Worker & real local D1 integration passed: migrations, health, catalog, origin guard, report, confirmation, route check, renew, reopen, traffic validation, freshness metadata, HTML and pinned compressed dataset.");
 }finally{await mf.dispose()}

@@ -51,3 +51,44 @@ existing Miniflare dev dependency. The Site's owner-only access policy must be
 confirmed before deploying. Do not expose the API publicly without independent
 authentication, rate limits, audit access, retention/backups, further field
 testing and authorization design. Physical phone testing remains pending.
+
+## Driver road-incident interface (Version 2)
+
+Open `/driver-report` on the same owner-private HTTPS test Site. This is a
+standalone mobile-first page, **not** the existing MatiWheels driver application.
+It uses the same isolated D1 review queue, and the operator dashboard links to
+it. Private access is unchanged; the page has no admin controls, but the Site
+still has a single owner account (not independent real-driver permissions).
+Do not invite actual drivers or widen this Site's audience without a separate
+reporter authorization design that prevents access to privileged endpoints.
+
+- Search permitted OSM roads by name, barangay, or way ID; view and select an
+  exact segment on the local road map. Quick areas are explicitly simulated.
+  Catalog is generated from the same pinned OSM graph and existing Mati
+  coverage boundary, with canonical keys and a verified gzip SHA-256. A
+  segment is reportable when its midpoint belongs to the existing boundary.
+- Optional one-time precise GPS is processed on the device; stale, invalid or
+  weak (>35 m) readings and points more than 60 m from eligible segments
+  cannot suggest a GPS match. A candidate is not automatically selected or
+  verified as closed. No raw GPS, identity, photos, notes or continuous
+  tracking are sent or saved. Use the page only when stationary.
+- `POST /v1/driver/reports` takes `requestId` (random UUID v4),
+  `segmentKey`, `kind`, `reason`; rejects extra fields, noncanonical IDs,
+  unsupported segments and out-of-area sections. Writes are pending, with
+  source driver-test. Retrying the same UUID and payload returns the same
+  report; changing the payload for an existing receipt fails. Same-origin
+  and the existing owner-private platform access protections still apply.
+- `GET /v1/driver/reports/:id` checks a driver-test receipt status only.
+  The browser stores the latest receipt and any unconfirmed request in the
+  tab's sessionStorage, not raw GPS. No automatic report retry on lost
+  connectivity; the tester can check and retry the same ID. All reports are
+  simulated, not emergency notifications.
+- The additive migration `0001_driver_reporting.sql` adds the report source
+  with default operator, preserving earlier isolated records. The dashboard
+  labels driver-test entries and refreshes every 30 seconds. Only explicit
+  operator confirmation creates a closure; congestion reports never invent
+  traffic speed. The original D1 migration remains unchanged.
+- Test the pure location rules with
+  `node --test maps/traffic-management/dashboard/test-report-location.mjs`,
+  and run the updated hosted integration test. Android and iPhone physical
+  GPS permissions and signed-in mobile field tests remain to be performed.

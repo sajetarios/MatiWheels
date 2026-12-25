@@ -29,7 +29,8 @@ function showRecords(){
  $("closed").textContent=advisories.closedSegments;$("due").textContent=advisories.reviewRequired;$("observed").textContent=advisories.observedDirectedSegments;
  $("pending").textContent=reports.filter(r=>r.status==="pending").length;$("revision").textContent="Revision "+advisories.revision;
  for(const r of reports){
-  const tr=document.createElement("tr"),td=cell(tr,nameFor(r.segmentKey));const sub=document.createElement("span");sub.className="sub";sub.textContent=r.segmentKey;td.append(sub);
+  remember(r.segment);
+  const tr=document.createElement("tr"),td=cell(tr,nameFor(r.segmentKey));const sub=document.createElement("span");sub.className="sub";sub.textContent=(r.source==="driver-test"?"Driver test report":"Operator report")+" · "+r.segmentKey;td.append(sub);
   cell(tr,human(r.reason));const closure=closed.get(r.segmentKey),isActive=closure?.reportId===r.id;
   const status=isActive?closure.state:r.reopenedAt?"reopened":r.status;
   cell(tr,human(status),"status "+status);cell(tr,isActive?fmt(closure.reviewAt):"—");const actions=cell(tr,"");const group=document.createElement("div");group.className="rowactions";
