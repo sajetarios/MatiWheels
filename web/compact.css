@@ -1,0 +1,244 @@
+html[data-role=driver] { --mw-compact-overlay-ready: 1; }
+/* Phone navigation: give guidance priority, with one labeled details sheet.
+   Keep the map and its route controls in place while the sheet is expanded. */
+body.mw-driver-home #driverGrip > :is([data-mw-compact-label], [data-mw-compact-arrow]) { display: none; }
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay:has(#app:not([hidden])) {
+    --driver-top: calc(64px + env(safe-area-inset-top));
+    --driver-dock: calc(60px + env(safe-area-inset-bottom));
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverTop {
+    top: calc(4px + env(safe-area-inset-top)); left: 8px; right: 8px;
+    min-height: 54px; padding: 4px 54px 4px 10px; gap: 4px; border-radius: 14px;
+  }
+  /* Earnings remain available in the top bar and the Earnings tab. */
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverBrand { display: none; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverStatusRow {
+    position: static; display: grid; gap: 2px; min-width: 0; max-width: none; width: auto;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverStatus {
+    border: 0; background: transparent; box-shadow: none; padding: 0;
+    font-size: 13px; white-space: nowrap;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverStatusRow #conn {
+    padding: 0 0 0 13px; background: transparent; color: #b9c8bc;
+    font-size: 10px; white-space: normal; overflow-wrap: anywhere;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverQuick { gap: 4px; min-width: 0; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverEarnings { min-width: 0; padding-inline: 3px; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverEarnings strong { font-size: 18px; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverEarnings .driverEarningsScope { display: none; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app #safetyShield {
+    top: calc(9px + env(safe-area-inset-top)); right: 13px; width: 44px; height: 44px;
+    min-width: 44px; min-height: 44px;
+  }
+
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay main #app #mapStage[data-navigation] {
+    top: var(--driver-top) !important;
+    bottom: calc(var(--driver-ride-bar-height, 108px) + var(--driver-dock)) !important;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-navhead {
+    margin-top: 4px;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-navfooter {
+    max-height: max(128px, calc(100cqh - 148px));
+    padding: 6px 8px; gap: 5px; overscroll-behavior: contain;
+    grid-template-columns: minmax(0,1fr) auto auto;
+    display: grid;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay .mw-navfooter .mw-trip-summary {
+    grid-column: 1/-1; display: block; padding: 2px 1px;
+    position: sticky; top: 0; z-index: 1; background: #111722;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay .mw-navfooter .mw-status-row { flex-wrap: wrap; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay .mw-navfooter .mw-primary-actions { grid-column: 1; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay .mw-navfooter .mw-voice { grid-column: 2; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay .mw-navfooter .mw-options { grid-column: 3; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-navfooter :is(.mw-traffic-status, .mw-alternatives) { order: 0; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-navfooter .mw-traffic-controls button { min-height: 36px; }
+
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel:not([data-expanded=true]) {
+    max-height: none;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverPanel:not([data-expanded=true]) #driverScroll { display: none; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="2"], [data-stage="3"], [data-stage="4"]) #driverPanel[data-expanded=true] {
+    max-height: calc(100dvh - var(--driver-top) - var(--driver-dock) - 8px);
+    height: calc(100dvh - var(--driver-top) - var(--driver-dock) - 8px);
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverGrip {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    min-height: 44px; height: 44px; padding-inline: 16px; color: #e3ecda;
+    text-align: left; border-bottom: 1px solid #3b453b80;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverGrip > span { display: none; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverGrip > [data-mw-compact-label] { display: block; font: 650 14px/1.2 system-ui; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverGrip > [data-mw-compact-arrow] {
+    display: block; width: 10px; height: 10px; border-top: 2px solid currentColor;
+    border-left: 2px solid currentColor; transform: translateY(3px) rotate(45deg);
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverPanel[data-expanded=true] #driverGrip > [data-mw-compact-arrow] { transform: translateY(-3px) rotate(225deg); }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverPanel[data-expanded=true] #driverScroll { padding-top: 14px; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverActions { padding: 6px 12px 8px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #driverActions :is(#go, #cancel) { min-height: 48px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #dock { min-height: 60px; padding-top: 2px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #dock button { min-height: 48px; padding-block: 3px; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #dock button.sel::before { top: -2px; }
+  /* These popovers must sit below the compact header, not over the SOS button. */
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-navfooter :is(.mw-options-content, .mw-consent) {
+    inset-block-start: calc(var(--driver-top) + 6px);
+    max-height: calc(100dvh - var(--driver-top) - var(--driver-dock) - var(--driver-ride-bar-height, 108px) - 12px);
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-navfooter .mw-traffic-legend-popover {
+    inset-block-end: calc(var(--driver-ride-bar-height, 108px) + var(--driver-dock) + 8px);
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay main > :is(#alert, #feedback):not(:empty) {
+    top: calc(var(--driver-top) + 5px);
+  }
+}
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-navfooter {
+    scroll-padding-block-start: 50px;
+  }
+}
+
+/* Map-first mode: leave guidance, live ETA, actual traffic state and safety in
+   view. Put secondary controls in the existing Route details disclosure. */
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-navhead {
+    margin: 6px 8px; padding: 0; width: calc(100% - 16px); max-width: none;
+    border-radius: 14px; border: 1px solid #5b6e684a; background: #182620f5;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-navhead:has(.mw-speed:not([hidden])) {
+    width: calc(100% - 66px);
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-maneuver { padding: 5px 7px; gap: 7px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-turn { width: 34px; height: 34px; border-radius: 10px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-turn svg { width: 26px; height: 26px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-instruction { font-size: 14px; line-height: 1.18; letter-spacing: -.15px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-stage { font-size: 9px; letter-spacing: .7px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-turn-distance:not(:empty) { font-size: 23px; letter-spacing: -.5px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-repeat { width: 44px; min-width: 44px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(.mw-map-focus-v2) .mw-speed { right: -54px; width: 44px; height: 44px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation][data-nav-theme=day]:has(.mw-map-focus-v2) .leaflet-tile-pane,
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:not([data-nav-theme=night]):has(.mw-map-focus-v2) .leaflet-tile-pane { filter: saturate(.85) contrast(.96) brightness(1.06); }
+
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter {
+    grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; padding: 5px 8px;
+    max-height: max(110px, calc(100cqh - 150px)); background: #17221e;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-trip-summary {
+    grid-column: 1; grid-row: 1; position: static; background: transparent; padding: 1px 0;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-distance { font-size: 13px; line-height: 1.25; letter-spacing: 0; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options { grid-column: 2; grid-row: 1; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options > summary { border-radius: 11px; padding: 5px 9px; min-height: 44px; font-size: 11px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-primary-actions { grid-column: 1/-1; min-width: 0; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-primary-actions .mw-start { width: 100%; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter > :is(.mw-alternatives,.mw-voice,.mw-traffic-status) { display: none !important; }
+  [data-mw-traffic-glance] { display: inline-flex; align-items: center; gap: 5px; font: 650 11px/1.2 system-ui; color: #d3dfd4; margin-top: 2px; }
+  [data-mw-traffic-glance]::before { content: ''; flex: none; width: 7px; height: 7px; background: var(--flow,#a3adb2); border-radius: 50%; }
+  [data-mw-traffic-glance][data-traffic=major] { color: #ffb9ba; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content {
+    background: #17221e; border-color: #52655a; border-radius: 15px; width: min(360px,calc(100% - 16px)); padding: 10px;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content > :is(.mw-traffic-status,.mw-alternatives,.mw-voice) { margin-bottom: 9px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content :is(.mw-traffic-controls button,.mw-alt-pill,.mw-voice) { min-height: 44px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content .mw-alternatives { flex-wrap: wrap; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-options-content .mw-alt-pill { white-space: normal; text-align: left; max-width: 100%; }
+}
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation][data-arrived=yes]:has(.mw-map-focus-v2) .mw-navhead { border: 2px solid #22c55e; }
+}
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 [data-mw-close-legend] {
+    min-height: 44px; width: 100%; margin-top: 8px; background: #b5d94c; color: #18211a; border-radius: 10px;
+  }
+}
+
+/* v3: uncluttered mobile map in preview and while following a route.
+   The original guidance, map instance, real traffic state and actions remain.
+   No color or theme changes are made to the night navigation map. */
+@media (max-width: 899px) and (orientation: portrait), (max-width: 599px) {
+  /* The maneuver card floats over the upper map area, without a dedicated row.
+     Keep map, vector view, map controls and the original attribution in one cell. */
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay main #app #mapStage[data-navigation]:has(> .mw-map-focus-v2) {
+    display: grid !important; grid-template: minmax(0,1fr) auto / minmax(0,1fr) !important;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] > .mw-map-focus-v2 { display: contents !important; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:has(> .mw-map-focus-v2) > :is(#map,.mw-drive-window,.mw-vector,.mw-vector-credit) {
+    grid-area: 1 / 1 !important;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 > :is(.mw-navhead,.mw-map-actions,.mw-camera-control) {
+    grid-area: 1 / 1 !important;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 > .mw-navhead {
+    align-self: start; justify-self: start; position: relative; box-sizing: border-box;
+    margin: 7px 8px; box-shadow: 0 3px 12px #18262040;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 > .mw-navfooter { grid-area: 2 / 1 !important; }
+  /* Keep the honest traffic label in the summary even before navigation starts,
+     with entire original message and controls within Route details on demand. */
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navhead > .mw-traffic-status {
+    display: none !important;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter .mw-trip-summary {
+    display: block; min-width: 0;
+  }
+  /* Soft daytime base map only. Stronger tile treatment where route/markers are
+     rendered in separate layers; modest adjustment to vector canvas only. */
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:not([data-nav-theme=night]):has(.mw-map-focus-v2) .leaflet-tile-pane {
+    filter: saturate(.68) brightness(1.14) contrast(.91);
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:not([data-nav-theme=night]):has(.mw-map-focus-v2) .mw-vector canvas {
+    filter: brightness(1.09) contrast(.97);
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation]:not([data-nav-theme=night]):has(.mw-map-focus-v2[data-mw-routed=false]) .mw-vector canvas {
+    filter: saturate(.87) brightness(1.15) contrast(.93);
+  }
+  /* The original finish action and details grip share one row; retain both
+     44px touch targets, their names, handlers and the full details sheet.
+     Only apply when the original ride UI has exactly one visible action. */
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden])) {
+    display: grid; grid-template-columns: minmax(112px,.45fr) minmax(0,1fr);
+    grid-template-rows: auto; gap: 6px; align-items: center;
+    box-sizing: border-box; padding: 4px 8px; border-radius: 18px 18px 0 0;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden]))[data-expanded=true] {
+    grid-template-rows: minmax(0,1fr) auto;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden])) #driverGrip {
+    grid-area: 1 / 1; padding: 4px 8px; min-height: 44px; height: 44px;
+    gap: 6px; border: 1px solid #64705c60; border-radius: 10px; background: #24302a;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden])) #driverGrip > [data-mw-compact-label] {
+    font-size: 12px; line-height: 1.2; white-space: normal;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden])) #driverGrip > [data-mw-compact-arrow] { flex: none; width: 8px; height: 8px; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden])) #driverActions {
+    grid-area: 1 / 2; padding: 0; border: 0; min-width: 0;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden]))[data-expanded=true] #driverScroll {
+    grid-area: 1 / 1 / 2 / 3; align-self: stretch; padding: 10px 8px; min-height: 0;
+  }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden]))[data-expanded=true] #driverGrip { grid-area: 2 / 1; }
+  body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden]))[data-expanded=true] #driverActions { grid-area: 2 / 2; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #app:is([data-stage="4"],[data-driver-stage="4"]) #driverPanel:has(#cancel[hidden]):not(:has(#go[hidden])) #go {
+    min-height: 44px; padding: 8px 10px; font-size: 14px; border-radius: 10px;
+  }
+  /* Compact but legible route-start/refresh controls. No change to consent,
+     route warnings, disabled logic, action order or existing click handlers. */
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter:has(.mw-primary-actions:not([hidden])) .mw-trip-summary {
+    grid-column: 1/-1; grid-row: 1;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter:has(.mw-primary-actions:not([hidden])) .mw-primary-actions {
+    grid-column: 1; grid-row: 2;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter:has(.mw-primary-actions:not([hidden])) .mw-options {
+    grid-column: 2; grid-row: 2;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #mapStage[data-navigation] .mw-map-focus-v2 .mw-navfooter .mw-start {
+    min-height: 44px; padding: 6px 8px; font-size: 13px; border-radius: 10px;
+  }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #dock svg { width: 20px; height: 20px; }
+  html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #dock button { gap: 2px; padding-block: 2px; }
+}

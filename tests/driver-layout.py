@@ -156,20 +156,25 @@ def run(playwright):
                 for index in range(5):
                     target_is_clear(page, "#dock > button:nth-child(" + str(index + 1) + ")")
                 target_is_clear(page, "#safetyShield")
+                compact = width < 600 and 2 <= stage <= 4
                 target_is_clear(page, ".mw-bell")
                 if 2 <= stage <= 4:
                     assert page.locator("#mapStage").get_attribute("data-navigation") == "driver"
                     if width < 600:
                         frame = page.locator("#mapStage").bounding_box()
                         panel = page.locator("#driverPanel").bounding_box()
-                        assert frame["y"] >= 110, (name, width, frame)
+                        assert frame["y"] >= 54, (name, width, frame)
                         assert frame["y"] + frame["height"] <= panel["y"] + 1, (name, width, frame, panel)
-                        assert frame["height"] >= 132, (name, width, frame)
+                        assert frame["height"] >= height * .55, (name, width, frame)
                     if page.locator(".mw-start").is_visible():
                         target_is_clear(page, ".mw-start", scroll=True)
+                    if compact:
+                        page.locator("#driverGrip").click()
                     target_is_clear(page, "#rideChat", scroll=True)
                     target_is_clear(page, "#startGps", scroll=True)
                     target_is_clear(page, "#go")
+                    if compact:
+                        page.locator("#driverGrip").click()
                 if stage == 0:
                     box = page.locator("#map").bounding_box()
                     assert box and box["height"] >= height * .7, (name, width, box)
