@@ -52,31 +52,33 @@ for(const file of ["index.html","lab.css","lab.mjs","road-map.mjs","route-worker
 assetMap["/maps/road-routing/guidance.mjs"]=["text/javascript; charset=utf-8",resolve(root,"maps/road-routing/guidance.mjs")];
 assetMap["/web/locations.js"]=["text/javascript; charset=utf-8",resolve(root,"web/locations.js")];
 assetMap["/docs"]=["text/html; charset=utf-8",resolve(root,"maps/standalone/api-docs.html")];
-for(const file of ["portal.css","portal.js","portal-shell.js","api-guide.js"]) assetMap["/assets/"+file]=[file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8",resolve(root,"maps/standalone",file)];
+for(const file of ["portal.css","portal.js","portal-shell.js","api-guide.js","service-client.mjs"]) assetMap["/assets/"+file]=[file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8",resolve(root,"maps/standalone",file)];
 const assets=Object.fromEntries(Object.entries(assetMap).map(([u,[mime,f]])=>[u,[mime,readFileSync(f).toString("base64")]]));
 const withShell=(path,source,active,extra="")=>{assets[path]=["text/html; charset=utf-8",Buffer.from(useShell(source,active,extra)).toString("base64")]};
 for(const [path,active,extra] of [["/","home",""],["/traffic","traffic",'<button id="refresh" class="quiet">Refresh</button>'],["/driver-report","report",""],["/docs","docs",""]])withShell(path,readFileSync(assetMap[path][1],"utf8"),active,extra);
-const nav=readFileSync(resolve(root,"maps/navigation-lab/index.html"),"utf8").replace('src="./lab.mjs"','src="./lab.mjs?managed=1"').replace("Static ETA","Estimated time").replace("No live traffic or verified driveway access.","Uses test advisories; no verified live traffic or driveway access.");
+const nav=readFileSync(resolve(root,"maps/navigation-lab/index.html"),"utf8").replace('src="./lab.mjs"','src="./lab.mjs?managed=1"').replace("Static ETA","Estimated time").replace("No live traffic or verified driveway access.","Estimates use available road information. Unreported conditions are unknown.").replace("Location is off. Positions stay in this tab.","Location is off. Live GPS remains on your device. Selected route endpoints are sent only when you calculate.").replace("Mati Maps · Navigation Lab","Mati Maps · Navigation").replace("Test journey","Suggested journeys").replace("Custom journey","Choose start and destination").replace("Dahican Beach — original pin check","Dahican Beach — original pin, access unverified").replace("Cabuaya — original school pin check","Cabuaya — school, connected access unverified").replaceAll("(simulation only)","(preview only)").replace("Navigation test","Directions").replace("Live GPS test","Live navigation").replace("Enable GPS","Start navigation").replace("Stop GPS","Stop navigation").replace("Use GPS fix","Use my location").replace(/Development only · No production navigation, dispatch, fares or\s+tracking/,"Independent Mati Maps · Follow signs and verify actual road access").replace('<div class="test-controls">','<div class="test-controls" hidden>').replace('class="field-section test-controls"','class="field-section test-controls" hidden').replace('<button class="secondary" id="gps-start"','<button class="primary" id="gps-start"');
 withShell("/maps/navigation-lab/index.html",nav,"navigation",'<span id="data-status" class="data-status" role="status">Loading local roads…</span>');
 const require=createRequire(import.meta.url),{buildSync}=require(process.env.MATI_ESBUILD_PATH||"esbuild");
 const packedBytes=gzipSync(Buffer.from(JSON.stringify(catalog)),{level:9});
 const packed=packedBytes.toString("base64"),catalogSha=createHash("sha256").update(packedBytes).digest("hex");
 const entry='import {createHostedApi} from "./maps/traffic-management/dashboard/hosted-api.mjs";\nimport {createRouteService} from "./maps/standalone/route-service.mjs";\nimport {resolveAccess,operatorPath} from "./maps/standalone/access.mjs";\nimport "./web/coverage.js";\nimport "./web/locations.js";\nconst SHA='+JSON.stringify(SHA)+';\nconst COMPILED='+JSON.stringify(compiled)+';\nconst ASSETS='+JSON.stringify(assets)+";\nconst CATALOG="+JSON.stringify(packed)+";\nconst CATALOG_SHA="+JSON.stringify(catalogSha)+`; 
 const decode=value=>{if(Uint8Array.fromBase64)return Uint8Array.fromBase64(value);const s=atob(value),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a;};
-let cachedProfile,cachedGraph;
+let cachedProfile,cachedGraph;const graphLoading=new Map();
 async function loadCompiled(profile){
  if(cachedProfile===profile&&cachedGraph)return cachedGraph;
- const p=COMPILED[profile],bytes=decode(p.data);
+ if(graphLoading.has(profile))return graphLoading.get(profile);
+ const loading=(async()=>{const p=COMPILED[profile],bytes=decode(p.data);
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
  if(hash!==p.sha)throw Error("Compiled graph checksum mismatch");
  const buffer=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
- cachedProfile=profile;cachedGraph={buffer,meta:p.meta};return cachedGraph;
+ cachedProfile=profile;cachedGraph={buffer,meta:p.meta};return cachedGraph;})();
+ graphLoading.set(profile,loading);try{return await loading}finally{graphLoading.delete(profile)}
 }
 const routeService=createRouteService(loadCompiled,globalThis.matiArea);
 let places;const placeSearch=()=>places??=globalThis.matiPlaceSearch.create();
 let catalogPromise;
 async function getCatalog(){
- if(!catalogPromise)catalogPromise=(async()=>JSON.parse(await new Response(new Blob([decode(CATALOG)]).stream().pipeThrough(new DecompressionStream("gzip"))).text()))();
+ if(!catalogPromise)catalogPromise=(async()=>JSON.parse(await new Response(new Blob([decode(CATALOG)]).stream().pipeThrough(new DecompressionStream("gzip"))).text()))().catch(error=>{catalogPromise=null;throw error});
  return catalogPromise;
 }
 const api=createHostedApi(getCatalog,{routeService,placeSearch});
@@ -95,7 +97,7 @@ export default {async fetch(request,env){
  if(path==="/driver-report/"&&request.method==="GET")return Response.redirect(new URL("/driver-report",request.url),302);
  const asset=Object.hasOwn(ASSETS,path)?ASSETS[path]:null;
  if(!asset||request.method!=="GET")return new Response("Not found",{status:404});
- return new Response(decode(asset[1]),{headers:{"Content-Type":asset[0],"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
+ return new Response(decode(asset[1]),{headers:{"Content-Type":asset[0],"Cache-Control":path==="/assets/mati-osm.json.gz"&&url.searchParams.get("snapshot")===SHA?"private, max-age=86400":"no-store","X-Content-Type-Options":"nosniff",
   "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'","Permissions-Policy":(path==="/driver-report"||path==="/maps/navigation-lab/index.html")?"geolocation=(self), camera=(), microphone=()":"geolocation=(), camera=(), microphone=()"}});
 }};
 `;
@@ -106,4 +108,5 @@ const m=JSON.parse(readFileSync(manifest,"utf8"));if(!m.project_id||m.d1!=="DB"|
 copyFileSync(manifest,resolve(out,".openai/hosting.json"));copyFileSync(resolve(here,"schema.sql"),resolve(out,"drizzle/0000_traffic_dashboard.sql"));
 copyFileSync(resolve(here,"driver-schema.sql"),resolve(out,"drizzle/0001_driver_reporting.sql"));
 copyFileSync(resolve(here,"role-schema.sql"),resolve(out,"drizzle/0002_reporter_access.sql"));
+copyFileSync(resolve(here,"operations-schema.sql"),resolve(out,"drizzle/0003_operational_records.sql"));
 console.log(JSON.stringify({workerBytes:Buffer.byteLength(server),permittedSegments:index.size,catalogWays:Object.keys(catalog).length,snapshot:SHA}));

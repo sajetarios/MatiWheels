@@ -14,6 +14,7 @@ import {
 } from "./field-report.mjs";
 import { classifyDeviceFix, isUsableDeviceFix, deviceFixExpired } from "./gps-quality.mjs";
 const MANAGED=new URL(import.meta.url).searchParams.has("managed");
+const client=MANAGED?import("/assets/service-client.mjs"):null;
 const $ = (id) => document.getElementById(id);
 const rows = globalThis.matiLocations;
 const presets = new Map([
@@ -57,8 +58,13 @@ const reasons = {
     "Start and destination must be within the Mati service area.",
   "no-permitted-connected-road":
     "No permitted connected road route was found. No artificial connector has been drawn.",
-  "routing-unavailable":
-    "The local router could not calculate a route. Try again.",
+  "routing-unavailable": "The routing service could not calculate a route. Try again.",
+  "request-timeout":"The network is slow. Try Calculate route again.",
+  "connection-unavailable":"No connection to Mati Maps. Reconnect and try again.",
+  "service-unavailable":"Mati Maps is temporarily unavailable. Try again.",
+  "traffic-management-unavailable":"Road advisory data is temporarily unavailable. Please retry.",
+  "sign-in-required":"Sign in to Mati Maps again and retry.",
+  "invalid-service-response":"The service returned an unexpected response. Refresh and try again.",
   "invalid-parameters": "Enter valid latitude and longitude values.",
   "no-nearby-permitted-road":
     "A selected point is farther than 60 m from a permitted road. Choose a verified road access point.",
@@ -117,6 +123,7 @@ const map = new RoadMap(
   $("scale-bar"),
 );
 let worker;
+let advisoryReady=false, originPending=false, lastAdvisoryCheck=0;
 let fieldReport = null,
   fieldRecording = false;
 function activeCaution() {
@@ -125,7 +132,7 @@ function activeCaution() {
 function updateCaution() {
   const c = activeCaution();
   $("route-caution").hidden = !c.notes.length;
-  $("route-caution").textContent = c.notes.join(" ");
+  $("route-caution").textContent = MANAGED?c.notes.join(" ").replaceAll("Simulation only","Preview only").replaceAll("simulation-only","preview-only"):c.notes.join(" ");
 }
 function fieldStatus() {
   $("field-device").disabled = fieldRecording;
@@ -196,13 +203,13 @@ function reliable(fix) {
   return isUsableDeviceFix(fix);
 }
 function gpsBlockedReason() {
-  if (!isSecureContext) return "GPS requires a secure preview origin.";
+  if (!isSecureContext) return "GPS requires a secure HTTPS connection.";
   if (!navigator.geolocation)
     return "Device location is not supported by this browser.";
   try {
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (policy?.allowsFeature && !policy.allowsFeature("geolocation"))
-      return "Location is blocked by this preview frame. Open the HTTPS link directly in Safari or Chrome.";
+      return "Location is blocked by this embedded view. Open the HTTPS link directly in Safari or Chrome.";
   } catch {
     // Not all browsers implement permission-policy introspection.
   }
@@ -409,6 +416,7 @@ function markGpsUnavailable(reason) {
 function invalidate(preserveReport = false) {
   if (fieldRecording && preserveReport !== true) finishField();
   requestId++;
+  advisoryReady=false;
   busy = false;
   clearSimulation();
   route = null;
@@ -453,10 +461,11 @@ function refreshControls() {
     busy ||
     gps ||
     activeCaution().previewOnly ||
+    (MANAGED&&(!hasRoute||!advisoryReady)) ||
     !!gpsBlocked;
   $("gps-stop").disabled = !gps;
   const canUse = gps && reliable(liveFix);
-  $("use-fix").disabled = !canUse;
+  $("use-fix").disabled = MANAGED ? (!!gpsBlocked||busy||originPending) : !canUse;
   $("reroute").disabled = !hasRoute || !canUse || !guidance.rerouteRequired;
   $("fit").disabled = !ready;
   $("fit").textContent = route ? "Fit route" : "Fit endpoints";
@@ -470,7 +479,7 @@ function refreshControls() {
   $("mobile-guide-status").textContent =
     mode === "simulation"
       ? `SIMULATION · ${simPaused ? "PAUSED" : sim?.done ? "FINISHED" : "RUNNING"}`
-      : "LIVE GPS TEST";
+      : MANAGED?"LIVE NAVIGATION":"LIVE GPS TEST";
   $("mobile-guide-action").textContent =
     mode === "simulation"
       ? running
@@ -478,15 +487,15 @@ function refreshControls() {
         : sim?.done
           ? "Restart"
           : "Resume"
-      : "Stop GPS";
+      : MANAGED?"Stop navigation":"Stop GPS";
   $("gps-status").textContent = activeCaution().previewOnly
-    ? "Simulation only; live GPS is disabled for this route."
+    ? (MANAGED?"Preview only; live navigation is disabled until road access is verified.":"Simulation only; live GPS is disabled for this route.")
     : gps
       ? gpsError ||
         (liveFix
           ? `Accuracy ±${Math.round(liveFix.accuracy)} m · ${reliable(liveFix) ? "usable fix" : "weak or stale fix"}`
           : "Waiting for a device location…")
-      : gpsBlocked || gpsError || "Location is off. Positions stay in this tab.";
+      : gpsBlocked || gpsError || "Location is off. Live GPS stays on your device. Selected endpoints are sent when you calculate a route.";
 }
 function calculate() {
   const from = endpoint("from"),
@@ -499,11 +508,12 @@ function calculate() {
   map.setRoute(null);
   if (mode === "live" && liveFix) map.setFix(liveFix, null);
   busy = true;
+  advisoryReady=false;
   const id = ++requestId;
   renderRoute();
   updateGuidance();
   refreshControls();
-  message("Calculating from the verified local road graph…");
+  message(MANAGED?"Calculating route with current confirmed road closures…":"Calculating from the verified local road graph…");
   worker.postMessage({
     type: "route",
     requestId: id,
@@ -513,20 +523,45 @@ function calculate() {
   });
 }
 let managementCheck=false;
+function pauseForAdvisories(text){
+  if(!route)return;
+  advisoryReady=false;
+  if(mode==="live")stopGps();
+  message(text,"error");
+  refreshControls();
+}
 async function verifyManagement(){
   if(!MANAGED||!route?.management||managementCheck)return;
   managementCheck=true;const captured=route;
   try{
-    const res=await fetch("/v1/advisories",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000)});
-    if(!res.ok)throw Error("unavailable");
-    const a=await res.json();
-    if(a.snapshotSha256!=="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35"||a.environment!=="isolated-testing"||!Number.isFinite(a.asOf)||Math.abs(Date.now()-a.asOf)>60000||a.revision!==captured.management.revision||
-      (captured.management.nextTrafficExpiry!==null&&captured.management.nextTrafficExpiry<=Date.now()))throw Error("changed");
+    const {requestJson,ENVIRONMENT,SNAPSHOT}=await client;
+    const a=await requestJson("/v1/route/check",{snapshotSha256:SNAPSHOT,segmentKeys:captured.segmentKeys},{timeout:10000,retries:1});
+    if(route!==captured)return;
+    if(a.snapshotSha256!==SNAPSHOT||a.environment!==ENVIRONMENT||!Number.isFinite(a.asOf)||!Number.isSafeInteger(a.revision)||typeof a.rerouteRequired!=="boolean")throw Error("unexpected service");
+    if(a.rerouteRequired){
+      stopGps();invalidate();
+      message("A confirmed road closure affects this route. Stop safely and calculate another route.","error");
+      return;
+    }
+    // A report elsewhere or expired traffic observation is not a closure on this route.
+    // Keep the current route and its original ETA rather than clearing guidance.
+    const recovered=!advisoryReady;
+    advisoryReady=true;lastAdvisoryCheck=performance.now();
+    if(recovered)message("Connection restored. Route checked for confirmed closures. Start navigation when ready.","success");
+    refreshControls();
   }catch{
-    if(route===captured){stopGps();invalidate();message("Road advisory status changed or is unavailable. Guidance paused. Stop safely and calculate a fresh route.","error");}
+    if(route===captured)pauseForAdvisories("Road status temporarily unavailable. Route preview retained; reconnect before starting navigation.");
   }finally{managementCheck=false}
 }
-if(MANAGED){setInterval(verifyManagement,15000);window.addEventListener("online",verifyManagement);window.addEventListener("offline",()=>{if(route){stopGps();invalidate();message("Connection lost. Guidance paused until fresh advisory data is available.","error")}});document.addEventListener("visibilitychange",()=>{if(!document.hidden)verifyManagement()});}
+if(MANAGED){
+  setInterval(()=>{
+    if(route&&advisoryReady&&performance.now()-lastAdvisoryCheck>60000)pauseForAdvisories("Road status needs refreshing. Reconnect before navigating.");
+    verifyManagement();
+  },20000);
+  window.addEventListener("online",verifyManagement);
+  window.addEventListener("offline",()=>pauseForAdvisories("Connection lost. Route preview retained; live guidance paused."));
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)verifyManagement()});
+}
 function routeResult(result) {
   busy = false;
   if (result.status !== "ready") {
@@ -552,7 +587,7 @@ function routeResult(result) {
     return;
   }
   route = result;
-  if(MANAGED)verifyManagement();
+  if(MANAGED){advisoryReady=true;lastAdvisoryCheck=performance.now();}
   if (activeCaution().previewOnly) {
     if (mode === "live") stopGps();
     if (fieldRecording) finishField();
@@ -564,8 +599,8 @@ function routeResult(result) {
   renderRoute();
   message(
     activeCaution().previewOnly
-      ? "Route preview ready (simulation only). No crossing or destination access is implied."
-      : MANAGED ? "Route ready with current isolated road advisories. No artificial connector or verified live traffic claim." : "Route ready. Snap offsets shown below; no road-access connector has been invented.",
+      ? (MANAGED?"Route preview only. No crossing or destination access is implied.":"Route preview ready (simulation only). No crossing or destination access is implied.")
+      : MANAGED ? "Route ready. Known confirmed closures excluded. Follow signs and verify access." : "Route ready. Snap offsets shown below; no road-access connector has been invented.",
     "success",
   );
   if (mode === "live" && reliable(liveFix)) processFix(liveFix, Date.now());
@@ -643,7 +678,7 @@ function updateGuidance() {
         : guidance.status === "checking-position" && active
           ? "Checking position against expected road"
           : guidance.status === "gps-unavailable" && active
-            ? "Weak, stale or duplicate position"
+            ? "Waiting for a fresh and accurate position"
             : current?.instruction || inactive;
   $("remaining-distance").textContent = distance(
     preview || guidance.status === "waiting-for-gps"
@@ -747,6 +782,7 @@ function startGps() {
     busy ||
     mode === "live" ||
     activeCaution().previewOnly ||
+    (MANAGED&&(!route||!advisoryReady)) ||
     gpsBlockedReason()
   )
     return;
@@ -814,10 +850,26 @@ function startGps() {
     );
   } catch {
     mode = "idle";
-    gpsError = "Location could not start. Open this preview directly in your browser and check location permissions.";
+    gpsError = "Location could not start. Open Mati Maps directly in your browser and check location permissions.";
   }
   refreshControls();
   updateGuidance();
+}
+function chooseGpsOrigin(){
+  if(!MANAGED){fromGps(false);return}
+  if(mode==="live"&&reliable(liveFix)){fromGps(false);return}
+  if(originPending||gpsBlockedReason())return;
+  originPending=true;refreshControls();message("Getting your current location…");
+  const captured=requestId;
+  const finish=()=>{originPending=false;refreshControls()};
+  navigator.geolocation.getCurrentPosition(position=>{
+    finish();if(requestId!==captured)return;
+    const c=position.coords,fix={lat:c.latitude,lon:c.longitude,accuracy:c.accuracy,timestamp:position.timestamp};
+    if(!reliable(fix)){message("Location accuracy is too low. Move to a safe open area or choose a mapped starting place.","error");return}
+    setEndpoint("from",-1,fix);$("preset").value="custom";invalidate();
+    $("from-search").value="My current location";
+    message("Current location selected. Choose a destination, then calculate the route.");
+  },error=>{finish();if(requestId===captured)message(error.code===1?"Location permission denied. Choose a starting place or enable location in your browser.":"Could not get a fresh position. Try again or choose a starting place.","error")},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
 }
 function fromGps(recalculate) {
   if (mode !== "live" || !reliable(liveFix)) return;
@@ -845,7 +897,7 @@ function fatal(messageText) {
 fillPlaces();
 setupPlaceSearch();
 const requestedPreset=MANAGED?new URLSearchParams(location.search).get("preset"):null;
-const firstPreset=presets.has(requestedPreset)?requestedPreset:"baywalk-campus";
+const firstPreset=presets.has(requestedPreset)?requestedPreset:MANAGED?"custom":"baywalk-campus";
 $("preset").value=firstPreset;
 choosePreset(firstPreset);
 try {
@@ -966,7 +1018,7 @@ $("mobile-guide-action").addEventListener("click", () => {
 });
 $("gps-start").addEventListener("click", startGps);
 $("gps-stop").addEventListener("click", stopGps);
-$("use-fix").addEventListener("click", () => fromGps(false));
+$("use-fix").addEventListener("click", chooseGpsOrigin);
 $("reroute").addEventListener("click", () => fromGps(true));
 setInterval(() => {
   if (mode !== "live") return;

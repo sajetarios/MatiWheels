@@ -11,11 +11,12 @@ try{
  for(const sql of readFileSync(site+"/drizzle/0000_traffic_dashboard.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
  // Prove the additive migration preserves an existing operator report.
  const legacy=randomUUID();
- await db.prepare("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt) VALUES(?,?,?,?,?,?)").bind(legacy,"159475229:6108342927:13631356757","closure","construction","dismissed",Date.now()-1000).run();
+ await db.prepare("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt) VALUES(?,?,?,?,?,?)").bind(legacy,"159475229:6108342927:13631356757","closure","construction","confirmed",Date.now()-1000).run();
  for(const sql of readFileSync(site+"/drizzle/0001_driver_reporting.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
  for(const sql of readFileSync(site+"/drizzle/0002_reporter_access.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
+ for(const sql of readFileSync(site+"/drizzle/0003_operational_records.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
  const base="https://test.invalid",req=async(path,data,origin=base)=>{const r=await mf.dispatchFetch(base+path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},body:JSON.stringify(data)});return {status:r.status,data:await r.json()}};
- let h=await req("/v1/health");assert.equal(h.status,200);assert.equal(h.data.environment,"isolated-testing");
+ let h=await req("/v1/health");assert.equal(h.status,200);assert.equal(h.data.serviceStatus,"operational");assert.equal(h.data.version,"3.1.0");assert.equal(h.data.productionReady,false);assert.equal(h.data.environment,"standalone-operations");
  let a=await req("/v1/advisories");assert.equal(a.status,200);assert.equal(a.data.closedSegments,0);
  const s=(await req("/v1/segments?wayId=159475229")).data.segments[0];assert.ok(s?.key);const reason={segmentKey:s.key,kind:"closure",reason:"construction"};
  assert.equal((await req("/v1/reports",reason,"https://malicious.invalid")).status,403);
@@ -35,6 +36,7 @@ try{
  const trip={from:{lat:6.95012,lon:126.21707},to:{lat:6.93227,lon:126.25522},profile:"car"};
  let road=await req("/v1/route",trip);assert.equal(road.status,200,JSON.stringify(road.data));assert.ok(road.data.distanceMeters>=6900&&road.data.distanceMeters<7100);assert.ok(road.data.steps.length>1);
  assert.equal((await req("/v1/route",{...trip,profile:"motorcycle"})).status,200);
+ const concurrent=await Promise.all(Array.from({length:6},(_,i)=>req("/v1/route",{...trip,profile:i%2?"motorcycle":"car"})));assert.ok(concurrent.every(r=>r.status===200&&r.data.status==="ready"));
  assert.equal((await req("/v1/route",{...trip,to:{lat:0,lon:0}})).status,422);
  assert.equal((await req("/v1/route",{...trip,from:{lat:6.95744,lon:126.20773},to:{lat:6.92443,lon:126.28302}})).status,422);
  assert.equal((await req("/v1/route",{...trip,from:{lat:6.95744,lon:126.20773},to:{lat:6.51887,lon:126.216153}})).status,422);
@@ -55,10 +57,10 @@ try{
  const nav=await mf.dispatchFetch(base+"/maps/navigation-lab/");assert.equal(nav.status,200);assert.match(await nav.text(),/lab.mjs\?managed=1/);
  assert.match(nav.headers.get("Permissions-Policy"),/geolocation=\(self\)/);
  const docs=await mf.dispatchFetch(base+"/docs");assert.equal(docs.status,200);assert.match(await docs.text(),/Try request/);
- for(const asset of ["portal.css","portal.js","portal-shell.js","api-guide.js"]) assert.equal((await mf.dispatchFetch(base+"/assets/"+asset)).status,200);
+ for(const asset of ["portal.css","portal.js","portal-shell.js","api-guide.js","service-client.mjs"]) assert.equal((await mf.dispatchFetch(base+"/assets/"+asset)).status,200);
  const jump=await mf.dispatchFetch(base+"/navigation?preset=market",{redirect:"manual"});assert.equal(jump.status,302);assert.match(jump.headers.get("location"),/preset=market/);
  console.log("Unified HTTPS adapter: car/motorcycle route, pending/confirmed/reopened closure route, search/reverse, map manifest and navigation page passed.");
- const driverHealth=await req("/v1/driver/health");assert.equal(driverHealth.status,200);assert.equal(driverHealth.data.access,"private-site");
+ const driverHealth=await req("/v1/driver/health");assert.equal(driverHealth.status,200);assert.equal(driverHealth.data.access,"private-site");assert.equal(driverHealth.data.environment,"standalone-operations");assert.equal(driverHealth.data.status,"ready");
  const catalogRes=await mf.dispatchFetch(base+"/assets/report-catalog.json.gz");assert.equal(catalogRes.status,200);
  const catalogBytes=Buffer.from(await catalogRes.arrayBuffer()),packed=JSON.parse(gunzipSync(catalogBytes)),segments=flattenCatalog(packed);
  assert.equal(createHash("sha256").update(catalogBytes).digest("hex"),catalogRes.headers.get("X-Mati-Catalog-SHA256"));
@@ -72,11 +74,11 @@ try{
  assert.equal((await req("/v1/driver/reports",{...payload,segmentKey:"0"+driverSeg.key})).status,400);
  const outside=Object.entries(packed).flatMap(([way,[,rr]])=>rr.filter(row=>!row[10]).map(row=>way+":"+row[0]+":"+row[1]))[0];
  assert.ok(outside);assert.equal((await req("/v1/driver/reports",{...payload,segmentKey:outside})).status,400);
- let d=await req("/v1/driver/reports",payload);assert.equal(d.status,201);assert.equal(d.data.source,"driver-test");assert.equal(d.data.status,"pending");
+ let d=await req("/v1/driver/reports",payload);assert.equal(d.status,201);assert.equal(d.data.source,"driver");assert.equal(d.data.status,"pending");
  assert.equal((await req("/v1/driver/reports",payload)).status,200);assert.equal((await req("/v1/driver/reports",{...payload,reason:"accident"})).status,409);
  const queue=(await req("/v1/admin/reports")).data.reports;
- assert.equal(queue.filter(r=>r.id===requestId).length,1);assert.equal(queue.find(r=>r.id===requestId).source,"driver-test");
- assert.equal(queue.find(r=>r.id===legacy).source,"operator");assert.equal(queue.find(r=>r.id===legacy).status,"dismissed");
+ assert.equal(queue.filter(r=>r.id===requestId).length,1);assert.equal(queue.find(r=>r.id===requestId).source,"driver");
+ assert.ok(!queue.some(r=>r.id===legacy));assert.equal((await db.prepare("SELECT status FROM reports WHERE id=?").bind(legacy).first()).status,"confirmed");
  assert.equal((await req("/v1/driver/reports/"+legacy)).status,404);
  assert.equal((await req("/v1/route/check",{snapshotSha256:h.data.snapshotSha256,segmentKeys:[driverSeg.key]})).data.rerouteRequired,false);
  assert.equal((await req("/v1/admin/reports/"+requestId+"/review",{decision:"confirm",evidence:"field-verified",reviewAt:Date.now()+3600000})).status,200);
@@ -88,7 +90,7 @@ try{
  const dashboard=await mf.dispatchFetch(base+"/traffic");assert.equal(dashboard.status,200);assert.match(await dashboard.text(),/Road network control/);
  const gz=await mf.dispatchFetch(base+"/assets/mati-osm.json.gz");assert.equal(gz.status,200);assert.equal((await gz.arrayBuffer()).byteLength,890780);
  const driverPage=await mf.dispatchFetch(base+"/driver-report");assert.equal(driverPage.status,200);assert.match(await driverPage.text(),/Report a road incident/);assert.match(driverPage.headers.get("Permissions-Policy"),/geolocation=\(self\)/);assert.match(page.headers.get("Permissions-Policy"),/geolocation=\(\)/);
- const script=await mf.dispatchFetch(base+"/assets/driver-report.js");assert.equal(script.status,200);assert.doesNotMatch(await script.text(),/\/v1\/admin\//);
+ const script=await mf.dispatchFetch(base+"/assets/driver-report.js");assert.equal(script.status,200);const driverScript=await script.text();assert.doesNotMatch(driverScript,/\/v1\/admin\//);assert.match(driverScript,/h.access!=="private-site"/);assert.match(driverScript,/mati-driver-ops-pending-v2/);
  const identity={"oai-authenticated-user-id":"test-driver-a","oai-authenticated-user-email":"driver-a@example.test"};
  const driverApi=async(path,body,who=identity)=>{const r=await mf.dispatchFetch(base+path,{method:body===undefined?"GET":"POST",headers:{...who,...(body===undefined?{}:{"Content-Type":"application/json",Origin:base})},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,data:await r.json()}};
  assert.equal((await driverApi("/v1/access/me")).data.role,"driver");
@@ -108,6 +110,6 @@ try{
  assert.equal((await driverApi("/v1/access/me",undefined,owner)).data.role,"operator");
  assert.equal((await driverApi("/v1/admin/reports/"+id2+"/review",{decision:"dismiss"},owner)).status,200);
  console.log("Driver/operator RBAC and receipt ownership verified against synthetic dispatch identity.");
- console.log("Driver integration passed: additive migration, exact local catalog and GPS selection, owner-private report intake, idempotency, no raw GPS, outside-coverage rejection, pending/confirm/reopen receipt and route checks.");
- console.log("Hosted Worker & real local D1 integration passed: migrations, health, catalog, origin guard, report, confirmation, route check, renew, reopen, traffic validation, freshness metadata, HTML and pinned compressed dataset.");
+ console.log("Driver integration passed: operational tables isolated from legacy records, exact local catalog and GPS selection, owner-private report intake, idempotency, no raw GPS, outside-coverage rejection, pending/confirm/reopen receipt and route checks.");
+ console.log("Operational Worker & real local D1 integration passed: migrations, health, catalog, origin guard, report, confirmation, route check, renew, reopen, traffic validation, freshness metadata, HTML and pinned compressed dataset.");
 }finally{await mf.dispose()}

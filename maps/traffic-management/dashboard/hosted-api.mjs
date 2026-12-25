@@ -1,5 +1,5 @@
-// Hosted adapter of the standalone traffic API. Owner-private test Site only.
-// D1 persists test reports/closures/observations. No Node HTTP server or existing DB.
+// Standalone operational road and incident API; private Site access.
+// New ops_* tables are isolated from historic test records and MatiWheels.
 const SHA="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
 const TTL=900000, MAX_REVIEW=604800000;
 const reasons=new Set(["flooding","landslide","construction","accident","event","other","congestion"]);
@@ -10,7 +10,7 @@ const id=v=>Number.isSafeInteger(v)&&v>0;
 class ApiError extends Error { constructor(status,message){super(message);this.status=status;} }
 const fail=(s,r)=>{throw new ApiError(s,r)};
 const object=(o,ks)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).every(k=>ks.includes(k));
-const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...(status===503?{"Retry-After":"2"}:{})}});
 async function body(r){
   if(r.headers.get("content-type")?.split(";")[0]!=="application/json")fail(415,"json-required");
   const reader=r.body?.getReader();if(!reader)fail(400,"invalid-json");
@@ -40,14 +40,14 @@ function catalogAccess(catalog){
 }
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 const driverReceipt=r=>({id:r.id,segmentKey:r.segmentKey,kind:r.kind,reason:r.reason,status:r.reopenedAt?"reopened":r.status,
-  reportedAt:r.reportedAt,reviewedAt:r.reviewedAt??null,reviewAt:r.reviewAt??null,reopenedAt:r.reopenedAt??null,source:"driver-test",environment:"isolated-testing"});
+  reportedAt:r.reportedAt,reviewedAt:r.reviewedAt??null,reviewAt:r.reviewAt??null,reopenedAt:r.reopenedAt??null,source:"driver",environment:"standalone-operations"});
 const activeSql="kind='closure' AND status='confirmed' AND reopenedAt IS NULL";
 const rows=r=>r.results||[];
 const changes=r=>r.meta?.changes||0;
 export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSearch}={}){
  return async function api(request,env,access){
   const url=new URL(request.url),path=url.pathname,method=request.method,now=clock();
-  if(!env.DB)return json({status:"unavailable",reason:"isolated-db-unavailable"},503);
+  if(!env.DB)return json({status:"unavailable",reason:"operations-db-unavailable"},503);
   // Sites dispatch supplies owner-only authentication, including authorized service access.
   // Browser mutations additionally require same-origin Origin and JSON. No CORS.
   if(method==="POST"&&request.headers.get("origin")!==url.origin)return json({status:"unavailable",reason:"same-origin-required"},403);
@@ -55,38 +55,38 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
   const db=env.DB,stmt=(s,...args)=>db.prepare(s).bind(...args);
   const all=async(s,...args)=>rows(await stmt(s,...args).all());
   const pin=async()=>{
-    const current=await stmt("SELECT snapshot FROM snapshot_pin LIMIT 1").first();
+    const current=await stmt("SELECT snapshot FROM ops_snapshot_pin LIMIT 1").first();
     if(current&&current.snapshot!==SHA)fail(503,"snapshot-mismatch");
-    if(!current) await stmt("INSERT OR IGNORE INTO snapshot_pin(snapshot) VALUES(?)",SHA).run();
+    if(!current) await stmt("INSERT OR IGNORE INTO ops_snapshot_pin(snapshot) VALUES(?)",SHA).run();
   };
   const state=async()=>{
     const [c,t,r]=await db.batch([
-      stmt("SELECT id AS reportId,segmentKey,reason,evidence,reviewedAt AS confirmedAt,reviewAt,reopenedAt FROM reports WHERE "+activeSql+" ORDER BY segmentKey"),
-      stmt("SELECT * FROM traffic WHERE expiresAt>? AND observedAt<=? ORDER BY directedKey",now,now),
-      stmt("SELECT COALESCE(MAX(seq),0) AS revision FROM audit")
+      stmt("SELECT id AS reportId,segmentKey,reason,evidence,reviewedAt AS confirmedAt,reviewAt,reopenedAt FROM ops_reports WHERE "+activeSql+" ORDER BY segmentKey"),
+      stmt("SELECT * FROM ops_traffic WHERE expiresAt>? AND observedAt<=? ORDER BY directedKey",now,now),
+      stmt("SELECT COALESCE(MAX(seq),0) AS revision FROM ops_audit")
     ]);
     const closures=rows(c).map(c=>({...c,state:c.reviewAt<=now?"review-required":"closed"})),traffic=rows(t);
     return {closures,traffic,revision:rows(r)[0].revision};
   };
-  const summary=s=>({revision:s.revision,snapshotSha256:SHA,asOf:now,environment:"isolated-testing",closedSegments:s.closures.length,
+  const summary=s=>({revision:s.revision,snapshotSha256:SHA,asOf:now,environment:"standalone-operations",closedSegments:s.closures.length,
     reviewRequired:s.closures.filter(c=>c.state==="review-required").length,observedDirectedSegments:s.traffic.length,
-    trafficSource:"operator-entered-test-aggregates",realtimeTrafficFeed:false,productionReady:false,
+    trafficSource:"operator-verified-aggregates",realtimeTrafficFeed:false,productionReady:false,fieldValidation:"pending",
     nextTrafficExpiry:s.traffic.reduce((v,t)=>v===null?t.expiresAt:Math.min(v,t.expiresAt),null)});
   const reviewTime=v=>Number.isSafeInteger(v)&&v>now&&v<=now+MAX_REVIEW;
   try {
     await pin();
-    if(path==="/v1/access/me"&&method==="GET")return json({role:access.role,environment:"isolated-testing"});
+    if(path==="/v1/access/me"&&method==="GET")return json({role:access.role,environment:"standalone-operations"});
     if(path==="/v1/health"&&method==="GET"){
-      const s=await state();return json({service:"Mati Maps Unified API",version:"3.0.0",mode:"owner-private-https",routeCalculation:"server-and-device-local",...summary(s)});
+      const s=await state();return json({service:"Mati Maps Unified API",version:"3.1.0",mode:"private-https",routeCalculation:"server-routing-device-guidance",serviceStatus:"operational",...summary(s)});
     }
     if(path==="/v1/admin/reports"&&method==="GET"){
-      const reports=await all("SELECT * FROM reports ORDER BY (status='pending') DESC,reportedAt DESC,id LIMIT 1000");
+      const reports=await all("SELECT * FROM ops_reports ORDER BY (status='pending') DESC,reportedAt DESC,id LIMIT 1000");
       const catalog=catalogAccess(await getCatalog());
       return json({reports:reports.map(({reporterSubject,...r})=>({...r,segment:catalog.lookup(r.segmentKey)}))});
     }
     if(path==="/v1/driver/health"&&method==="GET"){
-      await stmt("SELECT source FROM reports LIMIT 1").first();
-      return json({status:"ready",environment:"isolated-testing",snapshotSha256:SHA,access:"private-site",realtimeTrafficFeed:false});
+      await stmt("SELECT source FROM ops_reports LIMIT 1").first();
+      return json({status:"ready",environment:"standalone-operations",snapshotSha256:SHA,access:"private-site",realtimeTrafficFeed:false});
     }
     if(path==="/v1/driver/reports"&&method==="POST"){
       const q=await body(request),catalog=catalogAccess(await getCatalog());
@@ -95,16 +95,16 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
         !["closure","congestion"].includes(q.kind)||!reasons.has(q.reason)||(q.kind==="congestion")!==(q.reason==="congestion"))fail(400,"invalid-driver-report");
       // Caller-generated opaque request ID gives safe retry after a lost response.
       // The unique report PK and exact-payload checks prevent duplicate writes or replacement.
-      const result=await stmt("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt,source,reporterSubject) SELECT ?,?,?,?,'pending',?,'driver-test',? WHERE (SELECT COUNT(*) FROM reports WHERE status='pending')<1000 ON CONFLICT(id) DO NOTHING",q.requestId,q.segmentKey,q.kind,q.reason,now,access.subject).run();
-      const row=await stmt("SELECT * FROM reports WHERE id=?",q.requestId).first();
+      const result=await stmt("INSERT INTO ops_reports(id,segmentKey,kind,reason,status,reportedAt,source,reporterSubject) SELECT ?,?,?,?,'pending',?,'driver',? WHERE (SELECT COUNT(*) FROM ops_reports WHERE status='pending')<1000 ON CONFLICT(id) DO NOTHING",q.requestId,q.segmentKey,q.kind,q.reason,now,access.subject).run();
+      const row=await stmt("SELECT * FROM ops_reports WHERE id=?",q.requestId).first();
       if(!row)fail(429,"pending-report-limit");
-      if(row.source!=="driver-test"||(access.role!=="operator"&&row.reporterSubject!==access.subject)||row.segmentKey!==q.segmentKey||row.kind!==q.kind||row.reason!==q.reason)fail(409,"request-id-conflict");
+      if(row.source!=="driver"||(access.role!=="operator"&&row.reporterSubject!==access.subject)||row.segmentKey!==q.segmentKey||row.kind!==q.kind||row.reason!==q.reason)fail(409,"request-id-conflict");
       return json({...driverReceipt(row),duplicate:!changes(result)},changes(result)?201:200);
     }
     const receiptMatch=/^\/v1\/driver\/reports\/([a-f0-9-]{36})$/.exec(path);
     if(receiptMatch&&method==="GET"){
       if(!uuid(receiptMatch[1]))fail(400,"invalid-report-id");
-      const row=await stmt("SELECT * FROM reports WHERE id=? AND source='driver-test'",receiptMatch[1]).first();
+      const row=await stmt("SELECT * FROM ops_reports WHERE id=? AND source='driver'",receiptMatch[1]).first();
       if(!row||(access.role!=="operator"&&row.reporterSubject!==access.subject))fail(404,"report-not-found");
       return json(driverReceipt(row));
     }
@@ -148,19 +148,19 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
       if(!globalThis.matiArea.contains([q.lat,q.lon]))fail(422,"outside-mati-service-area");
       return json({...placeSearch().reverseGeocode([q.lat,q.lon]),accessVerified:false,snapshotSha256:SHA});
     }
-    if(path==="/v1/map/manifest"&&method==="GET")return json({version:"3.0.0",snapshotSha256:SHA,snapshot:"2026-12-23T00:24:18Z",profiles,
-      attribution:"© OpenStreetMap contributors",license:"ODbL-1.0",roadData:"/assets/mati-osm.json.gz",coverage:"Mati City, Davao Oriental, Philippines",advisories:"/v1/advisories",productionReady:false});
+    if(path==="/v1/map/manifest"&&method==="GET")return json({version:"3.1.0",snapshotSha256:SHA,snapshot:"2026-12-23T00:24:18Z",profiles,
+      attribution:"© OpenStreetMap contributors",license:"ODbL-1.0",roadData:"/assets/mati-osm.json.gz",coverage:"Mati City, Davao Oriental, Philippines",advisories:"/v1/advisories",productionReady:false,fieldValidation:"pending"});
 
     if(path==="/v1/reports"&&method==="POST"){
       const q=await body(request),catalog=catalogAccess(await getCatalog());
       if(!object(q,["segmentKey","kind","reason"])||!catalog.lookup(q.segmentKey)||!["closure","congestion"].includes(q.kind)||!reasons.has(q.reason)||(q.kind==="congestion")!==(q.reason==="congestion"))fail(400,"invalid-report");
-      const reportId=crypto.randomUUID(),result=await stmt("INSERT INTO reports(id,segmentKey,kind,reason,status,reportedAt) SELECT ?,?,?,?,'pending',? WHERE (SELECT COUNT(*) FROM reports WHERE status='pending')<1000",reportId,q.segmentKey,q.kind,q.reason,now).run();
+      const reportId=crypto.randomUUID(),result=await stmt("INSERT INTO ops_reports(id,segmentKey,kind,reason,status,reportedAt) SELECT ?,?,?,?,'pending',? WHERE (SELECT COUNT(*) FROM ops_reports WHERE status='pending')<1000",reportId,q.segmentKey,q.kind,q.reason,now).run();
       if(!changes(result))fail(429,"pending-report-limit");
       return json({id:reportId,segmentKey:q.segmentKey,status:"pending",revision:(await state()).revision},201);
     }
     let m;
     if(method==="POST"&&(m=/^\/v1\/admin\/reports\/([a-f0-9-]{36})\/review$/.exec(path))){
-      const q=await body(request),r=await stmt("SELECT * FROM reports WHERE id=?",m[1]).first();
+      const q=await body(request),r=await stmt("SELECT * FROM ops_reports WHERE id=?",m[1]).first();
       if(!r)fail(404,"report-not-found");
       if(r.status!=="pending")fail(409,"already-reviewed");
       if(!object(q,["decision","evidence","reviewAt"])||!["confirm","dismiss"].includes(q.decision)||q.decision==="confirm"&&!evidence.has(q.evidence)||q.decision==="dismiss"&&(q.evidence!==undefined||q.reviewAt!==undefined))fail(400,"invalid-review");
@@ -169,7 +169,7 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
       const status=q.decision==="confirm"?"confirmed":"dismissed";
       // The conditional update plus partial unique index atomically rejects duplicate closures.
       let result;
-      try{result=await stmt("UPDATE reports SET status=?,reviewedAt=?,evidence=?,reviewAt=? WHERE id=? AND status='pending'",status,now,q.evidence??null,q.reviewAt??null,m[1]).run();}
+      try{result=await stmt("UPDATE ops_reports SET status=?,reviewedAt=?,evidence=?,reviewAt=? WHERE id=? AND status='pending'",status,now,q.evidence??null,q.reviewAt??null,m[1]).run();}
       catch(e){if(String(e).includes("UNIQUE"))fail(409,"already-closed");throw e;}
       if(!changes(result))fail(409,"already-reviewed");
       return json({id:m[1],status,revision:(await state()).revision});
@@ -177,8 +177,8 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
     if(method==="POST"&&(m=/^\/v1\/admin\/closures\/(\d+:\d+:\d+)\/(renew|reopen)$/.exec(path))){
       const q=await body(request),renew=m[2]==="renew";
       if(!object(q,renew?["evidence","reviewAt"]:["evidence"])||!evidence.has(q.evidence)||renew&&!reviewTime(q.reviewAt))fail(400,"invalid-closure-action");
-      const result=renew?await stmt("UPDATE reports SET reviewAt=?,evidence=?,reviewedAt=? WHERE segmentKey=? AND "+activeSql,q.reviewAt,q.evidence,now,m[1]).run():
-        await stmt("UPDATE reports SET reopenedAt=?,evidence=?,reviewedAt=? WHERE segmentKey=? AND "+activeSql,now,q.evidence,now,m[1]).run();
+      const result=renew?await stmt("UPDATE ops_reports SET reviewAt=?,evidence=?,reviewedAt=? WHERE segmentKey=? AND "+activeSql,q.reviewAt,q.evidence,now,m[1]).run():
+        await stmt("UPDATE ops_reports SET reopenedAt=?,evidence=?,reviewedAt=? WHERE segmentKey=? AND "+activeSql,now,q.evidence,now,m[1]).run();
       if(!changes(result))fail(409,"not-closed");
       return json({segmentKey:m[1],status:renew?"closed":"reopened",revision:(await state()).revision});
     }
@@ -187,7 +187,7 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
       if(!object(q,["profile","wayId","fromNodeId","toNodeId","speedKph","sampleCount","observedAt","evidence"])||!profiles.includes(q.profile)||!id(q.wayId)||!id(q.fromNodeId)||!id(q.toNodeId)||!Number.isFinite(q.speedKph)||q.speedKph<0||q.speedKph>130||!Number.isSafeInteger(q.sampleCount)||q.sampleCount<5||q.sampleCount>100000||!Number.isSafeInteger(q.observedAt)||q.observedAt>now||q.observedAt<=now-TTL||!evidence.has(q.evidence))fail(400,"invalid-aggregate-observation");
       if(!catalogAccess(await getCatalog()).directed(q))fail(400,"unknown-permitted-directed-segment");
       const k=q.profile+":"+q.wayId+":"+q.fromNodeId+":"+q.toNodeId,expiresAt=q.observedAt+TTL;
-      const result=await stmt("INSERT INTO traffic VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(directedKey) DO UPDATE SET speedKph=excluded.speedKph,sampleCount=excluded.sampleCount,observedAt=excluded.observedAt,expiresAt=excluded.expiresAt,evidence=excluded.evidence WHERE excluded.observedAt>traffic.observedAt",k,q.profile,q.wayId,q.fromNodeId,q.toNodeId,q.speedKph,q.sampleCount,q.observedAt,expiresAt,q.evidence).run();
+      const result=await stmt("INSERT INTO ops_traffic VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(directedKey) DO UPDATE SET speedKph=excluded.speedKph,sampleCount=excluded.sampleCount,observedAt=excluded.observedAt,expiresAt=excluded.expiresAt,evidence=excluded.evidence WHERE excluded.observedAt>ops_traffic.observedAt",k,q.profile,q.wayId,q.fromNodeId,q.toNodeId,q.speedKph,q.sampleCount,q.observedAt,expiresAt,q.evidence).run();
       if(!changes(result))fail(409,"observation-not-newer");
       return json({directedKey:k,expiresAt,status:"recorded",revision:(await state()).revision},201);
     }

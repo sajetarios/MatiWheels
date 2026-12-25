@@ -1,3 +1,4 @@
+import {requestJson,ENVIRONMENT} from "/assets/service-client.mjs";
 import {flattenCatalog,nearbySegments,gpsCandidates,roadSearch,midpoint} from "/assets/report-location.mjs";
 const $=id=>document.getElementById(id);
 const SHA="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
@@ -7,7 +8,7 @@ let segments=[],selected=null,candidates=[],focusRoad=null,gpsPoint=null,connect
 let center={lat:6.949,lon:126.234},scale=29,frame=0,drag=null;
 const canvas=$("map"),ctx=canvas.getContext("2d");
 const store={get:k=>{try{return JSON.parse(sessionStorage.getItem(k)||"null")}catch{return null}},set:(k,v)=>{try{if(v===null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,JSON.stringify(v))}catch{}}};
-const pendingKey="mati-driver-pending-v1",receiptKey="mati-driver-receipt-v1",uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
+const pendingKey="mati-driver-ops-pending-v2",receiptKey="mati-driver-ops-receipt-v2",uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 let pending=store.get(pendingKey),lastReceipt=store.get(receiptKey);
 if(!pending||!uuid(pending.requestId)||typeof pending.segmentKey!=="string"||!reasons.includes(pending.reason))pending=null;
 if(!uuid(lastReceipt))lastReceipt=null;
@@ -22,19 +23,16 @@ function controls(){
  $("retry").disabled=!connected||sending;
  $("check-status").disabled=!connected||sending;
 }
-async function api(path,data){
- const res=await fetch(path,{cache:"no-store",credentials:"same-origin",...(data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})});
- let j;try{j=await res.json()}catch{throw Error("Could not read the test service response. Sign in and try again.");}
- if(!res.ok){const e=Error(j.reason||"HTTP "+res.status);e.status=res.status;throw e;}
- return j;
-}
+async function api(path,data){return requestJson(path,data,{timeout:20000,retries:data===undefined?1:0})}
+let healthRun=null;
 async function health(){
- try{
+ if(healthRun)return healthRun;
+ healthRun=(async()=>{try{
   const h=await api("/v1/driver/health");
-  if(h.environment!=="isolated-testing"||h.snapshotSha256!==SHA||h.access!=="owner-private")throw Error("Unexpected test service");
-  connected=true;status("connection","Connected · private test service");
- }catch(e){connected=false;status("connection","Test service unavailable · submissions disabled",true);}
- controls();
+  if(h.environment!==ENVIRONMENT||h.snapshotSha256!==SHA||h.access!=="private-site"||h.status!=="ready")throw Error("Unexpected Mati Maps service");
+  connected=true;status("connection","Connected · private Mati Maps");
+ }catch(e){connected=false;status("connection","Mati Maps unavailable · submissions disabled",true);}
+ controls();})().finally(()=>healthRun=null);return healthRun;
 }
 function optionButton(title,detail,click,pressed){
  const b=document.createElement("button");b.type="button";
@@ -78,7 +76,7 @@ $("search-form").onsubmit=e=>{
  }));
  status("location-message",results.length?"Choose a matching road.":"No matching eligible road. Try another name, barangay, or map selection.",!results.length);renderCandidates();queueDraw();
 };
-document.querySelectorAll("[data-place]").forEach(b=>b.onclick=()=>chooseAt(places[b.dataset.place],"Simulated location: "+b.textContent,120));
+document.querySelectorAll("[data-place]").forEach(b=>b.onclick=()=>chooseAt(places[b.dataset.place],"Selected landmark: "+b.textContent,120));
 $("gps").onclick=()=>{
  if(!loaded||!navigator.geolocation)return;
  if(!isSecureContext){status("location-message","GPS requires an HTTPS page. Use road search instead.",true);return;}
@@ -107,22 +105,22 @@ function showReceipt(r,scroll=false){
  const hadPending=!!pending;lastReceipt=r.id;store.set(receiptKey,lastReceipt);pending=null;store.set(pendingKey,null);
  $("receipt").hidden=false;$("retry").hidden=true;$("new-report").hidden=false;
  $("receipt-heading").textContent=({pending:"Pending review",confirmed:"Report confirmed",dismissed:"Report dismissed",reopened:"Road reopened"})[r.status]||"Report received";
- $("receipt-description").textContent=r.status==="pending"?"The test report is saved and visible in the operator review queue. It does not change any route until verified.":r.status==="confirmed"?(r.kind==="closure"?"Operator confirmed the test closure. Only this test routing service excludes the road.":"Operator confirmed the test congestion report. It does not create a measured traffic speed."):r.status==="reopened"?"Operator reopened the test segment.":"Operator dismissed the test report; no routing restriction was created.";
+ $("receipt-description").textContent=r.status==="pending"?"The report is saved and visible in the operator review queue. It does not change any route until verified.":r.status==="confirmed"?(r.kind==="closure"?"Operator confirmed the verified closure. Only this Mati Maps routing service excludes the road.":"Operator confirmed the congestion report. It does not create a measured traffic speed."):r.status==="reopened"?"Operator reopened the segment.":"Operator dismissed the report; no routing restriction was created.";
  $("receipt-id").textContent="Receipt: "+r.id;status("receipt-message","");
  if(hadPending||scroll)$("confirm").checked=false;controls();if(scroll)$("receipt").scrollIntoView({block:"start",behavior:"smooth"});
 }
 function unknownReceipt(message){
- $("receipt").hidden=false;$("receipt-heading").textContent="Submission not yet confirmed";$("receipt-description").textContent="The test service may have received the report. Check its status or retry the same receipt without creating a duplicate.";
+ $("receipt").hidden=false;$("receipt-heading").textContent="Submission not yet confirmed";$("receipt-description").textContent="The service may have received the report. Check its status or retry the same receipt without creating a duplicate.";
  $("receipt-id").textContent="Receipt: "+pending.requestId;$("retry").hidden=false;$("new-report").hidden=true;
  status("receipt-message",message,true);controls();
 }
 async function submitPending(){
  if(!pending||sending||!connected)return;
- sending=true;controls();status("submit-message","Sending test report…");
+ sending=true;controls();status("submit-message","Sending report…");
  try{
   const r=await api("/v1/driver/reports",pending);
-  if(r.id!==pending.requestId||r.environment!=="isolated-testing")throw Error("Unexpected receipt");
-  status("submit-message","Test report saved. No road is blocked automatically.");showReceipt(r,true);
+  if(r.id!==pending.requestId||r.environment!==ENVIRONMENT)throw Error("Unexpected receipt");
+  status("submit-message","Report saved. No road is blocked automatically.");showReceipt(r,true);
  }catch(e){
   status("submit-message","Not confirmed. "+e.message,true);
   if(e.status===400||e.status===409){pending=null;store.set(pendingKey,null);$("receipt").hidden=true;status("submit-message","Report rejected: "+e.message+". Review the selection and try again.",true);}
@@ -136,7 +134,7 @@ $("incident-form").onsubmit=e=>{
 };
 async function checkReceipt(){
  const id=pending?.requestId||lastReceipt;if(!id||!connected||sending)return;
- try{const r=await api("/v1/driver/reports/"+id);if(r.id!==id||r.environment!=="isolated-testing")throw Error("Unexpected receipt");if(id!==(pending?.requestId||lastReceipt))return;showReceipt(r);}
+ try{const r=await api("/v1/driver/reports/"+id);if(r.id!==id||r.environment!==ENVIRONMENT)throw Error("Unexpected receipt");if(id!==(pending?.requestId||lastReceipt))return;showReceipt(r);}
  catch(e){if(id!==(pending?.requestId||lastReceipt))return;if(pending)unknownReceipt(e.status===404?"No saved receipt found yet. Retry with the same ID.":e.message);else status("receipt-message","Could not refresh status. "+e.message,true);}
 }
 $("retry").onclick=submitPending;$("check-status").onclick=async()=>{await health();await checkReceipt()};
@@ -172,18 +170,20 @@ canvas.addEventListener("pointerup",e=>{if(!drag||drag.id!==e.pointerId)return;c
 canvas.addEventListener("pointercancel",()=>{drag=null});
 new ResizeObserver(queueDraw).observe(canvas);
 (async()=>{
- await health();
+ void health();
  try{
-  const response=await fetch("/assets/report-catalog.json.gz",{cache:"no-store",credentials:"same-origin"});
+  const response=await fetch("/assets/report-catalog.json.gz",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(30000)});
   if(!response.ok||response.headers.get("X-Mati-Road-Snapshot")!==SHA)throw Error("Road snapshot unavailable");
   const bytes=await response.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join("");
   if(digest!==response.headers.get("X-Mati-Catalog-SHA256"))throw Error("Road catalog checksum mismatch");
   const data=JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
-  segments=flattenCatalog(data);loaded=true;status("location-message","Road catalog verified. Search, choose a test area, or use one-time GPS.");queueDraw();
+  segments=flattenCatalog(data);loaded=true;status("location-message","Road catalog verified. Search, choose a mapped area, or use one-time GPS.");queueDraw();
  }catch(e){status("location-message","Road data unavailable: "+e.message,true)}
- controls();
+ controls();await health();
  if(pending){unknownReceipt("Checking for the previously submitted receipt…");await checkReceipt()}
- else if(lastReceipt){$("receipt").hidden=false;$("receipt-heading").textContent="Checking saved receipt";$("receipt-description").textContent="Status is not confirmed until the test API responds.";$("receipt-id").textContent="Receipt: "+lastReceipt;await checkReceipt()}
+ else if(lastReceipt){$("receipt").hidden=false;$("receipt-heading").textContent="Checking saved receipt";$("receipt-description").textContent="Status is not confirmed until the API responds.";$("receipt-id").textContent="Receipt: "+lastReceipt;await checkReceipt()}
 })();
 setInterval(async()=>{if(document.visibilityState==="visible"){await health();if(pending||lastReceipt)await checkReceipt()}},20000);
 document.addEventListener("visibilitychange",()=>{if(document.hidden){epoch++;gpsPoint=null;queueDraw()}else{health().then(checkReceipt);}});
+
+window.addEventListener("online",()=>health().then(checkReceipt));

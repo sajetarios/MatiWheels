@@ -21,5 +21,5 @@ export const createRouteService=(load,area)=>async(q,state,management)=>{
   const observedSegments=route.segments.filter(s=>s.traffic).length;
   return {code:200,data:{...route,caution,management,segmentKeys:[...new Set(route.segments.map(s=>s.segmentKey))],
     traffic:observedSegments?"partial-or-full-operator-observations":"unavailable",etaKind:observedSegments?"operator-observed-traffic-estimate":"static-estimate",
-    trafficCoverage:{observedSegments,totalSegments:route.segments.length},advisory:"Testing only. Known closures excluded; absence of reports does not establish that a road is open."}};
+    trafficCoverage:{observedSegments,totalSegments:route.segments.length},advisory:"Known confirmed closures excluded. Road conditions and entrance access may change; absence of reports does not establish that a road is open."}};
 };

@@ -17,12 +17,17 @@ const point = (p) =>
 let dataset = null;
 const graphs = new Map();
 async function boot() {
-  const response = await fetch(
-    new URL("../road-routing/mati-osm.json.gz", import.meta.url),
-    { cache: "no-store", credentials: MANAGED ? "same-origin" : "omit" },
-  );
-  if (!response.ok) throw Error("Road snapshot unavailable");
-  const bytes = await response.arrayBuffer();
+  const url=new URL("../road-routing/mati-osm.json.gz"+(MANAGED?"?snapshot="+SNAPSHOT_SHA:""), import.meta.url);
+  let bytes;
+  for(let attempt=0;attempt<(MANAGED?2:1);attempt++){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+    try{
+      const response=await fetch(url,{cache:MANAGED?"default":"no-store",credentials:MANAGED?"same-origin":"omit",signal:controller.signal});
+      if(!response.ok)throw Error("Road snapshot unavailable");
+      bytes=await response.arrayBuffer();break;
+    }catch(error){if(!MANAGED||attempt===1)throw error;}
+    finally{clearTimeout(timer)}
+  }
   const hash = Array.from(
     new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
     (c) => c.toString(16).padStart(2, "0"),
@@ -77,6 +82,17 @@ const loading = boot().catch(() => {
 });
 self.onmessage = async ({ data }) => {
   if (data?.type !== "route") return;
+  // Hosted navigation uses the same authoritative API as integrations. Do not build
+  // large duplicate client routing graphs on phones; only road rendering is local.
+  if(MANAGED){
+    try{
+      const {requestJson,ENVIRONMENT,SNAPSHOT}=await import("/assets/service-client.mjs");
+      const result=await requestJson("/v1/route",{from:data.from,to:data.to,profile:data.profile},{timeout:25000,retries:1});
+      if(result.status!=="ready"||result.management?.environment!==ENVIRONMENT||result.management?.snapshotSha256!==SNAPSHOT||!Array.isArray(result.segmentKeys))throw Error("invalid-service-response");
+      postMessage({type:"route",requestId:data.requestId,result});
+    }catch(error){postMessage({type:"route",requestId:data.requestId,result:{status:"unavailable",reason:error.reason||error.message||"routing-unavailable"}})}
+    return;
+  }
   await loading;
   let result = { status: "unavailable", reason: "routing-unavailable" };
   try {
@@ -92,22 +108,7 @@ self.onmessage = async ({ data }) => {
     else {
       if (!graphs.has(profile))
         graphs.set(profile, buildGraph(dataset, profile));
-      let graph=graphs.get(profile), advisory, segmentKey;
-      if(MANAGED){
-        const response=await fetch("/v1/advisories",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000)});
-        if(!response.ok)throw Error("management unavailable");
-        advisory=await response.json();
-        if(advisory.snapshotSha256!==SNAPSHOT_SHA||advisory.environment!=="isolated-testing"||
-           !Number.isSafeInteger(advisory.revision)||!Number.isFinite(advisory.asOf)||Math.abs(Date.now()-advisory.asOf)>60000)throw Error("management unavailable");
-        const overlay=await import("../traffic-management/overlay.mjs");segmentKey=overlay.segmentKey;
-        graph=overlay.applyOverlay(graph,advisory.closures,advisory.traffic.filter(t=>t.expiresAt>Date.now())).graph;
-      }
-      result = calculateRoute(graph, from, to);
-      if(MANAGED&&result.status==="ready"){
-        result.management={revision:advisory.revision,asOf:advisory.asOf,nextTrafficExpiry:advisory.nextTrafficExpiry};
-        result.segmentKeys=[...new Set(result.segments.map(s=>segmentKey(s.wayId,s.fromNodeId,s.toNodeId)))];
-        result.etaKind=advisory.traffic.length?"test-traffic-estimate":"static-estimate";
-      }
+      result = calculateRoute(graphs.get(profile), from, to);
       if (result.status === "ready") {
         const points = result.geometry.coordinates;
         const outsideVertices = points.filter(

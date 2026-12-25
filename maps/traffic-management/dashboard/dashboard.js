@@ -1,21 +1,20 @@
+import {requestJson,ENVIRONMENT} from "/assets/service-client.mjs";
 const $=id=>document.getElementById(id),SHA="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
 const presets={dahican:[{lat:6.95744,lon:126.20773},{lat:6.9239651,lon:126.2788535}],
  market:[{lat:6.95012,lon:126.21707},{lat:6.9568,lon:126.20755}],
  campus:[{lat:6.95012,lon:126.21707},{lat:6.93227,lon:126.25522}],
  cabuaya:[{lat:6.95744,lon:126.20773},{lat:6.51887,lon:126.216153}]};
-let advisories=null,reports=[],roads=[],route=null,ready=false,inFlight=false,seq=0,selection=[],segmentCache=new Map(),reviewAction=null,zoom=1,center=[126.245,6.944],lastFetch=0;
+let advisories=null,reports=[],roads=[],route=null,ready=false,inFlight=false,seq=0,selection=[],segmentCache=new Map(),reviewAction=null,zoom=1,center=[126.245,6.944],lastFetch=0,advisoryReceivedAt=0;
 const fmt=t=>t?new Intl.DateTimeFormat("en-PH",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Manila"}).format(new Date(t)):"—";
 const human=s=>s.replaceAll("-"," ").replace(/^./,c=>c.toUpperCase());
 const safeFeedback=(s,bad=false)=>{$("feedback").textContent=s;$("feedback").classList.toggle("error",bad)};
-async function api(path,data){
- const r=await fetch(path,{cache:"no-store",credentials:"same-origin",...(data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})});
- const j=await r.json();if(!r.ok)throw Error(j.reason||("HTTP "+r.status));return j;
-}
+async function api(path,data){return requestJson(path,data,{timeout:20000,retries:data===undefined?1:0})}
+let refreshRun=0;
 function controls(){
  $("route").disabled=!ready||!advisories||inFlight;
  $("segment").disabled=!selection.length||!advisories;
  $("report-form").querySelector("button").disabled=!advisories||!$("segment").value;
- $("traffic-submit").disabled=!advisories||!$("direction").value;
+ $("traffic-submit").disabled=!advisories||!$("segment").value||!$("direction").value;
 }
 function option(value,label){const el=document.createElement("option");el.value=value;el.textContent=label;return el;}
 function cell(tr,value,cls){let td=document.createElement("td");if(cls){const span=document.createElement("span");span.className=cls;span.textContent=value;td.append(span)}else td.textContent=value;tr.append(td);return td}
@@ -30,7 +29,7 @@ function showRecords(){
  $("pending").textContent=reports.filter(r=>r.status==="pending").length;$("revision").textContent="Revision "+advisories.revision;
  for(const r of reports){
   remember(r.segment);
-  const tr=document.createElement("tr"),td=cell(tr,nameFor(r.segmentKey));const sub=document.createElement("span");sub.className="sub";sub.textContent=(r.source==="driver-test"?"Driver test report":"Operator report")+" · "+r.segmentKey;td.append(sub);
+  const tr=document.createElement("tr"),td=cell(tr,nameFor(r.segmentKey));const sub=document.createElement("span");sub.className="sub";sub.textContent=(r.source==="driver"?"Driver report":"Operator report")+" · "+r.segmentKey;td.append(sub);
   cell(tr,human(r.reason));const closure=closed.get(r.segmentKey),isActive=closure?.reportId===r.id;
   const status=isActive?closure.state:r.reopenedAt?"reopened":r.status;
   cell(tr,human(status),"status "+status);cell(tr,isActive?fmt(closure.reviewAt):"—");const actions=cell(tr,"");const group=document.createElement("div");group.className="rowactions";
@@ -38,24 +37,25 @@ function showRecords(){
   if(isActive){group.append(tbutton("Renew",()=>openReview("renew",r)),tbutton("Reopen",()=>openReview("reopen",r)));}
   actions.append(group);rbody.append(tr);
  }
- if(!reports.length)empty(rbody,"No test reports yet. Calculate a route, select a segment, and submit a test report.");
+ if(!reports.length)empty(rbody,"No reports yet. Calculate a route, select a segment, and submit a report.");
  for(const t of advisories.traffic){
    const tr=document.createElement("tr");const td=cell(tr,t.segment.roadName||("OSM way "+t.wayId));const sub=document.createElement("span");sub.className="sub";sub.textContent=t.fromNodeId+" → "+t.toNodeId;td.append(sub);
    cell(tr,human(t.profile));cell(tr,t.speedKph+" km/h · "+t.sampleCount+" samples");cell(tr,t.closed?"Closed":human(t.level),"status "+(t.closed?"closed":t.level));cell(tr,fmt(t.expiresAt));tbody.append(tr);
  }
- if(!advisories.traffic.length)empty(tbody,"No fresh test traffic observations. Unobserved roads remain unknown.");
+ if(!advisories.traffic.length)empty(tbody,"No fresh traffic observations. Unobserved roads remain unknown.");
 }
 async function refresh({reroute=false}={}){
- try{
+ const generation=++refreshRun;try{
   const [a,r]=await Promise.all([api("/v1/advisories"),api("/v1/admin/reports")]);
-  if(a.snapshotSha256!==SHA||a.environment!=="isolated-testing")throw Error("Unexpected API or snapshot");
+  if(generation!==refreshRun)return;
+  if(a.snapshotSha256!==SHA||a.environment!==ENVIRONMENT)throw Error("Unexpected API or snapshot");
   const changed=advisories&&a.revision!==advisories.revision;
   const expired=advisories&&a.traffic.length!==advisories.traffic.length;
-  advisories=a;reports=r.reports;lastFetch=Date.now();a.closures.forEach(c=>remember(c.segment));a.traffic.forEach(t=>remember(t.segment));
-  $("connection").textContent="Connected · dedicated test database";$("connection").classList.remove("error");
+  advisories=a;reports=r.reports;lastFetch=Date.now();advisoryReceivedAt=performance.now();a.closures.forEach(c=>remember(c.segment));a.traffic.forEach(t=>remember(t.segment));
+  $("connection").textContent="Connected · road operations";$("connection").classList.remove("error");
   showRecords();draw();controls();
   if((reroute||changed||expired)&&ready)calculate();
- }catch(e){advisories=null;route=null;seq++;inFlight=false;$("connection").textContent="API unavailable · routing disabled";$("connection").classList.add("error");for(const key of ["closed","pending","due","observed"])$(key).textContent="—";$("revision").textContent="Revision unavailable";empty($("reports"),"Report data unavailable.");empty($("traffic"),"Traffic data unavailable.");$("route-result").textContent="No route: management data unavailable. "+e.message;draw();controls();safeFeedback(e.message,true);}
+ }catch(e){if(generation!==refreshRun)return;advisories=null;route=null;seq++;inFlight=false;$("connection").textContent="API unavailable · routing disabled";$("connection").classList.add("error");for(const key of ["closed","pending","due","observed"])$(key).textContent="—";$("revision").textContent="Revision unavailable";empty($("reports"),"Report data unavailable.");empty($("traffic"),"Traffic data unavailable.");$("route-result").textContent="No route: management data unavailable. "+e.message;draw();controls();safeFeedback(e.message,true);}
 }
 const worker=new Worker("/assets/route-client.mjs",{type:"module"});
 worker.onmessage=({data:d})=>{
@@ -64,7 +64,7 @@ worker.onmessage=({data:d})=>{
  if(d.type==="route"&&d.id===seq){
    inFlight=false;route=d.result.status==="ready"?d.result:null;
    if(route){const km=(route.distanceMeters/1000).toFixed(2),min=Math.ceil(route.durationSeconds/60),cov=route.trafficCoverage;
-     $("route-result").textContent=km+" km · "+min+" min estimate · "+cov.observedSegments+"/"+cov.totalSegments+" segments with test observations"+(route.caution.previewOnly?" · SIMULATION ONLY: "+route.caution.notes.join(" "):" · Known closures excluded");
+     $("route-result").textContent=km+" km · "+min+" min estimate · "+cov.observedSegments+"/"+cov.totalSegments+" segments with measured observations"+(route.caution.previewOnly?" · PREVIEW ONLY: "+route.caution.notes.join(" "):" · Known closures excluded");
      const items=route.segments.map((s,i)=>({key:s.segmentKey,roadName:s.roadName,wayId:s.wayId,fromNodeId:s.fromNodeId,toNodeId:s.toNodeId,profile:$("profile").value,
        coordinates:[route.geometry.coordinates[i],route.geometry.coordinates[i+1]]}));
      setSegments(items);fitRoute();
@@ -108,21 +108,23 @@ async function chooseSegment(){
 $("segment").onchange=chooseSegment;$("direction").onchange=controls;
 $("lookup").onclick=async()=>{try{const w=$("way").value.trim();if(!/^\d+$/.test(w))throw Error("Enter an OSM way ID");const r=await api("/v1/segments?wayId="+w);setSegments(r.segments);safeFeedback("Found "+r.segments.length+" permitted segments.");}catch(e){safeFeedback(e.message,true)}};
 $("report-form").onsubmit=async e=>{e.preventDefault();const s=selection[Number($("segment").value)];if(!s||$("segment").value==="")return;
- const reason=$("reason").value;try{await api("/v1/reports",{segmentKey:s.key,kind:reason==="congestion"?"congestion":"closure",reason});safeFeedback("Test report submitted; pending review.");await refresh();}catch(e){safeFeedback(e.message,true)}};
-$("traffic-submit").onclick=async()=>{const s=selection[Number($("segment").value)],v=$("direction").value;if(!s||!v)return;const [profile,a,b]=v.split(":");
- try{await api("/v1/admin/traffic",{profile,wayId:s.wayId,fromNodeId:Number(a),toNodeId:Number(b),speedKph:Number($("speed").value),sampleCount:Number($("samples").value),observedAt:Date.now()-1000,evidence:"field-verified"});safeFeedback("Test observation saved for 15 minutes.");await refresh({reroute:true});}catch(e){safeFeedback(e.message,true)}};
+ const reason=$("reason").value;if(!reason)return;try{await api("/v1/reports",{segmentKey:s.key,kind:reason==="congestion"?"congestion":"closure",reason});safeFeedback("Report submitted; pending review.");await refresh();}catch(e){safeFeedback(e.message,true)}};
+$("traffic-submit").onclick=async()=>{const s=selection[Number($("segment").value)],v=$("direction").value;if(!s||!v)return;
+ if(!$("traffic-verified").checked||!$("traffic-evidence").value||!$("speed").value||!$("samples").value||!$("age-minutes").value||!Number.isInteger(Number($("age-minutes").value))||Number($("age-minutes").value)<0||Number($("age-minutes").value)>14){safeFeedback("Enter actual speed, sample count, measurement age, source and confirm measurements.",true);return;}const [profile,a,b]=v.split(":");
+ try{await api("/v1/admin/traffic",{profile,wayId:s.wayId,fromNodeId:Number(a),toNodeId:Number(b),speedKph:Number($("speed").value),sampleCount:Number($("samples").value),observedAt:Math.floor(advisories.asOf+Math.max(0,performance.now()-advisoryReceivedAt)-Number($("age-minutes").value)*60000-1000),evidence:$("traffic-evidence").value});$("traffic-verified").checked=false;$("speed").value="";$("samples").value="";$("traffic-evidence").value="";$("age-minutes").value="";safeFeedback("Observation saved for 15 minutes.");await refresh({reroute:true});}catch(e){safeFeedback(e.message,true)}};
 function openReview(action,r){
- reviewAction={action,r};$("dialog-title").textContent=human(action)+" test "+(action==="confirm"||action==="dismiss"?"report":"closure");
- $("dialog-message").textContent=nameFor(r.segmentKey)+" · "+r.segmentKey+" · Isolated test record only.";
+ reviewAction={action,r};$("dialog-title").textContent=human(action)+" "+(action==="confirm"||action==="dismiss"?"report":"closure");
+ $("dialog-message").textContent=nameFor(r.segmentKey)+" · "+r.segmentKey+" · Confirm only independently verified conditions.";
  $("review-time").hidden=!(action==="renew"||action==="confirm"&&r.kind==="closure");
- $("evidence").disabled=action==="dismiss";$("review-dialog").showModal();
+ $("evidence").disabled=action==="dismiss";$("evidence").value="";$("verified").checked=false;$("verified").disabled=action==="dismiss";$("evidence-check").hidden=action==="dismiss";$("review-dialog").showModal();
 }
 $("cancel").onclick=()=>$("review-dialog").close();
 $("review-form").onsubmit=async e=>{e.preventDefault();if(!reviewAction)return;const {action,r}=reviewAction;
- const evidence=$("evidence").value,reviewAt=Date.now()+Number($("hours").value)*3600000-1000;
+ if(action!=="dismiss"&&(!$("verified").checked||!$("evidence").value)){safeFeedback("Verify actual road conditions and select the source first.",true);return;}
+ const evidence=$("evidence").value,reviewAt=Math.floor((advisories?.asOf??Date.now())+Math.max(0,performance.now()-advisoryReceivedAt)+Number($("hours").value)*3600000-1000);
  let path,data;if(action==="confirm"||action==="dismiss"){path="/v1/admin/reports/"+r.id+"/review";data={decision:action};if(action==="confirm"){data.evidence=evidence;if(r.kind==="closure")data.reviewAt=reviewAt;}}
  else{path="/v1/admin/closures/"+r.segmentKey+"/"+action;data={evidence};if(action==="renew")data.reviewAt=reviewAt;}
- try{await api(path,data);$("review-dialog").close();safeFeedback("Test action saved: "+action+".");await refresh({reroute:true});}catch(err){$("review-dialog").close();safeFeedback(err.message,true)}};
+ try{await api(path,data);$("review-dialog").close();safeFeedback("Decision saved: "+action+".");await refresh({reroute:true});}catch(err){$("review-dialog").close();safeFeedback(err.message,true)}};
 $("refresh").onclick=()=>refresh({reroute:true});$("route").onclick=async()=>{await refresh();if(advisories)calculate();};
 $("preset").onchange=()=>{route=null;setSegments([]);draw();if(ready&&advisories)calculate()};$("profile").onchange=$("preset").onchange;
 const canvas=$("map"),ctx=canvas.getContext("2d"),project=(lon,lat,W,H)=>[W/2+(lon-center[0])*zoom*W/.115,H/2-(lat-center[1])*zoom*W/.115];

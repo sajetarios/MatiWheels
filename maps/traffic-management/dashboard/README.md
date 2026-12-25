@@ -94,3 +94,7 @@ reporter authorization design that prevents access to privileged endpoints.
   GPS permissions and signed-in mobile field tests remain to be performed.
 
 The standalone hosted home portal is at `/`, and the operator-only dashboard is at `/traffic`. Shared navigation links the route planner, incident reporting and API guide.
+
+## Operational release 3.1.0
+
+The managed standalone dashboard now uses migration 0003 (`ops_*` tables), a production-style incident review interface requiring actual evidence, and the authoritative route API. Older descriptions above refer to the archived pilot. Old simulated records are preserved but never used in operational routing. Do not perform synthetic writes on the live service. Exercise write workflows in a disposable local database.

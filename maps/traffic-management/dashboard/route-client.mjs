@@ -1,11 +1,9 @@
-import {buildGraph,calculateRoute,profiles} from "/assets/router.mjs";
-import {applyOverlay,segmentKey,directedKey} from "/assets/overlay.mjs";
-import {routeCaution} from "/assets/access-waypoints.mjs";
+import {profiles} from "/assets/router.mjs";
 import "/assets/coverage.js";
 const SHA="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
-let dataset,graph,profile;
+let dataset;
 const loading=(async()=>{
-  const res=await fetch("/assets/mati-osm.json.gz",{cache:"no-store"});
+  const res=await fetch("/assets/mati-osm.json.gz?snapshot="+SHA,{cache:"default"});
   if(!res.ok)throw Error("Road snapshot unavailable");
   const bytes=await res.arrayBuffer(),hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("");
   if(hash!==SHA)throw Error("Road snapshot mismatch");
@@ -22,23 +20,10 @@ self.onmessage=async({data:d})=>{
   if(d?.type!=="route")return;
   await loading;
   try {
-    if(!dataset||!profiles.includes(d.profile)||d.advisories?.snapshotSha256!==SHA||d.advisories.environment!=="isolated-testing")throw Error("Verified management snapshot unavailable");
-    if(![d.from,d.to].every(p=>matiArea.contains([p.lat,p.lon])))throw Error("Outside Mati coverage");
-    if(profile!==d.profile){graph=null;profile=null;graph=buildGraph(dataset,d.profile);profile=d.profile;}
-    const now=Date.now(),a=d.advisories;
-    const overlay=applyOverlay(graph,a.closures,a.traffic.filter(t=>t.expiresAt>now));
-    const r=calculateRoute(overlay.graph,d.from,d.to);
-    if(r.status==="ready"){
-      r.coverage={leavesMati:r.geometry.coordinates.some(([lon,lat])=>!matiArea.contains([lat,lon]))};
-      r.caution=routeCaution(r,[{point:d.from},{point:d.to}]);
-      for(const s of r.segments){
-        s.segmentKey=segmentKey(s.wayId,s.fromNodeId,s.toNodeId);
-        s.traffic=overlay.trafficByEdge.get(directedKey(d.profile,s.wayId,s.fromNodeId,s.toNodeId))||null;
-      }
-      r.segmentKeys=[...new Set(r.segments.map(s=>s.segmentKey))];
-      r.trafficCoverage={observedSegments:r.segments.filter(s=>s.traffic).length,totalSegments:r.segments.length};
-      r.managementRevision=a.revision;
-    }
+    const {requestJson,ENVIRONMENT}=await import("/assets/service-client.mjs");
+    if(!dataset||!profiles.includes(d.profile)||d.advisories?.snapshotSha256!==SHA||d.advisories.environment!==ENVIRONMENT)throw Error("Verified management snapshot unavailable");
+    const r=await requestJson("/v1/route",{from:d.from,to:d.to,profile:d.profile},{timeout:25000,retries:1});
+    if(r.status!=="ready"||r.management?.snapshotSha256!==SHA||r.management?.environment!==ENVIRONMENT)throw Error("Unexpected route response");
     postMessage({type:"route",id:d.id,result:r});
   }catch(e){postMessage({type:"route",id:d.id,result:{status:"unavailable",reason:e.message}})}
 };

@@ -1,18 +1,18 @@
+import {requestJson,ENVIRONMENT,SNAPSHOT} from "./service-client.mjs";
 import {rolePromise} from "./portal-shell.js";
 const $=id=>document.getElementById(id);
-rolePromise.then(role=>{$("role-status").textContent=role==="operator"?"Operator access · private test database":"Driver access · private test database"}).catch(()=>{$("role-status").textContent="Access could not be checked. Refresh or sign in again."});
+rolePromise.then(role=>{$("role-status").textContent=role==="operator"?"Operator access · private road operations":"Driver access · private road operations"}).catch(()=>{$("role-status").textContent="Access could not be checked. Refresh or sign in again."});
 (async()=>{
  try{
- const res=await fetch("/v1/health",{cache:"no-store",signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error("unavailable");
- const h=await res.json();if(h.environment!=="isolated-testing")throw Error("unexpected service");
- $("service-status").textContent="Test API connected";$("service-dot").classList.add("connected");
+ const h=await requestJson("/v1/health",undefined,{timeout:12000,retries:1});if(h.environment!==ENVIRONMENT)throw Error("unexpected service");
+ $("service-status").textContent="Mati Maps connected";$("service-dot").classList.add("connected");
  $("closure-count").textContent=String(h.closedSegments);$("traffic-count").textContent=String(h.observedDirectedSegments);$("api-version").textContent=h.version;
  }catch{$("service-status").textContent="API unavailable";$("service-dot").classList.add("failed")}
 })();
 (async()=>{
  // Use actual same-origin OSM geometry, not a decorative mock map.
  const canvas=$("overview-map");try{
- const r=await fetch("/assets/mati-osm.json.gz",{cache:"no-store",signal:AbortSignal.timeout(18000)});if(!r.ok)throw Error();
+ const r=await fetch("/assets/mati-osm.json.gz?snapshot="+SNAPSHOT,{cache:"default",signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error();
  const bytes=await r.arrayBuffer(),sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
  if(sha!=="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35")throw Error();
  const data=JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
