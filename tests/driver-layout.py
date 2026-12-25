@@ -208,6 +208,7 @@ def run(playwright):
             target_is_clear(page, "#startGps", scroll=True)
             page.locator("#driverGrip").click()
             refresh(online)
+            page.locator("#driverGrip").click()
             page.locator("#driverOptions > summary").click()
             target_is_clear(page, "#emailReminderBanner .mwRemPrimary", scroll=True)
             target_is_clear(page, "#driverBalance", scroll=True)

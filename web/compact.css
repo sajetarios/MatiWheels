@@ -242,3 +242,31 @@ body.mw-driver-home #driverGrip > :is([data-mw-compact-label], [data-mw-compact-
   html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #dock svg { width: 20px; height: 20px; }
   html[data-role=driver] body.mw-driver-home.mw-driver-navigation.mw-compact-trip-overlay #dock button { gap: 2px; padding-block: 2px; }
 }
+@media(max-width:599px),(max-width:899px) and (orientation:portrait){
+html[data-role=driver] body.mw-driver-home #app[data-driver-stage="0"]:not([hidden]){
+--driver-dock:calc(56px + env(safe-area-inset-bottom));
+--driver-top:calc(60px + env(safe-area-inset-top));
+& #driverTop{top:calc(4px + env(safe-area-inset-top));left:6px;right:58px;padding:3px 4px 3px 4px;min-height:52px;justify-content:flex-end;border-radius:16px}
+& :is(#driverBrand,.driverEarningsScope){display:none}
+& #driverEarnings{min-width:0;padding:0 3px}
+& #driverEarnings strong{font-size:16px}
+& #driverStatusRow{top:calc(8px + env(safe-area-inset-top));left:16px;z-index:1201;height:44px;max-width:calc(100vw - 220px)}
+& #driverStatus{background:none;box-shadow:none;border:0;padding:0;font-size:12px}
+& #conn{display:none}
+& #safetyShield{top:calc(8px + env(safe-area-inset-top));right:10px;width:44px;height:44px;min-width:44px;min-height:44px}
+& #nearbyDrivers{top:calc(64px + env(safe-area-inset-top));left:10px}
+& #nearbyDrivers[data-state=error] [data-nearby-short]{font-size:0}
+& #nearbyDrivers[data-state=error] [data-nearby-short]::after{content:"Nearby unavailable";font-size:12px}
+& #driverPanel{border-radius:16px 16px 0 0}
+& #driverGrip{height:44px;color:#e3ecd9;font-size:14px}
+& #driverGrip span{display:none}
+& #driverGrip::before{content:"Hide details  ⌄"}
+& #driverPanel:not([data-expanded=true]){display:grid;grid-template-columns:40% 1fr;align-items:center;padding:5px}
+& #driverPanel:not([data-expanded=true]) #driverScroll{display:none}
+& #driverPanel:not([data-expanded=true]) #driverGrip::before{content:"Availability  ⌃"}
+& #driverActions{padding:0;border:0}
+& #driverActions #go{min-height:46px;padding:8px}
+& #dock{min-height:56px;padding-top:2px}
+& #dock button{min-height:46px;padding-block:2px}
+& #dock svg{width:20px;height:20px}
+}}
