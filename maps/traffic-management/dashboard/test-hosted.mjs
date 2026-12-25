@@ -16,7 +16,12 @@ try{
  for(const sql of readFileSync(site+"/drizzle/0002_reporter_access.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
  for(const sql of readFileSync(site+"/drizzle/0003_operational_records.sql","utf8").split("--> statement-breakpoint"))if(sql.trim())await db.prepare(sql.trim()).run();
  const base="https://test.invalid",req=async(path,data,origin=base)=>{const r=await mf.dispatchFetch(base+path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json",Origin:origin},body:JSON.stringify(data)});return {status:r.status,data:await r.json()}};
- let h=await req("/v1/health");assert.equal(h.status,200);assert.equal(h.data.serviceStatus,"operational");assert.equal(h.data.version,"3.1.0");assert.equal(h.data.productionReady,false);assert.equal(h.data.environment,"standalone-operations");
+ let h=await req("/v1/health");assert.equal(h.status,200);assert.equal(h.data.serviceStatus,"operational");assert.equal(h.data.version,"3.2.0");assert.equal(h.data.productionReady,false);assert.equal(h.data.environment,"standalone-operations");
+ const readiness=await req("/v1/integration/status");assert.equal(readiness.status,200);assert.equal(readiness.data.planningReady,true);assert.equal(readiness.data.fleetReady,false);assert.equal(readiness.data.gates.length,6);
+ assert.equal((await req("/v1/fleet/route",{})).status,409);
+ assert.equal((await req("/v1/fleet/route",{},"https://malicious.invalid")).status,403);
+ const accessPoints=await req("/v1/access/waypoints");assert.equal(accessPoints.status,200);assert.equal(accessPoints.data.waypoints.length,4);assert.ok(accessPoints.data.waypoints.every(w=>w.accessVerified===false&&w.stopVerified===false));
+ assert.equal(accessPoints.data.waypoints.find(w=>w.id==="wp:cabuaya").status,"preview-only");
  let a=await req("/v1/advisories");assert.equal(a.status,200);assert.equal(a.data.closedSegments,0);
  const s=(await req("/v1/segments?wayId=159475229")).data.segments[0];assert.ok(s?.key);const reason={segmentKey:s.key,kind:"closure",reason:"construction"};
  assert.equal((await req("/v1/reports",reason,"https://malicious.invalid")).status,403);
@@ -41,7 +46,7 @@ try{
  assert.equal((await req("/v1/route",{...trip,from:{lat:6.95744,lon:126.20773},to:{lat:6.92443,lon:126.28302}})).status,422);
  assert.equal((await req("/v1/route",{...trip,from:{lat:6.95744,lon:126.20773},to:{lat:6.51887,lon:126.216153}})).status,422);
  const droute=await req("/v1/route",{...trip,from:{lat:6.95744,lon:126.20773},to:{lat:6.9239651,lon:126.2788535}});
- assert.equal(droute.status,200);assert.equal(droute.data.caution.previewOnly,false);
+ assert.equal(droute.status,200);assert.equal(droute.data.caution.previewOnly,false);assert.ok(droute.data.caution.notes.some(n=>n.includes("not a stopping place")));
  const key=road.data.segmentKeys[Math.floor(road.data.segmentKeys.length/2)];
  const testClosure=await req("/v1/driver/reports",{requestId:randomUUID(),segmentKey:key,kind:"closure",reason:"construction"});
  assert.equal(testClosure.status,201);
@@ -56,6 +61,8 @@ try{
  assert.equal((await req("/v1/map/manifest")).data.snapshotSha256,h.data.snapshotSha256);
  const nav=await mf.dispatchFetch(base+"/maps/navigation-lab/");assert.equal(nav.status,200);assert.match(await nav.text(),/lab.mjs\?managed=1/);
  assert.match(nav.headers.get("Permissions-Policy"),/geolocation=\(self\)/);
+ const field=await mf.dispatchFetch(base+"/maps/navigation-lab/field.html");assert.equal(field.status,200);assert.match(await field.text(),/lab.mjs\?managed=1&field=1/);assert.match(field.headers.get("Permissions-Policy"),/geolocation=\(self\)/);
+ const verification=await mf.dispatchFetch(base+"/verification");assert.equal(verification.status,200);assert.match(await verification.text(),/Release verification/);
  const docs=await mf.dispatchFetch(base+"/docs");assert.equal(docs.status,200);assert.match(await docs.text(),/Try request/);
  for(const asset of ["portal.css","portal.js","portal-shell.js","api-guide.js","service-client.mjs"]) assert.equal((await mf.dispatchFetch(base+"/assets/"+asset)).status,200);
  const jump=await mf.dispatchFetch(base+"/navigation?preset=market",{redirect:"manual"});assert.equal(jump.status,302);assert.match(jump.headers.get("location"),/preset=market/);
@@ -99,6 +106,8 @@ try{
  assert.equal((await mf.dispatchFetch(base+"/",{headers:identity})).status,200);
  assert.equal((await mf.dispatchFetch(base+"/traffic",{headers:identity})).status,403);
  assert.equal((await mf.dispatchFetch(base+"/traffic/",{headers:identity})).status,403);
+ assert.equal((await mf.dispatchFetch(base+"/verification",{headers:identity})).status,403);
+ assert.equal((await mf.dispatchFetch(base+"/maps/navigation-lab/field.html",{headers:identity})).status,403);
  const id2=randomUUID(),p2={...payload,requestId:id2};
  assert.equal((await driverApi("/v1/driver/reports",p2)).status,201);
  assert.equal((await driverApi("/v1/driver/reports/"+id2)).status,200);

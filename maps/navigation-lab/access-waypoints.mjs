@@ -61,7 +61,6 @@ function matchedWaypoint(endpoint) {
   return (
     Object.values(ACCESS_WAYPOINTS).find(
       (w) =>
-        w.previewOnly &&
         p &&
         Math.abs(w.point.lat - p.lat) <= 0.000001 &&
         Math.abs(w.point.lon - p.lon) <= 0.000001,

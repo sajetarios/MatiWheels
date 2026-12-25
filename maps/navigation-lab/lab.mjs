@@ -14,6 +14,8 @@ import {
 } from "./field-report.mjs";
 import { classifyDeviceFix, isUsableDeviceFix, deviceFixExpired } from "./gps-quality.mjs";
 const MANAGED=new URL(import.meta.url).searchParams.has("managed");
+const FIELD_MODE=MANAGED&&new URL(import.meta.url).searchParams.has("field");
+const release=FIELD_MODE?await import("/assets/release-readiness.mjs"):null;
 const client=MANAGED?import("/assets/service-client.mjs"):null;
 const $ = (id) => document.getElementById(id);
 const rows = globalThis.matiLocations;
@@ -136,8 +138,8 @@ function updateCaution() {
 }
 function fieldStatus() {
   $("field-device").disabled = fieldRecording;
-  $("field-scenario").disabled = fieldRecording;
-  $("field-start").disabled = fieldRecording;
+  $("field-scenario").disabled = FIELD_MODE||fieldRecording;
+  $("field-start").disabled = fieldRecording||(FIELD_MODE&&(mode==="live"||!route||!advisoryReady||busy||activeCaution().previewOnly||!["market","baywalk-campus"].includes($("preset").value)));
   $("field-stop").disabled = !fieldRecording;
   $("field-download").disabled = fieldRecording || !fieldReport;
   $("field-checks").hidden = !fieldReport;
@@ -146,6 +148,7 @@ function fieldStatus() {
     : "Not recording. Only live GPS fixes count.";
 }
 function startField() {
+  if(FIELD_MODE&&(!route||!advisoryReady||busy||mode==="live"||!["market","baywalk-campus"].includes($("preset").value)||!["android-chrome","iphone-safari"].includes($("field-device").value))){$("field-status").textContent="Select and calculate a familiar city journey. Stop navigation, then start the report before starting navigation.";return;}
   if (activeCaution().previewOnly) {
     $("field-status").textContent =
       "This route is simulation-only and cannot be a road test.";
@@ -153,9 +156,10 @@ function startField() {
   }
   fieldReport = startFieldReport(
     $("field-device").value,
-    $("field-scenario").value,
+    FIELD_MODE?$("preset").value:$("field-scenario").value,
     document.querySelector('input[name="profile"]:checked').value,
   );
+  if(FIELD_MODE){const {VERSION,SNAPSHOT}=release;Object.assign(fieldReport,{release:VERSION,snapshotSha256:SNAPSHOT,capture:"operator-supervised-self-reported"});}
   fieldRecording = true;
   for (const select of $("field-checks").querySelectorAll("select"))
     select.value = "not-tested";
@@ -174,7 +178,7 @@ function downloadField() {
   );
   const a = document.createElement("a");
   a.href = url;
-  a.download = "mati-navigation-field-report.json";
+  a.download = FIELD_MODE?"mati-gps-"+fieldReport.device+".json":"mati-navigation-field-report.json";
   document.body.append(a);
   a.click();
   a.remove();
@@ -439,6 +443,7 @@ function invalidate(preserveReport = false) {
   );
 }
 function refreshControls() {
+  if(FIELD_MODE){$("field-scenario").value=$("preset").value;fieldStatus();}
   const hasRoute = !!route && !busy,
     running = mode === "simulation" && simTimer !== null,
     gps = mode === "live",
@@ -896,6 +901,7 @@ function fatal(messageText) {
 }
 fillPlaces();
 setupPlaceSearch();
+if(FIELD_MODE){const d=new URLSearchParams(location.search).get("device");if(["android-chrome","iphone-safari"].includes(d))$("field-device").value=d;$("field-scenario").disabled=true;}
 const requestedPreset=MANAGED?new URLSearchParams(location.search).get("preset"):null;
 const firstPreset=presets.has(requestedPreset)?requestedPreset:MANAGED?"custom":"baywalk-campus";
 $("preset").value=firstPreset;

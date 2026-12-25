@@ -11,4 +11,4 @@ export async function resolveAccess(request,env){
   const subject=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(user))),n=>n.toString(16).padStart(2,"0")).join("");
   return {role,subject};
 }
-export const operatorPath = path => path==="/traffic"||path==="/traffic/"||path.startsWith("/v1/admin/")||path==="/v1/reports";
+export const operatorPath = path => path==="/verification"||path==="/verification/"||path==="/maps/navigation-lab/field.html"||path==="/traffic"||path==="/traffic/"||path.startsWith("/v1/admin/")||path==="/v1/reports";

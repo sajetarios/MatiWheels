@@ -51,13 +51,15 @@ for(const file of ["index.html","lab.css","lab.mjs","road-map.mjs","route-worker
 }
 assetMap["/maps/road-routing/guidance.mjs"]=["text/javascript; charset=utf-8",resolve(root,"maps/road-routing/guidance.mjs")];
 assetMap["/web/locations.js"]=["text/javascript; charset=utf-8",resolve(root,"web/locations.js")];
+assetMap["/verification"]=["text/html; charset=utf-8",resolve(root,"maps/standalone/verification.html")];
 assetMap["/docs"]=["text/html; charset=utf-8",resolve(root,"maps/standalone/api-docs.html")];
-for(const file of ["portal.css","portal.js","portal-shell.js","api-guide.js","service-client.mjs"]) assetMap["/assets/"+file]=[file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8",resolve(root,"maps/standalone",file)];
+for(const file of ["portal.css","portal.js","portal-shell.js","api-guide.js","service-client.mjs","verification.js","release-readiness.mjs","integration-client.mjs"]) assetMap["/assets/"+file]=[file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8",resolve(root,"maps/standalone",file)];
 const assets=Object.fromEntries(Object.entries(assetMap).map(([u,[mime,f]])=>[u,[mime,readFileSync(f).toString("base64")]]));
 const withShell=(path,source,active,extra="")=>{assets[path]=["text/html; charset=utf-8",Buffer.from(useShell(source,active,extra)).toString("base64")]};
-for(const [path,active,extra] of [["/","home",""],["/traffic","traffic",'<button id="refresh" class="quiet">Refresh</button>'],["/driver-report","report",""],["/docs","docs",""]])withShell(path,readFileSync(assetMap[path][1],"utf8"),active,extra);
+for(const [path,active,extra] of [["/","home",""],["/traffic","traffic",'<button id="refresh" class="quiet">Refresh</button>'],["/driver-report","report",""],["/docs","docs",""],["/verification","verification",""]])withShell(path,readFileSync(assetMap[path][1],"utf8"),active,extra);
 const nav=readFileSync(resolve(root,"maps/navigation-lab/index.html"),"utf8").replace('src="./lab.mjs"','src="./lab.mjs?managed=1"').replace("Static ETA","Estimated time").replace("No live traffic or verified driveway access.","Estimates use available road information. Unreported conditions are unknown.").replace("Location is off. Positions stay in this tab.","Location is off. Live GPS remains on your device. Selected route endpoints are sent only when you calculate.").replace("Mati Maps · Navigation Lab","Mati Maps · Navigation").replace("Test journey","Suggested journeys").replace("Custom journey","Choose start and destination").replace("Dahican Beach — original pin check","Dahican Beach — original pin, access unverified").replace("Cabuaya — original school pin check","Cabuaya — school, connected access unverified").replaceAll("(simulation only)","(preview only)").replace("Navigation test","Directions").replace("Live GPS test","Live navigation").replace("Enable GPS","Start navigation").replace("Stop GPS","Stop navigation").replace("Use GPS fix","Use my location").replace(/Development only · No production navigation, dispatch, fares or\s+tracking/,"Independent Mati Maps · Follow signs and verify actual road access").replace('<div class="test-controls">','<div class="test-controls" hidden>').replace('class="field-section test-controls"','class="field-section test-controls" hidden').replace('<button class="secondary" id="gps-start"','<button class="primary" id="gps-start"');
 withShell("/maps/navigation-lab/index.html",nav,"navigation",'<span id="data-status" class="data-status" role="status">Loading local roads…</span>');
+withShell("/maps/navigation-lab/field.html",nav.replace('src="./lab.mjs?managed=1"','src="./lab.mjs?managed=1&field=1"').replace('class="field-section test-controls" hidden','class="field-section test-controls"').replace('<details id="field-details">','<details id="field-details" open>').replace("Mati Maps · Navigation","Mati Maps · Device verification"),"verification",'<span id="data-status" class="data-status" role="status">Loading local roads…</span>');
 const require=createRequire(import.meta.url),{buildSync}=require(process.env.MATI_ESBUILD_PATH||"esbuild");
 const packedBytes=gzipSync(Buffer.from(JSON.stringify(catalog)),{level:9});
 const packed=packedBytes.toString("base64"),catalogSha=createHash("sha256").update(packedBytes).digest("hex");
@@ -84,9 +86,10 @@ async function getCatalog(){
 const api=createHostedApi(getCatalog,{routeService,placeSearch});
 export default {async fetch(request,env){
  const url=new URL(request.url);let path=url.pathname;
+ if(path==="/field-navigation"){const destination=new URL("/maps/navigation-lab/field.html",request.url);destination.search=url.search;return Response.redirect(destination,302);}
  if(path==="/navigation"||path==="/maps/navigation-lab"){const destination=new URL("/maps/navigation-lab/",request.url);destination.search=url.search;return Response.redirect(destination,302);}
  if(path==="/maps/navigation-lab/")path="/maps/navigation-lab/index.html";
- const aliases={"/index.html":"/","/traffic/":"/traffic","/maps/road-routing/router.mjs":"/assets/router.mjs","/maps/road-routing/mati-osm.json.gz":"/assets/mati-osm.json.gz","/maps/traffic-management/overlay.mjs":"/assets/overlay.mjs","/web/coverage.js":"/assets/coverage.js"};
+ const aliases={"/index.html":"/","/verification/":"/verification","/traffic/":"/traffic","/maps/road-routing/router.mjs":"/assets/router.mjs","/maps/road-routing/mati-osm.json.gz":"/assets/mati-osm.json.gz","/maps/traffic-management/overlay.mjs":"/assets/overlay.mjs","/web/coverage.js":"/assets/coverage.js"};
  path=aliases[path]||path;
  const access=await resolveAccess(request,env);
  if(access.role==="unconfigured"||access.role==="denied")return new Response("Access unavailable",{status:403});
@@ -98,7 +101,7 @@ export default {async fetch(request,env){
  const asset=Object.hasOwn(ASSETS,path)?ASSETS[path]:null;
  if(!asset||request.method!=="GET")return new Response("Not found",{status:404});
  return new Response(decode(asset[1]),{headers:{"Content-Type":asset[0],"Cache-Control":path==="/assets/mati-osm.json.gz"&&url.searchParams.get("snapshot")===SHA?"private, max-age=86400":"no-store","X-Content-Type-Options":"nosniff",
-  "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'","Permissions-Policy":(path==="/driver-report"||path==="/maps/navigation-lab/index.html")?"geolocation=(self), camera=(), microphone=()":"geolocation=(), camera=(), microphone=()"}});
+  "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'","Permissions-Policy":(path==="/driver-report"||path==="/maps/navigation-lab/index.html"||path==="/maps/navigation-lab/field.html")?"geolocation=(self), camera=(), microphone=()":"geolocation=(), camera=(), microphone=()"}});
 }};
 `;
 const server=buildSync({stdin:{contents:entry,resolveDir:root,sourcefile:"mati-standalone-entry.mjs"},bundle:true,format:"esm",platform:"browser",target:"es2022",write:false,minify:true}).outputFiles[0].text;

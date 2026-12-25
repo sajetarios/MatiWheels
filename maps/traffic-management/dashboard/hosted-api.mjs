@@ -1,6 +1,7 @@
 // Standalone operational road and incident API; private Site access.
 // New ops_* tables are isolated from historic test records and MatiWheels.
-const SHA="68622311372b9f0cf7e683157a7170311626fca38e0fb8218f269ea8119f4f35";
+import {VERSION, SNAPSHOT as SHA, integrationStatus} from "../../standalone/release-readiness.mjs";
+import {ACCESS_WAYPOINTS} from "../../navigation-lab/access-waypoints.mjs";
 const TTL=900000, MAX_REVIEW=604800000;
 const reasons=new Set(["flooding","landslide","construction","accident","event","other","congestion"]);
 const evidence=new Set(["official-notice","field-verified"]);
@@ -76,8 +77,11 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
   try {
     await pin();
     if(path==="/v1/access/me"&&method==="GET")return json({role:access.role,environment:"standalone-operations"});
+    if(path==="/v1/integration/status"&&method==="GET")return json(integrationStatus());
+    if(path==="/v1/fleet/route"&&method==="POST")return json({status:"unavailable",reason:"fleet-verification-required",productionReady:false},409);
+    if(path==="/v1/access/waypoints"&&method==="GET")return json({snapshotSha256:SHA,waypoints:Object.entries(ACCESS_WAYPOINTS).map(([id,w])=>({id,label:w.label,point:w.point,status:w.previewOnly?"preview-only":"mapped-road-approach",accessVerified:false,stopVerified:false,note:w.note}))});
     if(path==="/v1/health"&&method==="GET"){
-      const s=await state();return json({service:"Mati Maps Unified API",version:"3.1.0",mode:"private-https",routeCalculation:"server-routing-device-guidance",serviceStatus:"operational",...summary(s)});
+      const s=await state();return json({service:"Mati Maps Unified API",version:VERSION,mode:"private-https",routeCalculation:"server-routing-device-guidance",serviceStatus:"operational",...summary(s)});
     }
     if(path==="/v1/admin/reports"&&method==="GET"){
       const reports=await all("SELECT * FROM ops_reports ORDER BY (status='pending') DESC,reportedAt DESC,id LIMIT 1000");
@@ -148,7 +152,7 @@ export function createHostedApi(getCatalog,{clock=Date.now,routeService,placeSea
       if(!globalThis.matiArea.contains([q.lat,q.lon]))fail(422,"outside-mati-service-area");
       return json({...placeSearch().reverseGeocode([q.lat,q.lon]),accessVerified:false,snapshotSha256:SHA});
     }
-    if(path==="/v1/map/manifest"&&method==="GET")return json({version:"3.1.0",snapshotSha256:SHA,snapshot:"2026-12-23T00:24:18Z",profiles,
+    if(path==="/v1/map/manifest"&&method==="GET")return json({version:VERSION,snapshotSha256:SHA,snapshot:"2026-12-23T00:24:18Z",profiles,
       attribution:"© OpenStreetMap contributors",license:"ODbL-1.0",roadData:"/assets/mati-osm.json.gz",coverage:"Mati City, Davao Oriental, Philippines",advisories:"/v1/advisories",productionReady:false,fieldValidation:"pending"});
 
     if(path==="/v1/reports"&&method==="POST"){
