@@ -48,6 +48,109 @@ test('Android routing waits for the native uploader and never issues a second we
  ctx.window.mwAndroid.send=async()=>({active:false});
  assert.equal(await ctx.stream(live,true),false);
 });
+async function uploadWebFix(motion={}){
+ const now=Date.now(),requests=[];
+ const fix={pos:[6.95,126.21],time:now,accuracy:9,...motion};
+ const live={id:'synthetic-ride',sid:'a'.repeat(32),token:key,started:true,last:0,sent:0,fix};
+ const ctx=vm.createContext({sharing:live,liveMsg:'',AbortSignal,Date:{now:()=>now},
+  forApp:payload=>({...payload,role:'driver'}),renderLive(){},
+  async fetch(url,options){
+   requests.push({url,body:JSON.parse(options.body)});
+   return {ok:true,redirected:false,headers:{get:()=> 'application/json'},json:async()=>({})};
+  }});
+ // Exercise the production uploader and HTTP serializer together, not a
+ // duplicate payload builder. The original observation remains untouched.
+ vm.runInContext(pilot.slice(pilot.indexOf('async function sendLive('),pilot.indexOf('function stopSharing('))+
+  pilot.slice(pilot.indexOf('function movingFix('),pilot.indexOf('async function pollAndroidGPS(')),ctx);
+ assert.equal(await ctx.stream(live,true),true);
+ assert.equal(requests.length,1);
+ assert.equal(requests[0].url,'/api/pilot');
+ assert.equal(live.sent,fix.time);
+ assert.equal(live.fix,fix);
+ return {fix,payload:requests[0].body};
+}
+test('PWA live uploads preserve measured motion including stopped speed and north heading',async()=>{
+ for(const motion of [{speed:0,heading:0},{speed:0.4,heading:270},{speed:8.25,heading:359.96},
+  {speed:45},{heading:90}]){
+  const {fix,payload}=await uploadWebFix(motion);
+  assert.deepEqual(payload,{op:'liveFix',id:'synthetic-ride',sid:'a'.repeat(32),role:'driver',
+   pos:fix.pos,time:fix.time,accuracy:fix.accuracy,...motion});
+ }
+});
+test('PWA live uploads omit unavailable or invalid optional motion without inventing a zero',async()=>{
+ for(const motion of [{},{speed:null,heading:null},{speed:NaN,heading:NaN},
+  {speed:Infinity,heading:Infinity},{speed:-1,heading:-1},{speed:45.01,heading:360},
+  {speed:'4',heading:'90'}]){
+  const {fix,payload}=await uploadWebFix(motion);
+  assert.equal(Object.hasOwn(payload,'speed'),false);
+  assert.equal(Object.hasOwn(payload,'heading'),false);
+  assert.deepEqual(payload.pos,fix.pos);
+  assert.equal(payload.time,fix.time);
+  assert.equal(payload.accuracy,fix.accuracy);
+ }
+});
+function qualityFixture(){
+ let now=Date.now(),serverWeak=false;
+ const previous={pos:[6.95,126.21],time:now-9000,accuracy:5,speed:0};
+ const session={id:'synthetic-ride',sid:'a'.repeat(32),started:true,last:now-9000,
+  sent:previous.time,fix:previous,delivered:previous};
+ const requests=[];
+ const ctx=vm.createContext({s:session,sharing:session,Date:{now:()=>now},liveMsg:'',
+  inside:()=>true,renderLive(){},refreshLive(){},
+  sendLive(s,op,payload){return new Promise(resolve=>requests.push({op,payload,
+   finish(){serverWeak=op==='liveCheck';resolve({});}}));}});
+ const acceptStart=pilot.indexOf('  const accept=p=>{');
+ vm.runInContext(pilot.slice(pilot.indexOf('function movingFix('),pilot.indexOf('async function pollAndroidGPS('))+
+  pilot.slice(acceptStart,pilot.indexOf('  const failed=e=>{',acceptStart))+'\nglobalThis.acceptFix=accept;',ctx);
+ return {ctx,session,requests,get serverWeak(){return serverWeak;},
+  observe(accuracy,advance=0){now+=advance;ctx.acceptFix({coords:{latitude:6.95,longitude:126.21,accuracy,speed:0},timestamp:now});return now;},
+  async settle(){for(let i=0;i<12;i++)await Promise.resolve();},
+  close(){ctx.sharing=null;for(const request of requests)request.finish();}};
+}
+test('a held weak-GPS report completes before the recovered observation is uploaded',async()=>{
+ const f=qualityFixture();
+ try{
+  const weakAt=f.observe(150);
+  const recoveredAt=f.observe(5,1000);
+  assert.equal(f.requests.length,1,'A recovery must not overtake the pending weak report');
+  assert.equal(f.requests[0].op,'liveCheck');
+  assert.equal(f.requests[0].payload.qualityTime,weakAt);
+  f.requests[0].finish();await f.settle();
+  assert.equal(f.requests.length,2);
+  assert.equal(f.requests[1].op,'liveFix');
+  assert.equal(f.requests[1].payload.time,recoveredAt);
+  f.requests[1].finish();await f.settle();
+  assert.equal(f.serverWeak,false);
+  assert.equal(f.session.weakReported,false);
+  assert.equal(f.session.sent,recoveredAt);
+ }finally{f.close();}
+});
+test('weak GPS is ordered after an in-flight fix and before a newer recovery',async()=>{
+ const f=qualityFixture();
+ try{
+  f.observe(5,7000);
+  const weakAt=f.observe(150,1000);
+  const recoveredAt=f.observe(5,1000);
+  assert.deepEqual(f.requests.map(r=>r.op),['liveFix']);
+  f.requests[0].finish();await f.settle();
+  assert.deepEqual(f.requests.map(r=>r.op),['liveFix','liveCheck']);
+  assert.equal(f.requests[1].payload.qualityTime,weakAt);
+  f.requests[1].finish();await f.settle();
+  assert.deepEqual(f.requests.map(r=>r.op),['liveFix','liveCheck','liveFix']);
+  assert.equal(f.requests[2].payload.time,recoveredAt);
+  f.requests[2].finish();await f.settle();
+  assert.equal(f.serverWeak,false);
+ }finally{f.close();}
+});
+test('stopping sharing cancels a recovery waiting behind a weak-GPS report',async()=>{
+ const f=qualityFixture();
+ try{
+  f.observe(150);f.observe(5,1000);
+  f.ctx.sharing=null;
+  f.requests[0].finish();await f.settle();
+  assert.deepEqual(f.requests.map(r=>r.op),['liveCheck']);
+ }finally{f.close();}
+});
 test('Native location fixes are ignored after a trip change',async()=>{
  let resolve;
  const s={native:true,token:key,id:'ride'};

@@ -186,13 +186,13 @@ const mwNavigation=(()=>{
   if(!road.trafficAware||now>=road.freshUntil)return {state:'stale',fresh:false,source:road.trafficSource||'live',severe:false,updatedAt:road.trafficUpdatedAt||road.generatedAt||null,text:'TomTom estimate · Traffic update pending'}
   const sections=remainingTraffic(road),severity=Math.max(0,...sections.map(s=>s.magnitude)),delay=road.trafficDelaySeconds
   const updatedAt=road.trafficUpdatedAt||road.generatedAt||null
-  // Report an explicit zero even if no street sections were returned.
-  // Keep the map neutral because street-level coverage is unknown.
-  if(delay===0&&!road.traffic)return {state:'unknown',label:'No reported delay',fresh:true,source:'live',severe:false,updatedAt,text:'TomTom traffic ETA · Street data unavailable'}
+  // An empty incident list cannot establish measured free flow on every road.
+  // The route summary may be current while street-level coverage is unknown.
+  if(delay===0&&!sections.length)return {state:'unknown',label:'No reported delay',fresh:true,source:'live',severe:false,updatedAt,text:'TomTom traffic ETA · No reported delay · Street coverage unknown'}
   // The trip delay is a route-wide estimate. Never assign it to a street.
   const delayLevel=delay>=300||delay>=120&&delay>=road.duration*.3?3:delay>=120?2:delay>0?1:0
   const level=Math.max(severity,delayLevel)
-  const state=level>=3?'major':level===2?'moderate':level===1?'minor':sections.length||delay===null||!road.traffic?'unknown':'clear'
+  const state=level>=3?'major':level===2?'moderate':level===1?'minor':'unknown'
   const note=delay>0?Math.max(1,Math.ceil(delay/60))+' min delay at last update':severity>0?'Reported road incident':sections.length?'Traffic severity unknown':delay===0&&road.traffic?'No reported delay':'Delay data unavailable'
   const label=severity===4?'Closure / indefinite delay':({major:'Heavy traffic',moderate:'Moderate traffic',minor:'Minor delay',clear:'No reported delay',unknown:'Traffic unavailable'})[state]
   return {state,label,fresh:true,source:'live',severe:severity===4,updatedAt,text:'TomTom traffic ETA · '+note}
@@ -392,7 +392,7 @@ function streets(node,onPin,onNote,options={}){
  const mask=matiMapMask()
  const city=L.latLngBounds(mask.slice(1).flat()).pad(.025)
  const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:city,maxBoundsViscosity:1,bounceAtZoomLimits:false,minZoom:12,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
- const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:11,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
+ const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:10,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
  // Clip every preview provider, including traffic and offline tiles, under
  // the interactive markers. A city outline stays visible without street data.
  const pane=m.createPane('matiBoundary')
@@ -417,6 +417,7 @@ function streets(node,onPin,onNote,options={}){
  let voiceEnabled=false,voiceFault='',speechVersion=0,currentUtterance=null,speechDirection=false,activeSpeechCue='',lastSpeechAt=-Infinity,routeSerial=0,starting=false,startVersion=0
  let vector=null,lastVectorProvider='',lastVectorTraffic=false
  let trafficEnabled=true,legendOpen=false,selectingRoute=false,routeInitialized=false,wrongWayCount=0
+ let requireRoutePolicy=false,retiredRouteAt=-Infinity,retiredRouteRevision=null
  let trafficOverlayState={available:false,active:false,updatedAt:null,error:false,enabled:true}
  let navFlowLayer=null,navFlowTimer=0,navFlowCtrl=null,navFlowRide=null,previewTrafficBox=null
  const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
@@ -547,6 +548,32 @@ function streets(node,onPin,onNote,options={}){
   html:'<div style="background:'+color+'"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" aria-hidden="true">'+
    (text==='A'?'<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/>':'<path d="M6 22V3h14l-4 5 4 5H6"/>')+'</svg></div>'
  }):L.divIcon({className:'mw-dot',iconSize:[28,28],iconAnchor:[14,14],html:'<div style="background:'+color+'">'+text+'</div>'})
+ let bookingPath=null,bookingStops='',bookingCredit=null
+ function drawBookingPath(){
+  const style={interactive:false,smoothFactor:0,lineJoin:'round',lineCap:'round'}
+  link=L.layerGroup([
+   L.polyline(bookingPath,{...style,color:'#fff',weight:9}),
+   L.polyline(bookingPath,{...style,color:'#116552',weight:5})
+  ]).addTo(m)
+ }
+ function bookingRoad(coords,attribution){
+  link?.remove();link=null;bookingPath=null
+  bookingCredit?.remove();bookingCredit=null
+  const credit=typeof attribution==='string'?attribution.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,160):''
+  if(!passenger||tripInfo||!edit||!bookingStops||!Array.isArray(coords)||coords.length<2||
+    !credit||!coords.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])&&Math.abs(p[0])<=180&&Math.abs(p[1])<=90))return false
+  bookingPath=coords.map(([lng,lat])=>[lat,lng])
+  drawBookingPath()
+  // Keep route provenance visible even when the vector basemap hides its
+  // separate Leaflet credit. Provider text is never interpreted as markup.
+  bookingCredit=document.createElement('span')
+  bookingCredit.className='mw-booking-route-credit'
+  bookingCredit.textContent=credit
+  bookingCredit.style.cssText='position:absolute;right:92px;top:8px;z-index:650;max-width:calc(100% - 156px);box-sizing:border-box;padding:4px 7px;border-radius:7px;background:#ffffffed;color:#344237;font:11px/1.35 system-ui;pointer-events:none'
+  stage.append(bookingCredit)
+  fitTrip([...JSON.parse(bookingStops),...bookingPath],{padding:[42,54],maxZoom:17,animate:false})
+  return true
+ }
  function show(a,b,pin,editable,force,destPin=null,location=null){
   edit=editable
   const fix=location?.fix
@@ -557,6 +584,8 @@ function streets(node,onPin,onNote,options={}){
    unbounded=outside
   }
   const start=missing?null:pin||stops[a],end=b===null?start:(destPin||stops[b])
+  const pair=passenger&&edit&&!tripInfo&&!outside&&b!==null&&start&&inside(start)&&inside(end)?JSON.stringify([start,end]):''
+  if(pair!==bookingStops){bookingRoad(null);bookingStops=pair}
   const k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin,fix])
   if(k===last&&!force){
    if(m.getSize().x!==node.clientWidth||m.getSize().y!==node.clientHeight)m.invalidateSize()
@@ -585,7 +614,7 @@ function streets(node,onPin,onNote,options={}){
   if(force||!last||tripInfo)previewMoved=false
   last=k
   pickup?.remove();dest?.remove();link?.remove()
-  link=L.polyline([start,end],{color:'#b5d94c',weight:4,dashArray:'5 8',interactive:false,opacity:b===null||tripInfo||gps||document.body.classList.contains("mw-passenger-trip")?0:1}).addTo(m)
+  if(bookingPath)drawBookingPath()
   if(!location&&pin&&edit&&pinAccuracy>0){
    pinRing=L.circle(start,{radius:pinAccuracy,color:'#b5d94c',weight:1.5,fillColor:'#b5d94c',fillOpacity:.14,interactive:false}).addTo(m)
   }
@@ -602,8 +631,23 @@ function streets(node,onPin,onNote,options={}){
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
   else if(fix&&pin===fix.pos&&!previewMoved&&force!==true)m.setView(start,17,{animate:false})
-  else if(force!==false&&!previewMoved)fitTrip([start,end],{padding:[40,40],maxZoom:17,animate:false})
+  else if(force!==false&&!previewMoved)fitTrip([start,end,...(bookingPath||[])],{padding:[40,40],maxZoom:17,animate:false})
+  spaceStops()
  }
+ // Move only the letter badges. The location, drag anchor and fare stay exact.
+ function spaceStops(){
+  if(!passenger||!edit||tripInfo||!pickup||!dest||!m.getZoom())return
+  const a=pickup.getElement(),b=dest.getElement()
+  if(!a||!b)return
+  const d=m.latLngToLayerPoint(dest.getLatLng()).subtract(m.latLngToLayerPoint(pickup.getLatLng()))
+  const close=dest.options.opacity!==0&&Math.abs(d.x)<40&&Math.abs(d.y+(a.classList.contains('mw-pickup-anchor')?26:0))<40
+  const side=d.x<0?-1:1
+  for(const [el,sign] of [[a,-side],[b,side]]){
+   el.classList.toggle('mw-offset-stop',close)
+   el.style.setProperty('--stop-shift',sign*21+'px')
+  }
+ }
+ if(passenger)m.on('zoomend',spaceStops)
  m.on('click',e=>{
   if(!edit)return
   if(activePinMode==='b'&&typeof options.onDestPin==='function')chooseDest([e.latlng.lat,e.latlng.lng])
@@ -804,7 +848,7 @@ function streets(node,onPin,onNote,options={}){
    }
   }
   if(!tripInfo){
-   link?.setStyle({opacity:0})
+   bookingRoad(null)
    followPosition()
   }
   const arrow=car?.getElement()?.querySelector('.mw-heading-arrow')
@@ -988,10 +1032,10 @@ function streets(node,onPin,onNote,options={}){
   delete stage.dataset.tracking
   delete stage.dataset.navigation
   delete stage.dataset.arrived
-  panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0
+  panel=null;routeLayer=null;departure=null;road=null;routingState=null;consentLeg='';following=false;message='';failures=0;lastRequest=-Infinity;nextRequestAt=0;requireRoutePolicy=false;retiredRouteAt=-Infinity;retiredRouteRevision=null
   stage.querySelector('.mw-route-credit')?.remove()
  }
- const trafficLegendMarkup='<strong class="mw-legend-title">Road traffic conditions</strong><div class="mw-legend-items"><span data-level="clear">Free-flowing</span><span data-level="1">Moderate</span><span data-level="2">Slow</span><span data-level="3">Heavy</span><span data-level="4">Severe congestion</span><span data-level="0">Traffic data unavailable</span></div><small class="mw-legend-note">Live traffic comes from TomTom when available. Historical or neutral blue routes do not show live congestion.</small>'
+ const trafficLegendMarkup='<strong class="mw-legend-title">Road traffic conditions</strong><div class="mw-legend-items"><span data-level="clear">Free-flowing</span><span data-level="1">Moderate</span><span data-level="2">Slow</span><span data-level="3">Heavy</span><span data-level="4">Severe congestion</span><span data-level="0">Traffic data unavailable</span></div><small class="mw-legend-note">Traffic colors come from TomTom road data when available. Blue marks your route and does not indicate traffic conditions. Gray means traffic data is unavailable.</small>'
  let navTheme=(()=>{try{return localStorage.getItem('mwNavTheme')||'auto'}catch{return 'auto'}})()
  let arrivalSpokenLeg=''
  function resolvedTheme(){
@@ -1291,7 +1335,7 @@ function streets(node,onPin,onNote,options={}){
    else if(!hasGps)detail=passenger?'Waiting for a fresh driver location':'Start navigation to share GPS and get directions'
    else if(!goodGps)detail='Precise GPS needed · Accuracy within 35 m'
    else if(reason==='route-pending'||reason==='request-throttled')detail='Waiting for a road route update'
-   else if(['provider-retry-compact','provider-invalid-route','provider-timeout','provider-unavailable','provider-request-rejected','provider-cooldown','usage-storage-unavailable','fresh-gps-required','ride-changed'].includes(reason))detail=routingMessage(routingState)
+   else if(['provider-retry-compact','provider-invalid-route','provider-timeout','provider-unavailable','provider-request-rejected','provider-cooldown','usage-storage-unavailable','fresh-gps-required','ride-changed','route-refresh-required','no-valid-route'].includes(reason))detail=routingMessage(routingState)
    else if(failures&&message)detail=message
    else if(passenger)detail='Driver location live · Road route unavailable'
    else detail=consentLeg!==leg?'Enable road guidance for turns and ETA':'Waiting for road directions'
@@ -1426,8 +1470,9 @@ function streets(node,onPin,onNote,options={}){
   for(const alt of unselectedAlts){
    L.polyline(alt.points,{color:'#94a3b8',weight:6,dashArray:'8 8',interactive:false,smoothFactor:0,className:'mw-alt-route',opacity:offlineNow?.4:.72}).addTo(routeLayer)
   }
-  // Green only for verified live free-flowing traffic when traffic display is ON; neutral blue otherwise.
-  if(road)for(const [color,weight] of [['#132b47',14],[trafficEnabled&&traffic.state==='clear'?'#22c55e':'#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
+  // Route-wide delay cannot color unobserved streets as free-flowing. Provider
+  // road tiles and bounded incident segments carry their own traffic evidence.
+  if(road)for(const [color,weight] of [['#132b47',14],['#229bff',9]])L.polyline(points,{color,weight,interactive:false,smoothFactor:0,opacity:road.offRoute ? .32 : offlineNow ? .65 : 1}).addTo(routeLayer)
   for(const section of trafficSections){
    const color=['#64748b','#eab308','#f97316','#ff3048','#991b1b'][section.magnitude]
    const opts={color,weight:10,interactive:false,smoothFactor:0,className:'mw-traffic-segment',opacity:1}
@@ -1458,6 +1503,8 @@ function streets(node,onPin,onNote,options={}){
   if(reason==='provider-request-rejected')return 'Provider could not route this trip'
   if(reason==='provider-timeout')return 'Road request timed out'
   if(reason==='provider-invalid-route')return 'Provider returned an unusable route'
+  if(reason==='route-refresh-required')return 'The previous route needs a fresh road check. Waiting for updated directions.'
+  if(reason==='no-valid-route')return 'No accessible road route could be verified. Review the pickup or destination before continuing.'
   if(reason==='usage-storage-unavailable')return 'Route storage unavailable'
   if(reason==='provider-cooldown')return 'Routing service paused'
   if(reason==='ride-changed')return 'Ride changed · Syncing the current trip'
@@ -1471,10 +1518,23 @@ function streets(node,onPin,onNote,options={}){
  function acceptRouting(state){
   if(!state||!tripInfo||state.tripId&&state.tripId!==tripInfo.id||state.stage!=null&&state.stage!==tripInfo.s)return false
   if(state.status!=='ready'){
+   if(road&&['route-refresh-required','no-valid-route'].includes(state.reason)&&Number.isFinite(state.invalidatedAt)&&state.invalidatedAt<road.generatedAt)return true
    routingState=state
+   if(['route-refresh-required','no-valid-route'].includes(state.reason)){
+    // Explicitly retired or prohibited geometry must not survive as the usual
+    // temporary-offline fallback, including its maneuver speech and alternatives.
+    if(road){retiredRouteAt=Math.max(retiredRouteAt,road.generatedAt);retiredRouteRevision=road.revision}
+    if(Number.isFinite(state.invalidatedAt))retiredRouteAt=Math.max(retiredRouteAt,state.invalidatedAt)
+    stopSpeech();road=null;spokenCues.clear();lastSpeechAt=-Infinity;routeInitialized=false;wrongWayCount=0;requireRoutePolicy=true
+    stage.querySelector('.mw-route-credit')?.remove()
+    if(state.reason==='route-refresh-required')nextRequestAt=0
+   }
    if(!request)message=routingMessage(state)
    return false
   }
+  // An older in-flight poll cannot restore a cache that the server retired.
+  if(requireRoutePolicy&&(!Number.isSafeInteger(state.routePolicyVersion)||state.routePolicyVersion<1))return false
+  if(state.generatedAt<=retiredRouteAt||retiredRouteRevision!==null&&String(state.revision)===retiredRouteRevision)return false
   if(road&&state.generatedAt<road.generatedAt)return true
   if(road&&String(state.revision)===road.revision){
    routingState=state
@@ -1664,6 +1724,12 @@ function streets(node,onPin,onNote,options={}){
   updateGuide()
  }
  m.on('resize',followPosition)
+ if(passenger)m.on('resize',()=>{
+  if(!edit||tripInfo||previewMoved||!pickup?.getElement()||!dest?.getElement()||!node.clientHeight||!node.clientWidth)return
+  const bounds=m.getBounds().pad(-.08)
+  const points=[pickup.getLatLng(),dest.getLatLng()]
+  if(points.some(p=>!bounds.contains(p)))fitTrip(points,{padding:[42,42],maxZoom:17,animate:false})
+ })
  let resizeRaf=0
  const resizeObserver=new ResizeObserver(()=>{
   if(resizeRaf)return
@@ -1672,8 +1738,8 @@ function streets(node,onPin,onNote,options={}){
  resizeObserver.observe(node);resizeObserver.observe(stage)
  window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity)
  document.addEventListener('visibilitychange',visibility)
- return {guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
+ return {bookingRoad,guide,show,choose,chooseDest,pinMode,track,focusCar,startNavigation,setTheme:mode=>{if(['auto','day','night'].includes(mode)){navTheme=mode;applyNavTheme()}},focus:p=>{setFollowing(false);m.setView(p,17,{animate:false})},resize:()=>{m.invalidateSize();followPosition()},destroy:()=>{
   for(const event of ['touchstart','click','dblclick'])node.removeEventListener(event,previewGesture,true)
-  cancelAnimationFrame(resizeRaf);preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
+   cancelAnimationFrame(resizeRaf);preview?.remove();clearPreviewTraffic();resizeObserver.disconnect();clearGuidance();tripInfo=null;clearCar();bookingRoad(null);window.removeEventListener('online',connectivity);window.removeEventListener('offline',connectivity);document.removeEventListener('visibilitychange',visibility);m.remove()
  }}
 }

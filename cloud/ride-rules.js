@@ -37,7 +37,7 @@ const parked = (d, now) => Number.isFinite(d.availableUntil) && d.availableUntil
 const reachable = (d, now = Date.now()) =>
   online(d) && (!d.shiftUntil || d.shiftUntil>now) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
     parked(d, now));
-const MATCH_FRESH = 60000;
+const MATCH_FRESH = 30000;
 // Heartbeats alone must never refresh a GPS location. Explicit fixed pins
 // and legacy clients remain supported for controlled pilot tests.
 const matchingReady = (d, now = Date.now()) =>
@@ -47,7 +47,7 @@ const matchingReady = (d, now = Date.now()) =>
       d.matchingAt > now - MATCH_FRESH &&
       pin(d.pin) &&
       Number.isFinite(d.matchingAccuracy) &&
-      d.matchingAccuracy <= 100));
+      d.matchingAccuracy > 0 && d.matchingAccuracy <= 50));
 const ad = (d) =>
   d.ad?.state === "active" && d.ad.ends <= Date.now() ? null : d.ad;
 
@@ -62,7 +62,7 @@ export function validateParty({v,n,carSeats,payMode,method,op,pedicab}) {
     "Use cash for separate payments or choose one group payment.");
 }
 
-export function matchDrivers(rows, q, fee, price, paid=false) {
+export function matchDrivers(rows, q, fee, price, paid=false, radius=5) {
   const choices = [];
   for (const r of rows) {
     const d = unpack(r);
@@ -90,7 +90,7 @@ export function matchDrivers(rows, q, fee, price, paid=false) {
     )
       continue;
     if (
-      km > 5 &&
+      km > radius &&
       (price.tariff || price.tariffPending || !(r.link && q.target === d.ref))
     )
       continue;

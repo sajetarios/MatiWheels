@@ -27,32 +27,48 @@ test('shared map sources remain identical',()=>{
 test('a failed flow tile preserves nearby traffic and a provider limit stops refresh',()=>{
  const source=readFileSync('web/vector-map.js','utf8')
  const logic=source.slice(source.indexOf('let partial=false'),source.indexOf('  function fail(error)',source.indexOf('let partial=false')))
+ const suspendStart=source.indexOf('  function suspendFlow(){'),suspendEnd=source.indexOf('  function restoreFlow(){')
+ assert.ok(suspendStart>=0&&suspendEnd>suspendStart)
+ const suspend=source.slice(suspendStart,suspendEnd)
  const simulate=new Function('seenFlow','error',`
    let failedFlow=false,removed=false,ready=true,trafficVisible=true,lastFlowAt=0,state
+   let flowGeneration=0,flowController=new AbortController(),detached=0
+   const map={getStyle:()=>({})}
+   function detachFlow(){detached++}
    function onTrafficState(next){state=next}
    function flowVisibility(){notifyTraffic()}
    ${logic}
+   ${suspend}
    flowError(error)
-   return state
+   return {...state,detached,flowGeneration}
  `)
  const partial=simulate(true,Error('502'))
  assert.equal(partial.active,true)
  assert.equal(partial.partial,true)
  assert.equal(simulate(false,Error('502')).error,true)
- assert.equal(simulate(false,Error('429')).limited,true)
+ const limited=simulate(true,Error('429'))
+ assert.equal(limited.limited,true)
+ assert.equal(limited.active,false)
+ assert.equal(limited.detached,1)
+ assert.equal(limited.flowGeneration,1)
 })
 
 test('a transient failure does not disable the next vector refresh',()=>{
  const source=readFileSync('web/vector-map.js','utf8')
  const start=source.indexOf('timer=setInterval(()=>{',source.indexOf('const refreshMs='))
  const refresh=source.slice(start,source.indexOf('},refreshMs)',start)+'},refreshMs)'.length)
+ const reloadStart=source.indexOf('  function refreshFlow(){'),reloadEnd=source.indexOf('  function flowVisibility(')
+ assert.ok(reloadStart>=0&&reloadEnd>reloadStart)
+ const reload=source.slice(reloadStart,reloadEnd)
  const run=new Function('limited','document',`
    let timer,removed=false,trafficVisible=true,failedFlow=true,seenFlow=false,partial=false
    const navigator={onLine:true},refreshMs=90000,flow=[['traffic',['tile']]],finishFlow=()=>{}
+   const flowSources=new Map()
    let count=0
    const map={getSource:()=>({setTiles:()=>count++}),off(){},once(){}}
    function flowVisibility(){}
    function setInterval(callback){callback()}
+   ${reload}
    ${refresh}
    return count
  `)

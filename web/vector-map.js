@@ -28,6 +28,23 @@ window.mwVectorMap = (() => {
  const colors=['#64748b','#eab308','#f97316','#ff3048','#991b1b']
  const flowTileRoot='https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/'
  const flowTileQuery='?apiVersion=2&tileSize=512&style=light'
+ const cacheClock=()=>typeof performance==='object'&&typeof performance.now==='function'?performance.now():NaN
+ function tileCacheLifetime(headers,started,received,receivedAt,completed,traffic){
+  // Accept only the gateway's explicit private-cache response format. An old
+  // gateway or an unrecognized/malformed policy is usable once, without reuse.
+  const match=headers?.get?.('Cache-Control')?.match(/^private, max-age=(\d+), must-revalidate(?:, no-transform)?$/i)
+  if(!match)return 0
+  const maxAge=Number(match[1]),rawAge=headers.get('Age'),age=rawAge===null?0:/^\d+$/.test(rawAge)?Number(rawAge):NaN
+  const dateText=headers.get('Date'),date=Date.parse(dateText||'')
+  const vary=(headers.get('Vary')||'').toLowerCase().split(',').map(value=>value.trim())
+  if(!Number.isSafeInteger(maxAge)||maxAge<=0||maxAge>2147483647||!Number.isSafeInteger(age)||age<0||age>2147483647||
+   !Number.isFinite(date)||new Date(date).toUTCString()!==dateText||date>receivedAt+1000||
+   ![started,received,receivedAt,completed].every(Number.isFinite)||received<started||completed<received||
+   headers.get('Set-Cookie')!==null||/(?:^|,)\s*no-cache\b/i.test(headers.get('Pragma')||'')||
+   vary.some(value=>value&&!['accept-encoding','accept-language','authorization','cookie'].includes(value)))return 0
+  const ageMs=Math.max(Math.max(0,receivedAt-date),age*1000+received-started)+completed-received
+  return Math.max(0,Math.min(traffic?45000:300000,maxAge*1000-ageMs))
+ }
  function shortestAngle(from,to){
   const a=((from%360)+360)%360,b=((to%360)+360)%360
   let d=b-a
@@ -50,8 +67,9 @@ window.mwVectorMap = (() => {
   }
   if(s.passedPoints?.length>=2)segment(s.passedPoints,'#5b6675','passed')
   const showTraffic=s.trafficEnabled!==false
-  // Green only for verified free-flowing live traffic; blue when traffic is unavailable or toggled off.
-  segment(s.points,s.weak?'#8492a2':showTraffic&&s.state==='clear'?'#22c55e':'#219aff','route')
+  // A route-wide clear/zero-delay summary does not establish road-level flow.
+  // Keep the navigation path neutral; only provider road data colors traffic.
+  segment(s.points,s.weak?'#8492a2':'#219aff','route')
   if(showTraffic){
    for(const section of (s.trafficSections||[]))segment(section.points,colors[section.magnitude]||colors[0],'incident')
   }
@@ -170,15 +188,16 @@ window.mwVectorMap = (() => {
    preview.prepend(host)
   }else stage.append(host,credit)
   const protocol=(isTomTom?'mwtrip':'mwflow')+(++serial),controller=new AbortController(),flow=[]
-  const recent=new Map(),baseTiles=new Set()
+  const recent=new Map(),baseTiles=new Set(),flowSources=new Map()
+  let flowLayers=[],flowGeneration=0,flowController=new AbortController(),detachingFlow=false
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,markerRaf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false,lastFlowAt=0
   const mapListeners=[]
   let renderedState,markers=[],lastGeometry='',lastCamera='',smoothBearing=0,use3D=initial3D,trafficVisible=initialTraffic,markerPos=null,markerAngle=0,lastMarkerAt=0
   let partial=false,limited=false
   const tileFailures=new WeakSet()
   function flowError(error){
-   if(removed)return
-   if(/429/.test(error?.message))limited=true
+   if(removed||!trafficVisible||limited||error?.name==='AbortError')return
+   if(/429/.test(error?.message)){limited=true;suspendFlow();return}
    partial=seenFlow
    failedFlow=!seenFlow
    if(ready)flowVisibility(seenFlow)
@@ -202,6 +221,7 @@ window.mwVectorMap = (() => {
   function remove(){
    if(removed)return
    removed=true;ready=false;clearTimeout(timeout);clearTimeout(contentTimeout);clearInterval(timer);cancelAnimationFrame(raf);cancelAnimationFrame(markerRaf);cancelAnimationFrame(resizeRaf)
+   flowGeneration++;flowController.abort()
    recent.clear();baseTiles.clear();controller.abort();resize.disconnect();leaflet.off('move zoom resize',onViewChange)
    document.removeEventListener?.('visibilitychange',visibility)
    for(const [event,handler] of mapListeners)map?.off?.(event,handler)
@@ -343,9 +363,61 @@ window.mwVectorMap = (() => {
   }
   function visibility(){checkContent(true)}
   function listen(event,handler){map.on(event,handler);mapListeners.push([event,handler])}
+  const copyFlow=value=>JSON.parse(JSON.stringify(value))
+  function rememberFlow(style){
+   if(!style)return
+   const ids=new Set(flow.map(([id])=>id))
+   for(const id of ids)if(style.sources[id])flowSources.set(id,copyFlow(style.sources[id]))
+   const layers=[]
+   let before
+   for(let i=style.layers.length-1;i>=0;i--){
+    const layer=style.layers[i]
+    if(ids.has(layer.source))layers.unshift({layer:copyFlow(layer),before})
+    else before=layer.id
+   }
+   if(layers.length)flowLayers=layers
+  }
+  function detachFlow(){
+   const style=map?.getStyle()
+   if(!style||detachingFlow)return
+   detachingFlow=true
+   try{
+    rememberFlow(style)
+    // Removing the source unloads its decoded in-view and offscreen tiles.
+    // Opacity alone leaves it active, so panning would still fetch traffic.
+    for(const {layer} of flowLayers)if(map.getLayer(layer.id))map.removeLayer(layer.id)
+    for(const [id] of flow)if(map.getSource(id))map.removeSource(id)
+   }finally{detachingFlow=false}
+  }
+  function suspendFlow(){
+   flowGeneration++;flowController.abort();flowController=new AbortController()
+   seenFlow=false;partial=false;failedFlow=limited
+   detachFlow()
+   if(map?.getStyle())flowVisibility(false)
+   else notifyTraffic()
+  }
+  function restoreFlow(){
+   if(removed||!trafficVisible||limited||!map?.getStyle())return false
+   let restored=false
+   for(const [id,spec] of flowSources)if(!map.getSource(id)){map.addSource(id,copyFlow(spec));restored=true}
+   for(const {layer,before} of flowLayers)if(!map.getLayer(layer.id)){
+    const anchor=before&&map.getLayer(before)?before:['mw-city-mask','mw-alt','mw-passed'].find(id=>map.getLayer(id))
+    map.addLayer(copyFlow(layer),anchor);restored=true
+   }
+   if(restored)failedFlow=false
+   return restored
+  }
+  function refreshFlow(){
+   for(const [id,urls] of flow){
+    if(removed||!trafficVisible||limited)return
+    const source=map.getSource(id)
+    if(urls?.length)source?.setTiles?.(urls)
+    else if(flowSources.get(id)?.url)source?.setUrl?.(flowSources.get(id).url)
+   }
+  }
   function flowVisibility(visible){
    if(removed)return
-   const show=!!visible&&trafficVisible
+   const show=!!visible&&trafficVisible&&!limited
    for(const layer of map.getStyle().layers)
     if(flow.some(([id])=>id===layer.source)){
      const props=layer.type==='symbol'?['text-opacity','icon-opacity']:[layer.type+'-opacity']
@@ -361,7 +433,7 @@ window.mwVectorMap = (() => {
    notifyTraffic()
   }
   function installHybridFlow(){
-   if(!hybridTraffic||!trafficVisible||map.getSource('mw-traffic-flow'))return
+   if(removed||limited||!hybridTraffic||!trafficVisible||map.getSource('mw-traffic-flow'))return
    const tileTemplate=protocol+'://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}'+flowTileQuery
    map.addSource('mw-traffic-flow',{type:'raster',tileSize:512,minzoom:10,maxzoom:16,
     bounds:[125.97,6.18,126.51,7.20],tiles:[tileTemplate]})
@@ -369,42 +441,59 @@ window.mwVectorMap = (() => {
    const beforeLayer=map.getLayer('mw-city-mask')?'mw-city-mask':map.getLayer('mw-alt')?'mw-alt':map.getLayer('mw-passed')?'mw-passed':undefined
    paints.set('mw-traffic-flow-layer:raster-opacity',0.88)
    map.addLayer({id:'mw-traffic-flow-layer',type:'raster',source:'mw-traffic-flow',paint:{'raster-opacity':seenFlow&&!failedFlow?0.88:0}},beforeLayer)
-   flow.push(['mw-traffic-flow',[tileTemplate]])
+   if(!flow.some(([id])=>id==='mw-traffic-flow'))flow.push(['mw-traffic-flow',[tileTemplate]])
+   rememberFlow(map.getStyle())
   }
   async function fetchProxiedTile(raw,type,abort){
    const traffic=raw.includes('/traffic/')
+   const generation=flowGeneration,trafficSignal=flowController.signal
+   const cancelled=()=>removed||abort.signal.aborted||controller.signal.aborted||
+    (traffic&&(!trafficVisible||limited||generation!==flowGeneration||trafficSignal.aborted))
+   const cancellation=()=>Object.assign(Error('Cancelled'),{name:'AbortError'})
+   if(cancelled())throw cancellation()
    const key=type+'|'+raw,hit=recent.get(key)
-   if(hit&&Date.now()<hit.until){
+   if(hit&&cacheClock()<hit.until){
     if(traffic){
      partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=Math.max(lastFlowAt,hit.at||Date.now())
      if(ready&&!removed)flowVisibility(trafficVisible)
      else notifyTraffic()
     }
+    if(cancelled())throw cancellation()
     return {data:hit.data.slice(0)}
    }
    recent.delete(key)
    const combined=new AbortController()
    const cancel=()=>combined.abort()
-   const signals=[abort.signal,controller.signal]
+   const signals=[abort.signal,controller.signal,...(traffic?[trafficSignal]:[])]
    for(const signal of signals)signal.addEventListener('abort',cancel,{once:true})
-   let res
+   const started=cacheClock()
    try{
-    if(signals.some(signal=>signal.aborted))throw Error('Cancelled')
-    res=await request(raw,combined.signal)
+    if(cancelled())throw cancellation()
+    const res=await request(raw,combined.signal),received=cacheClock(),receivedAt=Date.now()
+    if(cancelled())throw cancellation()
+    const data=type==='json'?await res.json():await res.arrayBuffer()
+    if(cancelled())throw cancellation()
+    const completed=cacheClock(),now=Date.now()
+    const remaining=tileCacheLifetime(res.headers,started,received,receivedAt,completed,traffic)
+    // This governs only our per-map byte cache. MapLibre's own rendered/offscreen
+    // tile retention is separate; do not interpret this as complete cache or license compliance.
+    if(remaining>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
+     if(recent.size>=32)recent.delete(recent.keys().next().value)
+     recent.set(key,{data:data.slice(0),at:now,until:completed+remaining})
+    }
+    if(traffic){
+     partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=now
+     if(ready&&!removed)flowVisibility(trafficVisible)
+     else notifyTraffic()
+    }
+    if(cancelled())throw cancellation()
+    return {data}
+   }catch(error){
+    // A provider may finish after cancellation, including with a late 429.
+    // That old request has no authority over a newly enabled traffic source.
+    if(cancelled())throw cancellation()
+    throw error
    }finally{for(const signal of signals)signal.removeEventListener('abort',cancel)}
-   const data=type==='json'?await res.json():await res.arrayBuffer()
-   const seconds=Number(res.headers?.get?.('Cache-Control')?.match(/max-age=(\d+)/i)?.[1])
-   const now=Date.now()
-   if(!removed&&seconds>0&&data instanceof ArrayBuffer&&data.byteLength<=256*1024){
-    if(recent.size>=32)recent.delete(recent.keys().next().value)
-    recent.set(key,{data:data.slice(0),at:now,until:now+1000*Math.min(seconds,traffic?45:300)})
-   }
-   if(traffic){
-    partial=partial||failedFlow;seenFlow=true;failedFlow=false;lastFlowAt=now
-    if(ready&&!removed)flowVisibility(trafficVisible)
-    else notifyTraffic()
-   }
-   return {data}
   }
   async function init(){
    const lib=await renderer()
@@ -416,9 +505,14 @@ window.mwVectorMap = (() => {
     const style=raster?streetStyle():await response.json()
     if(removed)return
     for(const [id,source] of Object.entries(style.sources)){
-     if(!source.tiles?.length)continue
-     source.bounds=[125.97,6.18,126.51,7.20]
-     if(source.tiles.some(url=>url.includes('/traffic/')))flow.push([id,source.tiles.slice()])
+     if(source.tiles?.length)source.bounds=[125.97,6.18,126.51,7.20]
+     if(source.tiles?.some(url=>url.includes('/traffic/'))||source.url?.includes('/traffic/'))flow.push([id,source.tiles?.slice()||null])
+    }
+    rememberFlow(style)
+    if(!trafficVisible||limited){
+     const ids=new Set(flow.map(([id])=>id))
+     style.layers=style.layers.filter(layer=>!ids.has(layer.source))
+     for(const id of ids)delete style.sources[id]
     }
     gl.addProtocol(protocol,async({url,type},abort)=>{
      const raw=decodeURIComponent(url.split('://')[1])
@@ -426,7 +520,7 @@ window.mwVectorMap = (() => {
      try{
       return await fetchProxiedTile(raw,type,abort)
      }catch(error){
-      if(!abort.signal.aborted&&!removed){
+      if(!abort.signal.aborted&&!removed&&error?.name!=='AbortError'){
        if(traffic){if(error instanceof Object)tileFailures.add(error);flowError(error)}
        else if(!raw.includes('/assets/'))queueMicrotask(()=>fail(error))
       }
@@ -443,7 +537,7 @@ window.mwVectorMap = (() => {
       try{
        return await fetchProxiedTile(raw,type,abort)
       }catch(error){
-       if(!abort.signal.aborted&&!removed){
+       if(!abort.signal.aborted&&!removed&&error?.name!=='AbortError'){
         if(error instanceof Object)tileFailures.add(error);flowError(error)
        }
        throw error
@@ -469,6 +563,7 @@ window.mwVectorMap = (() => {
     activating=true
     try{
      if(!baseContent()||removed)return
+     if(isTomTom)restoreFlow()
      const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
      if(preview){
       if(hybridTraffic&&trafficVisible)installHybridFlow()
@@ -476,9 +571,9 @@ window.mwVectorMap = (() => {
        const finishFlow=()=>{if(!removed&&seenFlow&&!failedFlow)flowVisibility(true)}
        mapListeners.push(['idle',finishFlow])
        timer=setInterval(()=>{
-        if(removed||!trafficVisible||document.hidden||!navigator.onLine||!flow.length||failedFlow)return
+        if(removed||!trafficVisible||document.hidden||!navigator.onLine||!flow.length||failedFlow||limited)return
         seenFlow=false
-        for(const [id,urls] of flow){map.getSource(id)?.setTiles?.(urls);if(removed)return}
+        refreshFlow();if(removed)return
         map.off('idle',finishFlow);map.once('idle',finishFlow)
        },90000)
       }
@@ -533,7 +628,7 @@ window.mwVectorMap = (() => {
        seenFlow=false;partial=false;failedFlow=limited
        flowVisibility(false)
        if(removed||document.hidden||!navigator.onLine||!flow.length||limited)return
-       for(const [id,urls] of flow){map.getSource(id)?.setTiles?.(urls);if(removed)return}
+       refreshFlow();if(removed)return
        map.off('idle',finishFlow);map.once('idle',finishFlow)
       },refreshMs)
      }else{
@@ -547,9 +642,11 @@ window.mwVectorMap = (() => {
     }catch(error){fail(error)}finally{activating=false}
    }
    listen('webglcontextlost',()=>fail(Error('WebGL lost')))
+   listen('styledata',()=>{if(!removed&&(!trafficVisible||limited))detachFlow()})
    listen('error',e=>{
-    if(removed)return
+    if(removed||e.error?.name==='AbortError')return
     if(e?.sourceId==='mw-traffic-flow'||flow.some(([id])=>id===e?.sourceId)){
+     if(!trafficVisible||limited||e.error?.name==='AbortError')return
      // A source-wide failure invalidates all tiles. A failed request only affects its own tile.
      if(!e.tile&&!tileFailures.has(e.error))seenFlow=false
      flowError(e.error)
@@ -580,17 +677,19 @@ window.mwVectorMap = (() => {
    remove,
    set3D(next){use3D=!!next;schedule()},
    setTraffic(next){
+    if(removed)return
     trafficVisible=!!next
-    if(ready&&(isTomTom||hybridTraffic)){
-     if(trafficVisible&&hybridTraffic&&!map.getSource('mw-traffic-flow')){
+    if(isTomTom||hybridTraffic){
+     if(!trafficVisible||limited)suspendFlow()
+     else if(map?.getStyle()){
+      const restored=restoreFlow()
+      if(ready&&hybridTraffic&&!map.getSource('mw-traffic-flow')){
       failedFlow=false
       try{installHybridFlow()}catch{failedFlow=true}
+      }
+      if(failedFlow&&!restored){failedFlow=false;refreshFlow()}
+      flowVisibility(seenFlow&&!failedFlow)
      }
-     if(trafficVisible&&failedFlow&&!limited){
-      failedFlow=false
-      for(const [id,urls] of flow)map.getSource(id)?.setTiles?.(urls)
-     }
-     flowVisibility(trafficVisible&&seenFlow&&!failedFlow)
     }
     if(s){renderedState=null;schedule()}
    },

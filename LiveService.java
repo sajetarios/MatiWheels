@@ -170,6 +170,13 @@ public class LiveService extends Service implements LocationListener {
    JSONObject q=new JSONObject().put("op",op).put("sid",sid).put("id",id);
    if(op.equals("liveFix")){
     q.put("pos",new JSONArray().put(p.getLatitude()).put(p.getLongitude())).put("time",p.getTime()).put("accuracy",p.getAccuracy());
+    // Match the server's optional motion bounds without treating a missing
+    // speed sensor as stationary. Keep the native bearing quality check.
+    boolean validSpeed=p.hasSpeed()&&Float.isFinite(p.getSpeed())&&p.getSpeed()>=0&&p.getSpeed()<=45;
+    if(validSpeed)q.put("speed",p.getSpeed());
+    boolean reliableBearing=p.hasBearing()&&(!p.hasSpeed()||validSpeed&&p.getSpeed()>=1.2f)
+      &&(Build.VERSION.SDK_INT<26||!p.hasBearingAccuracy()||p.getBearingAccuracyDegrees()<=60f);
+    if(reliableBearing&&Float.isFinite(p.getBearing())&&p.getBearing()>=0&&p.getBearing()<360)q.put("heading",p.getBearing());
    }
    c=PilotAccess.open(Main.END,null);c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setDoOutput(true);c.setRequestMethod("POST");
    c.setRequestProperty("Content-Type","application/json");authorize(c,token);

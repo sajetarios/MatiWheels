@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mati Maps · API guide</title></head>
+<body class="mm-portal"><header></header><main class="mm-main">
+<section class="mm-intro"><div><p class="mm-kicker">DEVELOPER GUIDE</p><h1>Explore the Mati Maps API</h1><p>Choose a service, view its example, and try a read-only request against this private Mati Maps API.</p></div></section>
+<div class="mm-notice"><strong>Authenticated service.</strong> The examples use the signed-in browser session. The explorer will not create incident reports or change closures. Use the reporting and traffic interfaces for those actions.</div>
+<div class="mm-doc-layout">
+ <aside class="mm-doc-sidebar"><h2>Endpoints</h2><label class="mm-doc-label" for="endpoint-filter">Find a service</label><input type="search" id="endpoint-filter" placeholder="e.g. route, places, traffic"><div id="endpoint-list" class="mm-endpoint-list" aria-label="Available API endpoints"></div></aside>
+ <section class="mm-doc-content" aria-labelledby="endpoint-title">
+  <div class="mm-doc-path"><span class="mm-method" id="method">POST</span><code id="endpoint-path">/v1/route</code></div>
+  <h2 id="endpoint-title">Calculate a route</h2><p id="endpoint-description"></p>
+  <div id="parameters" hidden><label class="mm-doc-label" for="parameter" id="parameter-label">Query</label><input id="parameter" autocomplete="off"></div>
+  <div id="body-wrap" hidden><label class="mm-doc-label" for="request-body">JSON request body</label><textarea id="request-body" spellcheck="false"></textarea></div>
+  <div class="mm-doc-actions"><button class="mm-button" id="run-request" type="button">Try request</button><button class="mm-button secondary" id="reset-example" type="button">Reset example</button><button class="mm-button secondary" id="copy-request" type="button">Copy request</button></div>
+  <p id="request-feedback" role="status">Choose an endpoint to start.</p>
+  <div id="response" hidden><h3>API response</h3><div class="mm-response" id="response-summary" role="status"></div><details id="response-details"><summary>View full JSON response</summary><pre id="response-json"></pre><button class="mm-button secondary" id="copy-response" type="button">Copy JSON</button></details></div>
+  <h3>Example request</h3><pre id="request-example"></pre>
+  <h3>What to expect</h3><p id="endpoint-notes"></p><p id="endpoint-link"></p>
+ </section>
+</div>
+<section class="mm-doc-content mm-doc-guide"><h2>How the API fits together</h2><ul><li><strong>Search for locations</strong> to get approximate coordinates; use confirmed road access points where required.</li><li><strong>Calculate a route</strong> for car or motorcycle. A 422 response is a safe refusal; never substitute a straight line.</li><li><strong>Refresh advisories</strong> when navigating. Pending incident reports do not affect routes; confirmed closures do. A route may be marked preview-only where road access requires local verification.</li><li><strong>Access control:</strong> private sign-in is required. Driver accounts cannot read or update operator records. For service integrations use an authorized private credential supplied by the deployment, never a browser-embedded key.</li><li><strong>Data quality:</strong> no automatic real-time traffic feed, field-certified GPS navigation, or guaranteed road access yet. Field validation is still pending. Estimates are not guaranteed; obey road signs and official notices.</li></ul></section>
+<footer class="mm-footer">© OpenStreetMap contributors (ODbL) · Coverage NAMRIA/PSA via OCHA, CC BY-IGO 3.0.</footer>
+</main><script type="module" src="/assets/api-guide.js"></script></body></html>

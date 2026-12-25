@@ -146,8 +146,13 @@ test("GPS signal quality, map matching, route progress, and 6-color traffic rule
   assert.ok(prog.percent > 30 && prog.percent < 50, `Expected progress around 38%, got ${JSON.stringify(prog)}`);
   assert.ok(prog.passedMeters > 0 && prog.remainingMeters > 0);
 
-  // Exact 6-color traffic classification in streets.js (never paint unavailable green)
-  assert.match(streetsSrc, /#22c55e/); // Green: Free-flowing
+  // A route-wide zero does not establish green flow on every road. The route
+  // stays blue; provider traffic tiles supply measured free-flow coloring.
+  assert.match(streetsSrc, /#229bff/);
+  const unknownTraffic = nav.trafficIndicator({...parsed, provider:"tomtom", trafficAware:true,
+    traffic:true, freshUntil:Date.now()+90000, trafficDelaySeconds:0, trafficSections:[]}, Date.now());
+  assert.equal(unknownTraffic.state, "unknown");
+  assert.equal(unknownTraffic.label, "No reported delay");
   assert.match(streetsSrc, /#eab308/); // Yellow: Moderate
   assert.match(streetsSrc, /#f97316/); // Orange: Slow
   assert.match(streetsSrc, /#ff3048/); // Red: Heavy

@@ -88,7 +88,7 @@ export function offer(p, t) {
     t.d,
     "offer",
     t.id,
-    t.favorite ? "Favorite driver request" : t.direct ? "Direct ride request" : "New ride request",
+    t.testRide ? "Test ride · No payment" : t.favorite ? "Favorite driver request" : t.direct ? "Direct ride request" : "New ride request",
     (t.pin ? "Custom pickup" : t.pickupLabel || name(t.a)) +
       " → " +
       (t.destPin ? "Custom destination" : t.destLabel || name(t.b)) +
@@ -110,7 +110,7 @@ export function status(p, t, driver) {
     "Driver waiting at pickup",
     "Trip started",
     "Test trip finished",
-    "Test payment confirmed",
+    t.testRide ? "Test ride complete · Nothing to pay" : "Test payment confirmed",
     "Ride cancelled",
   ][t.s];
   if (!label) return;
