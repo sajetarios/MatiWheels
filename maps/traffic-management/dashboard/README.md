@@ -92,3 +92,5 @@ reporter authorization design that prevents access to privileged endpoints.
   `node --test maps/traffic-management/dashboard/test-report-location.mjs`,
   and run the updated hosted integration test. Android and iPhone physical
   GPS permissions and signed-in mobile field tests remain to be performed.
+
+The standalone hosted home portal is at `/`, and the operator-only dashboard is at `/traffic`. Shared navigation links the route planner, incident reporting and API guide.

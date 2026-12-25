@@ -6,6 +6,7 @@ import {fileURLToPath} from "node:url";
 import {gzipSync,gunzipSync} from "node:zlib";
 import {createHash} from "node:crypto";
 import {createRequire} from "node:module";
+import {useShell} from "../../standalone/ui-shell.mjs";
 import {packGraph} from "../../standalone/compact-graph.mjs";
 import {buildGraph} from "../../road-routing/router.mjs";
 import "../../../web/coverage.js";
@@ -30,7 +31,8 @@ for(const [i,profile] of ["car","motorcycle"].entries()){
  }
 }
 const assetMap={
- "/": ["text/html; charset=utf-8",resolve(here,"index.html")],
+ "/": ["text/html; charset=utf-8",resolve(root,"maps/standalone/portal.html")],
+ "/traffic": ["text/html; charset=utf-8",resolve(here,"index.html")],
  "/driver-report": ["text/html; charset=utf-8",resolve(here,"driver-report.html")],
  "/assets/driver-report.css":["text/css; charset=utf-8",resolve(here,"driver-report.css")],
  "/assets/driver-report.js":["text/javascript; charset=utf-8",resolve(here,"driver-report.js")],
@@ -50,9 +52,12 @@ for(const file of ["index.html","lab.css","lab.mjs","road-map.mjs","route-worker
 assetMap["/maps/road-routing/guidance.mjs"]=["text/javascript; charset=utf-8",resolve(root,"maps/road-routing/guidance.mjs")];
 assetMap["/web/locations.js"]=["text/javascript; charset=utf-8",resolve(root,"web/locations.js")];
 assetMap["/docs"]=["text/html; charset=utf-8",resolve(root,"maps/standalone/api-docs.html")];
+for(const file of ["portal.css","portal.js","portal-shell.js","api-guide.js"]) assetMap["/assets/"+file]=[file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8",resolve(root,"maps/standalone",file)];
 const assets=Object.fromEntries(Object.entries(assetMap).map(([u,[mime,f]])=>[u,[mime,readFileSync(f).toString("base64")]]));
-const nav=readFileSync(resolve(root,"maps/navigation-lab/index.html"),"utf8").replace('src="./lab.mjs"','src="./lab.mjs?managed=1"').replace("LOCAL TEST ONLY","PRIVATE HTTPS TEST").replace('<div class="header-status">','<div class="header-status"><a href="/">Dashboard</a> <a href="/driver-report">Report incident</a>');
-assets["/maps/navigation-lab/index.html"]=["text/html; charset=utf-8",Buffer.from(nav).toString("base64")];
+const withShell=(path,source,active,extra="")=>{assets[path]=["text/html; charset=utf-8",Buffer.from(useShell(source,active,extra)).toString("base64")]};
+for(const [path,active,extra] of [["/","home",""],["/traffic","traffic",'<button id="refresh" class="quiet">Refresh</button>'],["/driver-report","report",""],["/docs","docs",""]])withShell(path,readFileSync(assetMap[path][1],"utf8"),active,extra);
+const nav=readFileSync(resolve(root,"maps/navigation-lab/index.html"),"utf8").replace('src="./lab.mjs"','src="./lab.mjs?managed=1"').replace("Static ETA","Estimated time").replace("No live traffic or verified driveway access.","Uses test advisories; no verified live traffic or driveway access.");
+withShell("/maps/navigation-lab/index.html",nav,"navigation",'<span id="data-status" class="data-status" role="status">Loading local roads…</span>');
 const require=createRequire(import.meta.url),{buildSync}=require(process.env.MATI_ESBUILD_PATH||"esbuild");
 const packedBytes=gzipSync(Buffer.from(JSON.stringify(catalog)),{level:9});
 const packed=packedBytes.toString("base64"),catalogSha=createHash("sha256").update(packedBytes).digest("hex");
@@ -77,9 +82,9 @@ async function getCatalog(){
 const api=createHostedApi(getCatalog,{routeService,placeSearch});
 export default {async fetch(request,env){
  const url=new URL(request.url);let path=url.pathname;
- if(path==="/navigation"||path==="/maps/navigation-lab")return Response.redirect(new URL("/maps/navigation-lab/",request.url),302);
+ if(path==="/navigation"||path==="/maps/navigation-lab"){const destination=new URL("/maps/navigation-lab/",request.url);destination.search=url.search;return Response.redirect(destination,302);}
  if(path==="/maps/navigation-lab/")path="/maps/navigation-lab/index.html";
- const aliases={"/maps/road-routing/router.mjs":"/assets/router.mjs","/maps/road-routing/mati-osm.json.gz":"/assets/mati-osm.json.gz","/maps/traffic-management/overlay.mjs":"/assets/overlay.mjs","/web/coverage.js":"/assets/coverage.js"};
+ const aliases={"/index.html":"/","/traffic/":"/traffic","/maps/road-routing/router.mjs":"/assets/router.mjs","/maps/road-routing/mati-osm.json.gz":"/assets/mati-osm.json.gz","/maps/traffic-management/overlay.mjs":"/assets/overlay.mjs","/web/coverage.js":"/assets/coverage.js"};
  path=aliases[path]||path;
  const access=await resolveAccess(request,env);
  if(access.role==="unconfigured"||access.role==="denied")return new Response("Access unavailable",{status:403});

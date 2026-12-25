@@ -1,20 +1,21 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mati Maps API · v3</title><link rel="stylesheet" href="/assets/dashboard.css"></head><body>
-<header class="topbar"><div class="brand"><div><strong>Mati Maps API</strong><small>VERSION 3 · PRIVATE PILOT</small></div></div><div class="topright"><a class="quiet report-link" href="/">Dashboard</a><a class="quiet report-link" href="/navigation">Navigation</a><a class="quiet report-link" href="/driver-report">Report incident</a></div></header>
-<main><section class="intro"><div><h1>One Mati Maps service</h1><p>OpenStreetMap roads, place lookup, driving routes and road incident management. No connection to the existing MatiWheels backend.</p></div></section><div class="notice">Private testing only. No verified live traffic feed or field-certified route access. Do not use for real transport dispatch yet.</div>
-<section class="panel records"><div class="panelhead"><h2>API reference</h2></div><div class="table-scroll"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead><tbody>
-<tr><td>GET</td><td><a href="/v1/health">/v1/health</a></td><td>Health, snapshot and current traffic revision</td></tr>
-<tr><td>GET</td><td><a href="/v1/map/manifest">/v1/map/manifest</a></td><td>Map snapshot, attribution, profiles and download URL</td></tr>
-<tr><td>GET</td><td><a href="/v1/places/search?q=Dahican">/v1/places/search?q=Dahican</a></td><td>Search local catalog; approximate locations</td></tr>
-<tr><td>POST</td><td>/v1/places/reverse</td><td>Approximate nearby landmark and barangay; JSON lat/lon</td></tr>
-<tr><td>POST</td><td>/v1/route</td><td>Traffic-aware car/motorcycle route, geometry, steps, caution and ETA</td></tr>
-<tr><td>GET</td><td><a href="/v1/advisories">/v1/advisories</a></td><td>Confirmed test closures and fresh directional observations</td></tr>
-<tr><td>POST</td><td>/v1/route/check</td><td>Check snapshot and segment keys for closures</td></tr>
-<tr><td>GET</td><td>/v1/segments?wayId=159475229</td><td>Exact eligible OSM segments</td></tr>
-<tr><td>POST</td><td>/v1/driver/reports</td><td>Pending incident; UUID v4 requestId, segmentKey, kind, reason</td></tr>
-<tr><td>GET</td><td>/v1/driver/reports/:id</td><td>Receipt status</td></tr>
-<tr><td>GET / POST</td><td>/v1/admin/…</td><td>Operator reports, review, renew, reopen, test traffic</td></tr>
-</tbody></table></div></section>
-<section class="panel records"><div class="panelhead"><h2>Route request example</h2></div><div class="formbody"><p>POST /v1/route · JSON body. Requests require the private Site's authentication; POST also requires same-origin Origin and application/json. The browser navigation calculates locally and retrieves advisories without uploading GPS fixes.</p><pre>{"from":{"lat":6.95012,"lon":126.21707},
- "to":{"lat":6.93227,"lon":126.25522},
- "profile":"car"}</pre><p>422 means the route cannot be calculated under the mapped permissions; do not draw a straight-line substitute. A returned caution may prohibit live guidance. No report does not mean a road is open.</p></div></section>
-<footer>© OpenStreetMap contributors · ODbL 1.0 · Coverage NAMRIA/PSA via OCHA, CC BY-IGO 3.0. Data snapshot 23 December 2026.</footer></main></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mati Maps · API guide</title></head>
+<body class="mm-portal"><header></header><main class="mm-main">
+<section class="mm-intro"><div><p class="mm-kicker">DEVELOPER GUIDE</p><h1>Explore the Mati Maps API</h1><p>Choose a service, view its example, and try a read-only request against this private test API.</p></div></section>
+<div class="mm-notice"><strong>Private testing.</strong> The examples use the signed-in browser session. The explorer will not create incident reports or change closures. Use the reporting and traffic interfaces for those actions.</div>
+<div class="mm-doc-layout">
+ <aside class="mm-doc-sidebar"><h2>Endpoints</h2><label class="mm-doc-label" for="endpoint-filter">Find a service</label><input type="search" id="endpoint-filter" placeholder="e.g. route, places, traffic"><div id="endpoint-list" class="mm-endpoint-list" aria-label="Available API endpoints"></div></aside>
+ <section class="mm-doc-content" aria-labelledby="endpoint-title">
+  <div class="mm-doc-path"><span class="mm-method" id="method">POST</span><code id="endpoint-path">/v1/route</code></div>
+  <h2 id="endpoint-title">Calculate a route</h2><p id="endpoint-description"></p>
+  <div id="parameters" hidden><label class="mm-doc-label" for="parameter" id="parameter-label">Query</label><input id="parameter" autocomplete="off"></div>
+  <div id="body-wrap" hidden><label class="mm-doc-label" for="request-body">JSON request body</label><textarea id="request-body" spellcheck="false"></textarea></div>
+  <div class="mm-doc-actions"><button class="mm-button" id="run-request" type="button">Try request</button><button class="mm-button secondary" id="reset-example" type="button">Reset example</button><button class="mm-button secondary" id="copy-request" type="button">Copy request</button></div>
+  <p id="request-feedback" role="status">Choose an endpoint to start.</p>
+  <div id="response" hidden><h3>API response</h3><div class="mm-response" id="response-summary" role="status"></div><details id="response-details"><summary>View full JSON response</summary><pre id="response-json"></pre><button class="mm-button secondary" id="copy-response" type="button">Copy JSON</button></details></div>
+  <h3>Example request</h3><pre id="request-example"></pre>
+  <h3>What to expect</h3><p id="endpoint-notes"></p><p id="endpoint-link"></p>
+ </section>
+</div>
+<section class="mm-doc-content mm-doc-guide"><h2>How the API fits together</h2><ul><li><strong>Search for locations</strong> to get approximate coordinates; use confirmed road access points where required.</li><li><strong>Calculate a route</strong> for car or motorcycle. A 422 response is a safe refusal; never substitute a straight line.</li><li><strong>Refresh advisories</strong> when navigating. Pending incident reports do not affect routes; confirmed test closures do. A route may be marked simulation-only.</li><li><strong>Access control:</strong> private sign-in is required. Driver accounts cannot read or update operator records. For service integrations use an authorized private credential supplied by the deployment, never a browser-embedded key.</li><li><strong>Data quality:</strong> no automatic real-time traffic feed, field-certified GPS navigation, or guaranteed road access yet. Route estimates are for pilot testing.</li></ul></section>
+<footer class="mm-footer">© OpenStreetMap contributors (ODbL) · Coverage NAMRIA/PSA via OCHA, CC BY-IGO 3.0.</footer>
+</main><script type="module" src="/assets/api-guide.js"></script></body></html>

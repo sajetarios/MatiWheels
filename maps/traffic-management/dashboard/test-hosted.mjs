@@ -54,7 +54,9 @@ try{
  assert.equal((await req("/v1/map/manifest")).data.snapshotSha256,h.data.snapshotSha256);
  const nav=await mf.dispatchFetch(base+"/maps/navigation-lab/");assert.equal(nav.status,200);assert.match(await nav.text(),/lab.mjs\?managed=1/);
  assert.match(nav.headers.get("Permissions-Policy"),/geolocation=\(self\)/);
- assert.equal((await mf.dispatchFetch(base+"/docs")).status,200);
+ const docs=await mf.dispatchFetch(base+"/docs");assert.equal(docs.status,200);assert.match(await docs.text(),/Try request/);
+ for(const asset of ["portal.css","portal.js","portal-shell.js","api-guide.js"]) assert.equal((await mf.dispatchFetch(base+"/assets/"+asset)).status,200);
+ const jump=await mf.dispatchFetch(base+"/navigation?preset=market",{redirect:"manual"});assert.equal(jump.status,302);assert.match(jump.headers.get("location"),/preset=market/);
  console.log("Unified HTTPS adapter: car/motorcycle route, pending/confirmed/reopened closure route, search/reverse, map manifest and navigation page passed.");
  const driverHealth=await req("/v1/driver/health");assert.equal(driverHealth.status,200);assert.equal(driverHealth.data.access,"private-site");
  const catalogRes=await mf.dispatchFetch(base+"/assets/report-catalog.json.gz");assert.equal(catalogRes.status,200);
@@ -82,7 +84,8 @@ try{
  assert.equal((await req("/v1/route/check",{snapshotSha256:h.data.snapshotSha256,segmentKeys:[driverSeg.key]})).data.rerouteRequired,true);
  assert.equal((await req("/v1/admin/closures/"+driverSeg.key+"/reopen",{evidence:"field-verified"})).status,200);
  assert.equal((await req("/v1/driver/reports/"+requestId)).data.status,"reopened");
- const page=await mf.dispatchFetch(base+"/");assert.equal(page.status,200);assert.match(await page.text(),/Road network control/);
+ const page=await mf.dispatchFetch(base+"/");assert.equal(page.status,200);assert.match(await page.text(),/Where are you going/);
+ const dashboard=await mf.dispatchFetch(base+"/traffic");assert.equal(dashboard.status,200);assert.match(await dashboard.text(),/Road network control/);
  const gz=await mf.dispatchFetch(base+"/assets/mati-osm.json.gz");assert.equal(gz.status,200);assert.equal((await gz.arrayBuffer()).byteLength,890780);
  const driverPage=await mf.dispatchFetch(base+"/driver-report");assert.equal(driverPage.status,200);assert.match(await driverPage.text(),/Report a road incident/);assert.match(driverPage.headers.get("Permissions-Policy"),/geolocation=\(self\)/);assert.match(page.headers.get("Permissions-Policy"),/geolocation=\(\)/);
  const script=await mf.dispatchFetch(base+"/assets/driver-report.js");assert.equal(script.status,200);assert.doesNotMatch(await script.text(),/\/v1\/admin\//);
@@ -91,7 +94,9 @@ try{
  assert.equal((await driverApi("/v1/access/me")).data.role,"driver");
  assert.equal((await driverApi("/v1/admin/reports")).status,403);
  assert.equal((await driverApi("/v1/reports",reason)).status,403);
- assert.equal((await mf.dispatchFetch(base+"/",{headers:identity})).status,403);
+ assert.equal((await mf.dispatchFetch(base+"/",{headers:identity})).status,200);
+ assert.equal((await mf.dispatchFetch(base+"/traffic",{headers:identity})).status,403);
+ assert.equal((await mf.dispatchFetch(base+"/traffic/",{headers:identity})).status,403);
  const id2=randomUUID(),p2={...payload,requestId:id2};
  assert.equal((await driverApi("/v1/driver/reports",p2)).status,201);
  assert.equal((await driverApi("/v1/driver/reports/"+id2)).status,200);

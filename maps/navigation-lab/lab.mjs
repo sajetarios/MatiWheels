@@ -221,6 +221,66 @@ function fillPlaces() {
       select.append(new Option(name, String(index)));
   }
 }
+function syncPlaceSearch(which) {
+  const input = $(which + "-search");
+  if (!input) return;
+  const select = $(which + "-place");
+  input.value = select.value === "custom"
+    ? (endpoint(which) ? "Custom coordinates" : "")
+    : select.selectedOptions[0]?.textContent || "";
+  $(which + "-search-results").hidden = true;
+}
+function setupPlaceSearch() {
+  if (!MANAGED) return;
+  const options = [
+    ...Object.entries(ACCESS_WAYPOINTS).map(([key, info]) => ({key, name:info.label, aliases:[]})),
+    ...rows.map((row,key)=>({key,name:row[0],aliases:globalThis.matiLocationAliases?.[row[0]]||[]}))
+  ];
+  const normalize = value=>String(value).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+  for (const which of ["from","to"]) {
+    const select = $(which+"-place"), coordinates = select.nextElementSibling;
+    const fieldset = select.closest("fieldset");
+    const search = document.createElement("input");
+    search.id = which+"-search";
+    search.type = "search";
+    search.className = "mm-place-search";
+    search.setAttribute("aria-label",which==="from"?"Search starting place":"Search destination");
+    search.placeholder = which==="from"?"Search starting place":"Search destination";
+    search.autocomplete = "off";
+    const results = document.createElement("div");
+    results.id = which+"-search-results";
+    results.className = "mm-place-results";
+    results.hidden = true;
+    const details = document.createElement("details");
+    details.className = "mm-advanced";
+    const summary = document.createElement("summary");
+    summary.textContent = "Coordinates or full place list";
+    select.before(search,results,details);
+    details.append(summary,select,coordinates);
+    const showResults = () => {
+      const q=normalize(search.value.trim());
+      results.replaceChildren();
+      results.hidden=false;
+      const matches=options.filter(x=>[x.name,...x.aliases].some(n=>normalize(n).includes(q))).slice(0,8);
+      if(!matches.length){const msg=document.createElement("p");msg.textContent="No matching place. Try a different name or pick on the map.";results.append(msg);}
+      for(const option of matches){
+        const button=document.createElement("button");button.type="button";button.textContent=option.name;
+        button.addEventListener("click",()=>{setEndpoint(which,option.key);$("preset").value="custom";invalidate();search.focus();});
+        results.append(button);
+      }
+    };
+    search.addEventListener("input",()=>{
+      select.value="custom";$(which+"-lat").value="";$(which+"-lon").value="";
+      $("preset").value="custom";invalidate();showResults();
+    });
+    search.addEventListener("keydown",event=>{
+      if(event.key==="Enter"&&!results.hidden){event.preventDefault();results.querySelector("button")?.focus();}
+      if(event.key==="Escape")results.hidden=true;
+    });
+    fieldset.addEventListener("focusout",event=>{if(!fieldset.contains(event.relatedTarget))results.hidden=true;});
+    search.addEventListener("focus",()=>{if(!endpoint(which))showResults();});
+  }
+}
 function setEndpoint(which, index, p = null) {
   if (Object.hasOwn(ACCESS_WAYPOINTS, index)) {
     $(`${which}-place`).value = index;
@@ -232,6 +292,7 @@ function setEndpoint(which, index, p = null) {
   } else $(`${which}-place`).value = "custom";
   $(`${which}-lat`).value = p ? p.lat.toFixed(7) : "";
   $(`${which}-lon`).value = p ? p.lon.toFixed(7) : "";
+  syncPlaceSearch(which);
 }
 function endpoint(which) {
   const latText = $(`${which}-lat`).value,
@@ -374,7 +435,7 @@ function refreshControls() {
     running = mode === "simulation" && simTimer !== null,
     gps = mode === "live",
     gpsBlocked = gpsBlockedReason();
-  $("calculate").disabled = !ready || busy;
+  $("calculate").disabled = !ready || busy || (MANAGED && (!endpoint("from") || !endpoint("to")));
   $("calculate").firstChild.textContent = busy
     ? "Calculating… "
     : "Calculate route ";
@@ -782,7 +843,11 @@ function fatal(messageText) {
   message(messageText, "error");
 }
 fillPlaces();
-choosePreset("baywalk-campus");
+setupPlaceSearch();
+const requestedPreset=MANAGED?new URLSearchParams(location.search).get("preset"):null;
+const firstPreset=presets.has(requestedPreset)?requestedPreset:"baywalk-campus";
+$("preset").value=firstPreset;
+choosePreset(firstPreset);
 try {
   worker = new Worker(new URL(MANAGED?"./route-worker.mjs?managed=1":"./route-worker.mjs", import.meta.url), {
     type: "module",
@@ -828,12 +893,14 @@ for (const end of ["from", "to"]) {
         end,
         Object.hasOwn(ACCESS_WAYPOINTS, value) ? value : Number(value),
       );
+    syncPlaceSearch(end);
     $("preset").value = "custom";
     invalidate();
   });
   for (const field of ["lat", "lon"])
     $(`${end}-${field}`).addEventListener("input", () => {
       $(`${end}-place`).value = "custom";
+      syncPlaceSearch(end);
       $("preset").value = "custom";
       invalidate();
     });
