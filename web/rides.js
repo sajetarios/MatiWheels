@@ -14,6 +14,7 @@ $('feature').before($('cars'))
 $('cars').setAttribute('role','group')
 $('cars').setAttribute('aria-label','Choose a ride type')
 $('rideJump').onclick=()=>($('map').hidden?$('form'):$('map')).scrollIntoView({block:'start'})
+const directoryPinNames=new WeakMap()
 function installPlaceSearch(){
  let index=globalThis.mwLocationIndex||(globalThis.mwLocationIndex=globalThis.matiPlaceSearch.create())
  const RECENT_KEY='mwRecentPlaces',FAV_KEY='mwFavoritePlaces'
@@ -165,13 +166,13 @@ function installPlaceSearch(){
     button.disabled=false
     continue
    }
-   button.querySelector('strong').textContent=customA?pickupLabel():customB?destLabel():entry?.name||places[+$(id).value]||''
+   button.querySelector('strong').textContent=customA?(directoryPinNames.get(draft)||pickupLabel()):customB?(directoryPinNames.get(destDraft)||destLabel()):entry?.name||places[+$(id).value]||''
    button.querySelector('small').textContent=customA
     ?[readablePinAddress(draft),draft===gpsPin?'GPS ±'+gpsMeters+' m':'Selected pin'].filter(Boolean).join(' · ')
     :customB?[readablePinAddress(destDraft),'Selected pin'].filter(Boolean).join(' · ')
     :[entry?.barangay?'Brgy. '+entry.barangay:'',entry?.area&&entry.area!==entry.barangay?entry.area:'',entry?.detail].filter(Boolean).join(' · ')
    button.disabled=!!t?.trip||driver
-   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(customA?pickupLabel():customB?destLabel():entry?.label||places[+$(id).value])+'. Search to change')
+   button.setAttribute('aria-label',(id==='a'?'Pickup: ':'Destination: ')+(customA?(directoryPinNames.get(draft)||pickupLabel()):customB?(directoryPinNames.get(destDraft)||destLabel()):entry?.label||places[+$(id).value])+'. Search to change')
   }
   if($('pickupNote'))$('pickupNote').disabled=!!t?.trip||driver
  }
@@ -314,13 +315,24 @@ function installPlaceSearch(){
     if(item.listing){
      const p=item.listing
      title.textContent=p.name
-     detail.textContent=[p.type,p.barangay,p.address,'Approximate · Choose a meeting point on the map'].filter(Boolean).join(' · ')
-     button.dataset.mapOnly='true'
+     detail.textContent=[p.type,p.barangay,p.address,'Approximate · Check the pin before confirming'].filter(Boolean).join(' · ')
      button.onclick=()=>{
       if(!view?.focus){status.textContent='Map still loading. Try again in a moment.';return}
       if(!field||driver||t?.trip)return
-      pinBtn.click()
-      view.focus(p.point)
+      const target=field
+      const point=p.point.slice()
+      if(!confirm('Use the approximate pin for '+p.name+' as your '+(target==='a'?'pickup':'destination')+'? You can adjust it on the map before confirming the route.'))return
+      directoryPinNames.set(point,p.name)
+      if(target==='a')manualPickup(point)
+      else destDraft=point
+      stamp++
+      box.open=false
+      paint(false)
+      refresh()
+      view.pinMode?.(target)
+      view.focus(point)
+      note('Check the approximate '+(target==='a'?'A':'B')+' pin for '+p.name+'. Drag it to adjust.')
+      $('mapStage')?.scrollIntoView({block:'start'})
      }
      continue
     }
