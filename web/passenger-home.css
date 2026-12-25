@@ -791,6 +791,16 @@ html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #app.mapBookin
    }
    &:has(#app[data-stage="0"]){--foot:calc(124px + var(--safe));--route:98px;--rest:clamp(316px,43dvh,398px)}
    &:has(#app[data-stage="0"][data-booking="2"]){--route:48px;--rest:clamp(410px,51dvh,490px);--size:min(var(--rest),calc(100dvh - 130px - var(--head)))}
+   /* Leave room for the grip and map controls. Swipe up for saved places. */
+   @media (max-width:659px) {
+    &:has(#app[data-stage="0"][data-booking="0"]){
+     --rest:calc(var(--foot) + 86px);
+     &:not([data-lift="high"]) #app.mapBooking:not([hidden]) .bookingHeading:has(#bookingBack[hidden]){
+      display:none!important
+     }
+    }
+    &:has(#app[data-stage="0"][data-booking="1"]){--rest:calc(var(--foot) + 136px)}
+   }
    &[data-lift="high"]{--size:calc(100dvh - var(--head) - var(--route) - 12px)!important}
    &[data-lift="low"],&:has(#map.big){--size:calc(var(--foot) + 34px)!important}
    &:before,#rideGrip{
