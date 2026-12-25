@@ -46,7 +46,7 @@ const assetMap={
  "/assets/coverage.js":["text/javascript; charset=utf-8",resolve(root,"web/coverage.js")],
  "/assets/mati-osm.json.gz":["application/gzip",roadPath]
 };
-for(const file of ["index.html","lab.css","lab.mjs","road-map.mjs","route-worker.mjs","simulation.mjs","access-waypoints.mjs","gps-quality.mjs","field-report.mjs"]){
+for(const file of ["index.html","lab.css","lab.mjs","road-map.mjs","route-worker.mjs","simulation.mjs","access-waypoints.mjs","gps-quality.mjs","field-report.mjs","place-picker.mjs"]){
  assetMap["/maps/navigation-lab/"+file]=[file.endsWith(".html")?"text/html; charset=utf-8":file.endsWith(".css")?"text/css; charset=utf-8":"text/javascript; charset=utf-8",resolve(root,"maps/navigation-lab",file)];
 }
 assetMap["/maps/road-routing/guidance.mjs"]=["text/javascript; charset=utf-8",resolve(root,"maps/road-routing/guidance.mjs")];

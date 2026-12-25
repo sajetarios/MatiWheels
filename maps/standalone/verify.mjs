@@ -12,7 +12,7 @@ const run=(args,cwd=root,env=process.env)=>{
  if(r.status!==0)throw Error("Verification command failed: "+args.join(" "));
 };
 try{
- const tests=["mati-maps","mati-road-routing","mati-navigation-lab","mati-field-validation","mati-traffic-management"].map(t=>"tests/"+t+".test.js");
+ const tests=["mati-maps","mati-road-routing","mati-navigation-lab","mati-field-validation","mati-place-picker","mati-traffic-management"].map(t=>"tests/"+t+".test.js");
  run(["--test",...tests,"maps/traffic-management/dashboard/test-report-location.mjs","maps/standalone/test-compact.mjs","maps/standalone/test-service-client.mjs","maps/standalone/test-integration.mjs"]);
  run(["maps/traffic-management/dashboard/build.mjs","--manifest",manifest,"--out",out]);
  run([resolve(root,"maps/traffic-management/dashboard/test-hosted.mjs")],out,{...process.env,MATI_TEST_DIST:out});

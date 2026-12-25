@@ -12,3 +12,6 @@
 body .test-controls[hidden],body .field-section[hidden],body #evidence-check[hidden]{display:none!important}
 /* Private operator release review. */
 #release-info{margin-bottom:0}#gates{flex:1;min-width:0;margin:0;padding-left:22px;display:grid;gap:9px}#gates li{overflow-wrap:anywhere}#android,#iphone{display:block;margin-top:6px;max-width:100%;font:inherit}#android-result,#iphone-result{overflow-wrap:anywhere;color:#465c65}.mm-journey ol{padding-left:22px}.mm-journey ol li{margin-bottom:9px}#bundle:disabled{opacity:.5;cursor:not-allowed}
+
+/* Keep swap outside the suggestion hit area and avoid iOS keyboard zoom. */
+.mm-managed-endpoints{gap:8px}.mm-managed-endpoints .swap{position:static;justify-self:end;width:44px;min-height:44px}.mm-managed-endpoints .mm-place-search{font-size:16px;min-height:48px}.mm-managed-endpoints .mm-place-results{max-height:264px;overflow-y:auto;overscroll-behavior:contain}.mm-managed-endpoints .mm-place-results button{min-height:48px;touch-action:manipulation;overflow-wrap:anywhere}.mm-managed-endpoints .mm-place-results button small{display:block;font-size:12px;color:#536b73;margin-top:3px}

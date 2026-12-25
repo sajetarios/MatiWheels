@@ -12,7 +12,8 @@ import {
   observeIgnoredFieldFix,
   setFieldCheck,
 } from "./field-report.mjs";
-import { classifyDeviceFix, isUsableDeviceFix, deviceFixExpired } from "./gps-quality.mjs";
+import { classifyDeviceFix, isUsableDeviceFix, deviceFixExpired, acquireOriginFix } from "./gps-quality.mjs";
+import { createPlaceIndex, mountPlacePicker } from "./place-picker.mjs";
 const MANAGED=new URL(import.meta.url).searchParams.has("managed");
 const FIELD_MODE=MANAGED&&new URL(import.meta.url).searchParams.has("field");
 const release=FIELD_MODE?await import("/assets/release-readiness.mjs"):null;
@@ -125,7 +126,8 @@ const map = new RoadMap(
   $("scale-bar"),
 );
 let worker;
-let advisoryReady=false, originPending=false, lastAdvisoryCheck=0;
+let advisoryReady=false, originPending=false, originCancel=null, lastAdvisoryCheck=0;
+const placePickers = new Map();
 let fieldReport = null,
   fieldRecording = false;
 function activeCaution() {
@@ -233,63 +235,38 @@ function fillPlaces() {
   }
 }
 function syncPlaceSearch(which) {
-  const input = $(which + "-search");
-  if (!input) return;
+  const picker = placePickers.get(which);
+  if (!picker) return;
   const select = $(which + "-place");
-  input.value = select.value === "custom"
+  picker.search.value = select.value === "custom"
     ? (endpoint(which) ? "Custom coordinates" : "")
     : select.selectedOptions[0]?.textContent || "";
-  $(which + "-search-results").hidden = true;
+  picker.close();
 }
 function setupPlaceSearch() {
   if (!MANAGED) return;
-  const options = [
-    ...Object.entries(ACCESS_WAYPOINTS).map(([key, info]) => ({key, name:info.label, aliases:[]})),
-    ...rows.map((row,key)=>({key,name:row[0],aliases:globalThis.matiLocationAliases?.[row[0]]||[]}))
-  ];
-  const normalize = value=>String(value).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
-  for (const which of ["from","to"]) {
-    const select = $(which+"-place"), coordinates = select.nextElementSibling;
-    const fieldset = select.closest("fieldset");
-    const search = document.createElement("input");
-    search.id = which+"-search";
-    search.type = "search";
-    search.className = "mm-place-search";
-    search.setAttribute("aria-label",which==="from"?"Search starting place":"Search destination");
-    search.placeholder = which==="from"?"Search starting place":"Search destination";
-    search.autocomplete = "off";
-    const results = document.createElement("div");
-    results.id = which+"-search-results";
-    results.className = "mm-place-results";
-    results.hidden = true;
-    const details = document.createElement("details");
-    details.className = "mm-advanced";
-    const summary = document.createElement("summary");
-    summary.textContent = "Coordinates or full place list";
-    select.before(search,results,details);
-    details.append(summary,select,coordinates);
-    const showResults = () => {
-      const q=normalize(search.value.trim());
-      results.replaceChildren();
-      results.hidden=false;
-      const matches=options.filter(x=>[x.name,...x.aliases].some(n=>normalize(n).includes(q))).slice(0,8);
-      if(!matches.length){const msg=document.createElement("p");msg.textContent="No matching place. Try a different name or pick on the map.";results.append(msg);}
-      for(const option of matches){
-        const button=document.createElement("button");button.type="button";button.textContent=option.name;
-        button.addEventListener("click",()=>{setEndpoint(which,option.key);$("preset").value="custom";invalidate();search.focus();});
-        results.append(button);
+  const find = createPlaceIndex(rows, ACCESS_WAYPOINTS, globalThis.matiLocationAliases);
+  document.querySelector(".endpoint-group").classList.add("mm-managed-endpoints");
+  for (const which of ["from", "to"]) {
+    const select = $(which + "-place");
+    placePickers.set(which, mountPlacePicker({
+      document, which, select, coordinates: select.nextElementSibling, find,
+      hasSelection: () => !!endpoint(which),
+      onEdit: () => {
+        const changed = !!endpoint(which) || busy || !!route || originPending || fieldRecording;
+        select.value = "custom";
+        $(which+"-lat").value = "";
+        $(which+"-lon").value = "";
+        $("preset").value = "custom";
+        if (changed) invalidate();
+        else refreshControls();
+      },
+      onChoose: key => {
+        setEndpoint(which, key);
+        $("preset").value = "custom";
+        invalidate();
       }
-    };
-    search.addEventListener("input",()=>{
-      select.value="custom";$(which+"-lat").value="";$(which+"-lon").value="";
-      $("preset").value="custom";invalidate();showResults();
-    });
-    search.addEventListener("keydown",event=>{
-      if(event.key==="Enter"&&!results.hidden){event.preventDefault();results.querySelector("button")?.focus();}
-      if(event.key==="Escape")results.hidden=true;
-    });
-    fieldset.addEventListener("focusout",event=>{if(!fieldset.contains(event.relatedTarget))results.hidden=true;});
-    search.addEventListener("focus",()=>{if(!endpoint(which))showResults();});
+    }));
   }
 }
 function setEndpoint(which, index, p = null) {
@@ -419,6 +396,7 @@ function markGpsUnavailable(reason) {
 }
 function invalidate(preserveReport = false) {
   if (fieldRecording && preserveReport !== true) finishField();
+  cancelOriginAcquisition();
   requestId++;
   advisoryReady=false;
   busy = false;
@@ -507,6 +485,7 @@ function calculate() {
     to = endpoint("to"),
     profile = document.querySelector('input[name="profile"]:checked').value;
   if (!ready || !from || !to || busy) return;
+  cancelOriginAcquisition();
   clearSimulation();
   resetGuidance(mode !== "live");
   route = null;
@@ -791,6 +770,7 @@ function startGps() {
     gpsBlockedReason()
   )
     return;
+  cancelOriginAcquisition();
   clearSimulation();
   resetGuidance();
   mode = "live";
@@ -843,6 +823,8 @@ function startGps() {
           fieldReport.permissionErrors++;
           fieldStatus();
         }
+        // A transient provider timeout must not erase a still-fresh fix.
+        if(e.code !== 1 && liveFix && !deviceFixExpired(liveFix, liveStartedAt)) return;
         markGpsUnavailable(
           e.code === 1
             ? "Location permission denied. Stop GPS and check browser permissions."
@@ -851,7 +833,7 @@ function startGps() {
               : "Device location unavailable.",
         );
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
   } catch {
     mode = "idle";
@@ -860,27 +842,58 @@ function startGps() {
   refreshControls();
   updateGuidance();
 }
+function cancelOriginAcquisition() {
+  if (originCancel) originCancel();
+  originCancel = null;
+  originPending = false;
+}
 function chooseGpsOrigin(){
-  if(!MANAGED){fromGps(false);return}
-  if(mode==="live"&&reliable(liveFix)){fromGps(false);return}
-  if(originPending||gpsBlockedReason())return;
-  originPending=true;refreshControls();message("Getting your current location…");
-  const captured=requestId;
-  const finish=()=>{originPending=false;refreshControls()};
-  navigator.geolocation.getCurrentPosition(position=>{
-    finish();if(requestId!==captured)return;
-    const c=position.coords,fix={lat:c.latitude,lon:c.longitude,accuracy:c.accuracy,timestamp:position.timestamp};
-    if(!reliable(fix)){message("Location accuracy is too low. Move to a safe open area or choose a mapped starting place.","error");return}
-    setEndpoint("from",-1,fix);$("preset").value="custom";invalidate();
-    $("from-search").value="My current location";
-    message("Current location selected. Choose a destination, then calculate the route.");
-  },error=>{finish();if(requestId===captured)message(error.code===1?"Location permission denied. Choose a starting place or enable location in your browser.":"Could not get a fresh position. Try again or choose a starting place.","error")},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+  if (!MANAGED) { fromGps(false); return; }
+  if (mode === "live" && reliable(liveFix)) { fromGps(false); return; }
+  if (originPending || gpsBlockedReason()) return;
+  // Stop an unusable live watch before opening a single bounded origin watch.
+  // A weak location must not be used to calculate a road route.
+  if (mode === "live") stopGps();
+  originPending = true;
+  refreshControls();
+  message("Getting your current location. Waiting for a precise GPS fix…");
+  const captured = requestId;
+  const finish = () => {
+    originPending = false;
+    originCancel = null;
+    refreshControls();
+  };
+  const cancel = acquireOriginFix(navigator.geolocation, {
+    onProgress: fix => {
+      if (requestId === captured)
+        message("GPS estimated accuracy ±" + Math.round(fix.accuracy) + " m. Improving position…");
+    },
+    onSuccess: fix => {
+      finish();
+      if (requestId !== captured) return;
+      setEndpoint("from", -1, fix);
+      $("preset").value = "custom";
+      invalidate();
+      $("from-search").value = "My current location";
+      message("Current location selected (estimated accuracy ±" + Math.round(fix.accuracy) + " m). Choose a destination, then calculate the route.");
+    },
+    onError: reason => {
+      finish();
+      if (requestId !== captured) return;
+      message(reason === "permission-denied"
+        ? "Location permission denied. Choose a starting place or enable location in your browser."
+        : "Could not obtain a fresh, usable GPS fix. Try again from a safe open area or choose a mapped starting place.", "error");
+    }
+  });
+  // A synchronous provider failure may complete acquisition before returning.
+  if (originPending) originCancel = cancel;
 }
 function fromGps(recalculate) {
   if (mode !== "live" || !reliable(liveFix)) return;
   setEndpoint("from", -1, liveFix);
   $("preset").value = "custom";
   invalidate(true);
+  if (MANAGED) $("from-search").value = "My current location";
   if (recalculate) calculate();
 }
 function fatal(messageText) {
@@ -1039,6 +1052,8 @@ setInterval(() => {
 }, 1000);
 // Location watchers are explicit and never continue when this tab is hidden.
 function suspend() {
+  cancelOriginAcquisition();
+  refreshControls();
   if (fieldRecording) finishField();
   if (mode === "live") stopGps();
   if (mode === "simulation") {
