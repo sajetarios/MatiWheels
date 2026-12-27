@@ -5,8 +5,8 @@ SELECT stage, COUNT(*) AS rides, SUM(json_extract(data,'$.fare')) AS quoted_peso
 SELECT COUNT(*) AS wallet_entries, SUM(delta) AS centavos FROM wallet;
 SELECT COUNT(*) AS incorrect_balances FROM accounts a WHERE role='driver' AND
  json_extract(profile,'$.balance') <> COALESCE((SELECT SUM(delta) FROM wallet WHERE driver=a.id),0);
-SELECT COUNT(*) AS incorrect_commissions FROM rides r LEFT JOIN wallet w ON r.id=w.event
- WHERE (r.stage=6 AND coalesce(json_extract(data,'$.monetized'),0)=0 AND (w.event IS NULL OR w.driver<>r.d OR w.delta<>-coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate')))))
+SELECT COUNT(*) AS incorrect_commissions FROM rides r LEFT JOIN wallet w ON w.event=CASE WHEN coalesce(json_extract(r.data,'$.testRide'),0)=1 THEN 'test-ride-'||r.id ELSE r.id END
+ WHERE (r.stage=6 AND coalesce(json_extract(r.data,'$.monetized'),0)=0 AND (w.event IS NULL OR w.driver<>r.d OR w.delta<>-coalesce(json_extract(r.data,'$.feeCents'),round(json_extract(r.data,'$.fare')*json_extract(r.data,'$.rate')))))
  OR (r.stage<>6 AND w.event IS NOT NULL);
 SELECT COUNT(*) AS invalid_pairings FROM rides r JOIN accounts p ON r.p=p.id JOIN accounts d ON r.d=d.id WHERE p.role<>'passenger' OR d.role<>'driver';
 SELECT COUNT(*) AS orphan_photos FROM media m LEFT JOIN accounts a ON a.id=m.driver WHERE m.tag IS NOT json_extract(a.profile,'$.photoTag');

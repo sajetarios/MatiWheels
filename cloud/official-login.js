@@ -5,8 +5,8 @@
   terms.id = 'accountTerms'
   terms.innerHTML = `<summary>Privacy Policy and Terms of Service</summary>
   <p>Use your own details. Protect your password, verified email, passkeys, and backup recovery code. Driver access requires identity, vehicle and document approval. Test rides only. Do not pay or collect money.</p>
-  <p>We use your mobile number for account access, your verified email for password recovery and security alerts, and driver documents for verification. Passkey verification stays on your device — MatiWheels never collects biometric images or fingerprints. We use a separate 30-day cookie to recognize this browser and avoid repeat sign-in alerts, even when “Keep me signed in” is off. This cookie cannot sign you in. If you opt in, your sign-in lasts 30 days and renews with use. Sign out on shared devices.</p>
-  <a href="https://matiwheels.com/privacy/" target="_blank" rel="noopener">Website privacy policy</a>`
+  <p>We use your mobile number for account access, your verified email for password recovery and security alerts, and driver documents for verification. Passkey verification stays on your device — MatiWheels never collects biometric images or fingerprints. We use a separate 30-day cookie to recognize this browser and avoid repeat sign-in alerts, even when “Keep me signed in” is off. This cookie cannot sign you in. If you opt in, your sign-in lasts 30 days and renews with use. Sign out on shared devices. You can delete your account anytime from Security &amp; Login.</p>
+  <p><a href="https://matiwheels.com/privacy/" target="_blank" rel="noopener">Privacy Policy</a> · <a href="https://matiwheels.com/terms/" target="_blank" rel="noopener">Terms of Service</a> · <a href="https://matiwheels.com/support/" target="_blank" rel="noopener">Help &amp; Support</a> · <a href="https://matiwheels.com/delete-account/" target="_blank" rel="noopener">Delete Account</a></p>`
   $('auth').after(terms)
   const info = $('registrationInfo')
   const card = document.createElement('div')

@@ -35,7 +35,7 @@ import {
   handleEmailSendOtp, handleEmailVerifyOtp, handleEmailChangeRequest, handleEmailChangeConfirm,
   handleForgotPasswordRequest, handleForgotPasswordReset, handleChangePassword,
   handleSecuritySummary, handleRevokeSession, handleSecurityPrefs,
-  handleAuthenticatedCreateRecovery,
+  handleAuthenticatedCreateRecovery, handleDeleteAccount,
   handleAdminRecoverySubmit, handleAdminRecoveryList, handleAdminRecoveryVerify,
   handleAdminRecoveryApprove, handleAdminRecoveryReject,
   handleAdminRecoverySendEmailOtp, handleAdminRecoveryComplete,
@@ -1482,6 +1482,11 @@ export class Pilot {
     if (op === "revokeSession") return handleRevokeSession(this, u, q, ip, this.userAgent);
     if (op === "securityPrefs") return handleSecurityPrefs(this, u, q);
     if (op === "createRecoveryAuth") return handleAuthenticatedCreateRecovery(this, u, q, ip, this.userAgent);
+    if (op === "deleteAccount") {
+      const result = await handleDeleteAccount(this, u, q, ip);
+      if (this.browser) this.cookies.push(browserCookie(this.browser.selector, "", 0));
+      return result;
+    }
     if (op === "passkeyList") return { passkeys: await listPasskeys(this, u.id) };
     if (op === "passkeyRegisterBegin") return beginPasskeyRegistration(this, u, this.requestUrl, this.official, this.userAgent);
     if (op === "passkeyRegisterComplete") {
@@ -2152,7 +2157,7 @@ export class Pilot {
     const accountRole = ["driver", "passenger"].includes(options.accountRole) ? options.accountRole : "";
     const likeTerm = (s) => "%" + s.replace(/[\\%_]/g, "\\$&").toLowerCase() + "%";
 
-    const driverWhere = ["role='driver'"];
+    const driverWhere = ["role='driver'", "coalesce(json_extract(profile,'$.deleted'),0)=0"];
     const driverParams = [];
     if (driverQuery) {
       const term = likeTerm(driverQuery);
@@ -2170,14 +2175,14 @@ export class Pilot {
       ...driverParams, driverLimit, driverOffset,
     );
     const [roleRows, driverStats, sponsorshipRows, filteredDriverCount] = await Promise.all([
-      this.all("SELECT role, count(*) AS n FROM accounts GROUP BY role"),
+      this.all("SELECT role, count(*) AS n FROM accounts WHERE coalesce(json_extract(profile,'$.deleted'),0)=0 GROUP BY role"),
       this.first(
         `SELECT
            count(*) AS totalDrivers,
            coalesce(sum(CASE WHEN coalesce(json_extract(profile,'$.disabled'),0)=0 AND json_extract(profile,'$.check.state')='approved' AND json_extract(profile,'$.check.expires')>? AND json_extract(profile,'$.online')=1 THEN 1 ELSE 0 END), 0) AS onlineDrivers,
            coalesce(sum(CASE WHEN json_extract(profile,'$.check.state')='pending' AND (coalesce(json_extract(profile,'$.check.privateReview'),0)=0 OR json_extract(profile,'$.check.deadline')>?) THEN 1 ELSE 0 END), 0) AS pendingReviews,
            coalesce(sum(CASE WHEN json_extract(profile,'$.ad.state')='pending' THEN 1 ELSE 0 END), 0) AS pendingAds
-         FROM accounts WHERE role='driver'`,
+         FROM accounts WHERE role='driver' AND coalesce(json_extract(profile,'$.deleted'),0)=0`,
         now, now,
       ),
       this.sponsorshipRows(),
@@ -2271,7 +2276,7 @@ export class Pilot {
     const wallet = await this.all(
       "SELECT * FROM wallet ORDER BY at DESC LIMIT 60",
     );
-    const acctWhere = [];
+    const acctWhere = ["coalesce(json_extract(profile,'$.deleted'),0)=0"];
     const acctParams = [];
     if (accountRole) {
       acctWhere.push("role=?");
@@ -2285,11 +2290,11 @@ export class Pilot {
     const [accounts, filteredAccountCount] = await Promise.all([
       this.all(
         `SELECT id,role,rev,json_extract(profile,'$.name') AS name,coalesce(json_extract(profile,'$.disabled'),0) AS disabled
-         FROM accounts ${acctWhere.length ? "WHERE " + acctWhere.join(" AND ") : ""}
+         FROM accounts WHERE ${acctWhere.join(" AND ")}
          ORDER BY role,name LIMIT ? OFFSET ?`,
         ...acctParams, accountLimit, accountOffset,
       ),
-      acctWhere.length
+      accountRole || accountQuery
         ? this.first(`SELECT count(*) AS n FROM accounts WHERE ${acctWhere.join(" AND ")}`, ...acctParams)
         : Promise.resolve(null),
     ]);
@@ -2464,6 +2469,7 @@ export class Pilot {
     } else if (["disable", "enable", "signOut"].includes(op)) {
       check(typeof q.note === "string" && q.note.trim().length >= 3);
       const u = await this.user(k);
+      check(!u.deleted, "Deleted accounts cannot be modified or reactivated.");
       check(u.rev === q.rev);
       this.guard(
         "SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM rides WHERE (p=? OR d=?) AND stage<6)",
@@ -2500,6 +2506,38 @@ export class Pilot {
       );
       detail = { note: q.note.slice(0, 160), stage: t.s };
       await this.cancelAssignment(t);
+    } else if (op === "resolveRide") {
+      const t = trip(await this.first("SELECT * FROM rides WHERE id=?", k));
+      const outcome = q.outcome;
+      check(
+        t &&
+          t.rev === q.rev &&
+          integer(t.s, 4, 5) &&
+          ["cancel", "settle"].includes(outcome) &&
+          typeof q.note === "string" &&
+          q.note.trim().length >= 3 &&
+          q.note.trim().length <= 200,
+        "Refresh the ride and provide a resolution outcome and reason (3–200 characters).",
+      );
+      const note = q.note.trim().slice(0, 160);
+      if (outcome === "settle") {
+        check(
+          t.s === 5,
+          "Only payment-pending rides (stage 5) can be force-completed. Use force-cancel for stage 4.",
+        );
+        const d = await this.user(t.d);
+        const p = await this.user(t.p);
+        const needed = t.monetized && t.waived ? 0 : feeFor(t);
+        const available = t.monetized ? (d.serviceCents || 0) : d.balance;
+        check(
+          available >= needed,
+          "Driver balance is below the commission required for settlement. Force-cancel without charge instead.",
+        );
+        this.close(t, d, true, p.name);
+      } else {
+        this.close(t, null, false);
+      }
+      detail = { outcome, stage: t.s, note };
     } else if (op !== "list") {
       const row = await this.first(
         "SELECT id,rev,role,profile FROM accounts WHERE id=? AND role='driver'",
@@ -2508,6 +2546,7 @@ export class Pilot {
       check(row);
       const d = unpack(row),
         c = d.check;
+      check(!d.deleted, "Deleted accounts cannot be modified.");
       if (op === "readReview") return readReview(this,d,q);
       if (op === "requestVerification") {
         check(!d.disabled && q.revision===c.revision && !d.online && c.state!=="suspended" &&

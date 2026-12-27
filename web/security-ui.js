@@ -1045,7 +1045,7 @@
     admin_recovery_completed: 'Super Admin recovery completed',
   };
 
-  async function renderSecuritySheet(body, { authToken, role, onStateChanged, onSignOutAll }) {
+  async function renderSecuritySheet(body, { authToken, role, onStateChanged, onSignOutAll, onAccountDeleted, focusSection } = {}) {
     if ($('sheet') && $('sheet').contains(body)) $('sheet').dataset.page = 'security';
     body.replaceChildren();
     const loading = document.createElement('p');
@@ -1065,7 +1065,7 @@
 
     const s = res.data;
     body.replaceChildren();
-    const reload = () => renderSecuritySheet(body, { authToken, role, onStateChanged, onSignOutAll });
+    const reload = () => renderSecuritySheet(body, { authToken, role, onStateChanged, onSignOutAll, onAccountDeleted });
 
     // Card 1: Account identity & verified email
     const identityCard = document.createElement('section');
@@ -1641,6 +1641,85 @@
     assistRow.append(assistInfo);
     prefCard.append(assistRow);
     body.append(prefCard);
+
+    // Card 8: Delete Account (Google Play & RA 10173 self-service erasure)
+    const delCard = document.createElement('section');
+    delCard.className = 'mwSecCard';
+    delCard.id = 'deleteAccountCard';
+    delCard.innerHTML = `<div class="mwSecCardHead"><h3>Delete Account</h3><span class="mwSecPill muted">Permanent</span></div><p>Permanently delete this ${role === 'driver' ? 'Driver' : 'Passenger'} profile and erase your name, mobile number, recovery email, passkeys, active sessions, notifications, and uploaded verification documents. Finish any active ride first.</p><p><small>Non-identifying trip totals and ledger entries may remain anonymized for accounting and safety audit integrity.</small></p>`;
+    const delStatus = document.createElement('div');
+    delStatus.className = 'mwStatusBox';
+    delStatus.setAttribute('role', 'status');
+    const delDetails = document.createElement('details');
+    delDetails.id = 'deleteAccountDetails';
+    delDetails.innerHTML = '<summary>Permanently delete my account</summary>';
+    const delForm = document.createElement('form');
+    const delPwLbl = document.createElement('label');
+    delPwLbl.textContent = 'Current password';
+    const delPw = document.createElement('input');
+    delPw.type = 'password';
+    delPw.autocomplete = 'current-password';
+    delPw.minLength = 15;
+    delPw.maxLength = 128;
+    delPw.required = true;
+    delPwLbl.append(delPw);
+    wrapPasswordToggle(delPw);
+
+    const delConfLbl = document.createElement('label');
+    delConfLbl.textContent = 'Type DELETE to confirm';
+    const delConf = document.createElement('input');
+    delConf.type = 'text';
+    delConf.autocomplete = 'off';
+    delConf.placeholder = 'DELETE';
+    delConf.required = true;
+    delConfLbl.append(delConf);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'submit';
+    delBtn.className = 'danger';
+    delBtn.textContent = 'Delete account permanently';
+
+    delForm.append(delPwLbl, delConfLbl, delStatus, delBtn);
+    delForm.onsubmit = async (e) => {
+      e.preventDefault();
+      if (delBtn.disabled) return;
+      if (delConf.value.trim().toUpperCase() !== 'DELETE') {
+        setStatus(delStatus, 'err', 'Type DELETE in capital letters to confirm.');
+        delConf.focus();
+        return;
+      }
+      if (!confirm(`Permanently delete your ${role === 'driver' ? 'Driver' : 'Passenger'} account? This action cannot be undone.`)) return;
+      delBtn.disabled = true;
+      delBtn.textContent = 'Deleting account…';
+      setStatus(delStatus, '', '');
+      try {
+        const r = await postJson(
+          { op: 'deleteAccount', role, currentPassword: delPw.value, confirm: delConf.value.trim().toUpperCase() },
+          authToken,
+        );
+        delPw.value = '';
+        if (!r.ok) {
+          setStatus(delStatus, 'err', r.data.error || 'Could not delete account. Please try again.');
+          return;
+        }
+        delConf.value = '';
+        setStatus(delStatus, 'ok', 'Your account has been permanently deleted. Signing out…');
+        onAccountDeleted?.();
+      } finally {
+        delBtn.disabled = false;
+        delBtn.textContent = 'Delete account permanently';
+      }
+    };
+    delDetails.append(delForm);
+    delCard.append(delDetails);
+    body.append(delCard);
+
+    if (focusSection === 'delete-account') {
+      delDetails.open = true;
+      queueMicrotask(() => {
+        if (delCard.isConnected) delCard.scrollIntoView({ block: 'start' });
+      });
+    }
   }
 
   // -------------------------------------------------------------------------

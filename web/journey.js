@@ -20,13 +20,15 @@ function itinerary(host,h){
  part(stop,'strong','',name)
  })
 }
-function openSecuritySettings(){
+function openSecuritySettings(extra={}){
  if(!window.mwSecurity?.renderSecuritySheet)return
  const opts={
   authToken:token,
   role:appRole,
   onStateChanged:()=>call('get'),
-  onSignOutAll:()=>signOutClient(true)
+  onSignOutAll:()=>signOutClient(true),
+  onAccountDeleted:()=>logout('?login=1&deleted=1'),
+  ...(extra&&typeof extra==='object'&&!extra.target?extra:{})
  }
  if($('app')?.hidden && window.mwSecurity.openSecurityModal){
   window.mwSecurity.openSecurityModal(opts)

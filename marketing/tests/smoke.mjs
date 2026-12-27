@@ -5,9 +5,12 @@ const root = new URL("../", import.meta.url);
 const get = (path) => readFile(new URL(path, root), "utf8");
 const html = await get("index.html");
 const privacy = await get("privacy/index.html");
+const terms = await get("terms/index.html");
+const support = await get("support/index.html");
+const delPage = await get("delete-account/index.html");
 const css = await get("styles.css");
 const js = await get("site.js");
-for (const name of ["styles.css","site.js","favicon.svg","_headers","robots.txt","sitemap.xml","assets/car.webp","assets/pedicab.webp","assets/app-icon.png","privacy/index.html","404.html"])
+for (const name of ["styles.css","site.js","favicon.svg","_headers","robots.txt","sitemap.xml","assets/car.webp","assets/pedicab.webp","assets/app-icon.png","privacy/index.html","terms/index.html","support/index.html","delete-account/index.html","404.html"])
   assert((await stat(new URL(name, root))).isFile(), "missing " + name);
 for (const route of ["https://app.matiwheels.com/?signup=1", "https://app.matiwheels.com/driver/?signup=1", "https://app.matiwheels.com/?login=1"])
   assert(html.includes(route), "missing working PWA link " + route);
@@ -15,12 +18,20 @@ assert(html.includes("Paid rides and payments are not yet available"), "prelaunc
 assert(!html.includes("grab.com") && !html.includes("Grab®"), "do not use competitor intellectual property");
 assert(html.includes('id="main"') && html.includes('href="#main"'), "skip link/landmark required");
 assert(html.includes('aria-expanded="false"') && js.includes("Escape"), "accessible mobile nav required");
-assert(!/<form\b/i.test(html) && !/<form\b/i.test(privacy), "no unverified contact-data collection");
+for (const doc of [html, privacy, terms, support, delPage]) {
+  assert(!/<form\b/i.test(doc), "no unverified contact-data collection");
+  assert(!/mailto:/i.test(doc), "avoid unconfigured email addresses");
+  assert(!/style="/i.test(doc), "CSP does not permit inline styles");
+  assert(!/<script(?![^>]+src=)/i.test(doc), "no inline scripts");
+}
 assert(!/https?:\/\/[^"'\s>]+(?:\.js|\.css)/i.test(html), "no external scripts or styles");
-assert(!/<script(?![^>]+src=)/i.test(html), "no inline scripts");
-assert(!/style="/i.test(html), "CSP does not permit inline styles");
 assert(!/url\(\s*https?:/i.test(css), "no third-party style assets");
-assert(!/mailto:/i.test(html + privacy), "avoid unconfigured email addresses");
+assert(delPage.includes("https://app.matiwheels.com/?delete-account=1") && delPage.includes("https://app.matiwheels.com/driver/?delete-account=1"), "delete-account page must link direct passenger and driver deletion routes");
+assert(privacy.includes("Republic Act No. 10173") && privacy.includes("/delete-account/"), "privacy policy must include RA 10173 and deletion link");
+for (const legalRoute of ["/privacy/", "/terms/", "/support/", "/delete-account/"]) {
+  assert(html.includes(`href="${legalRoute}"`), "footer missing " + legalRoute);
+  assert((await get("sitemap.xml")).includes("https://matiwheels.com" + legalRoute), "sitemap missing " + legalRoute);
+}
 assert(html.includes('href="#partners"') && html.includes('id="partners"'));
 console.log("MatiWheels website smoke tests passed");
 assert(!/pilot|testing|ahead of launch|official launch|illustrative service/i.test(html))

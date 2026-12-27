@@ -19,7 +19,7 @@ export async function recognizeBrowser(pilot, owner, windowMs, now = Date.now())
   // revocations even when two operations share a millisecond.
   const state = await pilot.first(
     `SELECT salt, (SELECT COALESCE(MAX(seq),0) FROM audit WHERE target=?
-      AND action IN ('revokeSession','logoutAll','signOut','disable','resetPassword',
+      AND action IN ('revokeSession','logoutAll','signOut','disable','deleteAccount','resetPassword',
         'changePassword','forgotPasswordReset','emailChange','passkeyRevoke')) AS epoch
       FROM accounts WHERE id=?`, owner, owner);
   if (!state?.salt || !Number.isSafeInteger(state.epoch)) return false;

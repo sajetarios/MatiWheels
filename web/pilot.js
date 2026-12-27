@@ -518,7 +518,7 @@ function partySummary(ride,receipt=false){
 }
 syncOfflineLocations()
 function show(id,visible){$(id).hidden=!visible}
-function logout(){window.mwAlerts?.reset();stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+'?login=1')}
+function logout(query='?login=1'){window.mwAlerts?.reset();stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery();clearChat();seenMessage=undefined;chatRideId=undefined;$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession();location.replace((appRole==='passenger'?'/':homePath)+query)}
 let method='Cash'
 const driverGross=h=>Number.isSafeInteger(h.fullCents)?h.fullCents/100:h.fare
 const commission=h=>Number.isSafeInteger(h.feeCents)?h.feeCents/100:h.fare*h.rate/100
@@ -1375,6 +1375,19 @@ async function call(op,extra={}){
    try{const raw=sessionStorage.getItem('mwPendingEmailVerify');if(raw){sessionStorage.removeItem('mwPendingEmailVerify');stashed=JSON.parse(raw)}}catch{}
    if(stashed?.required&&t?.emailStatus!=='verified'){
      window.mwSecurity.openPostSignupVerifyModal(stashed,token,appRole,()=>call('get'))
+   }
+ }
+ if(op==='get'&&t&&typeof openSecuritySettings==='function'){
+   const params=new URLSearchParams(location.search)
+   let wantsDelete=params.get('delete-account')==='1'
+   try{if(sessionStorage.getItem('mwOpenDeleteAccount')==='1'){wantsDelete=true;sessionStorage.removeItem('mwOpenDeleteAccount')}}catch{}
+   if(wantsDelete){
+     if(params.has('delete-account')){
+       params.delete('delete-account')
+       const qs=params.toString()
+       try{history.replaceState(null,'',location.pathname+(qs?'?'+qs:''))}catch{}
+     }
+     openSecuritySettings({focusSection:'delete-account'})
    }
  }
  syncMatchingWatch()
@@ -2335,7 +2348,16 @@ document.addEventListener('DOMContentLoaded',()=>{
  window.mwAppResourcesReady=true
  window.mwBootComplete?.()
  if(token)call('get')
- else completeStartup()
+ else{
+  const params=new URLSearchParams(location.search)
+  if(params.get('deleted')==='1'){
+   $('authError').textContent='Your MatiWheels account has been permanently deleted.'
+  }else if(params.get('delete-account')==='1'){
+   try{sessionStorage.setItem('mwOpenDeleteAccount','1')}catch{}
+   $('authError').textContent='Sign in to permanently delete your account from Security & Login.'
+  }
+  completeStartup()
+ }
 },{once:true})
 function refreshSession(){
  if(navigator.onLine===false||document.hidden||busy)return
