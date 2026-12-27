@@ -56,4 +56,23 @@ if (gzipSync(worker).length > 3_000_000) throw Error("Check Worker size before r
 await rm(output,{force:true,recursive:true});
 await cp("out/official",output,{recursive:true});
 await writeFile(output+"/_worker.js",worker);
-await writeFile(output+"/_routes.json",JSON.stringify({version:1,include:["/*"],exclude:[]}));
+// Public, non-HTML static assets bypass _worker.js so map tiles, MapLibre and
+// hashed bundles serve from Pages' free static CDN without consuming Worker quota.
+const staticExcludes = [
+  "/mati/*",
+  "/maplibre-5.24.2/*",
+  "/static/*",
+  "/mati-login.webp",
+  "/passenger/passenger-180.png",
+  "/passenger/passenger-192.png",
+  "/passenger/passenger-512.png",
+  "/passenger/pedicab.webp",
+  "/passenger/cityride.webp",
+  "/driver/driver-180.png",
+  "/driver/driver-192.png",
+  "/driver/driver-512.png",
+];
+await writeFile(
+  output + "/_routes.json",
+  JSON.stringify({ version: 1, include: ["/*"], exclude: staticExcludes }),
+);

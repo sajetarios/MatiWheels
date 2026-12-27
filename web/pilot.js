@@ -1214,11 +1214,11 @@ async function selectRoutingAlternative(payload,{signal}={}){
 let lastAccountRead=0
 let lastInteraction=Date.now(),lastSync=0,syncFailures=0
 for(const event of ['pointerdown','keydown'])document.addEventListener(event,()=>{lastInteraction=Date.now()},{passive:true})
-function syncDelay(state,idle,failures){
+function syncDelay(state,idle,failures,pushReady=false){
  if(!state&&failures)return Math.min(60000,5000*2**Math.min(4,failures-1))
  if(state?.trip&&[2,3,4].includes(state.trip.s))return 3000
  const active=state?.trip||state?.online||!state?.approved
- if(active)return 5000
+ if(active)return pushReady&&!state?.trip?(state?.online&&state?.matchingSource==='gps'?15000:20000):5000
  if(idle>=180000)return 60000
  return Math.min(60000,(idle>=60000?30000:10000)*2**Math.min(3,failures))
 }
@@ -2344,8 +2344,9 @@ function refreshSession(){
 // Keep booking and live ride latency independent of the previous idle interval.
 setInterval(()=>{
  const now=Date.now()
- if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures))refreshSession()
+ if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures,window.mwAlerts?.ready?.(token)===true))refreshSession()
 },1000)
+window.addEventListener('mwPushSync',refreshSession)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return
  lastInteraction=Date.now()

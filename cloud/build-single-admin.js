@@ -39,8 +39,27 @@ const result = await build({
 });
 const worker = result.outputFiles[0].contents;
 if (gzipSync(worker).length > 3000000) throw Error("Worker size exceeds release limit");
+const allowedStaticExcludes = new Set([
+  "/mati/*",
+  "/maplibre-5.24.2/*",
+  "/static/*",
+  "/mati-login.webp",
+  "/passenger/passenger-180.png",
+  "/passenger/passenger-192.png",
+  "/passenger/passenger-512.png",
+  "/passenger/pedicab.webp",
+  "/passenger/cityride.webp",
+  "/driver/driver-180.png",
+  "/driver/driver-192.png",
+  "/driver/driver-512.png",
+]);
 const routes = JSON.parse(await readFile(source+"/_routes.json","utf8"));
-if (routes.include.join()!=="/*" || routes.exclude.length) throw Error("Worker must cover all paths");
+if (
+  routes.include.join() !== "/*" ||
+  !Array.isArray(routes.exclude) ||
+  routes.exclude.some((rule) => !allowedStaticExcludes.has(rule))
+)
+  throw Error("Worker must cover all dynamic, HTML, API and admin paths");
 await rm(dest,{recursive:true,force:true});
 await cp(source,dest,{recursive:true});
 await rm(dest+"/admin",{recursive:true,force:true});

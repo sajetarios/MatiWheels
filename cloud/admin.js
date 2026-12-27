@@ -574,8 +574,68 @@ const adminSections = [
 ];
 const sectionNames = Object.fromEntries(adminSections.flatMap(([, entries]) => entries));
 const listStates = Object.create(null), disclosureStates = new Map();
+const serverPaging = { driverOffset: 0, driverQuery: "", accountOffset: 0, accountQuery: "" };
 const pageSize = 10;
 let revenueView = null, initialRevenueTab = "Summary", exportPending = false, exportMessage = "";
+function resetServerPaging() {
+  Object.assign(serverPaging, { driverOffset: 0, driverQuery: "", accountOffset: 0, accountQuery: "" });
+}
+function listFields(fields = {}) {
+  const out = {};
+  if (serverPaging.driverOffset > 0) out.driverOffset = serverPaging.driverOffset;
+  if (serverPaging.driverQuery) out.driverQuery = serverPaging.driverQuery;
+  if (serverPaging.accountOffset > 0) out.accountOffset = serverPaging.accountOffset;
+  if (serverPaging.accountQuery) out.accountQuery = serverPaging.accountQuery;
+  return { ...out, ...fields };
+}
+function serverPageTools(host, kind, pagination, loadedCount) {
+  if (!pagination) return;
+  const isDriver = kind === "driver";
+  const offsetKey = isDriver ? "driverOffset" : "accountOffset";
+  const queryKey = isDriver ? "driverQuery" : "accountQuery";
+  const limit = pagination[isDriver ? "driverLimit" : "accountLimit"] || 200;
+  const offset = pagination[offsetKey] || 0;
+  const total = pagination[isDriver ? "driverTotal" : "accountTotal"] ?? loadedCount;
+  const truncated = Boolean(pagination[isDriver ? "driversTruncated" : "accountsTruncated"]);
+  const activeQuery = pagination[queryKey] || "";
+  if (!truncated && offset === 0 && !activeQuery) return;
+  const bar = el(host, "div", "", "adminListTools");
+  bar.dataset.serverPaging = kind;
+  const label = isDriver ? "drivers" : "accounts";
+  const range = loadedCount ? `${offset + 1}–${offset + loadedCount} of ${total}` : `0 of ${total}`;
+  el(bar, "small", `Server batch: ${range} ${label}` + (activeQuery ? ` matching "${activeQuery}"` : ""));
+  const input = el(bar, "input", "");
+  Object.assign(input, { type: "search", placeholder: `Search all ${total} ${label}…`, value: serverPaging[queryKey] });
+  input.setAttribute("aria-label", `Search all ${label} on server`);
+  const submit = () => {
+    serverPaging[queryKey] = input.value.trim().slice(0, 64);
+    serverPaging[offsetKey] = 0;
+    listState(tab).page = 0;
+    run("list");
+  };
+  input.onkeydown = (event) => { if (event.key === "Enter") { event.preventDefault(); submit(); } };
+  button(bar, "Search all", submit);
+  if (activeQuery) {
+    button(bar, "Clear", () => {
+      serverPaging[queryKey] = "";
+      serverPaging[offsetKey] = 0;
+      listState(tab).page = 0;
+      run("list");
+    });
+  }
+  const prev = button(bar, "Previous batch", () => {
+    serverPaging[offsetKey] = Math.max(0, offset - limit);
+    listState(tab).page = 0;
+    run("list");
+  });
+  prev.disabled = offset <= 0;
+  const next = button(bar, "Next batch", () => {
+    serverPaging[offsetKey] = offset + limit;
+    listState(tab).page = 0;
+    run("list");
+  });
+  next.disabled = !truncated;
+}
 function listState(name = tab) {
   return listStates[name] ||= { query: "", filter: "all", page: 0 };
 }
@@ -675,7 +735,7 @@ function readableKey(value) {
 function recordName(data, id) {
   if (id === "admin" || id === "console") return "Administrator";
   if (id === "commission" || id === "settings") return "Settings";
-  return data.accounts?.find(item => item.id === id)?.name || data.drivers?.find(item => item.id === id)?.name || (id ? "Reference " + String(id).slice(0, 8) : "Not recorded");
+  return data.names?.[id] || data.accounts?.find(item => item.id === id)?.name || data.drivers?.find(item => item.id === id)?.name || (id ? "Reference " + String(id).slice(0, 8) : "Not recorded");
 }
 let tariffFuel = "65.00", tariffDistance = "5.00";
 const eligibilityLabels = {
@@ -769,6 +829,7 @@ function closeConsole() {
   portalSessions.remove("admin",key);
   key = "";
   latestData = null;
+  resetServerPaging();
   shell.replaceChildren();
   main = shell;
   document.documentElement.classList.add("locked");
@@ -1051,7 +1112,7 @@ function driverPresence(driver) {
 
 function updatePresence(data) {
   const total = main.querySelector("[data-online-count]");
-  if (total) total.textContent = data.drivers.filter(d => d.online).length;
+  if (total) total.textContent = data.counts?.onlineDrivers ?? data.drivers.filter(d => d.online).length;
   for (const label of main.querySelectorAll("[data-driver-presence]")) {
     const driver = data.drivers.find(d => d.id === label.dataset.driverPresence);
     label.textContent = driver ? driver.name + " · " + driverPresence(driver) : "Driver unavailable";
@@ -1108,7 +1169,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
             "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ op, ...fields, ...(sessionRequest ? { sessionProof: requestSession } : {}) }),
+          body: JSON.stringify({ op, ...(op === "list" ? listFields(fields) : fields), ...(sessionRequest ? { sessionProof: requestSession } : {}) }),
           signal: AbortSignal.timeout(12000),
         });
         if ((signingIn || opening) && (res.type === "opaqueredirect" ||
@@ -1146,6 +1207,7 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
         deadline = 0;
         key = "";
         latestData = null;
+        resetServerPaging();
         clearRoutingReading();
         clearTimeout(timer);
         shell.replaceChildren();
@@ -1329,8 +1391,8 @@ function drawOverview(data, dailyCountsOpen, tableScroll) {
   el(queue, "h2", "Review queue");
   const queueBody = overviewTable(queue, ["Queue", "Pending", "Action"]);
   for (const [label, count, target] of [
-    ["Driver applications", data.drivers.filter(d => d.check.state === "pending").length, "Drivers"],
-    ["Sponsorship requests", data.drivers.filter(d => d.ad?.state === "pending").length, "Sponsored"],
+    ["Driver applications", data.counts?.pendingReviews ?? data.drivers.filter(d => d.check.state === "pending").length, "Drivers"],
+    ["Sponsorship requests", data.counts?.pendingAds ?? data.drivers.filter(d => d.ad?.state === "pending").length, "Sponsored"],
     ["Account recovery", data.recoveryPending || 0, "Account Recovery"],
   ]) {
     const row = queueBody.insertRow();
@@ -2113,10 +2175,15 @@ function draw(data, preserveInputs = true) {
   }
   if (tab === "Overview") {
   const stats = el(main, "div", "", "stats");
+  const onlineTotal = data.counts?.onlineDrivers ?? data.drivers.filter((d) => d.online).length;
+  const driverTotal = data.counts?.drivers ?? data.drivers.length;
+  const reviewTotal = (data.counts?.pendingReviews ?? data.drivers.filter(d => d.check.state === "pending").length) +
+    (data.counts?.pendingAds ?? data.drivers.filter(d => d.ad?.state === "pending").length) +
+    (data.recoveryPending || 0);
   for (const [label, value, context] of [
-    ["Online drivers", data.drivers.filter((d) => d.online).length, data.drivers.length + " driver accounts"],
+    ["Online drivers", onlineTotal, driverTotal + " driver accounts"],
     ["Active rides", data.active, "Open requests and trips"],
-    ["Needs review", data.drivers.filter(d => d.check.state === "pending").length + data.drivers.filter(d => d.ad?.state === "pending").length + (data.recoveryPending || 0), "Driver, ad and recovery requests"],
+    ["Needs review", reviewTotal, "Driver, ad and recovery requests"],
     ["Settled rides", data.totals[0], "All time"],
   ]) {
     const item = el(stats, "div", "");
@@ -2139,6 +2206,7 @@ function draw(data, preserveInputs = true) {
       .find(node => node.dataset.routingFocus === routingFocus)?.focus({preventScroll: true});
   } else if (tab === "Accounts") {
     heading("Account access", "Manage sign-in access. Finish or resolve active rides before ending sessions or disabling an account.");
+    serverPageTools(main, "account", data.pagination, data.accounts.length);
     pagedList(main, data.accounts, {
       searchLabel: "Search accounts", search: u => [u.id, u.name, u.role].join(" "),
       filters: [["enabled", "Enabled"], ["disabled", "Disabled"], ["driver", "Drivers"], ["passenger", "Passengers"]],
@@ -2349,6 +2417,7 @@ function draw(data, preserveInputs = true) {
       if (!data.sponsorshipCapacity) el(rules, "p", "Refresh to check current advertising capacity before activating a request.");
     }
     if (!data.drivers.length) el(main, "p", "No driver accounts yet.");
+    serverPageTools(main, "driver", data.pagination, data.drivers.length);
     const drivers = tab === "Sponsored" ? data.drivers.slice().sort((a, b) =>
       (a.vehicle || 0) - (b.vehicle || 0) ||
       (a.sponsorship?.queuePosition || Infinity) - (b.sponsorship?.queuePosition || Infinity) ||

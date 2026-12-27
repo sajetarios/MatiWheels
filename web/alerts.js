@@ -43,7 +43,10 @@
     },
     verificationSettings(){if(active?.role==="driver")active.openSettings()},
     ready: key => active?.token===key ? active.registered : undefined,
-    refreshNative: () => active?.refresh(),
+    refreshNative: () => {
+      if (typeof Event === "function") window.dispatchEvent?.(new Event("mwPushSync"));
+      return active?.refresh();
+    },
     mount(role, token, anchor, open, trip) {
       if (!anchor || !token) return;
       if (active?.token === token) {
@@ -153,7 +156,8 @@
       let elapsed = 0;
       state.timer = setInterval(() => {
         if (state.until || dialog.open) tick();
-        if (++elapsed % 45 === 0 && !document.hidden && !dialog.open) refresh();
+        const pollEvery = data.registered ? 180 : 45;
+        if (++elapsed % pollEvery === 0 && !document.hidden && !dialog.open) refresh();
       }, 1000);
       async function choose(a, intent) {
         if (a.kind === "offer" && a.expires <= Date.now()) intent = "";
@@ -674,7 +678,10 @@
     },
   };
   navigator.serviceWorker?.addEventListener("message", (e) => {
-    if (e.data === "mw-alert") active?.refresh();
+    if (e.data === "mw-alert") {
+      active?.refresh();
+      if (typeof Event === "function") window.dispatchEvent?.(new Event("mwPushSync"));
+    }
   });
   for (const name of ["online", "hashchange", "pageshow"])
     window.addEventListener(name, () => active?.refresh());

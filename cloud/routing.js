@@ -1479,6 +1479,7 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
   const order=providerOrder(config, false, navConfig);
   check(config.enabled&&order.length>0&&within(from)&&within(to),"Road pricing is unavailable. Try again when routing is available.",503);
   const bucket=await sign(env.MW_PEPPER,"fare-quote:"+owner);
+  const staticFromIdx = stops.findIndex(p=>p[0]===from[0]&&p[1]===from[1]);
   const staticDestIdx = stops.findIndex(p=>p[0]===to[0]&&p[1]===to[1]);
   const destKey = staticDestIdx >= 0 ? String(staticDestIdx) : `${to[0].toFixed(4)},${to[1].toFixed(4)}`;
   const context={quote:true,includePath,owner,session,bucket,target:to,trip:{s:4,v:vehicle,live:{pos:from},b:staticDestIdx>=0?staticDestIdx:(Number.isInteger(destId)?destId:0),destPin:staticDestIdx<0?to:null}};
@@ -1505,10 +1506,12 @@ export async function requestFareDistance(db,env,{owner,session,from,to,vehicle,
       await outcome(db, provider, true, now);
       const out = { meters: Math.max(1, Math.round(road.distance)), minutes: Math.max(1, Math.ceil(road.duration / 60)) };
       if (useCache) {
+        const staticOsmRoute = staticFromIdx >= 0 && staticDestIdx >= 0 && (V2_PROVIDERS.has(provider) || provider === "osrm");
+        const cacheTtl = staticOsmRoute ? 21600000 : 300000;
         await db.batch([
           sql(db, "DELETE FROM fare_distance_cache WHERE expires_at<=?", now),
           sql(db, "INSERT INTO fare_distance_cache(cache_key,provider,meters,minutes,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET provider=excluded.provider,meters=excluded.meters,minutes=excluded.minutes,expires_at=excluded.expires_at",
-            cacheKey, provider, out.meters, out.minutes, now + 300000),
+            cacheKey, provider, out.meters, out.minutes, now + cacheTtl),
         ]).catch(() => {});
       }
       return includePath ? {...out, roadPath:road.geometry.coordinates} : out;

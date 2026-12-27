@@ -108,7 +108,7 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, alerts = null, locationsNav = null, authSecurity = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, alerts = null, locationsNav = null, authSecurity = null, scaleIndexes = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = [
     ...validateRoutingMigration(migration),
@@ -120,6 +120,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
     ...(revenue ? validateRevenueMigration(revenue) : []),
     ...(locationsNav ? validateLocationsNavMigration(locationsNav) : []),
     ...(authSecurity ? validateAuthSecurityMigration(authSecurity) : []),
+    ...(scaleIndexes ? validateScaleIndexesMigration(scaleIndexes) : []),
   ];
   const base = `https://api.cloudflare.com/client/v4/accounts/${target.account}`;
   async function api(path, body) {
@@ -173,7 +174,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage,alerts,locationsNav,authSecurity].filter(Boolean).join("\n")).digest("hex");
+  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage,alerts,locationsNav,authSecurity,scaleIndexes].filter(Boolean).join("\n")).digest("hex");
   log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
 }
@@ -189,6 +190,14 @@ const AUTH_SECURITY_TABLES = new Set([
   "account_emails", "email_otps", "email_usage", "email_delivery_log",
   "passkeys", "webauthn_challenges", "session_meta", "login_activity", "admin_recovery_requests",
 ]);
+const SCALE_INDEX_TABLES = new Set(["accounts", "rides", "audit"]);
+const SCALE_INDEX_NAMES = new Set([
+  "accounts_online_drivers",
+  "accounts_driver_ads",
+  "accounts_driver_review_state",
+  "rides_active_stage",
+  "audit_action_seq",
+]);
 
 export function validateRevenueMigration(sql) {
   return validateTables(sql, new Set(["revenue_config","revenue_entries","revenue_offers","revenue_orders"]));
@@ -201,6 +210,38 @@ export function validateLocationsNavMigration(sql) {
 }
 export function validateAuthSecurityMigration(sql) {
   return validateTables(sql, AUTH_SECURITY_TABLES);
+}
+export function validateScaleIndexesMigration(sql) {
+  if (typeof sql !== "string" || !sql.trim() || Buffer.byteLength(sql) > 32768)
+    throw new Error("Scale index migration is empty or oversized; refusing deployment.");
+  const statements = [];
+  let current = [];
+  for (const token of tokens(sql)) {
+    if (token === ";") {
+      if (current.length) statements.push(current);
+      current = [];
+    } else current.push(token);
+  }
+  if (current.length) throw new Error("Scale index migration has an unterminated statement.");
+  const objects = [];
+  for (const parts of statements) {
+    if (
+      parts.slice(0, 5).join(" ") !== "create index if not exists" ||
+      !SCALE_INDEX_NAMES.has(parts[5]) ||
+      parts[6] !== "on" ||
+      !SCALE_INDEX_TABLES.has(parts[7]) ||
+      parts[8] !== "("
+    )
+      throw new Error("Only reviewed, idempotent scale index creation is permitted.");
+    if (parts.some((token) => ["select", "insert", "update", "delete", "drop", "alter", "attach", "detach", "pragma", "trigger"].includes(token)))
+      throw new Error("Scale index migration contains an unsupported operation.");
+    const name = parts[5], table = parts[7];
+    if (objects.some((object) => object.name === name)) throw new Error("Scale index migration repeats an object.");
+    objects.push({ type: "index", name, tbl_name: table, sql: parts.join(" ") });
+  }
+  if (objects.length !== SCALE_INDEX_NAMES.size)
+    throw new Error("Scale index migration must contain all reviewed scale indexes.");
+  return objects;
 }
 function validateTables(sql, tables) {
   if (typeof sql !== "string" || !sql.trim() || Buffer.byteLength(sql) > 32768)
@@ -256,7 +297,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const alerts = await readFile(new URL("migrations/0008-alerts.sql", import.meta.url), "utf8");
     const locationsNav = await readFile(new URL("migrations/0009-locations-nav.sql", import.meta.url), "utf8");
     const authSecurity = await readFile(new URL("migrations/0010-auth-security.sql", import.meta.url), "utf8");
-    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, alerts, locationsNav, authSecurity, requireNavigation: major > 0 || minor >= 41 });
+    const scaleIndexes = await readFile(new URL("migrations/0011-scale-indexes.sql", import.meta.url), "utf8");
+    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, alerts, locationsNav, authSecurity, scaleIndexes, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");

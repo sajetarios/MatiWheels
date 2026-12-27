@@ -703,6 +703,7 @@ export class Pilot {
       : null;
   }
   async sponsorshipRows(vehicle = null) {
+    const hasVehicle = vehicle !== null && vehicle !== undefined;
     const rows = await this.all(
       `SELECT a.id,json_extract(a.profile,'$.vehicle') AS vehicle,
        json_extract(a.profile,'$.ad') AS placement,
@@ -712,9 +713,9 @@ export class Pilot {
        json_extract(a.profile,'$.balance') AS balance,
        EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy
        FROM accounts a WHERE a.role='driver'
-       AND json_extract(a.profile,'$.ad.state') IN ('active','pending')
-       AND (? IS NULL OR json_extract(a.profile,'$.vehicle')=?)`,
-      vehicle, vehicle,
+       AND json_extract(a.profile,'$.ad.state') IN ('active','pending')` +
+        (hasVehicle ? " AND json_extract(a.profile,'$.vehicle')=?" : ""),
+      ...(hasVehicle ? [vehicle] : []),
     );
     return rows.map((row) => ({ ...row, placement: JSON.parse(row.placement) }));
   }
@@ -782,10 +783,10 @@ export class Pilot {
     };
     try {
       const sec = await this.first(
-        "SELECT e.verified,e.masked_email,e.pending_masked_email,(SELECT count(*) FROM passkeys p WHERE p.owner=? AND p.revoked_at IS NULL) AS passkeys FROM account_emails e WHERE e.owner=?",
+        "SELECT e.owner AS hasEmail,e.verified,e.masked_email,e.pending_masked_email,(SELECT count(*) FROM passkeys p WHERE p.owner=? AND p.revoked_at IS NULL) AS passkeys FROM (SELECT 1) LEFT JOIN account_emails e ON e.owner=?",
         u.id, u.id,
       );
-      if (sec) {
+      if (sec?.hasEmail) {
         out.emailStatus = sec.verified ? "verified" : "unverified";
         out.maskedEmail = sec.masked_email || "";
         if (sec.pending_masked_email) out.pendingMaskedEmail = sec.pending_masked_email;
@@ -793,8 +794,7 @@ export class Pilot {
       } else {
         out.emailStatus = "missing";
         out.maskedEmail = "";
-        const pk = await this.first("SELECT count(*) AS n FROM passkeys WHERE owner=? AND revoked_at IS NULL", u.id);
-        out.passkeyCount = pk?.n || 0;
+        out.passkeyCount = sec?.passkeys || 0;
       }
     } catch {
       out.emailStatus = "missing";
@@ -842,13 +842,16 @@ export class Pilot {
         "=? AND stage>=6 ORDER BY stamp DESC LIMIT 10",
       u.id,
     );
-    out.history = history.map((r) => ({
-      ...JSON.parse(r.data),
-      s: r.stage,
-      id: r.id,
-      updated: r.stamp,
-      ref: r.id.slice(0, 8),
-    }));
+    out.history = history.map((r) => {
+      const { gpsTelemetryAt, ...data } = JSON.parse(r.data);
+      return {
+        ...data,
+        s: r.stage,
+        id: r.id,
+        updated: r.stamp,
+        ref: r.id.slice(0, 8),
+      };
+    });
     if (driver) for (const row of out.history) delete row.receipt;
     else if(out.history.some(r=>r.groupId)){
       const groups=new Set(),history=[];
@@ -876,6 +879,7 @@ export class Pilot {
         search,
         live,
         contacts,
+        gpsTelemetryAt,
         ...view
       } = t;
       if (driver && t.s >= 2 && t.s <= 4) view.origin = u.pin || points[u.zone];
@@ -969,11 +973,12 @@ export class Pilot {
         EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) busy FROM accounts a
    LEFT JOIN links l ON l.d=a.id AND l.p=?
    WHERE a.role='driver' AND json_extract(a.profile,'$.online')=1
+   AND json_extract(a.profile,'$.vehicle')=?
    AND (json_extract(a.profile,'$.seen')>? OR json_extract(a.profile,'$.availableUntil')>?
      OR json_extract(a.profile,'$.shiftUntil')>?)
    AND (NOT EXISTS (SELECT 1 FROM rides WHERE d=a.id AND stage<6)
      ${shared?"OR EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6 AND json_extract(data,'$.pool') IS NOT NULL)":""})`,
-        Date.now(),Date.now(),u.id, Date.now()-90000, Date.now(), Date.now(),
+        Date.now(),Date.now(),u.id, q.v, Date.now()-90000, Date.now(), Date.now(),
       );
     const paid = price.id ? price.monetized : this.enabled;
     // The private pair cannot enter the general pool, even during rotation,
@@ -1658,7 +1663,7 @@ export class Pilot {
             u.locationCount = q.locationCount;
             changed = true;
           }
-          if (!Number.isFinite(u.seen) || now - u.seen >= 30000 || (u.shiftUntil && u.shiftUntil<=now)) {
+          if (!Number.isFinite(u.seen) || now - u.seen >= 45000 || (u.shiftUntil && u.shiftUntil<=now)) {
             u.seen = now;
             changed = true;
           }
@@ -1672,7 +1677,7 @@ export class Pilot {
           }
           if(!t && q.foreground===true && (!u.shiftSession || u.shiftSession===this.session || !(u.shiftUntil>now))
              && (u.matchingSource!=="gps" || u.matchingAt>now-30000)
-             && (changed || !u.availableUntil || u.availableUntil<=now+HOUR-30000)){
+             && (changed || !u.availableUntil || u.availableUntil<=now+HOUR-45000)){
             u.shiftSession=this.session;
             u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry,u.check.expires);
             await this.renewAvailability(u,u.shiftUntil,now);
@@ -1998,7 +2003,10 @@ export class Pilot {
             t.live = nextFix;
             delete t.weakGps;
             t.lastFix = acceptedAt = q.time;
-            await recordNavTelemetry(this.db, "gps", q.accuracy <= 15 ? "strong" : q.accuracy <= 35 ? "good" : "weak", now);
+            if (!t.gpsTelemetryAt || now - t.gpsTelemetryAt >= 30000) {
+              t.gpsTelemetryAt = now;
+              await recordNavTelemetry(this.db, "gps", q.accuracy <= 15 ? "strong" : q.accuracy <= 35 ? "good" : "weak", now);
+            }
           } else {
             check(op === "liveCheck");
             if (q.weak !== true || t.weakGps) return {};
@@ -2132,12 +2140,56 @@ export class Pilot {
     }
     return outState;
   }
-  async report() {
+  async report(options = {}) {
     if(this.roadFares) await refreshFuel(this.db);
+    const now = Date.now();
+    const driverLimit = integer(options.driverLimit, 1, 500) ? options.driverLimit : 200;
+    const driverOffset = integer(options.driverOffset, 0, 1000000) ? options.driverOffset : 0;
+    const accountLimit = integer(options.accountLimit, 1, 500) ? options.accountLimit : 200;
+    const accountOffset = integer(options.accountOffset, 0, 1000000) ? options.accountOffset : 0;
+    const driverQuery = typeof options.driverQuery === "string" ? options.driverQuery.trim().slice(0, 64) : "";
+    const accountQuery = typeof options.accountQuery === "string" ? options.accountQuery.trim().slice(0, 64) : "";
+    const accountRole = ["driver", "passenger"].includes(options.accountRole) ? options.accountRole : "";
+    const likeTerm = (s) => "%" + s.replace(/[\\%_]/g, "\\$&").toLowerCase() + "%";
+
+    const driverWhere = ["role='driver'"];
+    const driverParams = [];
+    if (driverQuery) {
+      const term = likeTerm(driverQuery);
+      driverWhere.push("(lower(coalesce(json_extract(profile,'$.name'),'')) LIKE ? ESCAPE '\\' OR lower(id) LIKE ? ESCAPE '\\' OR lower(coalesce(json_extract(profile,'$.check.vehicle.number'),'')) LIKE ? ESCAPE '\\')");
+      driverParams.push(term, term, term);
+    }
     const rows = await this.all(
-      "SELECT id,rev,role,profile FROM accounts WHERE role='driver'",
+      `SELECT id,rev,role,profile FROM accounts WHERE ${driverWhere.join(" AND ")}
+       ORDER BY CASE
+         WHEN json_extract(profile,'$.check.state')='pending' THEN 0
+         WHEN json_extract(profile,'$.ad.state')='pending' THEN 1
+         WHEN json_extract(profile,'$.online')=1 THEN 2
+         ELSE 3 END, id ASC
+       LIMIT ? OFFSET ?`,
+      ...driverParams, driverLimit, driverOffset,
     );
-    const sponsorshipRows = await this.sponsorshipRows();
+    const [roleRows, driverStats, sponsorshipRows, filteredDriverCount] = await Promise.all([
+      this.all("SELECT role, count(*) AS n FROM accounts GROUP BY role"),
+      this.first(
+        `SELECT
+           count(*) AS totalDrivers,
+           coalesce(sum(CASE WHEN coalesce(json_extract(profile,'$.disabled'),0)=0 AND json_extract(profile,'$.check.state')='approved' AND json_extract(profile,'$.check.expires')>? AND json_extract(profile,'$.online')=1 THEN 1 ELSE 0 END), 0) AS onlineDrivers,
+           coalesce(sum(CASE WHEN json_extract(profile,'$.check.state')='pending' AND (coalesce(json_extract(profile,'$.check.privateReview'),0)=0 OR json_extract(profile,'$.check.deadline')>?) THEN 1 ELSE 0 END), 0) AS pendingReviews,
+           coalesce(sum(CASE WHEN json_extract(profile,'$.ad.state')='pending' THEN 1 ELSE 0 END), 0) AS pendingAds
+         FROM accounts WHERE role='driver'`,
+        now, now,
+      ),
+      this.sponsorshipRows(),
+      driverQuery
+        ? this.first(`SELECT count(*) AS n FROM accounts WHERE ${driverWhere.join(" AND ")}`, ...driverParams)
+        : Promise.resolve(null),
+    ]);
+    const roleMap = Object.fromEntries(roleRows.map((r) => [r.role, r.n]));
+    const driverTotal = driverStats?.totalDrivers ?? (roleMap.driver || 0);
+    const driverMatched = filteredDriverCount ? filteredDriverCount.n : driverTotal;
+    const passengers = roleMap.passenger || 0;
+    const accountTotal = driverTotal + passengers;
     const drivers = rows.map((r) => {
       const u = unpack(r),
         { id, name, balance, check, votes, sum, rev } = u;
@@ -2147,8 +2199,8 @@ export class Pilot {
         delete check.documents;
         check.legacy = check.state !== "registered";
       }
-      if (check.privateReview && check.state==="pending" && check.deadline<=Date.now())check.state="expired";
-      if (check.state === "approved" && check.expires <= Date.now())
+      if (check.privateReview && check.state==="pending" && check.deadline<=now)check.state="expired";
+      if (check.state === "approved" && check.expires <= now)
         check.state = "expired";
       return {
         id,
@@ -2165,7 +2217,7 @@ export class Pilot {
         reachable: reachable(u),
       };
     });
-    const rides = (await this.all("SELECT * FROM rides WHERE stage<6")).map(
+    const rides = (await this.all("SELECT * FROM rides WHERE stage<6 ORDER BY stamp DESC LIMIT 200")).map(
       (row) => {
         const { id, p, d, s, fare, extra, method, offered, rev, expires } = trip(row);
         // Expose only the unaccepted offer's expiry, never location or chat.
@@ -2173,6 +2225,9 @@ export class Pilot {
           ...(s === 1 && Number.isFinite(expires) ? { expires } : {}) };
       },
     );
+    const activeCountRow = rides.length >= 200
+      ? await this.first("SELECT count(*) AS n FROM rides WHERE stage<6")
+      : null;
     const totals = await this.first(
       "SELECT count(*) AS n, coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE json_extract(data,'$.fare') END),0) AS gross,coalesce(sum(CASE WHEN json_extract(data,'$.monetized')=1 THEN 0 ELSE coalesce(json_extract(data,'$.feeCents'),round(json_extract(data,'$.fare')*json_extract(data,'$.rate'))) END),0) AS fees FROM rides WHERE stage=6 AND coalesce(json_extract(data,'$.testRide'),0)=0",
     );
@@ -2216,10 +2271,44 @@ export class Pilot {
     const wallet = await this.all(
       "SELECT * FROM wallet ORDER BY at DESC LIMIT 60",
     );
-    const accounts = await this.all(
-      "SELECT id,role,rev,json_extract(profile,'$.name') AS name,coalesce(json_extract(profile,'$.disabled'),0) AS disabled FROM accounts ORDER BY role,name",
-    );
-    const passengers = accounts.length - drivers.length;
+    const acctWhere = [];
+    const acctParams = [];
+    if (accountRole) {
+      acctWhere.push("role=?");
+      acctParams.push(accountRole);
+    }
+    if (accountQuery) {
+      const term = likeTerm(accountQuery);
+      acctWhere.push("(lower(coalesce(json_extract(profile,'$.name'),'')) LIKE ? ESCAPE '\\' OR lower(id) LIKE ? ESCAPE '\\')");
+      acctParams.push(term, term);
+    }
+    const [accounts, filteredAccountCount] = await Promise.all([
+      this.all(
+        `SELECT id,role,rev,json_extract(profile,'$.name') AS name,coalesce(json_extract(profile,'$.disabled'),0) AS disabled
+         FROM accounts ${acctWhere.length ? "WHERE " + acctWhere.join(" AND ") : ""}
+         ORDER BY role,name LIMIT ? OFFSET ?`,
+        ...acctParams, accountLimit, accountOffset,
+      ),
+      acctWhere.length
+        ? this.first(`SELECT count(*) AS n FROM accounts WHERE ${acctWhere.join(" AND ")}`, ...acctParams)
+        : Promise.resolve(null),
+    ]);
+    const accountMatched = filteredAccountCount ? filteredAccountCount.n : accountTotal;
+    // Resolve display names for active rides, wallet entries, and recent audit logs even when lists are paged.
+    const loadedIds = new Set([...accounts.map((a) => a.id), ...drivers.map((d) => d.id)]);
+    const missingIds = [...new Set([
+      ...rides.flatMap((r) => [r.p, r.d]),
+      ...wallet.map((w) => w.driver),
+      ...events.flatMap((e) => [e.actor, e.target]),
+    ])].filter((x) => typeof x === "string" && x.length >= 2 && x.length <= 64 && !loadedIds.has(x) && !["admin", "console", "commission", "settings", "dispatch", "paymongo", "doe-mati"].includes(x)).slice(0, 100);
+    const names = {};
+    if (missingIds.length) {
+      const found = await this.all(
+        `SELECT id, json_extract(profile,'$.name') AS name FROM accounts WHERE id IN (${missingIds.map(() => "?").join(",")})`,
+        ...missingIds,
+      );
+      for (const row of found) if (row.name) names[row.id] = row.name;
+    }
     return {
       drivers, alertsAvailable:true,
       safetyPending:await pending(this),
@@ -2231,11 +2320,33 @@ export class Pilot {
         return capacity;
       }),
       accounts,
+      names,
+      counts: {
+        drivers: driverTotal,
+        passengers,
+        accounts: accountTotal,
+        onlineDrivers: driverStats?.onlineDrivers || 0,
+        pendingReviews: driverStats?.pendingReviews || 0,
+        pendingAds: driverStats?.pendingAds || 0,
+      },
+      pagination: {
+        driverLimit,
+        driverOffset,
+        driverTotal: driverMatched,
+        driverQuery,
+        driversTruncated: driverOffset + drivers.length < driverMatched,
+        accountLimit,
+        accountOffset,
+        accountTotal: accountMatched,
+        accountQuery,
+        accountRole,
+        accountsTruncated: accountOffset + accounts.length < accountMatched,
+      },
       rides,
       wallet,
       events,
       passengers,
-      active: rides.length,
+      active: activeCountRow ? activeCountRow.n : rides.length,
       rate: this.rate,
       monetization: this.enabled,
       serviceArea: {barangays:globalThis.matiArea.barangays(),paused:[...(this.paused||[])],rev:this.areaRev},
@@ -2255,6 +2366,7 @@ export class Pilot {
     if(op==="list") {
       this.add("DELETE FROM driver_reviews WHERE deadline<=?",Date.now());
       await this.commit();
+      return this.report(q);
     }
     if(op==="safetyCount")return {count:await pending(this)};
     if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);

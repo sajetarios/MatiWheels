@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import worker from "../out/single-admin/_worker.js";
 import {adminOrigin, ownerOrigin} from "../cloud/official-owner.js";
 const app="https://app.matiwheels.com";
 const env={ASSETS:{fetch(){return new Response("public app")}}};
 const check=(url,method="GET",headers={})=>worker.fetch(new Request(url,{method,headers}),env,{});
 assert(!existsSync("out/single-admin/admin"));
+for(const file of ["out/hosted-admin/_routes.json","out/single-admin/_routes.json"]){
+  const routes=JSON.parse(readFileSync(file,"utf8"));
+  assert.deepEqual(routes.include,["/*"]);
+  assert.ok(routes.exclude.includes("/mati/*")&&routes.exclude.includes("/maplibre-5.24.2/*")&&routes.exclude.includes("/static/*"));
+  assert.ok(!routes.exclude.some(p=>p==="/"||p.startsWith("/admin")||p.startsWith("/api")||p==="/session"||p==="/release.json"||p.endsWith(".html")));
+}
 for(const path of ["/admin","/admin/","/admin?next=ignored"]){
   for(const method of ["GET","HEAD"]){
     const r=await check(ownerOrigin+path,method,{"Sec-Fetch-Mode":"navigate"});
