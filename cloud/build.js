@@ -103,6 +103,10 @@ await writeFile(
   Content-Security-Policy: default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 /static/*
   Cache-Control: public, max-age=31536000, immutable
+/maplibre-5.24.2/*
+  Cache-Control: public, max-age=31536000, immutable
+/mati/*
+  Cache-Control: public, max-age=604800
 /driver/manifest.webmanifest
   Cache-Control: no-cache
 /passenger/manifest.webmanifest

@@ -239,7 +239,8 @@ export async function finance(p, q) {
       integer(start, 0, 4102444800000) &&
         integer(end, start + 1, start + 366 * DAY) &&
         integer(q.page, 0, 1000000) &&
-        integer(q.offerPage ?? 0, 0, 1000000),
+        integer(q.offerPage ?? 0, 0, 1000000) &&
+        integer(q.driverPage ?? 0, 0, 1000000),
     );
     const where = " FROM revenue_entries WHERE at>=? AND at<?";
     const summary = await p.all(
@@ -264,11 +265,16 @@ export async function finance(p, q) {
       start,
       end,
     );
+    const driverCountRow = await p.first(
+      "SELECT count(*) AS n FROM accounts WHERE role='driver'",
+    );
+    const driverTotal = driverCountRow?.n || 0;
     const drivers = await p.all(
-      "SELECT id,json_extract(profile,'$.name') name,coalesce(json_extract(profile,'$.serviceCents'),0) balance,json_extract(profile,'$.passUntil') until FROM accounts WHERE role='driver' ORDER BY name",
+      "SELECT id,json_extract(profile,'$.name') name,coalesce(json_extract(profile,'$.serviceCents'),0) balance,json_extract(profile,'$.passUntil') until FROM accounts WHERE role='driver' ORDER BY name LIMIT 200 OFFSET ?",
+      (q.driverPage || 0) * 200,
     );
     const discrepancies = await p.all(
-      "SELECT a.id FROM accounts a LEFT JOIN revenue_entries e ON e.subject=a.id WHERE a.role='driver' GROUP BY a.id HAVING coalesce(sum(e.credit),0)<>coalesce(json_extract(a.profile,'$.serviceCents'),0)",
+      "SELECT a.id FROM accounts a LEFT JOIN revenue_entries e ON e.subject=a.id WHERE a.role='driver' GROUP BY a.id HAVING coalesce(sum(e.credit),0)<>coalesce(json_extract(a.profile,'$.serviceCents'),0) LIMIT 100",
     );
     return {
       summary,
@@ -276,6 +282,7 @@ export async function finance(p, q) {
       offers,
       pending,
       drivers,
+      driverTotal,
       discrepancies,
       enabled: p.enabled,
       ready: !!ready(p.env),
