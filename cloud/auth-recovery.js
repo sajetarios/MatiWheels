@@ -977,6 +977,133 @@ export async function handleAuthenticatedCreateRecovery(pilot, u, q, ip, userAge
   return { code, expiresAt: expires };
 }
 
+/**
+ * Authenticated user: permanently delete their own account and erase personal data.
+ * Preserves anonymized tombstone + financial/ride referential integrity while freeing
+ * the mobile number for future registration and revoking all sessions/credentials.
+ */
+export async function handleDeleteAccount(pilot, u, q, ip) {
+  const now = Date.now();
+  await pilot.throttle(ip);
+  check(!u.deleted, "This account has already been deleted.", 410);
+  check(
+    typeof q.confirm === "string" && q.confirm.trim().toUpperCase() === "DELETE",
+    "Type DELETE to confirm permanent account deletion.",
+    400,
+  );
+  check(
+    typeof q.currentPassword === "string" &&
+      q.currentPassword.length >= 15 &&
+      q.currentPassword.length <= 128,
+    "Enter your current password to confirm account deletion.",
+    401,
+  );
+
+  const acct = await pilot.first("SELECT id,role,salt,verifier,rev FROM accounts WHERE id=?", u.id);
+  check(acct && acct.salt && acct.verifier, "Account is unavailable.", 403);
+  const bucket = await pilot.throttleAccount("delacct:" + u.role, u.id);
+  const candidate = await verify(q.currentPassword, acct.salt, pilot.env.MW_PEPPER);
+  if (!equal(candidate, acct.verifier)) {
+    await pilot.recordAuthFailure(bucket);
+    check(false, "Current password is incorrect.", 401);
+  }
+  pilot.clearAuthFailures(bucket);
+
+  const activeRide = await pilot.active(u);
+  check(!activeRide, "Finish or resolve your active ride before deleting your account.", 409);
+
+  const optionalTables = [
+    "driver_reviews",
+    "alert_jobs",
+    "alert_devices",
+    "alerts",
+    "alert_preferences",
+    "alert_pilot",
+    "account_emails",
+    "email_otps",
+    "passkeys",
+    "webauthn_challenges",
+    "session_meta",
+    "login_activity",
+    "admin_recovery_requests",
+    "account_recovery",
+  ];
+  const existing = new Set(
+    (
+      await pilot.all(
+        `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${optionalTables.map(() => "?").join(",")})`,
+        ...optionalTables,
+      )
+    ).map((r) => r.name),
+  );
+
+  const tombstone = {
+    name: "Deleted account",
+    deleted: true,
+    deletedAt: now,
+    disabled: true,
+    ...(u.role === "driver"
+      ? {
+          balance: Number.isFinite(u.balance) ? u.balance : 0,
+          vehicle: u.vehicle,
+          online: false,
+          check: { state: "deleted", revision: (u.check?.revision || 1) + 1 },
+        }
+      : {}),
+  };
+
+  if (pilot.session) {
+    pilot.guard("SELECT 1 FROM sessions WHERE digest=? AND expires>?", pilot.session, now);
+  }
+  pilot.guard("SELECT 1 FROM accounts WHERE id=? AND rev=?", u.id, acct.rev);
+  pilot.noTrip(u.id, u.id);
+
+  // Core tables (0001.sql)
+  pilot.add("DELETE FROM sessions WHERE owner=?", u.id);
+  pilot.add("DELETE FROM media WHERE driver=?", u.id);
+  pilot.add("DELETE FROM links WHERE p=? OR d=?", u.id, u.id);
+
+  // Optional migration tables (erased atomically in the same D1 batch when present)
+  if (existing.has("driver_reviews")) pilot.add("DELETE FROM driver_reviews WHERE driver=?", u.id);
+  if (existing.has("alert_jobs")) {
+    const clauses = [];
+    const args = [];
+    if (existing.has("alert_devices")) {
+      clauses.push("device IN (SELECT device FROM alert_devices WHERE owner=?)");
+      args.push(u.id);
+    }
+    if (existing.has("alerts")) {
+      clauses.push("event IN (SELECT event FROM alerts WHERE owner=?)");
+      args.push(u.id);
+    }
+    if (clauses.length) pilot.add(`DELETE FROM alert_jobs WHERE ${clauses.join(" OR ")}`, ...args);
+  }
+  if (existing.has("alert_devices")) pilot.add("DELETE FROM alert_devices WHERE owner=?", u.id);
+  if (existing.has("alerts")) pilot.add("DELETE FROM alerts WHERE owner=?", u.id);
+  if (existing.has("alert_preferences")) pilot.add("DELETE FROM alert_preferences WHERE owner=?", u.id);
+  if (existing.has("alert_pilot")) pilot.add("DELETE FROM alert_pilot WHERE owner=?", u.id);
+  if (existing.has("account_emails")) pilot.add("DELETE FROM account_emails WHERE owner=?", u.id);
+  if (existing.has("email_otps")) pilot.add("DELETE FROM email_otps WHERE owner=?", u.id);
+  if (existing.has("passkeys")) pilot.add("DELETE FROM passkeys WHERE owner=?", u.id);
+  if (existing.has("webauthn_challenges")) pilot.add("DELETE FROM webauthn_challenges WHERE owner=?", u.id);
+  if (existing.has("session_meta")) pilot.add("DELETE FROM session_meta WHERE owner=?", u.id);
+  if (existing.has("login_activity")) pilot.add("DELETE FROM login_activity WHERE owner=?", u.id);
+  if (existing.has("admin_recovery_requests")) pilot.add("DELETE FROM admin_recovery_requests WHERE owner=?", u.id);
+  if (existing.has("account_recovery")) pilot.add("DELETE FROM account_recovery WHERE owner=?", u.id);
+
+  pilot.add(
+    "UPDATE accounts SET phone=?,salt='',verifier='',profile=?,rev=rev+1 WHERE id=?",
+    "deleted:" + u.id,
+    JSON.stringify(tombstone),
+    u.id,
+  );
+  pilot.session = null;
+  pilot.audit("deleteAccount", u.id, { role: u.role });
+  await pilot.commit();
+
+  return { deleted: true, deletedAt: now };
+}
+
 // ---------------------------------------------------------------------------
 // Super Admin-Assisted Account Recovery (Section 6)
 // ---------------------------------------------------------------------------

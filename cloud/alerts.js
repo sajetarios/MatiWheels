@@ -109,8 +109,8 @@ export function status(p, t, driver) {
     "Driver accepted",
     "Driver waiting at pickup",
     "Trip started",
-    "Test trip finished",
-    t.testRide ? "Test ride complete · Nothing to pay" : "Test payment confirmed",
+    t.testRide ? "Test trip finished" : "Trip finished",
+    t.testRide ? "Test ride complete · Nothing to pay" : "Payment confirmed",
     "Ride cancelled",
   ][t.s];
   if (!label) return;

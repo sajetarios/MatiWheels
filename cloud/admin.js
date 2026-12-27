@@ -709,7 +709,7 @@ const actionNames = {
   rejectDriver: "Rejected driver application", suspend: "Suspended driver", approve: "Approved advertising",
   reject: "Rejected advertising", revoke: "Ended advertising", disable: "Disabled account", enable: "Enabled account",
   signOut: "Ended account sessions", logout: "Signed out", logoutAll: "Signed out of all portals",
-  cancelRide: "Cancelled ride as admin", releaseExpiredOffer: "Released expired offer", tariffDraft: "Saved fare draft",
+  cancelRide: "Cancelled ride as admin", resolveRide: "Resolved stuck ride as admin", releaseExpiredOffer: "Released expired offer", tariffDraft: "Saved fare draft",
   tariffApprove: "Approved fare update", serviceTopUp: "Added paid service credits",
   "finance.settings": "Updated revenue settings", "finance.reconcile": "Reconciled a payment",
   "finance.offer": "Saved a partner or promotion", "finance.toggle": "Changed promotion availability",
@@ -725,6 +725,7 @@ const actionNames = {
   passkeyAdd: "Enrolled a passkey", passkeyRevoke: "Revoked a passkey",
   revokeSession: "Ended a device session", securityPrefs: "Updated security notification preferences",
   createRecovery: "Generated backup recovery code", resetPassword: "Reset password via recovery code",
+  deleteAccount: "Deleted account",
   adminRecoveryRequest: "Submitted account recovery request", adminRecoveryIdentity: "Updated recovery identity verification",
   adminRecoveryApprove: "Approved account recovery & issued token", adminRecoveryReject: "Rejected account recovery request",
   adminRecoveryComplete: "Completed Super Admin-assisted recovery",
@@ -2301,6 +2302,35 @@ function draw(data, preserveInputs = true) {
           if (note.trim().length < 3) { $("#notice").textContent = "Enter a reason with at least 3 characters."; return; }
           if (confirm("Cancel this ride without charge?")) run("cancelRide", { id: t.id, rev: t.rev, note: note.trim() });
         });
+      else {
+        button(row, "Force-cancel ride", () => {
+          const note = prompt(
+            "Audit reason for force-cancelling this in-progress ride (3–200 characters)",
+          );
+          if (note === null) return;
+          if (note.trim().length < 3 || note.trim().length > 200) {
+            $("#notice").textContent = "Enter a reason with 3–200 characters.";
+            return;
+          }
+          if (confirm("Force-cancel this ride without charge? Both accounts will be unlocked and notified.")) {
+            run("resolveRide", { id: t.id, rev: t.rev, outcome: "cancel", note: note.trim() });
+          }
+        });
+        if (t.s === 5)
+          button(row, "Force-complete ride", () => {
+            const note = prompt(
+              "Audit reason for force-completing this payment-pending ride (3–200 characters)",
+            );
+            if (note === null) return;
+            if (note.trim().length < 3 || note.trim().length > 200) {
+              $("#notice").textContent = "Enter a reason with 3–200 characters.";
+              return;
+            }
+            if (confirm("Mark this finished ride complete and unlock both accounts? Commission rules apply.")) {
+              run("resolveRide", { id: t.id, rev: t.rev, outcome: "settle", note: note.trim() });
+            }
+          });
+      }
       }
     });
   } else if (tab === "Wallet") {
