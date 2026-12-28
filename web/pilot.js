@@ -1273,6 +1273,8 @@ function expirePortalSession(){
  $('pending').replaceChildren();editingApplication=false;view?.guide(null);view?.track(null)
  document.body.classList.remove('intro','mw-driver-navigation','mw-passenger-trip')
  if($('welcome'))$('welcome').hidden=true
+ $('alert').textContent=''
+ delete $('alert').dataset.syncError
  setMode('signin');$('authError').textContent='Your session ended. Please sign in again.'
  completeStartup()
 }
@@ -1285,13 +1287,13 @@ function syncShift(){
 }
 async function call(op,extra={}){
  if(driver&&op==='accept'&&t?.trip?.confirmLocation){
-   if(busy||document.hidden)return
+   if((busy&&callInFlight?.op!=='get')||document.hidden)return
    const owner=token
    const fix=await new Promise(resolve=>{
      if(!navigator.geolocation)return resolve(null)
      navigator.geolocation.getCurrentPosition(p=>resolve(matchingSampleFrom(p)),()=>resolve(null),{enableHighAccuracy:true,timeout:9000,maximumAge:0})
    })
-   if(owner!==token||extra.id!==t?.trip?.id)return
+   if(owner!==token||extra.id!==t?.trip?.id||extra.s!==t.trip.s||document.hidden)return
    if(fix)extra={...extra,matchingFix:fix}
    else if(t.matchingSource==='manual'&&inside(t.matchingPoint)){
     const where=readablePinAddress(t.matchingPoint)||'your selected waiting point'
@@ -1301,6 +1303,18 @@ async function call(op,extra={}){
     extra={...extra,confirmWaitingPoint:t.matchingPoint.slice()}
    }else{$('alert').textContent='Allow precise location to accept this request.';return}
  }
+ // A location check can span several polls. Resolve the current read only
+ // after GPS is ready, then validate the exact ride before sending once.
+ if(driver&&(op==='accept'||op==='advance')){
+  const session=token,pending=callInFlight
+  if(pending?.op==='get'){
+   const timer=setTimeout(()=>pending.yieldToRide?.(),300)
+   try{await pending.done}finally{clearTimeout(timer)}
+  }
+  if(!session||session!==token||!driver||document.hidden||
+     extra.id!==t?.trip?.id||extra.s!==t.trip.s)return
+ }
+ const background=op==='get'&&driver&&!!t&&!extra.focus
  if(driver&&!document.hidden&&(op==='get'||op==='online')){
    extra={...extra,foreground:true,push:window.mwAlerts?.ready?.(token)}
  }
@@ -1315,9 +1329,17 @@ async function call(op,extra={}){
  const requestToken=token
  const currentCall={op,done:new Promise(resolve=>{finishCall=resolve})}
  callInFlight=currentCall
+ let readDeadline
  try{
  const restoring=op==='get'&&!t&&!!$('mwBoot')
- const abort=restoring?new AbortController():null
+ const abort=restoring||background?new AbortController():null
+ if(background){
+  readDeadline=setTimeout(()=>abort.abort(),12000)
+  currentCall.yieldToRide=()=>{
+   currentCall.superseded=true
+   abort.abort()
+  }
+ }
  if(restoring){
   clearTimeout(restoreTimer)
   restoreStatus()
@@ -1326,6 +1348,7 @@ async function call(op,extra={}){
  const send=()=>fetch('/api/pilot',{method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
  let r=await send()
  let data=await r.json()
+ if(currentCall.superseded)return
  // Give the browser cookie jar one chance to finish restoring. Never
  // replay a write, or retry a server-confirmed revocation.
  if(op==='get'&&!t&&r.status===401&&data?.code==='missing_cookie'&&requestToken.startsWith('mwp.')){
@@ -1335,7 +1358,7 @@ async function call(op,extra={}){
    data=await r.json()
  }
  if(requestToken!==token)return
- if(!r.ok){if(r.status===401)expirePortalSession();throw Error(data.error||'Try again')}
+ if(!r.ok){if(r.status===401){expirePortalSession();return}throw Error(data.error||'Try again')}
  // A restored portal may only render a state for its own authenticated role.
  if(op==='get'&&appRole&&data?.role!==appRole){expirePortalSession();throw Error('Session could not be verified. Please sign in again.')}
  if(op==='get'){lastAccountRead=Date.now();completeStartup()}
@@ -1395,6 +1418,7 @@ async function call(op,extra={}){
  if(driver)syncWaitLock()
  return true
  }catch(e){
+  if(currentCall.superseded||requestToken!==token)return
   if(op==='get'&&token===requestToken){syncFailures++;lastSync=Date.now()}
   if(op==='get'&&token===requestToken&&token&&!t&&$('mwBoot')){
    clearTimeout(restoreTimer)
@@ -1409,6 +1433,7 @@ async function call(op,extra={}){
     showReconnecting()
   }
  }finally{
+  clearTimeout(readDeadline)
   if(callInFlight===currentCall){callInFlight=null;busy=false}
   finishCall()
  }
@@ -1593,16 +1618,23 @@ $('go').onclick=async()=>{
   if(confirm((driver?'Confirm receipt of ':'Mark sent for ')+money(r.fare)+' via '+methodLabel(r.method)+(prod?'?':' in test mode? No money will move.')))call(driver?'confirmPayment':'offerPayment',{id:r.id,idempotencyKey:idemKey(),...(paymentRef?{paymentRef}:{})})
   return
  }
- if(driver&&r.s===3&&callInFlight?.op==='get'){
-  const session=token
-  await callInFlight.done
-  if(session!==token||r.id!==t?.trip?.id||t.trip.s!==3)return
+ const button=$('go')
+ if(button.getAttribute('aria-busy')==='true'||cancelPending)return
+ const label=button.textContent,session=token
+ const progress=r.s===1?'Accepting…':r.s===4?'Finishing…':'Updating…'
+ button.setAttribute('aria-busy','true')
+ button.textContent=progress
+ try{
+  await call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
+ }finally{
+  button.removeAttribute('aria-busy')
+  if(token===session&&t?.trip?.id===r.id&&t.trip.s===r.s&&button.textContent===progress)
+   button.textContent=label
  }
- await call(r.s===1?'accept':'advance',{id:r.id,s:r.s})
 }
 $('cancel').onclick=async()=>{
  const trip=t?.trip,session=token,role=t?.role
- if(cancelPending||!trip||![1,2,3].includes(trip.s))return
+ if($('go').getAttribute('aria-busy')==='true'||cancelPending||!trip||![1,2,3].includes(trip.s))return
  const intent={id:trip.id,s:trip.s,op:driver&&trip.s===1?'skip':'cancel'}
  cancelPending=intent;$('cancel').disabled=true
  try{

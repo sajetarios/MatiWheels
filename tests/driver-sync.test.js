@@ -1,0 +1,123 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import vm from 'node:vm'
+
+const source=readFileSync(new URL('../web/pilot.js',import.meta.url),'utf8')
+function scenario(s,confirmLocation=false){
+ const state={role:'driver',trip:{id:7,s,confirmLocation}}
+ const elements={},requests=[]
+ const $=id=>elements[id]??={dataset:{},textContent:'',getAttribute(k){return this[k]},
+  setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]}}
+ const noop=()=>{}
+ const ctx={
+  $,t:state,token:'current',appRole:'driver',driver:true,busy:false,callInFlight:null,cancelPending:null,
+  syncFailures:0,document:{hidden:false},window:{},places:[],matchingFields:()=>({}),
+  navigator:{geolocation:{getCurrentPosition(ok){ctx.fix=ok}}},matchingSampleFrom:p=>p,
+  portalSessions:{tab:{setItem:noop},read:()=>true},sessionName:'driver',
+  forApp:x=>x,completeStartup:noop,paint:noop,resetPickup:noop,refreshLive:noop,
+  syncMatchingWatch:noop,syncShift:noop,syncWaitLock:noop,
+  expirePortalSession(){ctx.token='';ctx.t=null},
+  AbortController,AbortSignal,setTimeout,clearTimeout,
+  fetch:(_,options)=>new Promise((resolve,reject)=>{
+   requests.push({...JSON.parse(options.body),reply:(data=state,status=200)=>
+    resolve({ok:status===200,status,json:async()=>data})})
+   options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true})
+  })
+ }
+ vm.runInNewContext(source.slice(source.indexOf('async function call(op'),source.indexOf('let passengerReady='))+
+  source.slice(source.indexOf("$('go').onclick="),source.indexOf("$('cancel').onclick=")),ctx)
+ return {ctx,requests,tap:$('go').onclick,$}
+}
+const tick=()=>new Promise(resolve=>setImmediate(resolve))
+for(const s of [1,2,3,4])test('single submission during refresh at stage '+s,async()=>{
+ const {ctx,requests,tap,$}=scenario(s)
+ const poll=ctx.call('get')
+ const action=tap()
+ await tap()
+ requests[0].reply()
+ await poll
+ await tick()
+ assert.deepEqual(requests.map(r=>r.op),['get',s===1?'accept':'advance'])
+ assert.equal(requests[1].s,s)
+ assert.equal(requests[1].id,7)
+ requests[1].reply()
+ await action
+ assert.equal($('alert').textContent,'')
+ assert.equal(ctx.busy,false)
+})
+test('slow poll yields to finish without a reconnect warning',async()=>{
+ const {ctx,requests,tap,$}=scenario(4)
+ const poll=ctx.call('get')
+ const action=tap()
+ await poll
+ await tick()
+ assert.equal(ctx.syncFailures,0)
+ assert.equal($('alert').textContent,'')
+ assert.equal(requests[1].op,'advance')
+ requests[1].reply({error:'Review ride'},409)
+ await action
+ assert.equal(requests.length,2)
+ assert.equal($('alert').textContent,'Review ride')
+})
+for(const change of ['session','ride','stage','expired'])test('discard tap after changed '+change,async()=>{
+ const {ctx,requests,tap}=scenario(1)
+ const poll=ctx.call('get')
+ const action=tap()
+ if(change==='session')ctx.token='other'
+ requests[0].reply({role:'driver',trip:{id:change==='ride'?8:7,s:change==='stage'?2:1}},change==='expired'?401:200)
+ await Promise.all([poll,action])
+ assert.equal(requests.length,1)
+})
+test('GPS confirmation and a new poll can overlap safely',async()=>{
+ const {ctx,requests,tap}=scenario(1,true)
+ const action=tap()
+ const poll=ctx.call('get')
+ await tap()
+ ctx.fix({accuracy:5})
+ await tick()
+ requests[0].reply()
+ await poll
+ await tick()
+ assert.equal(requests.length,2)
+ assert.equal(requests[1].matchingFix.accuracy,5)
+ requests[1].reply()
+ await action
+})
+test('different ride while waiting for GPS never receives the tap',async()=>{
+ const {ctx,requests,tap}=scenario(1,true)
+ const action=tap()
+ ctx.t.trip={id:8,s:1}
+ ctx.fix({accuracy:5})
+ await action
+ assert.equal(requests.length,0)
+})
+const security=readFileSync(new URL('../web/security-ui.js',import.meta.url),'utf8')
+for(const reason of ['TimeoutError','NotAllowedError','success'])test('passkey sign-in '+reason,async()=>{
+ const btn={innerHTML:'Use a passkey'},err={}
+ let signedIn=false
+ const ctx={
+  $:id=>id==='authError'?err:null,passkeySupported:()=>true,
+  b64uDecode:x=>x,b64uEncode:x=>x,location:{protocol:'https:'},
+  postJson:async payload=>{
+   if(payload.op==='passkeyAuthBegin'){
+    assert.equal(btn.textContent,'Starting passkey sign-in…')
+    if(reason==='TimeoutError')throw {name:reason}
+    return {ok:true,data:{publicKey:{challenge:'test'}}}
+   }
+   assert.equal(btn.textContent,'Signing in…')
+   return {ok:true,data:{token:'test',role:'driver'}}
+  },
+  navigator:{credentials:{get:async()=>{
+   assert.equal(btn.textContent,'Waiting for device verification…')
+   if(reason==='NotAllowedError')throw {name:reason}
+   return {response:{}}
+  }}},openMode:()=>{signedIn=true;return true}
+ }
+ vm.runInNewContext(security.slice(security.indexOf('async function performPasskeySignin'),security.indexOf('async function enrollPasskey')),ctx)
+ await ctx.performPasskeySignin(btn)
+ assert.equal(btn.disabled,false)
+ assert.equal(signedIn,reason==='success')
+ if(reason==='TimeoutError')assert.match(err.textContent,/connection/)
+ if(reason==='NotAllowedError')assert.match(err.textContent,/password/)
+})
