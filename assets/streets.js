@@ -655,15 +655,16 @@ function streets(node,onPin,onNote,options={}){
  }
  // Waiting only has one point. A provider change can lower the overview
  // minimum to regional scale, so keep a separate floor for this mode.
+ const waitingZoom=14,waitingMinZoom=12
  let waitingPoint=null,waitingControl=null
  if(!passenger){
   const providerMin=m.getMinZoom.bind(m)
-  m.getMinZoom=()=>waitingPoint&&!tripInfo?Math.max(14,providerMin()):providerMin()
+  m.getMinZoom=()=>waitingPoint&&!tripInfo?Math.max(waitingMinZoom,providerMin()):providerMin()
  }
  function centerWaiting(){
   if(!waitingPoint||tripInfo)return
   previewMoved=false
-  m.setView(waitingPoint,16,{animate:false})
+  m.setView(waitingPoint,waitingZoom,{animate:false})
  }
  function setWaitingPoint(point){
   waitingPoint=point
@@ -698,7 +699,7 @@ function streets(node,onPin,onNote,options={}){
   const pair=passenger&&edit&&!tripInfo&&!outside&&b!==null&&start&&inside(start)&&inside(end)?JSON.stringify([start,end]):''
   if(pair!==bookingStops){bookingRoad(null);bookingStops=pair}
   const k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin,fix])
-  if(k===last&&!force&&!enteringWaiting&&(!waitingPoint||m.getZoom()>=14)){
+  if(k===last&&!force&&!enteringWaiting&&(!waitingPoint||m.getZoom()>=waitingMinZoom)){
    if(m.getSize().x!==node.clientWidth||m.getSize().y!==node.clientHeight)m.invalidateSize()
    return
   }
@@ -748,7 +749,7 @@ function streets(node,onPin,onNote,options={}){
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
   else if(waitingPoint){
-   if(enteringWaiting||force===true||!(m.getZoom()>=14))centerWaiting()
+   if(enteringWaiting||force===true||!(m.getZoom()>=waitingMinZoom))centerWaiting()
    else if(!previewMoved)m.panTo(waitingPoint,{animate:false})
   }
   else if(fix&&pin===fix.pos&&!previewMoved&&force!==true)m.setView(start,17,{animate:false})
