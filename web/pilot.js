@@ -1081,15 +1081,15 @@ function paint(force){
   banner.append((driver?'Your vehicle · ':'Match this vehicle · ')+vehicle.number)
   add(banner,cardName(vehicle))
   if(driver){
-   add(banner,t.check.state==='approved'?(t.check.privateReview?'Driver approved · Valid through '+localDay(t.check.expires-1):'Sample approval expires '+localDay(t.check.expires)):'Verification required after your trip.')
+   add(banner,t.check.state==='approved'?'Driver approved':'Verification required after your trip.')
    if(t.check.bodyNumber && t.check.plateNumber)add(banner,'Body number · '+t.check.bodyNumber)
-   if(t.check.requested || t.check.privateReview && t.check.expires-Date.now()<=30*86400000)
-     add(banner,t.check.requested?'Verification requested. Go offline to update your details.':'Verification expires soon. Go offline to renew.')
+   if(t.check.requested)
+     add(banner,'Verification requested. Go offline to update your details.')
    if(station){
     vehiclePicture(banner,t.photoTag)
     add(banner,t.photoTag?'Manage vehicle photo':'Add vehicle photo',editExterior)
    }
-   if(station)add(banner,t.check.privateReview||t.publicReview?'Renew or change vehicle':t.check.draft?'Resume application':'Change vehicle',()=>{
+   if(station)add(banner,t.check.privateReview||t.publicReview?'Update documents or vehicle':t.check.draft?'Resume application':'Change vehicle',()=>{
      show('app',false);show('pending',true)
      if(t.check.privateReview||t.publicReview)driverReviewForm($('pending'),t.check,t.vehicle)
      else verificationPanel()

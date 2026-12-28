@@ -394,7 +394,7 @@ const valid = ` FROM alert_jobs j JOIN alerts a ON a.event=j.event
  AND (a.stage IS NULL OR (r.stage=a.stage AND (r.d=d.owner OR r.p=d.owner)))
  AND (a.kind!='offer' OR (r.d=d.owner AND json_extract(r.data,'$.extra') IS NULL AND EXISTS(
  SELECT 1 FROM accounts u WHERE u.id=r.d AND json_extract(u.profile,'$.online')=1
- AND json_extract(u.profile,'$.check.state')='approved' AND json_extract(u.profile,'$.check.expires')>?1
+ AND json_extract(u.profile,'$.check.state')='approved'
  AND (json_extract(u.profile,'$.seen')>?1-90000 OR json_extract(u.profile,'$.availableUntil')>?1))))
  AND (a.kind!='favorite' OR EXISTS(SELECT 1 FROM alert_preferences WHERE owner=a.owner AND (muted & 2)=2))
  AND (a.kind NOT IN ('near','approach') OR (json_extract(r.data,'$.live.time')>?1-30000 AND NOT EXISTS(SELECT 1 FROM alerts newer WHERE newer.target=a.target AND newer.kind=a.kind AND newer.owner=a.owner AND newer.created>a.created)))

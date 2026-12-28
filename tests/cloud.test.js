@@ -383,7 +383,6 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
       for (const [changes, blocker, message] of [
         [{disabled:true}, "accountEnabled", /account is disabled/],
         [{check:{...base.check,state:"pending"}}, "verificationApproved", /verification is not approved/],
-        [{check:{...base.check,expires:Date.now()-1000}}, "verificationCurrent", /verification is expired/],
         [{balance:2400}, "sufficientCredit", /at least ₱25/],
       ]) {
         await put({...pending,...changes});
@@ -398,8 +397,13 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
         assert.equal(state.ad.state,"pending");
         assert.equal(state.balance,changes.balance??base.balance);
       }
-      await put(pending);
+      await put({...pending,check:{...base.check,expires:Date.now()-1000}});
+      const restored = await d("get");
+      assert.equal(restored.approved,1);
+      assert.equal(restored.check.state,"approved");
+      assert.equal((await owner("list")).drivers.find(row=>row.id===driverId).check.state,"approved");
       assert.equal((await review()).eligibility.canApprove,true);
+      await put(pending);
       // An unfinished offer blocks approval even for an approved offline driver.
       const now=Date.now(), requestId=random().slice(0,32);
       const passengerId=(await db.prepare("SELECT id FROM accounts WHERE role='passenger' LIMIT 1").first()).id;
@@ -569,7 +573,7 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
         { online: false }, { seen: at - 3600001,availableUntil:at-1,shiftUntil:at-1 }, { balance: 0 }, { disabled: true },
         { vehicle: 1 }, { zone: 4 },
         { check: { ...profile.check, state: "suspended" } },
-        { check: { ...profile.check, expires: at - 1 } },
+        { check: { ...profile.check, state: "pending" } },
       ]) {
         await put({ ratingTimeline: reviews, ad: { id: "test-placement", state: "active", ends: at + DAY }, ...changes });
         data = await api(pk, passenger, "preview", route);

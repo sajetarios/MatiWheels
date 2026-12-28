@@ -12,7 +12,7 @@ export function updateMotion(u,fix,km,now) {
 export function arm(u, device, expiry, point, now) {
   if (!point || !u.shiftSession ||
       (u.matchingSource === "gps" && !(u.matchingAt > now-30000))) return false;
-  const until = Math.min(now + HOUR, expiry, u.check?.expires ?? expiry);
+  const until = Math.min(now + HOUR, expiry);
   if (!(until > now)) return false;
   Object.assign(u,{availableUntil:until,parkPoint:[...point],automatic:true,availabilityVersion:1});
   // Push improves request delivery, but is not permission to be shown on a map.
@@ -43,7 +43,7 @@ export function checkedProfile(row,now=Date.now()){
     // Existing drivers already explicitly went online. Honor only what remains
     // of that original hour; reading the map must never start another hour.
     const at=d.matchingSource==="gps" ? d.matchingAt : d.matchingConfirmedAt ?? d.seen;
-    const until=Math.min(d.shiftUntil,at+HOUR,d.check?.expires ?? 0);
+    const until=Math.min(d.shiftUntil,at+HOUR);
     if (Number.isFinite(at) && at<=now+2000 && until>now &&
         (d.matchingSource!=="gps" || (d.pin && d.matchingAccuracy>0 && d.matchingAccuracy<=50))) {
       Object.assign(d,{availableUntil:until,automatic:true});

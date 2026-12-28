@@ -66,7 +66,7 @@ async function envelope(secret, driver, revision, value, decrypt=false) {
 import {notify} from "./alerts.js";
 export async function submitReview(db,u,q) {
   const c=u.check, now=Date.now();
-  check(u.role==="driver" && q.revision===c.revision && (!u.online || c.expires<=now) && !(u.ad?.state==="pending" || u.ad?.state==="active" && u.ad.ends>now) &&
+  check(u.role==="driver" && q.revision===c.revision && !u.online && !(u.ad?.state==="pending" || u.ad?.state==="active" && u.ad.ends>now) &&
     (["registered","new","approved","correction","rejected","expired"].includes(c.state) ||
       c.state==="pending" && (c.privateReview ? c.deadline<=now : db.publicReview)), "Go offline and resolve any active review or sponsorship first.");
   db.noTrip(u.id,u.id);
@@ -89,11 +89,14 @@ export async function submitReview(db,u,q) {
   const plateKey=await hash("plate",plate),bodyKey=await hash("body",body);
   const duplicate=await db.first("SELECT 1 AS found FROM driver_reviews WHERE driver<>? AND (plate_key=? OR body_key=?) AND deadline>?",u.id,plateKey,bodyKey,now);
   check(!duplicate,"This plate or body number is already on file. Contact the administrator.");
+  // Approved vehicles remain reserved after the temporary review record is purged.
   const legacy=await db.first(`SELECT 1 AS found FROM accounts
-    WHERE role='driver' AND id<>? AND json_extract(profile,'$.check.privateReview') IS NULL
-    AND json_extract(profile,'$.check.state') IN ('pending','approved')
-    AND upper(replace(replace(json_extract(profile,'$.check.vehicle.number'),' ',''),'-','')) IN (?,?)`,
-    u.id,plate ? normalized(plate) : null,body ? normalized(body) : null);
+    WHERE role='driver' AND id<>? AND (
+      json_extract(profile,'$.check.state')='approved' OR
+      (json_extract(profile,'$.check.privateReview') IS NULL AND json_extract(profile,'$.check.state')='pending'))
+    AND (upper(replace(replace(json_extract(profile,'$.check.vehicle.number'),' ',''),'-','')) IN (?,?)
+      OR upper(replace(replace(json_extract(profile,'$.check.bodyNumber'),' ',''),'-',''))=?)`,
+    u.id,plate ? normalized(plate) : null,body ? normalized(body) : null,body ? normalized(body) : null);
   check(!legacy,"This vehicle number is already on file. Contact the administrator.");
   const sealed=await envelope(db.env.MW_MEDIA,u.id,revision,{fields,images});
   db.add("DELETE FROM driver_reviews WHERE deadline<=?",now);
@@ -133,14 +136,15 @@ export async function decideReview(db,d,q) {
     check(q.attest===true && q.proof===await sign(db.env.MW_PEPPER,"review:"+d.id+":"+c.revision+":"+db.adminDigest),"Open and check the documents first.");
     check(c.validUntil>now,"Documents expired. Return for corrections.");
     c.state="approved";
-    c.expires=c.validUntil;
+    delete c.expires;
     // Saved with the account revision and review in the same D1 batch.
     // Keep this flag outside check, which is replaced on resubmission.
     if (db.env.OFFICIAL_DB && !db.enabled && !d.welcomeTestCreditAt) {
       db.money(d, 50000, "Welcome test credits", "welcome-test-" + d.id);
       d.welcomeTestCreditAt = now;
     }
-    db.add("UPDATE driver_reviews SET sealed=NULL,deadline=? WHERE driver=?",c.expires,d.id);
+    db.add("UPDATE driver_reviews SET sealed=NULL,deadline=? WHERE driver=?",c.validUntil,d.id);
+    delete c.validUntil;
   }else{
     c.note=text(q.note,"feedback",160,3);
     c.state=q.op==="correction"?"correction":"rejected";
