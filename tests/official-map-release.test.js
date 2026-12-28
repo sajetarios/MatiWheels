@@ -18,13 +18,13 @@ for(const page of ['index.html','driver/index.html','passenger/index.html']){
   }
  })
 }
-test('official map retains street recovery and unfilled service outlines',()=>{
+test('official map retains direct tile loading and unfilled service outlines',()=>{
  const streets=read('streets.js').toString(),vector=read('vector-map.js').toString()
  assert.match(streets,/L\.polyline\(mask\.slice\(1\),\{pane:'matiBoundary'/)
  assert.doesNotMatch(streets,/L\.polygon\(mask\b/)
  assert.match(vector,/id:'mw-city-mask',type:'line'/)
  assert.doesNotMatch(vector,/type:'fill',source:'mw-city-mask'/)
- assert.match(vector,/await recoverStreetTile\(raw,signal\)/)
+ assert.doesNotMatch(vector,/mwstreets|recoverStreetTile/)
  for(const name of ['maplibre-gl-csp.js','maplibre-gl-csp-worker.js','maplibre-gl.css']){
   assert.ok(read('maplibre-5.24.2/'+name).length>0,name)
  }

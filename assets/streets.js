@@ -653,35 +653,6 @@ function streets(node,onPin,onNote,options={}){
   fitTrip([...JSON.parse(bookingStops),...bookingPath],{padding:[42,54],maxZoom:17,animate:false})
   return true
  }
- // Waiting only has one point. A provider change can lower the overview
- // minimum to regional scale, so keep a separate floor for this mode.
- let waitingPoint=null,waitingControl=null
- if(!passenger){
-  const providerMin=m.getMinZoom.bind(m)
-  m.getMinZoom=()=>waitingPoint&&!tripInfo?Math.max(14,providerMin()):providerMin()
- }
- function centerWaiting(){
-  if(!waitingPoint||tripInfo)return
-  previewMoved=false
-  m.setView(waitingPoint,16,{animate:false})
- }
- function setWaitingPoint(point){
-  waitingPoint=point
-  if(!point){waitingControl?.remove();waitingControl=null;return}
-  const controls=m.zoomControl?.getContainer()
-  if(!controls||waitingControl)return
-  const button=document.createElement('a')
-  button.href='#'
-  button.setAttribute('role','button')
-  button.title='Recenter on your waiting point'
-  button.setAttribute('aria-label',button.title)
-  button.className='mw-waiting-recenter'
-  button.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>'
-  button.onclick=e=>{e.preventDefault();e.stopPropagation();centerWaiting()}
-  button.onkeydown=e=>{if(e.key===' '){e.preventDefault();button.click()}}
-  controls.prepend(button)
-  waitingControl=button
- }
  function show(a,b,pin,editable,force,destPin=null,location=null){
   edit=editable
   const fix=location?.fix
@@ -692,13 +663,10 @@ function streets(node,onPin,onNote,options={}){
    unbounded=outside
   }
   const start=missing?null:pin||stops[a],end=b===null?start:(destPin||stops[b])
-  const nextWaiting=!passenger&&!edit&&!tripInfo&&b===null&&!missing&&!outside&&inside(start)
-  const enteringWaiting=nextWaiting&&!waitingPoint
-  if(nextWaiting||waitingPoint)setWaitingPoint(nextWaiting?start:null)
   const pair=passenger&&edit&&!tripInfo&&!outside&&b!==null&&start&&inside(start)&&inside(end)?JSON.stringify([start,end]):''
   if(pair!==bookingStops){bookingRoad(null);bookingStops=pair}
   const k=JSON.stringify([start,end,edit,pin?pinAccuracy:0,!!destPin,fix])
-  if(k===last&&!force&&!enteringWaiting&&(!waitingPoint||m.getZoom()>=14)){
+  if(k===last&&!force){
    if(m.getSize().x!==node.clientWidth||m.getSize().y!==node.clientHeight)m.invalidateSize()
    return
   }
@@ -747,10 +715,6 @@ function streets(node,onPin,onNote,options={}){
   if(destDraggable)dest.on('dragend',()=>{const q=dest.getLatLng();if(!chooseDest([q.lat,q.lng]))dest.setLatLng(end)})
   if(force&&gps&&!tripInfo)setFollowing(false)
   if(tripInfo)updateGuide(force!==false)
-  else if(waitingPoint){
-   if(enteringWaiting||force===true||!(m.getZoom()>=14))centerWaiting()
-   else if(!previewMoved)m.panTo(waitingPoint,{animate:false})
-  }
   else if(fix&&pin===fix.pos&&!previewMoved&&force!==true)m.setView(start,17,{animate:false})
   else if(force!==false&&!previewMoved)fitTrip([start,end,...(bookingPath||[])],{padding:[40,40],maxZoom:17,animate:false})
   spaceStops()
@@ -1256,7 +1220,6 @@ function streets(node,onPin,onNote,options={}){
    syncPreviewTraffic(showPreview)
    return
   }
-  if(waitingPoint)setWaitingPoint(null)
   const key=r.id+':'+r.s+':'+JSON.stringify([pickupPt,destPt])
   if(key===leg){
    tripInfo=r
