@@ -450,8 +450,10 @@ function streets(node,onPin,onNote,options={}){
  // The first ring is the old mask's outer rectangle, not a city outline.
  const pane=m.createPane('matiBoundary')
  pane.style.zIndex='350';pane.style.pointerEvents='none'
- L.polyline(mask.slice(1),{pane:'matiBoundary',interactive:false,className:'mw-service-outline',
-  color:'#497f69',weight:1,opacity:.45,fill:false,fillOpacity:0,smoothFactor:.4}).addTo(m)
+ L.polyline(mask.slice(1),{pane:'matiBoundary',interactive:false,className:'mw-city-boundary mw-service-outline',
+  color:'#497f69',weight:1,opacity:.45,fill:false,fillOpacity:0,smoothFactor:.4})
+  // Older production themes set a solid SVG fill with !important.
+  .on('add',({target})=>target.getElement()?.style.setProperty('fill','none','important')).addTo(m)
  // Only a long trip may expand the overview beyond the local zoom floor.
  function fitTrip(points,options){
   const handle=passenger&&document.getElementById('rideGrip')
