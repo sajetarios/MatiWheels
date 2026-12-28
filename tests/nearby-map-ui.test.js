@@ -161,12 +161,12 @@ test('a fixed waiting point requires explicit reconfirmation when GPS cannot ver
  const end=pilot.indexOf(" if(driver&&!document.hidden",start)
  assert.ok(start>0&&end>start)
  const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor
- const accept=new AsyncFunction('context',`let {driver,op,extra,busy,document,token,t,navigator,matchingSampleFrom,inside,readablePinAddress,confirm,$}=context;${pilot.slice(start,end)};return extra`)
- const alert={textContent:''},context={driver:true,op:'accept',extra:{id:'ride'},busy:false,document:{hidden:false},token:'session',
-  t:{matchingSource:'manual',matchingPoint:point,trip:{id:'ride',confirmLocation:true}},navigator:{},
+ const accept=new AsyncFunction('context',`let {driver,op,extra,busy,callInFlight,document,token,t,navigator,matchingSampleFrom,inside,readablePinAddress,confirm,$}=context;${pilot.slice(start,end)};return extra`)
+ const alert={textContent:''},context={driver:true,op:'accept',extra:{id:'ride',s:1},busy:false,callInFlight:null,document:{hidden:false},token:'session',
+  t:{matchingSource:'manual',matchingPoint:point,trip:{id:'ride',s:1,confirmLocation:true}},navigator:{},
   matchingSampleFrom:value=>value,inside:value=>Array.isArray(value),readablePinAddress:()=>'',confirm:()=>true,$:()=>alert}
  const confirmed=await accept(context)
- assert.deepEqual(confirmed,{id:'ride',confirmWaitingPoint:point})
+ assert.deepEqual(confirmed,{id:'ride',s:1,confirmWaitingPoint:point})
  assert.equal(confirmed.matchingFix,undefined)
  assert.equal(await accept({...context,confirm:()=>false}),undefined)
  assert.match(alert.textContent,/decline/)
@@ -174,7 +174,7 @@ test('a fixed waiting point requires explicit reconfirmation when GPS cannot ver
  assert.match(alert.textContent,/precise location/)
  const fix={pos:point,accuracy:8,time:now}
  const fresh=await accept({...context,navigator:{geolocation:{getCurrentPosition:success=>success(fix)}},confirm:()=>{throw Error('No manual confirmation for fresh GPS')}})
- assert.deepEqual(fresh,{id:'ride',matchingFix:fix})
+ assert.deepEqual(fresh,{id:'ride',s:1,matchingFix:fix})
 })
 
 test('compact legend keeps the count on refresh and dismisses outside or on Escape',async()=>{
