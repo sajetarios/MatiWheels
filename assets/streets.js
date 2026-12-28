@@ -446,12 +446,12 @@ function streets(node,onPin,onNote,options={}){
  const city=L.latLngBounds(mask.slice(1).flat()).pad(.025)
  const m=L.map(node,{zoomAnimation:false,markerZoomAnimation:false,boxZoom:false,preferCanvas:false,maxBounds:city,maxBoundsViscosity:1,bounceAtZoomLimits:false,minZoom:12,maxZoom:19,attributionControl:false,scrollWheelZoom:false})
  const tiles=L.tileLayer('/mati/{z}/{x}/{y}.svg',{minZoom:10,maxNativeZoom:14,bounds:[[6.84,126.09],[7.05,126.39]],maxZoom:19,keepBuffer:1,updateWhenIdle:true,referrerPolicy:'origin'}).addTo(m)
- // Clip every preview provider, including traffic and offline tiles, under
- // the interactive markers. A city outline stays visible without street data.
+ // Show the service limit without covering roads or labels beyond it.
+ // The first ring is the old mask's outer rectangle, not a city outline.
  const pane=m.createPane('matiBoundary')
  pane.style.zIndex='350';pane.style.pointerEvents='none'
- L.polygon(mask,{pane:'matiBoundary',interactive:false,className:'mw-city-boundary',
-  color:'#497f69',weight:1,fillColor:'#cfdfeb',fillOpacity:1,fillRule:'evenodd',smoothFactor:.4}).addTo(m)
+ L.polyline(mask.slice(1),{pane:'matiBoundary',interactive:false,className:'mw-service-outline',
+  color:'#497f69',weight:1,opacity:.45,fill:false,fillOpacity:0,smoothFactor:.4}).addTo(m)
  // Only a long trip may expand the overview beyond the local zoom floor.
  function fitTrip(points,options){
   const handle=passenger&&document.getElementById('rideGrip')
