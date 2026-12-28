@@ -511,8 +511,8 @@ def exercise_preview_sync(page, passenger):
             m.setMinZoom(8)
             m.setZoom(8,{animate:false})
             if(m.getZoom()<14)throw Error('Provider allowed regional zoom while waiting')
-            # The bay is outside booking coverage but inside Mati's map.
-            # Releasing a gesture here must not fly back to the driver.
+            // The bay is outside booking coverage but inside Mati's map.
+            // Releasing a gesture here must not fly back to the driver.
             m.fire('dragstart')
             bay=[6.89,126.21]
             m.panTo(bay,{animate:false})
