@@ -8,7 +8,7 @@ const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
 // e4165f87 before ride sync, with #142 outline and a Mati-only waiting camera.
 // Review map changes separately from polling, auth and ride actions.
 for(const [file,hash] of Object.entries({
- 'web/streets.js':'09414e2d4295dc534896732e61eab169caf9f7e3bcac9d201f75391c0308a1de',
+ 'web/streets.js':'dd0c8d5667c8bf5b6ecd7359ea10d00c314164307879c5c6fc0effbcf8a984c6',
  'web/vector-map.js':'398815949c4411912f146549402003bb35a5ed74a453a24c92ae1bbd8c2da063'
 })){
  test('reviewed driver and passenger map baseline '+file,()=>{

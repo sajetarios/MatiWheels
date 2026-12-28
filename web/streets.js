@@ -657,13 +657,6 @@ function streets(node,onPin,onNote,options={}){
  // minimum to regional scale, so keep a separate floor for this mode.
  let waitingPoint=null,waitingControl=null
  if(!passenger){
-  // The hosted preview lowers the zoom floor when its online tiles load.
-  // Keep the waiting camera in Mati without clipping the road layers.
-  m.on('moveend',()=>{
-   if(!waitingPoint||tripInfo)return
-   const c=m.getCenter()
-   if(!inside([c.lat,c.lng])&&c.distanceTo(waitingPoint)>10)centerWaiting()
-  })
   const providerMin=m.getMinZoom.bind(m)
   m.getMinZoom=()=>waitingPoint&&!tripInfo?Math.max(14,providerMin()):providerMin()
  }
