@@ -498,6 +498,34 @@ def exercise_preview_sync(page, passenger):
         return errors;
     }""", passenger)
     assert max(errors) < 2.5, (passenger, errors)
+    if not passenger:
+        page.evaluate("""() => {
+            const m=gestureMap,point=[6.95012,126.21707]
+            // Simulate a provider leaving a regional view after a previous trip.
+            view.show(0,null,point,true,true)
+            m.setMinZoom(8)
+            m.setView(point,8,{animate:false})
+            view.show(0,null,point,false,false)
+            if(m.getZoom()!==16||m.getCenter().distanceTo(point)>5)
+                throw Error('Waiting driver must start at street level')
+            m.setMinZoom(8)
+            m.setZoom(8,{animate:false})
+            if(m.getZoom()<14)throw Error('Provider allowed regional zoom while waiting')
+            m.panTo([6.89,126.21],{animate:false})
+            if(m.getCenter().distanceTo(point)>5)throw Error('Waiting camera left Mati')
+            m.fire('dragstart')
+            m.panBy([40,30],{animate:false})
+            const center=m.getCenter(),zoom=m.getZoom(),next=[6.9503,126.2171]
+            view.show(0,null,next,false,false)
+            if(m.getZoom()!==zoom||!m.getCenter().equals(center))
+                throw Error('Waiting refresh reset manual view')
+            document.querySelector('.mw-waiting-recenter').click()
+            if(m.getZoom()!==16||m.getCenter().distanceTo(next)>5)
+                throw Error('Recenter must use the latest waiting point')
+            view.show(0,1,[6.339374,126.198637],false,true)
+            if(document.querySelector('.mw-waiting-recenter')||m.getZoom()>=14)
+                throw Error('Ride overview still constrained by waiting zoom')
+        }""")
     page.evaluate("view.destroy()")
     assert page.locator(".mw-booking-map").count() == 0
 
