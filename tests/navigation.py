@@ -511,8 +511,17 @@ def exercise_preview_sync(page, passenger):
             m.setMinZoom(8)
             m.setZoom(8,{animate:false})
             if(m.getZoom()<14)throw Error('Provider allowed regional zoom while waiting')
-            m.panTo([6.89,126.21],{animate:false})
-            if(m.getCenter().distanceTo(point)>5)throw Error('Waiting camera left Mati')
+            // The bay is outside booking coverage but inside Mati's map.
+            // Releasing a gesture here must not fly back to the driver.
+            m.fire('dragstart')
+            bay=[6.89,126.21]
+            m.panTo(bay,{animate:false})
+            if(m.getCenter().distanceTo(bay)>15||m.getZoom()!==14)
+                throw Error('Browsing the coast reset the waiting camera')
+            m.panTo([7.45,125.81],{animate:false})
+            if(!m.options.maxBounds.contains(m.getCenter())||m.getZoom()<14)
+                throw Error('Waiting map escaped Mati bounds')
+            m.panTo(point,{animate:false})
             m.fire('dragstart')
             m.panBy([40,30],{animate:false})
             const center=m.getCenter(),zoom=m.getZoom(),next=[6.9503,126.2171]
