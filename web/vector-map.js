@@ -87,40 +87,6 @@ window.mwVectorMap = (() => {
    },labelLayer)
   }catch{}
  }
- // A 404/204 vector tile can count as "loaded" in MapLibre. Recover the
- // individual street tile before its empty background hides the road layer.
- function streetTile(url){
-  let u
-  try{u=new URL(url)}catch{return null}
-  const local=u.origin===window.location.origin
-  const match=local?u.pathname.match(/^\/(api\/)?mati\/(1[0-4])\/(\d+)\/(\d+)\.pbf$/):
-   u.origin==='https://tiles.openfreemap.org'&&u.pathname.match(/^\/planet\/(?:[^/]+\/)?(1[0-4])\/(\d+)\/(\d+)\.pbf$/)
-  if(!match)return null
-  const [z,x,y]=match.slice(-3).map(Number),n=2**z
-  const col=lon=>Math.floor((lon+180)*n/360)
-  const row=lat=>Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)*n/2)
-  if(x<col(126.09)||x>col(126.39)||y<row(7.05)||y>row(6.84))return null
-  return '/mati/'+z+'/'+x+'/'+y+'.pbf'
- }
- async function readStreetTile(url,signal,cache){
-  const response=await fetch(url,{signal,cache,credentials:'omit',referrerPolicy:'no-referrer'})
-  if(response.status!==200)throw Error('Street tile unavailable: '+response.status)
-  const data=await response.arrayBuffer()
-  // Mapbox vector tile messages start with the repeated layer field.
-  if(data.byteLength<3||new Uint8Array(data)[0]!==26)throw Error('Invalid street tile')
-  return {data}
- }
- async function recoverStreetTile(url,signal){
-  const backup=streetTile(url)
-  if(!backup)throw Error('Outside street tile coverage')
-  if(signal.aborted)throw Error('Map removed')
-  try{return await readStreetTile(url,signal,'default')}
-  catch(error){
-   if(signal.aborted)throw error
-   const retry=new URL(url).pathname===backup
-   return readStreetTile(backup,signal,retry?'reload':'default')
-  }
- }
  function matiStyle(archive){
   const root=window.location.origin+(archive==='r2'?'/api/mati':'/mati')
   const layer=(id,type,sourceLayer,paint,layout={})=>({id,type,source:'mati','source-layer':sourceLayer,paint,layout})
@@ -209,7 +175,6 @@ window.mwVectorMap = (() => {
    host.className='mw-booking-map'
    preview.prepend(host)
   }else stage.append(host,credit)
-  const streetProtocol='mwstreets'+serial
   const protocol=(isTomTom?'mwtrip':'mwflow')+(++serial),controller=new AbortController(),flow=[]
   const recent=new Map(),baseTiles=new Set()
   let gl,map,s,removed=false,ready=false,loaded=false,activating=false,raf,markerRaf,timer,contentTimeout,lastContentCheck=0,seenFlow=false,failedFlow=false,lastFlowAt=0
@@ -254,7 +219,6 @@ window.mwVectorMap = (() => {
    nearbyMarkers.clear()
    try{map?.remove()}catch{}
    if(isTomTom||hybridTraffic)try{gl?.removeProtocol(protocol)}catch{}
-   if(!isTomTom)try{gl?.removeProtocol(streetProtocol)}catch{}
    host.remove();credit.remove();delete stage.dataset.vector;delete stage.dataset.provider
    if(!leaflet.hasLayer(tiles))tiles.addTo(leaflet)
   }
@@ -521,23 +485,6 @@ window.mwVectorMap = (() => {
     mapOptions={container:host,style:styleUrl,interactive:false,attributionControl:false,fadeDuration:0,
      center:[leaflet.getCenter().lng,leaflet.getCenter().lat],zoom:Math.max(7,leaflet.getZoom()-1),
      maxBounds:[[125.97,6.18],[126.51,7.20]],renderWorldCopies:false}
-   }
-   if(!isTomTom&&gl.addProtocol&&gl.removeProtocol){
-    gl.addProtocol(streetProtocol,async({url},abort)=>{
-     const raw=decodeURIComponent(url.slice(streetProtocol.length+3))
-     const cancel=()=>abort.abort()
-     const signal=abort.signal
-     if(controller.signal.aborted)cancel()
-     else controller.signal.addEventListener('abort',cancel,{once:true})
-     try{return await recoverStreetTile(raw,signal)}
-     catch(error){
-      if(!signal.aborted&&!removed)queueMicrotask(()=>fail(error))
-      throw error
-     }finally{controller.signal.removeEventListener('abort',cancel)}
-    })
-    mapOptions.transformRequest=(url,type)=>({
-     url:type==='Tile'&&streetTile(url)?streetProtocol+'://'+encodeURIComponent(url):url
-    })
    }
    // Bound the cost of the high-DPI driving canvas while keeping labels sharp.
    if(!preview&&window.devicePixelRatio>2)mapOptions.pixelRatio=2
