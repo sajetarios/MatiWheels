@@ -742,7 +742,6 @@ let tariffFuel = "65.00", tariffDistance = "5.00";
 const eligibilityLabels = {
   accountEnabled: "Account enabled",
   verificationApproved: "Driver verification approved",
-  verificationCurrent: "Verification is current",
   sufficientCredit: "At least ₱25 test credit",
   noUnfinishedRide: "No unfinished ride",
   capacityAvailable: "Advertising slot available",
@@ -751,7 +750,6 @@ const eligibilityLabels = {
 const eligibilityActions = {
   accountEnabled: ["Review account access", "Accounts"],
   verificationApproved: ["Review driver application", "Drivers"],
-  verificationCurrent: ["Review driver verification", "Drivers"],
   sufficientCredit: ["Review driver credit", "Drivers"],
   noUnfinishedRide: ["Review unfinished ride", "Rides"],
   firstInQueue: ["Review sponsorship queue", "Sponsored"],
@@ -917,11 +915,9 @@ document.addEventListener("visibilitychange", refreshVisible);
 function verificationTools(row,info,d) {
   const c=d.check, id=d.id, revision=c.revision, v=c.vehicle;
   const waiting=c.privateReview && c.state==="pending" && c.deadline>Date.now();
-  const expiring=c.privateReview && c.state==="approved" && c.expires<=Date.now()+30*86400000;
   el(info,"small",vehicleNames[d.vehicle]+(v ? " · "+v.number+" · "+v.color+" "+v.make+" "+v.model+" · "+v.seats+" seats" : " · Vehicle number not submitted"));
   if(c.bodyNumber)el(info,"small","Body no. "+c.bodyNumber+" · "+(c.plateNumber?"Plate "+c.plateNumber:"No plate declared"));
   if(c.legacy)el(info,"small","Previous registration · Request a new document review.");
-  if(c.privateReview && c.state==="approved")el(info,"small",(expiring?"Renew soon · ":"Valid through ")+new Date(c.expires-1).toLocaleDateString("en-PH",{timeZone:"Asia/Manila"}));
   if(c.note)el(info,"small","Feedback · "+c.note);
   if(!waiting){
     if(c.privateReview && c.state==="pending")el(info,"small","Review expired · New submission needed");
@@ -2454,8 +2450,8 @@ function draw(data, preserveInputs = true) {
       a.name.localeCompare(b.name)) : data.drivers.slice().sort((a, b) => Number(b.check.state === "pending") - Number(a.check.state === "pending"));
     pagedList(main, drivers, {
       searchLabel: "Search drivers", search: d => [d.id, d.name, vehicleNames[d.vehicle], d.check.vehicle?.number, d.check.bodyNumber, d.check.state].join(" "),
-      filters: tab === "Sponsored" ? [["pending", "Pending requests"], ["active", "Active advertising"], ["none", "No placement"]] : [["registered","Registered"],["pending", "Pending review"], ["approved", "Approved"], ["online", "Online"],["correction","Needs corrections"],["rejected","Rejected"],["expiring","Due in 30 days"],["expired","Expired"]],
-      matches: (d, value) => tab === "Sponsored" ? value === "none" ? !d.ad : d.ad?.state === value : value === "online" ? d.online : value==="expiring" ? d.check.state==="approved" && d.check.expires<=Date.now()+30*86400000 : d.check.state === value,
+      filters: tab === "Sponsored" ? [["pending", "Pending requests"], ["active", "Active advertising"], ["none", "No placement"]] : [["registered","Registered"],["pending", "Pending review"], ["approved", "Approved"], ["online", "Online"],["correction","Needs corrections"],["rejected","Rejected"],["expired","Review expired"]],
+      matches: (d, value) => tab === "Sponsored" ? value === "none" ? !d.ad : d.ad?.state === value : value === "online" ? d.online : d.check.state === value,
       render(list, d) {
       const row = el(list, "section", "", "adminRecord"),
         info = el(row, "div", ""),
@@ -2491,10 +2487,6 @@ function draw(data, preserveInputs = true) {
               line.dataset.eligibilityCheck = code;
               line.dataset.passed = String(ok);
             }
-            if (eligibility.verificationExpires)
-              el(review, "small", "Verification expiry · " + placementTime(eligibility.verificationExpires));
-            if (eligibility.blockers.includes("verificationCurrent"))
-              el(review, "small", "Ask the driver to renew their application if expired. Do not approve invalid verification.");
             if (eligibility.blockers.includes("capacityAvailable"))
               el(review, "small", "Wait for a reserved advertising slot to expire. No test credits deducted.");
             if (eligibility.blockers.includes("noUnfinishedRide")) {

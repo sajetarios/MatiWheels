@@ -12,7 +12,7 @@ export function nearbyDrivers(rows,center,owner,now=Date.now()) {
     if(!matchingReady(d,now) || !pin(point) || ![0,1,2].includes(d.vehicle) ||
        distance(center,point)>NEARBY_RADIUS_KM || typeof d.ref!=="string")continue;
     const locationAt=d.matchingSource==="gps" ? d.matchingAt : d.matchingConfirmedAt ?? d.seen;
-    const availableUntil=Math.min(d.availableUntil || (d.seen+90000),d.shiftUntil || Infinity,d.check.expires);
+    const availableUntil=Math.min(d.availableUntil || (d.seen+90000),d.shiftUntil || Infinity);
     if(!Number.isFinite(locationAt) || !(availableUntil>now))continue;
     drivers.push({ref:d.ref,vehicle:d.vehicle,point,locationAt,availableUntil,
       stationary:d.matchingSource!=="gps" || locationAt<=now-30000,

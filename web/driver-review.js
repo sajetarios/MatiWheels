@@ -11,7 +11,7 @@ function driverReviewPanel(box,c,v){
   const pending=c.privateReview && c.state==='pending' && !expired
   const title=expired?'Submit fresh documents':pending?'Under review':c.requested?'Verification requested':({
     approved:'Driver approved',correction:'Updates requested',rejected:'Application declined',
-    expired:'Verification expired',suspended:'Driver access suspended'
+    expired:'Submit fresh documents',suspended:'Driver access suspended'
   })[c.state]||'Driver registration saved'
   const panel=reviewNode(box,'div','','reviewIntro')
   reviewNode(panel,'div','Driver verification','reviewKicker')
@@ -402,7 +402,7 @@ function driverReviewForm(box,c,v){
   const privacy=node(review,'div','','reviewPrivacy')
   node(privacy,'h2','Who can see my information?')
   node(privacy,'p','Only Super Admin can review your legal name and photos. For corrections, we keep unflagged photos encrypted until approval, rejection or the original 30-day deadline. Returning an application removes flagged photos.')
-  node(privacy,'p','Matched passengers may see your vehicle details, including the plate or body number. Approval lasts one year or until a document expires, whichever comes first.')
+  node(privacy,'p','Matched passengers may see your vehicle details, including the plate or body number. Driver approval does not expire automatically. Keep your documents up to date.')
   if(t.approved)node(review,'p','Your driver access will pause until Super Admin approves this update.','reviewNotice')
   const agreeLine=node(review,'label','','reviewAgree')
   const agree=node(agreeLine,'input','')

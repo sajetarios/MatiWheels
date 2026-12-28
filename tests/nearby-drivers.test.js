@@ -41,3 +41,11 @@ test('map keeps no-push legacy online drivers only until the original remaining 
  assert.equal(nearbyDrivers([legacy],center,'viewer',now).length,1);
  assert.equal(nearbyDrivers([legacy],center,'viewer',now+HOUR).length,0);
 });
+
+test('approved drivers stay visible with past or absent approval dates',()=>{
+ const rows=[row('old',0,{check:{state:'approved',expires:now-1}}),
+   row('new',0,{check:{state:'approved'}})]
+ const visible=nearbyDrivers(rows,center,null,now)
+ assert.equal(visible.length,2)
+ for(const d of visible)assert.equal(d.availableUntil,now+HOUR-120000)
+})

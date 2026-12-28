@@ -171,11 +171,10 @@ function storeMatching(u, fix, now = Date.now()) {
 }
 // Use the same eligibility predicate for queue ordering, admin diagnostics
 // and the pre-charge check. Offline status is deliberately not a blocker.
-function sponsorshipChecks(row, now) {
+function sponsorshipChecks(row) {
   return {
     accountEnabled: !row.disabled,
     verificationApproved: row.checked === "approved",
-    verificationCurrent: Number.isFinite(row.expires) && row.expires > now,
     sufficientCredit: Number.isFinite(row.balance) &&
       row.balance >= discoveryPolicy.sponsorshipTestCreditCost * 100,
     noUnfinishedRide: !row.busy,
@@ -187,7 +186,6 @@ function sponsorshipBlockers(checks) {
 const sponsorshipMessages = {
   accountEnabled: "The driver account is disabled. Review account access first.",
   verificationApproved: "Driver verification is not approved. Review the application first.",
-  verificationCurrent: "Driver verification is expired or missing. Renew and approve the application first.",
   sufficientCredit: "The driver needs at least ₱25 in test credit.",
   noUnfinishedRide: "The driver has an unfinished ride. Resolve it before approving sponsorship.",
   capacityAvailable: "All five sponsorship places for this vehicle type are reserved. Wait for an available slot.",
@@ -708,7 +706,6 @@ export class Pilot {
       `SELECT a.id,json_extract(a.profile,'$.vehicle') AS vehicle,
        json_extract(a.profile,'$.ad') AS placement,
        json_extract(a.profile,'$.check.state') AS checked,
-       json_extract(a.profile,'$.check.expires') AS expires,
        coalesce(json_extract(a.profile,'$.disabled'),0) AS disabled,
        json_extract(a.profile,'$.balance') AS balance,
        EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6) AS busy
@@ -725,12 +722,12 @@ export class Pilot {
     // or offline. Existing campaigns above the new limit are not revoked.
     const active = sameVehicle.filter((row) => row.placement.state === "active" && row.placement.ends > now);
     const pending = sameVehicle.filter((row) => row.placement.state === "pending");
-    const eligible = pending.filter((row) => sponsorshipBlockers(sponsorshipChecks(row, now)).length === 0)
+    const eligible = pending.filter((row) => sponsorshipBlockers(sponsorshipChecks(row)).length === 0)
       .sort((a, b) => (a.placement.requestedAt || 0) - (b.placement.requestedAt || 0) || a.id.localeCompare(b.id));
     const position = eligible.findIndex((row) => row.id === driverId);
     const capacityAvailable = active.length < discoveryPolicy.maxActivePerVehicle;
     const request = pending.find((row) => row.id === driverId);
-    const checks = request ? sponsorshipChecks(request, now) : null;
+    const checks = request ? sponsorshipChecks(request) : null;
     const blockers = checks ? sponsorshipBlockers(checks) : [];
     if (checks && !capacityAvailable) blockers.push("capacityAvailable");
     if (checks && position > 0) blockers.push("firstInQueue");
@@ -749,7 +746,6 @@ export class Pilot {
         eligibility: {
           checks, blockers,
           canApprove: capacityAvailable && position === 0 && blockers.length === 0,
-          verificationExpires: Number.isFinite(request.expires) ? request.expires : null,
         },
       } : {}),
     };
@@ -830,10 +826,7 @@ export class Pilot {
         favoriteRequests: u.favoriteRequests !== false,
         approved: +valid,
         publicReview: !!this.publicReview,
-        check:
-          !valid && u.check.state === "approved"
-            ? { ...u.check, state: "expired" }
-            : u.check,
+        check: u.check,
       });
     }
     const history = await this.all(
@@ -1684,7 +1677,7 @@ export class Pilot {
              && (u.matchingSource!=="gps" || u.matchingAt>now-30000)
              && (changed || !u.availableUntil || u.availableUntil<=now+HOUR-45000)){
             u.shiftSession=this.session;
-            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry,u.check.expires);
+            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry);
             await this.renewAvailability(u,u.shiftUntil,now);
             changed=true;
           }
@@ -1781,7 +1774,7 @@ export class Pilot {
             check(u.matchingSource==="manual" || matchingFix({pos:u.pin,time:u.matchingAt,accuracy:u.matchingAccuracy}),"Wait for a fresh GPS location and try again.");
             const now=Date.now();
             u.shiftSession=this.session;
-            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry,u.check.expires);
+            u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry);
             if(u.matchingSource==="manual")u.matchingConfirmedAt=now;
             await this.renewAvailability(u,u.shiftUntil,now);
           }
@@ -1801,7 +1794,7 @@ export class Pilot {
           }
           if (fix) storeMatching(u, fix, now);
           u.shiftSession=this.session;
-          u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry,u.check.expires);
+          u.shiftUntil=Math.min(now+HOUR,row.sessionExpiry);
           await this.renewAvailability(u,u.shiftUntil,now);
         } else if (op === "offline") {
           u.online = false;
@@ -2179,11 +2172,11 @@ export class Pilot {
       this.first(
         `SELECT
            count(*) AS totalDrivers,
-           coalesce(sum(CASE WHEN coalesce(json_extract(profile,'$.disabled'),0)=0 AND json_extract(profile,'$.check.state')='approved' AND json_extract(profile,'$.check.expires')>? AND json_extract(profile,'$.online')=1 THEN 1 ELSE 0 END), 0) AS onlineDrivers,
+           coalesce(sum(CASE WHEN coalesce(json_extract(profile,'$.disabled'),0)=0 AND json_extract(profile,'$.check.state')='approved' AND json_extract(profile,'$.online')=1 THEN 1 ELSE 0 END), 0) AS onlineDrivers,
            coalesce(sum(CASE WHEN json_extract(profile,'$.check.state')='pending' AND (coalesce(json_extract(profile,'$.check.privateReview'),0)=0 OR json_extract(profile,'$.check.deadline')>?) THEN 1 ELSE 0 END), 0) AS pendingReviews,
            coalesce(sum(CASE WHEN json_extract(profile,'$.ad.state')='pending' THEN 1 ELSE 0 END), 0) AS pendingAds
          FROM accounts WHERE role='driver' AND coalesce(json_extract(profile,'$.deleted'),0)=0`,
-        now, now,
+        now,
       ),
       this.sponsorshipRows(),
       driverQuery
@@ -2205,8 +2198,6 @@ export class Pilot {
         check.legacy = check.state !== "registered";
       }
       if (check.privateReview && check.state==="pending" && check.deadline<=now)check.state="expired";
-      if (check.state === "approved" && check.expires <= now)
-        check.state = "expired";
       return {
         id,
         name,
@@ -2564,13 +2555,13 @@ export class Pilot {
         check(!this.publicReview,"Request private verification before approval.");
         check(c.state === "pending" && c.revision === q.revision);
         if (op === "verify") {
-          c.expires = Math.min(
-            Date.now() + 90 * DAY,
+          const documentsUntil = Math.min(
             ...[c.fields.expiry, c.fields.insuredUntil, c.fields.permitUntil]
               .filter(Boolean)
               .map((x) => Date.parse(x + "T00:00:00+08:00") + DAY),
           );
-          check(c.expires > Date.now());
+          check(documentsUntil > Date.now());
+          delete c.expires;
           c.state = "approved";
         } else {
           c.state = op === "correction" ? "correction" : "rejected";
@@ -2635,12 +2626,11 @@ export class Pilot {
              AND json_extract(a.profile,'$.ad.state')='pending'
              AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
              AND json_extract(a.profile,'$.check.state')='approved'
-             AND json_extract(a.profile,'$.check.expires')>?
              AND json_extract(a.profile,'$.balance')>=?
              AND NOT EXISTS(SELECT 1 FROM rides WHERE d=a.id AND stage<6)
              AND (coalesce(json_extract(a.profile,'$.ad.requestedAt'),0)<?
                OR (coalesce(json_extract(a.profile,'$.ad.requestedAt'),0)=? AND a.id<?)))`,
-            d.vehicle, activatedAt, discoveryPolicy.sponsorshipTestCreditCost * 100,
+            d.vehicle, discoveryPolicy.sponsorshipTestCreditCost * 100,
             placement.requestedAt || 0, placement.requestedAt || 0, d.id,
           );
           this.money(d, -2500, "Sponsored placement", placement.id);
@@ -2787,11 +2777,6 @@ export class Pilot {
         }
       }
       if(new Date(now).getUTCMinutes()%15===0){
-      const expiring=await this.all(`SELECT id,json_extract(profile,'$.check.expires') expiry FROM accounts a
-        WHERE role='driver' AND json_extract(profile,'$.check.state')='approved'
-        AND json_extract(profile,'$.check.expires') BETWEEN ? AND ?
-        AND NOT EXISTS(SELECT 1 FROM alerts WHERE owner=a.id AND kind='expiry' AND target=CAST(json_extract(a.profile,'$.check.expires') AS TEXT)) LIMIT 8`,now,now+7*DAY);
-      for(const d of expiring) notify(this,d.id,"expiry",String(d.expiry),"Driver documents due soon","Check your verification expiry date in your profile.",null,d.expiry);
       await this.commit();
       }
       await drain(this.env);

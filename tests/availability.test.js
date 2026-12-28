@@ -17,7 +17,7 @@ test('online driver remains discoverable for exactly one hour without push or he
  assert.equal(matchingReady(d,now+HOUR),false);
  assert.equal(needsFix(d,now+59000),true);
  for(const change of [{online:false},{disabled:true},{shiftSession:null},{shiftUntil:now+100},
-  {check:{...d.check,expires:now+100}}]){
+  {check:{...d.check,state:'suspended'}}]){
   assert.equal(matchingReady({...d,...change},now+120000),false);
  }
 });
@@ -45,13 +45,14 @@ test('normal and favorite searches require the live issuing session, not notific
  const revoked=JSON.parse(checkedProfile({profile:JSON.stringify({...d,seen:now}),bound:0}).profile);
  assert.equal(matchingReady(revoked),false);
 });
-test('session and approval expiry cap the window; push expiry does not; offline clears it',()=>{
+test('session caps the window even when legacy approval and push dates are ignored',()=>{
  const d=driver();
  arm(d,null,now+200000,point,now);
  assert.equal(d.availableUntil,now+200000);
- d.check.expires=now+100000;
+ d.check.expires=now-1;
  arm(d,{proof:'optional',until_ms:now+5000},expiry,point,now);
- assert.equal(d.availableUntil,now+100000);
+ assert.equal(d.availableUntil,now+HOUR);
+ assert.ok(matchingReady(d,now+120000));
  endParking(d);
  assert.equal(d.parkProof,undefined);
  assert.equal(d.availableUntil,undefined);

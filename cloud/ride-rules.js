@@ -28,9 +28,10 @@ const unpack = (row) => ({
   rev: row.rev,
   role: row.role,
 });
-const approved = (d, now = Date.now()) =>
-  !d.disabled && d.check?.state === "approved" && d.check.expires > now;
-const online = (d, now = Date.now()) => approved(d,now) && (d.online === true || d.online === 1);
+// Legacy check.expires dates must never override an admin decision.
+const approved = (d) =>
+  !d.disabled && d.check?.state === "approved";
+const online = (d) => approved(d) && (d.online === true || d.online === 1);
 const parked = (d, now) => Number.isFinite(d.availableUntil) && d.availableUntil > now && !!(d.shiftSession || d.parkProof);
 const reachable = (d, now = Date.now()) =>
   online(d,now) && (!d.shiftUntil || d.shiftUntil>now) && ((Number.isFinite(d.seen) && d.seen > now - 90000) ||
