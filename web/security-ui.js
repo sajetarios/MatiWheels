@@ -902,7 +902,7 @@
     }
     const prevLabel = btn.innerHTML;
     btn.disabled = true;
-    btn.textContent = 'Waiting for device verification…';
+    btn.textContent = 'Starting passkey sign-in…';
     try {
       const preferred = $('signinProfile')?.querySelector('input:checked')?.value || 'auto';
       const phone = ($('mobile')?.value || '').trim();
@@ -929,6 +929,7 @@
           : {}),
       };
 
+      btn.textContent = 'Waiting for device verification…';
       const assertion = await navigator.credentials.get({ publicKey });
       if (!assertion || !assertion.response) throw Error('Passkey verification was cancelled.');
 
@@ -954,6 +955,7 @@
         if (payload.remember) payload.trustedDays = 30;
       }
 
+      btn.textContent = 'Signing in…';
       const done = await postJson(payload);
       if (!done.ok || !done.data?.token) {
         throw Error(done.data?.error || 'Passkey sign-in failed. Try again or use your password.');
@@ -967,6 +969,8 @@
       const msg =
         e?.name === 'NotAllowedError' || e?.name === 'AbortError'
           ? 'Passkey verification was cancelled or timed out. You can try again or sign in with your password.'
+          : e?.name === 'TimeoutError'
+            ? 'The sign-in request timed out. Check your connection and try again.'
           : e?.name === 'SecurityError' || e?.name === 'NotSupportedError'
             ? 'Passkeys are unavailable in this browser context. Sign in with your mobile number and password.'
             : e?.message || 'Passkey sign-in failed.';
