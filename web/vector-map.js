@@ -576,9 +576,9 @@ window.mwVectorMap = (() => {
      // Active 3D guidance uses its own pitched camera. Let MapLibre
      // project the same boundary below the route and vehicle overlays.
      if(typeof matiMapMask==='function'){
-      const coordinates=matiMapMask().map(ring=>ring.map(lngLat))
-      map.addSource('mw-city-mask',{type:'geojson',data:{type:'Polygon',coordinates}})
-      map.addLayer({id:'mw-city-mask',type:'fill',source:'mw-city-mask',paint:{'fill-color':'#cfdfeb'}})
+      const coordinates=matiMapMask().slice(1).map(ring=>ring.map(lngLat))
+      map.addSource('mw-city-mask',{type:'geojson',data:{type:'MultiLineString',coordinates}})
+      map.addLayer({id:'mw-city-mask',type:'line',source:'mw-city-mask',paint:{'line-color':'#497f69','line-width':1,'line-opacity':0.45}})
      }
      map.addSource('mw-path',{type:'geojson',data:geometry(s||{})})
      if(removed)return

@@ -475,13 +475,16 @@ def exercise_preview_sync(page, passenger):
         if(m.getCenter().equals(center))throw Error('Fit pins did not recenter');
         m.setZoom(3,{animate:false});
         if(m.getZoom()<12||m.getBounds().contains([7.07,125.61]))throw Error('Regional zoom allowed');
-        const path=document.querySelector('.mw-city-boundary');
-        const covered=p=>{
-            const q=m.latLngToLayerPoint(p);
-            return path.isPointInFill(new DOMPoint(q.x,q.y));
-        };
-        if(covered([6.95012,126.21707])||!covered([6.89,126.21]))
-            throw Error('City boundary must expose Mati and mask the bay');
+        const paths=document.querySelectorAll('.leaflet-matiBoundary-pane path');
+        if(!paths.length || !document.querySelector('.mw-service-outline'))
+            throw Error('Missing service outline');
+        for(const path of paths){
+            const style=getComputedStyle(path);
+            if(style.fill!=='none' && Number(style.fillOpacity)>0)
+                throw Error('Service boundary hides streets or labels');
+        }
+        if(!inside([6.95012,126.21707]) || inside([6.89,126.21]))
+            throw Error('Map visibility must not change pickup coverage');
         m.panTo([7.45,125.81],{animate:false});
         if(!m.options.maxBounds.contains(m.getCenter()))throw Error('Panned outside Mati');
         if(passenger){
@@ -587,7 +590,7 @@ def exercise_basemap_recovery(browser, name, base):
         assert page.locator(".mw-vector canvas").is_visible(), page.evaluate("testMapErrors")
         assert page.locator(".mw-vector").bounding_box()["height"] > 300
         assert page.locator(".mw-vector-credit").is_visible()
-        assert page.evaluate("!!testVector.getLayer('mw-city-mask')")
+        assert page.evaluate("testVector.getLayer('mw-city-mask')?.type === 'line'")
         dimension = page.locator(".mw-dim-toggle")
         dimension.wait_for(state="visible")
         page.wait_for_function("testVector.getPitch() > 0")
