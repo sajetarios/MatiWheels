@@ -53,6 +53,7 @@ function profilePage(body){
   'Add recovery email')
  eBadge.dataset.emailStatus=eStatus
  modeControl(body)
+ add(body,'Car rentals · Find or list a car',()=>openRentals()).className='primary'
  if(driver&&!t.trip&&t.approved){
   const toggle=add(body,t.favoriteRequests===false?'Allow favorite requests':'Pause favorite requests',()=>accountAction('favoriteRequests',{enabled:t.favoriteRequests===false}))
   toggle.setAttribute('aria-pressed',String(t.favoriteRequests!==false))

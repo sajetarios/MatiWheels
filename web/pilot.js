@@ -33,6 +33,8 @@ const forApp=payload=>{
  return fields.op==='request'&&t?.controlledBooking?{...fields,op:'requestTestRide',method:'Test'}:fields
 }
 if(navigator.standalone&&$('install'))$('install').hidden=true
+const rentalIntent=new URLSearchParams(location.search).get('rentals')
+let rentalOpened=false
 const explicitLogin=new URLSearchParams(location.search).has('login')
 const launchRole=portalSessions.launchRole(appRole)
 const redirectingSession=!location.hash.startsWith('#alert=')&&!!launchRole&&launchRole!==appRole
@@ -1379,6 +1381,7 @@ async function call(op,extra={}){
    $('feedback').textContent=t?.trip&&!data.trip?(data.history[0]?.s===6?data.history[0].testRide?'Test ride complete. No payment due.':'Trip settled.':t.trip.favorite&&!driver?'Favorite request ended. Choose another favorite or find a nearby ride.':'No active ride.'):''
    const completedRide=!driver&&t?.trip&&!data.trip&&data.history?.find(h=>h.s===6&&h.id===t.trip.id)
    t=data;paint();refreshLive()
+   if(rentalIntent&&!rentalOpened&&!t.trip){rentalOpened=true;openRentals(rentalIntent==='owner'?'owner':'browse')}
    if(completedRide)window.mwTripComplete?.(completedRide)
    if(ended){
     $('feedback').replaceChildren()
@@ -1456,7 +1459,7 @@ function openMode(data){
  portalSessions.tab.setItem('mwPilot:'+role,data.token)
  if(role!==appRole){
    stopMatchingWatch();stopSharing();token='';t=null
-   location.replace((role==='passenger'?'/':'/driver/')+(location.hash.startsWith('#alert=')?location.hash:''))
+   location.replace((role==='passenger'?'/':'/driver/')+(location.hash.startsWith('#alert=')?location.hash:rentalIntent?'?rentals='+encodeURIComponent(rentalIntent):''))
    return true
  }
  if(explicitLogin)history.replaceState(null,"",location.pathname+location.hash)

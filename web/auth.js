@@ -102,6 +102,7 @@ function syncAccount(){
  $('accountTitle').textContent=mode==='link'?'Link your profile':signup?(isDriver?'Become a MatiWheels driver':'Ride with MatiWheels'):document.documentElement.dataset.official?'Welcome to MatiWheels.':'Welcome back'
  $('signupIntro').hidden=!signup
  $('signupIntro').textContent=isDriver?'Choose your vehicle type to start your driver application.':'Create a passenger account to explore rides around Mati City.'
+ if(rentalIntent&&!isDriver){$('accountTitle').textContent=rentalIntent==='owner'?'List your car':'Rent a car';$('signupIntro').textContent='Create a MatiWheels account to manage cars and reservations.';if(!signup)$('accountTitle').textContent='Sign in for car rentals'}
  $('driverPrivacy').hidden=!isDriver
  $('launchNote').hidden=!signup
  if(!signup)$('registrationInfo').querySelector('details').open=false
