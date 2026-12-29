@@ -29,6 +29,15 @@ function rentalPrice(days, rate, info = {}, mode = "Self-drive") {
   return {days, base, fees, deposit, total:base + fees, due:base + fees + deposit};
 }
 
+function optionalPrices(q) {
+  const info = {};
+  for (const field of ["weekly","monthly","deposit","extra","driverFee"]) {
+    check(integer(q[field],0,3000000),"Enter whole peso amounts from 0 to 3,000,000.");
+    info[field]=q[field];
+  }
+  return info;
+}
+
 function vehicle(q) {
   const plate = String(q.plate || "").toUpperCase().replace(/[ -]/g,"");
   check(/^[A-Z0-9]{4,10}$/.test(plate),"Enter a valid plate number.");
@@ -36,10 +45,7 @@ function vehicle(q) {
   check(["Self-drive","With driver","Both"].includes(q.mode),"Choose a rental option.");
   const info = {brand:label(q.brand,30),year:q.year,color:label(q.color,30),fuel:label(q.fuel,24),
     features:label(q.features,180),description:label(q.description,300),policy:label(q.policy,300),mode:q.mode};
-  for (const field of ["weekly","monthly","deposit","extra","driverFee"]) {
-    check(integer(q[field],0,3000000),"Enter whole peso amounts from 0 to 3,000,000.");
-    info[field]=q[field];
-  }
+  Object.assign(info, optionalPrices(q));
   check(Array.isArray(q.photos) && integer(q.photos.length,1,5),"Choose one to five vehicle photos.");
   for (const photo of q.photos) {
     check(typeof photo==="string" && integer(photo.length,200,80000) &&
@@ -139,6 +145,32 @@ export async function rentals(p, user, q, notify) {
         JOIN rental_hosts h ON h.owner=c.owner JOIN rental_details v ON v.car=c.id JOIN accounts a ON a.id=h.owner
         WHERE i.car=? AND (c.owner=? OR (h.state='approved' AND v.review='approved' AND c.published=1 AND ${active})) ORDER BY position`,key(),me);
       return {photos:rows.map(r=>r.jpeg)};
+    }
+    case "pricing": {
+      const car = key();
+      check(integer(q.revision, 1, 1e9));
+      check(integer(q.rate, 1, 100000), "Enter a daily rate of ₱1 to ₱100,000 in whole pesos.");
+      const prices = optionalPrices(q);
+      // Authorize the owner and lock the quoted revision in the same D1 batch.
+      p.guard(`SELECT 1 FROM rental_cars c JOIN rental_hosts h ON h.owner=c.owner
+        LEFT JOIN rental_details v ON v.car=c.id
+        WHERE c.id=? AND c.owner=? AND c.revision=? AND h.state='approved'
+        AND coalesce(v.review,'approved') NOT IN ('suspended','rejected')
+        AND (?=0 OR json_extract(v.info,'$.mode') IN ('Both','With driver'))`,
+        car, me, q.revision, prices.driverFee);
+      // Pre-marketplace bookings used the listing's live daily rate. Freeze it
+      // once, before changing the car. Never replace an existing quote.
+      p.add(`INSERT INTO rental_terms(booking,terms)
+        SELECT r.id,json_object('legacyRate',c.rate,'total',c.rate*(1+julianday(r.end)-julianday(r.start)))
+        FROM rental_requests r JOIN rental_cars c ON c.id=r.car
+        WHERE r.car=? AND NOT EXISTS (SELECT 1 FROM rental_terms t WHERE t.booking=r.id)`, car);
+      p.add(`INSERT INTO rental_details(car,info,review) VALUES(?,?,'approved')
+        ON CONFLICT(car) DO UPDATE SET info=json_patch(rental_details.info,excluded.info)`,
+        car, JSON.stringify(prices));
+      p.add("UPDATE rental_cars SET rate=?,revision=revision+1 WHERE id=? AND owner=? AND revision=?",
+        q.rate, car, me, q.revision);
+      await p.commit();
+      return {ok:true};
     }
     case "visibility":
       check(typeof q.publish === "boolean" && integer(q.revision, 1, 1e9));
@@ -275,7 +307,12 @@ export async function rentals(p, user, q, notify) {
           windows: JSON.parse(c.windows),
           busy: JSON.parse(c.busy),
         })),
-        bookings:bookings.map(b=>({...b,terms:JSON.parse(b.terms)})),
+        bookings: bookings.map(b => {
+          const terms = JSON.parse(b.terms);
+          return terms?.legacyRate
+            ? {...b, rate:terms.legacyRate, terms:null}
+            : {...b, terms};
+        }),
       };
     }
     default:

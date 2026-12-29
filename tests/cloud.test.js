@@ -265,7 +265,20 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     assert.deepEqual(refreshed.cars[0].busy,[]);
     assert.deepEqual(refreshed.cars[0].windows,[["2099-01-07","2099-01-10"]]);
     await api(pk,passenger,"rentals",{...request,start:"2099-01-07",end:"2099-01-08"},409);
-    await d("rentals",{action:"visibility",id,revision:refreshed.cars[0].revision,publish:false});
+    const pricing={action:"pricing",id,revision:refreshed.cars[0].revision,rate:2100,weekly:10000,monthly:35000,extra:0,deposit:500,driverFee:300};
+    await api(pk,passenger,"rentals",pricing,409);
+    await d("rentals",{...pricing,rate:0},409);
+    await d("rentals",{...pricing,deposit:-1},409);
+    const before=(await d("rentals",{action:"list"})).bookings;
+    await d("rentals",pricing);
+    await d("rentals",pricing,409);
+    const after=await d("rentals",{action:"list"});
+    assert.equal(after.cars[0].rate,2100);
+    assert.equal(after.cars[0].info.weekly,10000);
+    assert.equal(after.cars[0].info.images,2);
+    assert.deepEqual(after.bookings.map(b=>b.terms),before.map(b=>b.terms));
+    await api(pk,passenger,"rentals",{...request,revision:pricing.revision,start:"2099-01-07",end:"2099-01-08"},409);
+    await d("rentals",{action:"visibility",id,revision:after.cars[0].revision,publish:false});
     assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars.length,0);
   });
   await t.test(
