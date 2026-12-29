@@ -580,6 +580,22 @@ def exercise_owner_dashboard(browser, engine, origin):
     expect(panel.get_by_text('+ Add car',exact=True)).to_be_visible()
     def go(label):
         panel.get_by_role('button',name=label,exact=True).click()
+    go('+ Add car')
+    panel.get_by_label('Make, model and year').fill('Example SUV 2026')
+    panel.get_by_label('Pickup area',exact=True).fill('Mati')
+    panel.get_by_label('Daily rate (₱)').fill('1500')
+    panel.get_by_label('Weekly rate',exact=False).fill('9000')
+    panel.get_by_label('Vehicle type',exact=True).select_option('SUV')
+    go('Bluetooth')
+    panel.locator('input[type=file]').set_input_files(str(ROOT/'marketing/assets/car.webp'))
+    expect(panel.get_by_alt_text('Cover photo')).to_be_visible()
+    go('Preview listing')
+    expect(panel).to_contain_text('₱9,000 per full week')
+    expect(panel).to_contain_text('Bluetooth')
+    expect(panel.get_by_text('Publish car',exact=True)).to_be_visible()
+    go('Edit details')
+    expect(panel.get_by_label('Make, model and year')).to_have_value('Example SUV 2026')
+    go('← Back')
     go('Requests')
     expect(panel.get_by_text('Confirm reservation',exact=True)).to_have_count(1)
     expect(panel).not_to_contain_text('Personal rental')
@@ -615,6 +631,8 @@ def exercise_owner_dashboard(browser, engine, origin):
     consent=form.get_by_role('checkbox')
     for width,height in [(320,568),(390,844),(430,932),(844,390)]:
         page.set_viewport_size(dict(width=width,height=height))
+        for selector in ['#sheet > .split','.ownerApplication .actions']:
+            assert page.locator(selector).evaluate("el=>getComputedStyle(el).position==='static'")
         consent.scroll_into_view_if_needed()
         box=consent.bounding_box()
         assert abs(box['height']-box['width'])<2 and box['width']>=20, box
