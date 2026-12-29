@@ -190,7 +190,7 @@ function openRentals(tab = "browse") {
     $("sheet").scrollTop = 0;
     const ownerMode=tab==='owner';
     const filtered=ownerMode && ['requests','confirmed','history'].includes(view);
-    $('heading').textContent=ownerMode?'Rental owner dashboard':'Car rentals';
+    if ($('heading')) $('heading').textContent=ownerMode?'Rental owner dashboard':'Car rentals';
     const nav = part(root, "div", "rnav");
     for (const [key, title] of [
       ["browse", "Find a car"],
@@ -548,7 +548,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
         return;
       }
       $('roleBox').hidden = true;
-      $('registrationInfo').hidden = true;
+      // Preserve the standard privacy and account disclosures.
       set(title, 'Register as a rental owner');
       set(intro, 'Create your MatiWheels account, then apply as an individual or company. Already a member? Sign in below.');
       set(submit, 'Create rental owner account');
