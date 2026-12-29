@@ -240,8 +240,9 @@ def exercise_width(browser, name, origin, width):
     page.get_by_role("button", name="Unlock", exact=True).click()
     page.locator("main nav").wait_for(state="attached")
     fixtures.idle(page)
-    expect(page.locator("#admin-section option")).to_have_count(15)
-    expect(page.locator("[data-admin-tab]")).to_have_count(15)
+    expect(page.locator('#admin-section option[value="Rental owners"]')).to_have_count(1)
+    expect(page.locator("#admin-section option")).to_have_count(16)
+    expect(page.locator("[data-admin-tab]")).to_have_count(16)
     if width <= 700:
         expect(page.locator("#admin-section")).to_be_visible()
         expect(page.locator(".adminNav")).not_to_be_visible()

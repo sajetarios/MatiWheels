@@ -1,5 +1,10 @@
 // Use the current portal session and keep rental requests separate from live rides.
 function openRentals(tab = "browse") {
+  // Keep the website selection inside the rental intent across portal switches.
+  const pick = /^browse\.([a-f0-9]{32})\.(\d{4}-\d\d-\d\d)\.(\d{4}-\d\d-\d\d)$/.exec(
+    typeof rentalIntent === "string" ? rentalIntent : ""
+  );
+  let selected = tab === "browse" && pick ? pick[1] : "";
   const body = sheet("Car rentals");
   $("sheet").dataset.page = "rentals";
   const root = part(body, "div", "rentals");
@@ -270,9 +275,14 @@ function openRentals(tab = "browse") {
       const end = input(dates, "Last day", "date", data.today, {
         min: data.today,
       });
+      if (selected) {
+        start.value = pick[2];
+        end.value = pick[3];
+        end.min = start.value;
+      }
       const results = part(root, "div", "");
       const company=input(filter,"Company, car or area","search","",{required:false,placeholder:"Search rentals"});
-      company.oninput=search;
+      company.oninput=()=>{ selected=""; search(); };
       function search() {
         results.replaceChildren();
         const a = start.value,
@@ -281,12 +291,19 @@ function openRentals(tab = "browse") {
           return note(results, "Choose valid rental dates.");
         const term=company.value.trim().toLowerCase();
         const matches=c=>!c.mine && [c.hostName,c.model,c.area,c.gearbox].join(" ").toLowerCase().includes(term);
-        for (const c of data.cars.filter(
+        if (selected) {
+          add(results, "Your website selection");
+          button(results, "Show all cars", () => { selected=""; search(); });
+        }
+        const available = data.cars.filter(
           (c) =>
-            matches(c) &&
+            (!selected || c.id===selected) && matches(c) &&
             c.windows.some(([x, y]) => x <= a && b <= y) &&
             !c.busy.some(([x, y]) => x <= b && y >= a),
-        )) {
+        );
+        if (selected && !available.length)
+          return note(results, "This car is unavailable for these dates or this account. Choose other dates or show all cars.");
+        for (const c of available) {
           const box = describe(c, results);
           add(box, quote(a, b, c.rate));
           button(
