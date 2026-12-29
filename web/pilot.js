@@ -2499,6 +2499,22 @@ window.addEventListener('pageshow',event=>{
  }
 })
 
+// The production Map V2 worker applies a checksum-guarded passenger rides.js
+// overlay. Keep that file byte-identical and prioritize confirmed passenger
+// booking intents here, in the shared controller instead.
+function yieldPassengerBookingRead(event){
+ if(appRole!=='passenger'||!event.target?.closest?.('#rdBook,#anyDriver'))return
+ const pending=callInFlight,session=token
+ if(pending?.op!=='get'||!session||!t?.approved||t.trip)return
+ setTimeout(()=>{
+  if(callInFlight!==pending||token!==session||document.hidden||!t?.approved||t.trip||
+     typeof bookingPending==='undefined'||!bookingPending||!$('rideDetails')?.open)return
+  pending.intentWaiting=true
+  pending.yieldToRide?.()
+ },300)
+}
+document.addEventListener('click',yieldPassengerBookingRead,true)
+
 function dispatchPanel(tr,edit){
  $('dispatchInfo')?.remove()
  if(edit&&+$('n').value>6){

@@ -552,11 +552,7 @@ async function bookChoice(car){
  try{
   // A confirmed request must not be lost to an ordinary background poll.
   const pending=callInFlight
-  if(busy&&pending?.op==='get'){
-   pending.intentWaiting=true
-   const timer=setTimeout(()=>pending.yieldToRide?.(),300)
-   try{await pending.done}finally{clearTimeout(timer)}
-  }
+  if(busy&&pending?.op==='get')await pending.done
   if(token!==session||!t?.approved||t.role!=='passenger'||!$('rideDetails').open)return
   if(t.trip){$('rideDetails').close();return}
   if(busy||route!==fareRoute()||method!==intent.method||choice!==vehicle||(car&&confirmedCar!==car)||(approvedFare&&currentFare()!==approvedFare)){
