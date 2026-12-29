@@ -159,4 +159,35 @@ with sync_playwright() as engines:
             page.wait_for_function("v=>document.querySelector('.sum')?.textContent===v",arg=fare,timeout=5000)
         page.select_option("#terminalRoute","mati-baywalk")
         assert page.input_value("#distance")=="1.73"
+        # Preview a dated, approved listing with two photos and a weekly rate.
+        from urllib.parse import urlparse,parse_qs
+        def directory(route):
+            q=parse_qs(urlparse(route.request.url).query)
+            if 'photo' in q:
+                route.fulfill(path=str(Path(__file__).resolve().parents[1]/'assets/car.webp'))
+                return
+            car=dict(id='a'*32,model='Test SUV',pickup='Dahican',rate=1500,seats=7,gearbox='Automatic',
+                     catalog=dict(features=['Bluetooth'],weekly=9000,deposit=2000,count=2,body='SUV',fuel='Diesel'))
+            route.fulfill(json=dict(start=q.get('start',[None])[0],end=q.get('end',[None])[0],
+                hosts=[dict(name='Mati Cars',kind='company',area='Mati',description='Test listing',cars=[car])]))
+        page.route('**/api/rental-directory*',directory)
+        page.goto('http://127.0.0.1:8090/#rentals')
+        page.locator('#fleetList article').wait_for()
+        for width in [320,390,430,1024,1440]:
+            page.set_viewport_size(dict(width=width,height=812))
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.set_viewport_size(dict(width=390,height=844))
+        page.fill('#rentalDates [name=start]','2099-04-01')
+        page.fill('#rentalDates [name=end]','2099-04-08')
+        page.get_by_role('button',name='Check availability').click()
+        page.get_by_text('₱10,500 total for 8 days').wait_for()
+        page.get_by_label('Minimum seats').select_option('8')
+        assert page.locator('#fleetList article').count()==0
+        page.get_by_label('Minimum seats').select_option('7')
+        page.get_by_label('View photo 2 of 2').click()
+        assert 'slot=1' in page.locator('.catalogImage img').get_attribute('src')
+        page.get_by_role('button',name='Select car').click()
+        assert '₱10,500' in page.inner_text('#rentalReview')
+        assert '2099-04-01.2099-04-08' in page.locator('#rentalReview a').get_attribute('href')
+        print(engine.name,'catalog passed')
         browser.close()
