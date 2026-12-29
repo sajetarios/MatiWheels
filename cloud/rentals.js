@@ -1,4 +1,4 @@
-import { check, id, integer } from "./security.js";
+import { check, id, integer, cleanPhoto } from "./security.js";
 
 const date = (value) =>
   typeof value === "string" &&
@@ -49,6 +49,14 @@ export async function rentals(p, user, q) {
       return write(`UPDATE rental_hosts SET kind=?,name=?,area=?,description=?,updated=?,state='pending',revision=revision+1
         WHERE owner=? AND revision=? AND state!='suspended'`,...values,me,q.revision);
     }
+    case "gallery": {
+      const row = await p.sql(`SELECT x.photos FROM rental_catalog x JOIN rental_cars c ON x.car=c.id
+        JOIN rental_hosts h ON h.owner=c.owner JOIN accounts a ON a.id=c.owner
+        WHERE c.id=? AND (c.owner=? OR (c.published=1 AND h.state='approved' AND ${active}
+        AND json_extract(c.windows,'$[#-1][1]')>=?))`, key(),me,today).first();
+      check(row,"This gallery is unavailable.");
+      return {photos: JSON.parse(row.photos)};
+    }
     case "save": {
       check(
         Array.isArray(q.windows) && integer(q.windows.length, 1, 12),
@@ -67,6 +75,34 @@ export async function rentals(p, user, q) {
       }
       check(last >= today, "Add upcoming availability.");
       const windows = JSON.stringify(q.windows);
+      if (q.catalog != null) {
+        const d=q.catalog;
+        const car=q.id ? key() : id();
+        check(integer(q.rate,1,100000) && integer(q.seats,2,15) && ['Automatic','Manual'].includes(q.gearbox));
+        const model=label(q.model,60), area=label(q.area,60);
+        const optional=(v,max)=>v ? label(v,max) : '';
+        check(integer(d.weekly,0,q.rate*7) && integer(d.deposit,0,1000000),"Check the weekly rate and deposit.");
+        check(Array.isArray(d.features) && d.features.length<=16 && Array.isArray(d.photos) && d.photos.length<=3);
+        const photos=d.photos.map(v=>btoa(cleanPhoto(v)));
+        check(photos.join('').length<=90000,"Choose smaller photos.");
+        const details=JSON.stringify({body:optional(d.body,30),fuel:optional(d.fuel,24),
+          doors:optional(d.doors,12),service:optional(d.service,40),terms:optional(d.terms,300),
+          features:[...new Set(d.features.map(v=>label(v,36)))],weekly:d.weekly,deposit:d.deposit,count:photos.length});
+        p.guard("SELECT 1 FROM rental_hosts WHERE owner=? AND state='approved'",me);
+        if(q.id){
+          check(integer(q.revision,1,1e9));
+          // Keep all accepted and pending terms intact, including historical rates.
+          p.guard(`SELECT 1 FROM rental_cars c WHERE c.id=? AND owner=? AND revision=?
+            AND NOT EXISTS (SELECT 1 FROM rental_requests WHERE car=c.id)`,car,me,q.revision);
+          p.add("UPDATE rental_cars SET model=?,area=?,seats=?,gearbox=?,rate=?,windows=?,revision=revision+1 WHERE id=? AND owner=?",model,area,q.seats,q.gearbox,q.rate,windows,car,me);
+        } else {
+          p.guard("SELECT 1 WHERE (SELECT count(*) FROM rental_cars WHERE owner=?)<20",me);
+          p.add("INSERT INTO rental_cars(id,owner,model,area,seats,gearbox,rate,windows) VALUES(?,?,?,?,?,?,?,?)",car,me,model,area,q.seats,q.gearbox,q.rate,windows);
+        }
+        p.add("INSERT INTO rental_catalog(car,details,photos) VALUES(?,?,?) ON CONFLICT(car) DO UPDATE SET details=excluded.details,photos=excluded.photos",car,details,JSON.stringify(photos));
+        await p.commit();
+        return {ok:true};
+      }
       if (q.id) {
         check(integer(q.revision, 1, 1e9));
         return write(
@@ -166,10 +202,13 @@ export async function rentals(p, user, q) {
       // on another device cannot land between the two queries.
       const carQuery = p.sql(
         `SELECT h.name hostName,h.kind hostKind,h.description hostDescription,c.id,c.model,c.area,c.seats,c.gearbox,c.rate,c.windows,c.published,c.revision,
+    (SELECT details FROM rental_catalog WHERE car=c.id) catalog,
+    CASE WHEN c.owner=? THEN NOT EXISTS(SELECT 1 FROM rental_requests WHERE car=c.id) ELSE 0 END editable,
     c.owner=? mine,(SELECT json_group_array(json_array(start,end)) FROM rental_requests WHERE car=c.id AND state='confirmed' AND end>=?) busy
     FROM rental_cars c JOIN accounts a ON a.id=c.owner LEFT JOIN rental_hosts h ON h.owner=c.owner WHERE ${active} AND
     (c.owner=? OR (h.state='approved' AND c.published=1 AND a.phone<>(SELECT phone FROM accounts WHERE id=?) AND json_extract(c.windows,'$[#-1][1]')>=?))
     ORDER BY mine DESC,c.rowid DESC LIMIT 200`,
+        me,
         me,
         today,
         me,
@@ -177,7 +216,7 @@ export async function rentals(p, user, q) {
         today,
       );
       const bookingQuery = p.sql(
-        `SELECT d.id,d.start,d.end,CASE WHEN d.state='pending' AND NOT (${available}) THEN 'unavailable' ELSE d.state END state,c.model,c.area,c.rate,c.owner=? hosting,
+        `SELECT d.id,d.start,d.end,CASE WHEN d.state='pending' AND NOT (${available}) THEN 'unavailable' ELSE d.state END state,c.model,c.area,c.rate,(SELECT details FROM rental_catalog WHERE car=c.id) catalog,c.owner=? hosting,
     coalesce((SELECT name FROM rental_hosts WHERE owner=a.id AND a.id=c.owner AND state='approved'),json_extract(a.profile,'$.name')) partner,CASE WHEN d.state='confirmed' AND d.end>=? THEN d.meeting END meeting
     FROM rental_requests d JOIN rental_cars c ON c.id=d.car JOIN accounts a ON a.id=CASE WHEN c.owner=? THEN d.renter ELSE c.owner END
     WHERE (c.owner=? OR d.renter=?) AND ${active}
@@ -198,12 +237,13 @@ export async function rentals(p, user, q) {
       p.sample?.add(inventory);
       p.sample?.add(reservations);
       const cars = inventory.results;
-      const bookings = reservations.results;
+      const bookings = reservations.results.map(b=>({...b,catalog:JSON.parse(b.catalog||"{}")}));
       return {
         today,
         host: profile.results[0] || null,
         cars: cars.map((c) => ({
           ...c,
+          catalog: JSON.parse(c.catalog||"{}"),
           windows: JSON.parse(c.windows),
           busy: JSON.parse(c.busy),
         })),

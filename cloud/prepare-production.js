@@ -108,7 +108,7 @@ function assertSchema(rows, objects, complete) {
   }
 }
 
-export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, alerts = null, locationsNav = null, authSecurity = null, scaleIndexes = null, rentals = null, rentalHosts = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
+export async function prepareProduction({ env = process.env, migration, hardening = null, revenue = null, safety = null, reviews = null, coverage = null, alerts = null, locationsNav = null, authSecurity = null, scaleIndexes = null, rentals = null, rentalHosts = null, rentalCatalog = null, fetchImpl = fetch, log = console.log, requireNavigation = false }) {
   const target = deploymentTarget(env);
   const objects = [
     ...validateRoutingMigration(migration),
@@ -121,6 +121,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
     ...(locationsNav ? validateLocationsNavMigration(locationsNav) : []),
     ...(authSecurity ? validateAuthSecurityMigration(authSecurity) : []),
     ...(scaleIndexes ? validateScaleIndexesMigration(scaleIndexes) : []),
+    ...(rentalCatalog ? validateTables(rentalCatalog,new Set(["rental_catalog"])) : []),
     ...(rentalHosts ? validateTables(rentalHosts,new Set(["rental_hosts"])) : []),
     ...(rentals ? validateTables(rentals,new Set(["rental_cars","rental_requests"])) : []),
   ];
@@ -176,7 +177,7 @@ export async function prepareProduction({ env = process.env, migration, hardenin
       throw new Error("Routing migration did not confirm every statement; deployment stopped. Inspect schema before retrying.");
   }
   assertSchema(await schema(), objects, true);
-  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage,alerts,locationsNav,authSecurity,scaleIndexes,rentals,rentalHosts].filter(Boolean).join("\n")).digest("hex");
+  const digest = createHash("sha256").update([migration,hardening,revenue,safety,reviews,coverage,alerts,locationsNav,authSecurity,scaleIndexes,rentals,rentalHosts,rentalCatalog].filter(Boolean).join("\n")).digest("hex");
   log(`Existing production project, branch and D1 binding verified. Routing${hardening ? " and hardening" : ""} schema ${missing.length ? "added" : "already present"} and verified (${digest}).`);
   return { target, migrationDigest: digest, createdObjects: missing.length };
 }
@@ -300,9 +301,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const locationsNav = await readFile(new URL("migrations/0009-locations-nav.sql", import.meta.url), "utf8");
     const authSecurity = await readFile(new URL("migrations/0010-auth-security.sql", import.meta.url), "utf8");
     const scaleIndexes = await readFile(new URL("migrations/0011-scale-indexes.sql", import.meta.url), "utf8");
+    const rentalCatalog = await readFile(new URL("migrations/0014-rental-catalog.sql", import.meta.url), "utf8");
     const rentalHosts = await readFile(new URL("migrations/0013-rental-hosts.sql", import.meta.url), "utf8");
     const rentals = await readFile(new URL("migrations/0012-rentals.sql", import.meta.url), "utf8");
-    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, alerts, locationsNav, authSecurity, scaleIndexes, rentals, rentalHosts, requireNavigation: major > 0 || minor >= 41 });
+    await prepareProduction({ migration, hardening, revenue, safety, reviews, coverage, alerts, locationsNav, authSecurity, scaleIndexes, rentals, rentalHosts, rentalCatalog, requireNavigation: major > 0 || minor >= 41 });
   } catch (error) {
     // Controlled messages only: never print HTTP response bodies or credentials.
     console.error(error instanceof Error ? error.message : "Production preparation failed.");
