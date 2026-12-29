@@ -1117,12 +1117,13 @@ function paint(force){
    const live=t.matchingReady&&t.matchingSource==='gps'&&t.matchingAt>Date.now()-30000
    $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady&&t.matchingSource!=='gps'?'Online · Fixed location':'Matching paused · Check location'
  }
- const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
+ const missingWaitingPoint=waiting&&!inside(t.matchingPoint)
+ const displayMap=!!view&&!pending
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
  safetyControls(tr,displayMap)
  view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap),{trafficOverlay:t?.trafficOverlay===true})
- if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,station?{fix:manualMatching?null:driverGpsFix,selected:!!pin}:edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
+ if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,missingWaitingPoint?{selected:false}:station?{fix:manualMatching?null:driverGpsFix,selected:!!pin}:edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
  syncNearbyDrivers()
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){

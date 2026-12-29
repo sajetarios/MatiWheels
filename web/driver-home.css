@@ -189,7 +189,7 @@ html[data-role=driver] body.mw-driver-home #dock svg { width: 22px; height: 22px
 body.mw-driver-home #dock .unreadCount { position: absolute; top: 3px; right: 22%; }
 body.mw-driver-home :is(button, summary, a):focus-visible { outline: 2px solid #b5d94c; outline-offset: 2px; }
 body.mw-driver-home #sheet { border-radius: 22px; background: #202923; border-color: #526247; max-height: calc(100dvh - 60px - env(safe-area-inset-top)); }
-body.mw-driver-home main > :is(#alert, #feedback):not(:empty) { position: fixed; z-index: 1500; left: 12px; right: 12px; top: calc(114px + env(safe-area-inset-top)); margin: 0; padding: 11px 13px; border-radius: 13px; background: #342b24f5; border: 1px solid #987657; font-size: 13px; box-shadow: 0 4px 16px #0003; }
+body.mw-driver-home main > :is(#alert, #feedback):not(:empty) { position: fixed; z-index: 1500; left: 12px; right: 12px; top: calc(132px + env(safe-area-inset-top)); margin: 0; padding: 11px 13px; border-radius: 13px; background: #342b24f5; border: 1px solid #987657; font-size: 13px; box-shadow: 0 4px 16px #0003; }
 body.mw-driver-home main > #feedback:not(:empty) { background: #283629f5; border-color: #7b995c; color: #dbebc8; }
 /* Guidance keeps its own map/footer grid, above the persistent ride actions. */
 html[data-role=driver] body.mw-driver-home main #app #mapStage[data-navigation] { top: calc(130px + env(safe-area-inset-top)) !important; bottom: calc(var(--driver-panel-height) + var(--driver-dock)) !important; border-radius: 0; }
@@ -289,7 +289,8 @@ html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfoo
 @media (max-width: 599px) {
   html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-maneuver { padding: 8px 10px; }
   html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-instruction { font-size: clamp(14px, 4vw, 16px); }
-  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-camera-control { margin-bottom: 6px; }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-camera-control { margin-bottom: 28px; }
+  html[data-role=driver] body.mw-driver-home #mapStage[data-navigation]:has(.mw-map-health:not([hidden])) .mw-camera-control { margin-bottom: 58px; }
   html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-guide .mw-drive { min-height: 40px; padding: 6px 12px; font-size: 13px; }
   html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-dim-toggle { top: auto !important; right: auto !important; left: 138px; bottom: 6px; min-height: 40px; }
   html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .leaflet-control-zoom { display: none; }
