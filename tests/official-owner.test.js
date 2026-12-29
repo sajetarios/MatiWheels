@@ -353,6 +353,15 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
     const earlyToken = (await early.json()).token;
     assert.equal((await sessionCall(earlyToken, {}, "list")).status,403);
     assert.equal((await sessionCall(earlyToken, {}, "list", earlyCookie)).status,200);
+    for (const op of ["rentalHosts", "rentalReview"]) {
+      assert.equal((await sessionCall(earlyToken, {}, op)).status, 403);
+      assert.equal((await sessionCall(earlyToken, {Authorization:"Bearer unexpected"}, op, earlyCookie)).status, 403);
+    }
+    const rentals = await sessionCall(earlyToken, {}, "rentalHosts", earlyCookie);
+    assert.equal(rentals.status, 200);
+    assert.ok(Array.isArray((await rentals.json()).hosts));
+    // An empty review reaches input validation but cannot change any record.
+    assert.equal((await sessionCall(earlyToken, {}, "rentalReview", earlyCookie)).status, 409);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie)).status,200);
     assert.equal((await act({op:"activity"},earlyToken,earlyCookie,{"Cf-Access-Jwt-Assertion":""})).status,403);
     assert.equal((await act({op:"ownerPair"},earlyToken,"")).status,403);
@@ -526,3 +535,23 @@ function createDB(
     },
   };
 }
+
+test("private rental requests use the owner session for lists, decisions and photos", async () => {
+  const {runInNewContext} = await import("node:vm");
+  const src = readFileSync("cloud/admin.js","utf8");
+  const request = runInNewContext(src.slice(src.indexOf("async function adminRequest("),src.indexOf("function renderEmailQuotaPanel"))+";adminRequest", {
+    key:"mwa.test", privateConsole:true, location:{protocol:"https:"}, AbortSignal,
+    fetch:async (url, opts)=>{
+      assert.equal(url,"/session");
+      assert.equal(opts.redirect,"manual");
+      assert.equal(opts.credentials,"same-origin");
+      assert.equal(opts.headers.Authorization,undefined);
+      const body=JSON.parse(opts.body);
+      assert.equal(body.sessionProof,"mwa.test");
+      return Response.json(body);
+    }
+  });
+  for(const [op,fields] of [["rentalHosts",{}],["rentalReview",{car:"sample",images:true}],["rentalReview",{owner:"sample",state:"approved"}]]){
+    assert.deepEqual(await request(op,fields),{op,...fields,sessionProof:"mwa.test"});
+  }
+});
