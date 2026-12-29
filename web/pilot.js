@@ -1117,12 +1117,13 @@ function paint(force){
    const live=t.matchingReady&&t.matchingSource==='gps'&&t.matchingAt>Date.now()-30000
    $('title').textContent=live?'Online · Live GPS':ready?'Online · Background availability':t.matchingReady&&t.matchingSource!=='gps'?'Online · Fixed location':'Matching paused · Check location'
  }
- const displayMap=!!view&&!pending&&(!waiting||inside(t.matchingPoint))
+ const missingWaitingPoint=waiting&&!inside(t.matchingPoint)
+ const displayMap=!!view&&!pending
  show('map',displayMap);show('tools',displayMap);show('gps',station||edit);show('clear',station||edit)
  if($('mapStage'))show('mapStage',displayMap)
  safetyControls(tr,displayMap)
  view?.guide(displayMap&&navigation?tr:null,!!(displayMap&&s<=1&&t.previewMap),{trafficOverlay:t?.trafficOverlay===true})
- if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,station?{fix:manualMatching?null:driverGpsFix,selected:!!pin}:edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
+ if(displayMap)view.show(a,station||waiting?null:b,waiting?t.matchingPoint:pin,station||edit,force,station||waiting?null:dPin,missingWaitingPoint?{selected:false}:station?{fix:manualMatching?null:driverGpsFix,selected:!!pin}:edit&&pickup?{fix:pickup.position,selected:pickup.mode==='manual'||!!draft}:null)
  syncNearbyDrivers()
  $('app').dataset.waiting=String(waiting)
  if(driver&& !s){
@@ -1865,7 +1866,8 @@ async function stream(s,force=false){
  if(!p||Date.now()-p.time>24000)return false
  if(p.time<=s.sent)return true
  const moving=movingFix(p,s.delivered)
- const cadence=moving?3000:8000
+ // Send precise moving fixes sooner. Keep weak and stationary fixes throttled.
+ const cadence=moving?(p.accuracy<=15?2000:3000):8000
  const improved=p.accuracy<=35&&s.delivered?.accuracy>35
  if(!force&&!improved&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
  s.sending=true;s.last=Date.now()
@@ -1874,7 +1876,7 @@ async function stream(s,force=false){
   if(ack?.acceptedAt!=null&&ack.acceptedAt!==p.time)throw Error('GPS upload was not confirmed')
   if(sharing!==s)return
   s.delivered=p;s.sent=p.time;s.weakReported=false
-  if(s.fix)liveMsg='Sharing GPS · '+(typeof gpsQualityLabel==='function'?gpsQualityLabel(p.accuracy):'±'+Math.round(p.accuracy)+' m')
+  if(s.fix)liveMsg='Sharing GPS · '+(typeof gpsQualityLabel==='function'?gpsQualityLabel(s.fix.accuracy):'±'+Math.round(s.fix.accuracy)+' m')
   renderLive()
   return Date.now()-p.time<=24000
  }catch(e){
@@ -1967,7 +1969,8 @@ async function startLiveNavigation(){
    s.fix={pos,time,accuracy}
    if(Number.isFinite(heading)&&heading>=0&&heading<360)s.fix.heading=heading
    if(Number.isFinite(speed)&&speed>=0&&speed<=85)s.fix.speed=speed
-   if(!s.sent||Date.now()-s.sent>24000)liveMsg='Sending GPS to passenger…'
+   if(s.sent&&Date.now()-s.sent<=24000)liveMsg='Sharing GPS · '+gpsQualityLabel(accuracy)
+   else liveMsg='Sending GPS to passenger…'
    refreshLive();stream(s)
   }
   const failed=e=>{
@@ -2391,8 +2394,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   completeStartup()
  }
 },{once:true})
-function refreshSession(){
- if(navigator.onLine===false||document.hidden||busy)return
+function refreshSession(event){
+ if(navigator.onLine===false||document.hidden)return
+ if(busy){
+  if(event?.type==='mwPushSync'&&callInFlight)queuePushRefresh()
+  return
+ }
  if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication)))call('get')
 }
 // Keep booking and live ride latency independent of the previous idle interval.
@@ -2400,6 +2407,16 @@ setInterval(()=>{
  const now=Date.now()
  if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures,window.mwAlerts?.ready?.(token)===true))refreshSession()
 },1000)
+// A notification can arrive after a snapshot was taken but before it returns.
+// Coalesce the burst on that request, without replaying any ride action.
+function queuePushRefresh(){
+ const pending=callInFlight,session=token
+ if(pending.pushQueued)return
+ pending.pushQueued=true
+ pending.done.then(()=>{
+  if(session&&session===token&&!pending.superseded)refreshSession()
+ })
+}
 window.addEventListener('mwPushSync',refreshSession)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return

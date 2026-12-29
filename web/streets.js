@@ -655,7 +655,7 @@ function streets(node,onPin,onNote,options={}){
  }
  // Waiting only has one point. A provider change can lower the overview
  // minimum to regional scale, so keep a separate floor for this mode.
- const waitingZoom=14,waitingMinZoom=12
+ const waitingZoom=13,waitingMinZoom=12
  let waitingPoint=null,waitingControl=null
  if(!passenger){
   const providerMin=m.getMinZoom.bind(m)
@@ -717,7 +717,11 @@ function streets(node,onPin,onNote,options={}){
     if(passenger&&missing&&fix.accuracy>100){
      fitTrip(pinRing.getBounds(),{padding:[26,26],maxZoom:17,animate:false})
     }else m.setView(fix.pos,17,{animate:false})
-   }else if(!fix&&(m.getZoom()==null||force))m.setView(city.getCenter(),12,{animate:false})
+   }else if(!fix&&(m.getZoom()==null||force||m.getZoom()<waitingMinZoom)){
+    // City Hall is only a camera anchor. Never invent a pickup or a GPS fix.
+    m.setMinZoom(waitingMinZoom)
+    m.setView(stops[2],waitingZoom,{animate:false})
+   }
    if(inside(end))dest=L.marker(end,{title:'Destination',icon:icon('B','#ff947b')}).addTo(m)
    return
   }

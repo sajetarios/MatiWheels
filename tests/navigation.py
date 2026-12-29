@@ -441,6 +441,9 @@ def exercise_preview_sync(page, passenger):
             window.view=streets(document.querySelector('#map'),()=>{},()=>{},
                 {passenger,mapProvider:'openfreemap',mapResource:async()=>{throw Error('unexpected request')}});
         } finally { L.map=original }
+        view.show(0,null,null,passenger,true,null,{selected:false});
+        if(gestureMap.getCenter().distanceTo([6.95196,126.21626])>5||gestureMap.getZoom()!==13)
+            throw Error('Missing location should show central Mati');
         window.showPins=(point,force)=>view.show(0,passenger?1:null,point,passenger,force);
         showPins([6.95012,126.21707],true);
         view.guide(null,true);
@@ -506,7 +509,7 @@ def exercise_preview_sync(page, passenger):
             m.setMinZoom(8)
             m.setView(point,8,{animate:false})
             view.show(0,null,point,false,false)
-            if(m.getZoom()!==14||m.getCenter().distanceTo(point)>5)
+            if(m.getZoom()!==13||m.getCenter().distanceTo(point)>5)
                 throw Error('Waiting driver must start with a neighborhood overview')
             m.setMinZoom(8)
             m.setZoom(8,{animate:false})
@@ -529,7 +532,7 @@ def exercise_preview_sync(page, passenger):
             if(m.getZoom()!==zoom||!m.getCenter().equals(center))
                 throw Error('Waiting refresh reset manual view')
             document.querySelector('.mw-waiting-recenter').click()
-            if(m.getZoom()!==14||m.getCenter().distanceTo(next)>5)
+            if(m.getZoom()!==13||m.getCenter().distanceTo(next)>5)
                 throw Error('Recenter must use the latest waiting point')
             view.show(0,1,[6.339374,126.198637],false,true)
             if(document.querySelector('.mw-waiting-recenter')||m.getZoom()>=12)

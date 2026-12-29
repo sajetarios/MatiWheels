@@ -135,6 +135,7 @@ def run(playwright):
         phases.append(("offline", base))
         online = {**base, "online": True, "availableUntil": now + 3600000}
         phases.append(("online", online))
+        phases.append(("locating", {**online, "matchingPoint": None, "matchingReady": False}))
         phases.append(("paused", {**online, "matchingReady": False, "coveragePaused": True}))
         for stage, name in ((1, "offer"), (2, "pickup"), (3, "arrived"), (4, "trip"), (5, "payment")):
             phases.append((name, {**online, "trip": {**ride, "s": stage}}))
