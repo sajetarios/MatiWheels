@@ -82,6 +82,8 @@ def run(playwright):
             if not current["valid"]:
                 return route.fulfill(status=401, json={"error": "Synthetic session expired"})
             op = data.get("op")
+            if op == "rentals":
+                return route.fulfill(json={"today": "2099-01-01", "cars": [], "bookings": []})
             if op == "nearby":
                 return route.fulfill(json={"drivers": rows, "radiusKm": 5, "updatedAt": now})
             if op == "alerts":
@@ -153,9 +155,11 @@ def run(playwright):
                 target_is_clear(page, "#go", enabled=stage != 5)
                 if 1 <= stage <= 3:
                     target_is_clear(page, "#cancel")
-                assert page.locator("#dock > button").count() == 5
-                for index in range(5):
-                    target_is_clear(page, "#dock > button:nth-child(" + str(index + 1) + ")")
+                # Rentals remain available while waiting, but never interrupt an active ride.
+                expected_keys = ["car", "chart", "chat", "wallet"] + ([] if stage else ["rentals"]) + ["user"]
+                assert page.locator("#dock > button").evaluate_all("nodes => nodes.map(n => n.dataset.dockKey)") == expected_keys, (name, width)
+                for key in expected_keys:
+                    target_is_clear(page, f'#dock > button[data-dock-key="{key}"]')
                 target_is_clear(page, "#safetyShield")
                 target_is_clear(page, ".mw-bell")
                 if 2 <= stage <= 4:
@@ -223,7 +227,7 @@ def run(playwright):
         # Menu routes survive polling and maintain their selected tab.
         page.set_viewport_size({"width": 390, "height": 844})
         refresh(online)
-        for key, heading in (("chart", "Earnings"), ("chat", "Messages"), ("wallet", "Wallet"), ("user", "Profile")):
+        for key, heading in (("chart", "Earnings"), ("chat", "Messages"), ("wallet", "Wallet"), ("rentals", "Car rentals"), ("user", "Profile")):
             tab_button = page.locator(f'#dock > button[data-dock-key="{key}"]')
             tab_button.click()
             assert page.locator("#sheet").is_visible()
