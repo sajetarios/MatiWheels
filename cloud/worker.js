@@ -2368,7 +2368,7 @@ export class Pilot {
     }
     if(op==="safetyCount")return {count:await pending(this)};
     if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);
-    if (op === "rentalHosts" || op === "rentalReview") return rentalReview(this,q);
+    if (op === "rentalHosts" || op === "rentalReview") return rentalReview(this,q,notify);
     if (op === "recoveryList") return handleAdminRecoveryList(this);
     if (op === "recoveryVerify") return handleAdminRecoveryVerify(this, q);
     if (op === "recoveryApprove") return handleAdminRecoveryApprove(this, q);
@@ -2724,7 +2724,8 @@ export class Pilot {
     // Only the verified admin host maps /session to this internal route.
     if (this.env.dedicatedAdmin && this.env.dedicatedSession) {
       check(path === "/admin/placements" && this.env.ownerGateway &&
-        ["unlock", "list", "ownerBegin", "ownerRegister", "safetyCount", "readReview", "verify", "correction", "rejectDriver", "rentalHosts", "rentalReview"].includes(q.op) &&
+        ["unlock", "list", "ownerBegin", "ownerRegister", "safetyCount", "readReview", "verify", "correction", "rejectDriver", "rentalHosts", "rentalReview",
+         "alerts", "alertRead", "alertClear", "alertDeleteRead"].includes(q.op) &&
         typeof q.sessionProof === "string" && /^[a-zA-Z0-9._-]*$/.test(q.sessionProof),
         "Owner sign-in required.", 403);
       token = q.sessionProof;

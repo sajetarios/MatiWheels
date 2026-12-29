@@ -11,7 +11,7 @@ function rentalPrice(days, rate, info = {}, mode = "Self-drive") {
   return {days, base, fees, deposit, total:base + fees, due:base + fees + deposit};
 }
 // Use the current portal session and keep rental requests separate from live rides.
-function openRentals(tab = "browse") {
+function openRentals(tab = "browse", alert = null) {
   // Keep the website selection inside the rental intent across portal switches.
   const pick = /^browse\.([a-f0-9]{32})\.(\d{4}-\d\d-\d\d)\.(\d{4}-\d\d-\d\d)(?:\.(\d\d:\d\d)\.(\d\d:\d\d)\.(driver|self))?$/.exec(
     typeof rentalIntent === "string" ? rentalIntent : ""
@@ -163,7 +163,20 @@ function openRentals(tab = "browse") {
       data = await fleetAPI("rentals", { action: "list" });
       if (tab==="home") tab=data.host || data.cars.some(c=>c.mine) ? "owner" : "browse";
       if (active()) {
+        if(alert?.kind==="rentalListing") view="fleet";
         render();
+        if(alert){
+          const target=Array.from(root.querySelectorAll("[data-rental-id]")).find(el=>el.dataset.rentalId===alert.target);
+          if(target){
+            target.tabIndex=-1;
+            target.focus({preventScroll:true});
+            target.scrollIntoView({block:"nearest"});
+          } else if(alert.kind==="rental"){
+            const message=part(root,"p","rentalBrand","This reservation is no longer in the current list.");
+            root.prepend(message);
+          }
+          alert=null;
+        }
         if (action === "pricing") {
           const status = part(root, "p", "rentalBrand", "Pricing saved for new requests.");
           status.setAttribute("role", "status");
@@ -282,6 +295,7 @@ function openRentals(tab = "browse") {
       }
       for (const c of data.cars.filter((c) => c.mine)) {
         const box = describe(c);
+        box.dataset.rentalId=c.id;
         note(box, c.review && c.review!=="approved" ? "Vehicle · "+c.review : h?.state!=="approved" ? "Hidden until approval" : c.published ? "Published" : "Paused");
         if (h?.state === "approved" && !["suspended", "rejected"].includes(c.review))
           button(box, "Edit pricing", () => editPricing(c));
@@ -307,6 +321,7 @@ function openRentals(tab = "browse") {
         );
       for (const b of bookings) {
         const box = card();
+        box.dataset.rentalId=b.id;
         const state =
           b.state === "pending" && b.start < data.today
             ? "expired"

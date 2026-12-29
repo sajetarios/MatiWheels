@@ -83,11 +83,16 @@ export async function rentals(p, user, q, notify) {
     case "apply": {
       check(["company","individual"].includes(q.kind) && q.publicConsent===true && integer(q.revision,0,1e9));
       const values=[q.kind,label(q.name,60),label(q.area,60),label(q.description,200),Date.now()];
-      if (!q.revision) return write(
+      if (!q.revision) p.add(
         "INSERT INTO rental_hosts(kind,name,area,description,updated,owner) VALUES(?,?,?,?,?,?) ON CONFLICT(owner) DO NOTHING",
         ...values,me);
-      return write(`UPDATE rental_hosts SET kind=?,name=?,area=?,description=?,updated=?,state='pending',revision=revision+1
+      else p.add(`UPDATE rental_hosts SET kind=?,name=?,area=?,description=?,updated=?,state='pending',revision=revision+1
         WHERE owner=? AND revision=? AND state!='suspended'`,...values,me,q.revision);
+      p.guard("SELECT 1 WHERE changes()=1");
+      notify(p,"admin","rentalApplication",me,q.revision?"Rental profile updated":"New rental owner application",
+        "Review the profile in Rental owners.",null,undefined,q.revision+1);
+      await p.commit();
+      return {ok:true};
     }
     case "save": {
       check(
@@ -137,6 +142,7 @@ export async function rentals(p, user, q, notify) {
         car,me,label(q.model,60),label(q.area,60),q.seats,q.gearbox,q.rate,windows);
       p.add("INSERT INTO rental_details(car,plate,info,review) VALUES(?,?,?,'pending')",car,plate,JSON.stringify(info));
       q.photos.forEach((jpeg,i)=>p.add("INSERT INTO rental_images VALUES(?,?,?)",car,i,jpeg));
+      notify(p,"admin","rentalVehicle",car,"New rental vehicle","Review vehicle details and photos in Rental owners.");
       await p.commit();
       return {ok:true};
     }
@@ -321,7 +327,7 @@ export async function rentals(p, user, q, notify) {
 }
 
 // Called exclusively from the authenticated owner console.
-export async function rentalReview(p,q) {
+export async function rentalReview(p,q,notify) {
   if (q.op === "rentalHosts") {
     const hosts=await p.all(`SELECT h.*,json_extract(a.profile,'$.name') accountName,
       (SELECT count(*) FROM rental_cars WHERE owner=h.owner) cars
@@ -345,6 +351,10 @@ export async function rentalReview(p,q) {
     p.guard("SELECT 1 FROM rental_cars c LEFT JOIN rental_details v ON v.car=c.id WHERE c.id=? AND c.revision=? AND coalesce(v.review,'approved')=?",q.car,q.revision,q.from);
     p.add("INSERT INTO rental_details(car,info,review) VALUES(?,'{}',?) ON CONFLICT(car) DO UPDATE SET review=excluded.review",q.car,q.state);
     p.add("UPDATE rental_cars SET published=?,revision=revision+1 WHERE id=?",Number(q.state==="approved"),q.car);
+    const vehicleOwner=await p.first("SELECT owner FROM rental_cars WHERE id=?",q.car);
+    check(vehicleOwner);
+    notify(p,vehicleOwner.owner,"rentalListing",q.car,"Rental vehicle "+q.state,
+      "Open My fleet to check the listing.",null,undefined,q.revision+1);
     p.audit("rentalReview",q.car,{from:q.from,state:q.state});
     await p.commit();
     return {ok:true};
@@ -358,6 +368,8 @@ export async function rentalReview(p,q) {
     Object.hasOwn(changes,q.state) && changes[q.state].includes(q.from));
   p.guard("SELECT 1 FROM rental_hosts WHERE owner=? AND revision=? AND state=?",q.owner,q.revision,q.from);
   p.add("UPDATE rental_hosts SET state=?,revision=revision+1,updated=? WHERE owner=?",q.state,Date.now(),q.owner);
+  notify(p,q.owner,"rentalProfile",q.owner,"Rental profile "+q.state,
+    q.state==="approved"?"Manage your cars in My fleet.":"Open My fleet to review your status.",null,undefined,q.revision+1);
   p.audit("rentalReview",q.owner,{from:q.from,state:q.state,revision:q.revision});
   await p.commit();
   return {ok:true};

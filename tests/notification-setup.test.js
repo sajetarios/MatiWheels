@@ -154,3 +154,37 @@ test('server missing push credentials never requests permissions automatically',
     assert.ok(!r.events.includes('pushOn')&&!r.events.includes('permit'))
   }
 })
+
+test('owner inbox uses the private session and filters rental activity and unread items', async()=>{
+  const body=new Element(),requests=[]
+  let bell
+  const ctx={document:{body,createElement:()=>new Element(),createElementNS:()=>new Element(),addEventListener(){}},
+    addEventListener(){},setInterval(){},navigator:{},URLSearchParams,
+    location:{origin:'https://admin.matiwheels.com',hash:''},
+    fetch:async(url,options)=>{
+      requests.push({url,options})
+      return Response.json({items:[
+        {kind:'rentalApplication',title:'Rental profile',body:'Review profile',created:1,seen:0},
+        {kind:'service',title:'Service update',body:'Details',created:2,seen:1}
+      ]})
+    }}
+  ctx.window=ctx
+  runInNewContext(source,ctx)
+  ctx.mwAlerts.mount('admin','mwa.test',{before:b=>{bell=b}})
+  bell.onclick()
+  await ctx.mwAlerts.refreshNative()
+  assert.match(bell.attrs['aria-label'],/1 unread/)
+  const find=title=>body.all().find(el=>el.textContent===title)
+  assert.ok(find('Service update'))
+  await find('Rentals').onclick()
+  assert.ok(find('Rental profile'))
+  assert.ok(!find('Service update'))
+  await find('Unread (1)').onclick()
+  assert.ok(!find('Service update'))
+  await find('Refresh').onclick()
+  for(const {url,options} of requests){
+    assert.equal(url,'/session')
+    assert.equal(options.headers.Authorization,undefined)
+    assert.equal(JSON.parse(options.body).sessionProof,'mwa.test')
+  }
+})
