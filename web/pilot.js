@@ -1050,6 +1050,11 @@ function paint(force){
  if(t.alertsAvailable)window.mwAlerts?.mount(t.role,token,driver&&t.approved&&window.mwDriverHome?$('driverNotificationAnchor'):navigation&&driver?$('conn'):document.querySelector('main > header > small, #rideScroll > header > small')||$('out'),async(a,intent)=>{
  const current=token
  if(callInFlight)await callInFlight.done
+ if(current!==token)return
+ if(['rental','rentalListing','rentalProfile'].includes(a.kind)){
+   $('sheet').close()
+   return openRentals(a.kind==='rental'?'bookings':'owner',a)
+ }
  if(current!==token||!await call('get',{focus:a.target})||current!==token)return
  $('sheet').close()
  if(a.kind==='security')return openSecuritySettings()

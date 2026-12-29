@@ -115,20 +115,26 @@
           "Phone notifications on for this driver account.":"Phone notifications off for this driver account. Open settings to enable them.";
         node.textContent=[status,detail].filter(Boolean).join(" ");
       };
+      const privateAdmin = role === "admin" && location.origin === "https://admin.matiwheels.com";
+      let filter = "All", pending = false, failed = false;
       async function api(op, fields = {}) {
         if (active !== state) throw Error("Account changed.");
         const response = await fetch(
-          role === "admin" ? "/admin/placements" : "/api/pilot",
+          privateAdmin ? "/session" : role === "admin" ? "/admin/placements" : "/api/pilot",
           {
             method: "POST",
             headers: {
               ...(role === "admin" ? {"X-MW-Browser":"1"} : {}),
-              Authorization: "Bearer " + token,
+              ...(privateAdmin ? {} : {Authorization: "Bearer " + token}),
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ op, role, ...fields }),
+            cache:"no-store", credentials:"same-origin", redirect:"manual",
+            ...(typeof AbortSignal !== "undefined" && AbortSignal.timeout ? {signal:AbortSignal.timeout(12000)} : {}),
+            body: JSON.stringify({ op, role, ...fields, ...(privateAdmin ? {sessionProof:token} : {}) }),
           },
         );
+        if (response.type === "opaqueredirect" || response.headers?.get("content-type")?.includes("text/html"))
+          throw Error("Refresh this page and sign in again.");
         const result = await response.json();
         if (!response.ok || active !== state)
           throw Error(result.error || "Refresh your session.");
@@ -146,6 +152,7 @@
             n +
             " unread" +
             (seconds > 0 ? ", " + seconds + " seconds left" : "") +
+            (failed ? ", refresh failed" : "") +
             (state.setupNeeded ? ", phone notifications setup available" : ""),
         );
         for (const el of dialog.querySelectorAll("[data-until]")) {
@@ -157,7 +164,8 @@
       state.timer = setInterval(() => {
         if (state.until || dialog.open) tick();
         const pollEvery = data.registered ? 180 : 45;
-        if (++elapsed % pollEvery === 0 && !document.hidden && !dialog.open) refresh();
+        const interval = dialog.open ? 20 : pollEvery;
+        if (++elapsed % interval === 0 && !document.hidden && !pending && (!dialog.open || !settings)) refresh(true);
       }, 1000);
       async function choose(a, intent) {
         if (a.kind === "offer" && a.expires <= Date.now()) intent = "";
@@ -333,6 +341,7 @@
           action(head, "Notification settings", () => page(true), "settings");
         action(head, "Close", () => dialog.close(), "close");
         if (!data.items) {
+          action(dialog, "Retry", () => refresh());
           info.textContent = "Loading notifications…";
           return;
         }
@@ -344,6 +353,11 @@
             b.setAttribute("role", "switch");
             b.setAttribute("aria-checked", String(!!on));
             make(b, "span", "");
+          }
+          if (privateAdmin) {
+            make(controls,"p","Super Admin uses the inbox while you’re signed in. Keep this portal open for updates.");
+            if(data.delivery) make(controls,"p",data.delivery.queued+" queued · "+data.delivery.failures+" failed deliveries in 30 days");
+            return;
           }
           toggle("Phone notifications", data.registered, async () => {
             if (!data.registered) {
@@ -473,32 +487,48 @@
           action(setup, "Enable phone notifications", () => enable(true)).disabled = enrolling;
           action(setup, "Not now", snoozeSetup);
         }
+        const unread = items.filter(a=>!a.seen).length;
+        const filters = make(dialog,"div","");
+        filters.className="mw-filters";
+        for (const label of ["All","Unread","Rentals"]) {
+          const chip=action(filters,label==="Unread" ? label+" ("+unread+")" : label,()=>{
+            filter=label;
+            dialog.scrollTop=0;
+            render();
+            dialog.querySelector('.mw-filters [aria-pressed="true"]')?.focus();
+          });
+          chip.setAttribute("aria-pressed",String(filter===label));
+        }
+        const visible = items.filter(a=>filter==="All" || (filter==="Unread" ? !a.seen : a.kind.startsWith("rental")));
         const tools = make(dialog, "div", "");
         tools.className = "mw-history-tools";
-        if (items.some((a) => !a.seen))
+        action(tools,"Refresh",()=>refresh());
+        if (filter==="All" && items.some((a) => !a.seen))
           action(tools, "Mark all read", async () => {
             await api("alertRead", { event: null });
             await refresh();
           });
-        if (items.some((a) => a.seen))
+        if (filter==="All" && items.some((a) => a.seen))
           action(tools, "Delete read", async () => {
             if (!confirm("Delete all read notifications?")) return;
             await api("alertDeleteRead");
             await refresh();
           });
-        if (!items.length) {
+        if (!visible.length) {
           const empty = make(dialog, "div", "");
           empty.className = "mw-empty";
           icon(make(empty, "div", ""), "done");
-          make(empty, "h3", "You’re all caught up");
+          make(empty, "h3", filter==="Rentals"?"No rental notifications":"You’re all caught up");
           make(
             empty,
             "p",
             role === "admin"
               ? "New applications and safety alerts will appear here."
-              : "Ride updates and messages will appear here.",
+              : "Ride updates, rental activity and messages will appear here.",
           );
         }
+        {
+        const items = visible;
         // Keep every event accessible, including individual read/delete controls.
         const groups = new Map();
         for (const event of items) {
@@ -554,15 +584,20 @@
           if (a.kind === "offer")
             make(link, "small", "").dataset.until = a.expires;
         }
+        }
         dialog.scrollTop = scroll;
         tick();
       }
-      async function refresh() {
+      async function refresh(background = false) {
         if (enrolling || active !== state) return;
         const id = ++sequence;
+        pending=true;
         try {
           const result = await api("alerts");
           if (id !== sequence) return;
+          if (!Array.isArray(result.items)) throw Error("Notifications could not be loaded. Try again.");
+          const changed = failed || JSON.stringify(data.items)!==JSON.stringify(result.items);
+          failed=false;
           let autoEligible = false, canAsk = false;
           if (android) {
             const status = await native('pushStatus');
@@ -578,7 +613,7 @@
             canAsk = !window.mwAndroid || result.androidConfigured !== false;
             // Older native builds can still use the explicit permission flow.
             autoEligible = !!(window.mwAndroid && result.androidConfigured && status.allowed && !result.registered);
-          } else if (window.caches && window.crypto?.subtle) {
+          } else if (!privateAdmin && window.caches && window.crypto?.subtle) {
             const cache = await caches.open("mw-device-v1");
             const selector = await (await cache.match("/.mw-account"))?.text();
             const current = await fingerprint(token);
@@ -635,7 +670,7 @@
           paintSetup(!!(setupEligible && canAsk));
           state.paintStatus();
           tick();
-          if (dialog.open) render();
+          if (dialog.open && (!background || changed || (result.deviceCheck && !settings))) render();
           if (setupEligible && autoEligible && !autoAttempted && !dialog.open) {
             autoAttempted = true;
             // A failed enrollment leaves the non-blocking setup action available.
@@ -655,19 +690,24 @@
             );
           }
         } catch (e) {
-          if (active === state) {
+          if (active === state && id===sequence) {
+            failed=true;
             if(state.statusNode?.isConnected)state.statusNode.textContent="Cannot confirm phone notification status. Check settings.";
             button.setAttribute(
               "aria-label",
               "Notifications unavailable. Retry",
             );
             if (dialog.open)
-              dialog.querySelector("[role=status]").textContent = e.message;
+              dialog.querySelector("[role=status]").textContent = e.name==="TimeoutError" || e.name==="TypeError"
+                ? "Notifications could not refresh. Check your connection and retry." : e.message;
           }
+        } finally {
+          if (id===sequence) pending=false;
         }
       }
       state.refresh = refresh;
       button.onclick = () => {
+        filter="All";
         asking = settings = expanded = false;
         dialog.scrollTop = 0;
         render();

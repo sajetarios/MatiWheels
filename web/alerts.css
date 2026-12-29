@@ -172,7 +172,24 @@ body .mw-inbox .mw-empty p {
   margin: 7px auto;
   font-size: 14px;
 }
+body .mw-inbox .mw-filters {
+  display:grid;
+  grid-template-columns:0.7fr 1.35fr 1fr;
+  gap:5px;
+  padding:6px 0;
+}
+body .mw-inbox .mw-filters button {
+  padding:5px 2px;
+  background:#303438;
+  min-width:0;
+  font-size:13px;
+}
+body .mw-inbox .mw-filters button[aria-pressed="true"] {
+  background:#b5d94c;
+  color:#141619;
+}
 body .mw-inbox .mw-history-tools {
+  gap:0 10px;
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
