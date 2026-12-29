@@ -357,6 +357,11 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
       assert.equal((await sessionCall(earlyToken, {}, op)).status, 403);
       assert.equal((await sessionCall(earlyToken, {Authorization:"Bearer unexpected"}, op, earlyCookie)).status, 403);
     }
+    assert.equal((await sessionCall(earlyToken, {}, "alerts")).status,403);
+    const inbox = await sessionCall(earlyToken, {}, "alerts", earlyCookie);
+    assert.equal(inbox.status,200);
+    assert.ok(Array.isArray((await inbox.json()).items));
+    assert.equal((await sessionCall(earlyToken, {}, "alertRegister",earlyCookie)).status,403);
     const rentals = await sessionCall(earlyToken, {}, "rentalHosts", earlyCookie);
     assert.equal(rentals.status, 200);
     assert.ok(Array.isArray((await rentals.json()).hosts));
