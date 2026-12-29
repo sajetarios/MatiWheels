@@ -88,7 +88,24 @@ function openRentals(tab = "browse") {
     }
   }
   const timer = setInterval(sync, 15000);
+  // iOS shrinks the visual viewport while leaving the dialog at full height.
+  function fitKeyboard() {
+    const viewport = window.visualViewport;
+    if (!viewport || viewport.scale !== 1 || !active()) return;
+    const field = document.activeElement;
+    const bottom = viewport.offsetTop + viewport.height;
+    const overlap = Math.max(0, dialog.getBoundingClientRect().bottom - bottom);
+    root.style.setProperty("--rental-keyboard", overlap+"px");
+    if (!overlap || !root.contains(field) || !field.matches("form textarea,form input")) return;
+    const rect = field.getBoundingClientRect();
+    if (rect.bottom > bottom - 18)
+      dialog.scrollTop += Math.min(rect.bottom - bottom + 18, Math.max(0,rect.top - viewport.offsetTop - 12));
+  }
+  window.visualViewport?.addEventListener("resize", fitKeyboard);
+  root.addEventListener("focusin",fitKeyboard);
   function stop() {
+    window.visualViewport?.removeEventListener("resize",fitKeyboard);
+    root.removeEventListener("focusin",fitKeyboard);
     clearInterval(timer);
     document.removeEventListener("visibilitychange", sync);
     dialog.removeEventListener("close", stop);
@@ -436,6 +453,109 @@ function openRentals(tab = "browse") {
       search();
     }
   }
+  // Keep selected and typed features in the same plain-text field used by
+  // the directory, so older listings and custom equipment stay readable.
+  const equipment = [
+    ["Air conditioning", "M12 2v20M4 7l16 10M4 17L20 7M9 4l3 3 3-3M9 20l3-3 3 3"],
+    ["Bluetooth", "M5 6l13 11-6 5V2l6 5L5 18"],
+    ["Leather seats", "M5 3h4v10h10v4H5zM7 17v4m10-4v4"],
+    ["Folding seats", "M3 4l6 11h11v4H7L2 7M14 3l6 6m-6 0h6V3"],
+    ["Sunroof", "M2 17h20M4 13l4-4h8l4 4M12 2v3M4 4l2 2m14-2-2 2"],
+    ["USB charging", "M9 2v6m6-6v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5"],
+    ["Reverse camera", "M3 6h13v12H3zM16 10l5-3v10l-5-3"],
+    ["4×4", "M5 5h14M5 19h14M12 5v14M4 2v6m16-6v6M4 16v6m16-6v6"],
+    ["Power steering", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 11h18M12 11v10"],
+    ["Power seats", "M4 3v14h16M14 2l-4 7h5l-2 5 7-8h-6z"],
+    ["220V outlet", "M4 3h16v18H4zM9 8v3m6-3v3m-3 4v1"],
+    ["5 doors", "M4 20V9l6-6h10v17zM4 11h16M15 15h2"]
+  ];
+  function featureList(text) {
+    const unique = new Map();
+    for (const item of text.split(/[,;\n]/)) {
+      const value = item.trim();
+      if (value) unique.set(value.toLowerCase(), value);
+    }
+    return [...unique.values()];
+  }
+  function icon(parent, d) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 24 24");
+    svg.setAttribute("aria-hidden","true");
+    const path = document.createElementNS(svg.namespaceURI,"path");
+    path.setAttribute("d",d || "M4 12l5 5L20 6");
+    svg.append(path);
+    parent.prepend(svg);
+  }
+  function showEquipment(box, text) {
+    const list = part(box,"ul","equipmentList");
+    for (const value of featureList(text)) {
+      const match = equipment.find(([name])=>name.toLowerCase()===value.toLowerCase());
+      icon(part(list,"li","",value),match?.[1]);
+    }
+  }
+  function textArea(group, title, placeholder, limit, rows = 3) {
+    const box = part(group,"div","listingText");
+    const label = part(box,"label","",title);
+    const field = part(label,"textarea","");
+    Object.assign(field,{placeholder,rows,maxLength:limit,minLength:2,required:true});
+    const count = part(box,"small","fieldCount");
+    function update() {
+      const value = field.value.trim();
+      field.setCustomValidity(value.length<2 ? "Enter at least two characters." :
+        /[<>]/.test(value) ? "Remove angle brackets." : "");
+      count.textContent = field.value.length+" / "+limit+" characters";
+    }
+    field.addEventListener("input",update);
+    update();
+    return field;
+  }
+  function vehicleCopy(form, section, controls) {
+    const group = section("Vehicle features");
+    note(group,"Tap the equipment this car has. Add other features below, separated by commas.");
+    const grid = part(group,"div","equipmentGrid");
+    const features = controls.features = textArea(group,"Selected and custom features","e.g. Roof rack, child seat",180,2);
+    const hint = part(group,"small","featureHint");
+    hint.setAttribute("role","status");
+    const choices = equipment.map(([name,path])=>{
+      const choice = button(grid,name,()=>{
+        const items = featureList(features.value);
+        const found = items.findIndex(item=>item.toLowerCase()===name.toLowerCase());
+        if(found<0) items.push(name);
+        else items.splice(found,1);
+        const text = items.join(", ");
+        if(text.length>features.maxLength) {
+          hint.textContent="Remove a feature or shorten the list to stay within 180 characters.";
+          return;
+        }
+        features.value=text;
+        features.dispatchEvent(new Event("input",{bubbles:true}));
+      });
+      choice.setAttribute("aria-label",name);
+      icon(choice,path);
+      return choice;
+    });
+    const copy = section("About this car");
+    controls.description = textArea(copy,"Vehicle description","What makes this car a good fit? Mention luggage space, comfort or who it suits.",300,4);
+    controls.policy = textArea(copy,"Rental policies and requirements","Explain driver requirements, mileage limits and fuel return rules.",300);
+    const preview = part(copy,"div","listingPreview");
+    function refresh() {
+      const items=featureList(features.value);
+      const names=items.map(value=>value.toLowerCase());
+      choices.forEach((choice,i)=>choice.setAttribute("aria-pressed",String(names.includes(equipment[i][0].toLowerCase()))));
+      hint.textContent=items.length ? items.length+" selected" : "Choose or enter at least one feature.";
+      if(!items.length || items.join(", ").length<2) features.setCustomValidity("Choose or enter at least one feature.");
+      preview.replaceChildren();
+      const value=key=>controls[key].value.trim();
+      part(preview,"small","eyebrow","CUSTOMER PREVIEW");
+      part(preview,"h3","",[value("brand"),value("model"),value("year")].filter(Boolean).join(" ") || "Your vehicle");
+      note(preview,[value("seats") && value("seats")+" seats",value("gearbox"),value("fuel"),value("color")].filter(Boolean).join(" · "));
+      if(value("description")) add(preview,value("description"));
+      if(items.length) showEquipment(preview,features.value);
+      if(value("policy")) note(preview,"Rental policy · "+value("policy"));
+    }
+    form.addEventListener("input",refresh);
+    refresh();
+  }
   function describe(c, parent = root) {
     const box = part(parent, "div", "journey");
     part(box, "small", "eyebrow", money(c.rate) + " / day");
@@ -455,7 +575,10 @@ function openRentals(tab = "browse") {
         }catch(e){note(photos,e.message)}
       });
     }
-    if(v.description)note(box,[v.description,v.color,v.fuel,v.features,"Policy: "+v.policy].join(" · "));
+    if(v.description) add(box,v.description);
+    if(v.fuel) note(box,[v.color,v.fuel].filter(Boolean).join(" · "));
+    if(v.features) showEquipment(box,v.features);
+    if(v.policy) note(box,"Rental policy · "+v.policy);
     if(c.hostName) part(box,"strong","rentalBrand",c.hostName);
     if(!c.mine && c.hostDescription) note(box,c.hostDescription);
     add(box, c.area + " · " + c.seats + " seats · " + c.gearbox);
@@ -515,14 +638,37 @@ function openRentals(tab = "browse") {
     choices.onchange=updateName;
     updateName();
     const area = input(form,'Service area','text',h?.area||'',{minLength:2,maxLength:60,placeholder:'e.g. Mati City and Dahican'});
+    const introTools=part(form,"div","profileIdeas");
+    part(introTools,"small","hint","Tap to add what you offer. You can edit the wording below.");
+    const ideas=part(introTools,"div","rentalIdeas");
     const about = part(form,'label','','Short description');
     const description = part(about,'textarea','');
-    Object.assign(description,{required:true,minLength:2,maxLength:200,rows:3,value:h?.description||'',placeholder:'Describe your cars, pickup areas or rental options.'});
+    Object.assign(description,{required:true,minLength:2,maxLength:200,rows:4,value:h?.description||'',placeholder:'Tell renters about your fleet and pickup options. Add each car’s features after approval.'});
+    const feedback=part(form,"small","profileFeedback");
+    feedback.setAttribute("role","status");
+    description.addEventListener("input",()=>{feedback.textContent="";});
+    for(const phrase of ["Sedans","SUVs","Vans","Self-drive","With driver","Airport pickup","Hotel delivery"]){
+      const suggestion=button(ideas,phrase,()=>{
+        const value=description.value.trim();
+        if(featureList(value).some(x=>x.toLowerCase()===phrase.toLowerCase())) {
+          feedback.textContent=phrase+" is already included.";
+          return;
+        }
+        const next=value ? value+(/[.!?]$/.test(value)?" ":", ")+phrase : phrase;
+        if(next.length>description.maxLength) {
+          feedback.textContent="Shorten your description before adding more.";
+          return;
+        }
+        description.value=next;
+        description.dispatchEvent(new Event("input",{bubbles:true}));
+      });
+      suggestion.setAttribute("aria-label",phrase);
+    }
     const counter = part(about,'small','hint');
     counter.setAttribute('aria-hidden','true');
     const count = () => {counter.textContent=description.value.length+' / 200 characters';};
     count();
-    part(form,'small','hint','Leave out personal contact details, IDs and private addresses.');
+    part(form,'small','hint','This profile is public. Leave out contact details, IDs and private addresses.');
     const label = part(form,'label','consent');
     const consent = part(label,'input','');
     Object.assign(consent,{type:'checkbox',required:true});
@@ -628,9 +774,7 @@ function openRentals(tab = "browse") {
       const details=section("Rental details");
       field(details,"area","Pickup area",60);
       select(details,"mode","Rental option",["Self-drive","With driver","Both"]);
-      field(details,"features","Features, separated by commas",180);
-      field(details,"description","Vehicle description",300);
-      field(details,"policy","Rental policies and requirements",300);
+      vehicleCopy(form,section,controls);
       const rates=section("Pricing · PHP");
       priceFields(rates, amount);
       controls.mode.onchange=()=>{
@@ -726,6 +870,10 @@ function openRentals(tab = "browse") {
         return;
       }
       const details=Object.fromEntries(Object.entries(controls).map(([key,el])=>[key,el.type==="number"?+el.value:el.value.trim()]));
+      if(!c) {
+        for(const key of ["description","policy","features"])
+          details[key]=details[key].replace(/\s+/g," ");
+      }
       run("owner","save",{windows,...(c?{id:c.id,revision:c.revision}:{...details,photos})});
     };
   }
