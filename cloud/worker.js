@@ -1467,7 +1467,7 @@ export class Pilot {
         this.cookies.push(browserCookie(this.browser.selector,token.slice(32),TRUST_WINDOW / 1000));
       }
     }
-    if (op === "rentals") return rentals(this,u,q);
+    if (op === "rentals") return rentals(this,u,q,notify);
     if (op === "securitySummary") return handleSecuritySummary(this, u);
     if (op === "emailSendOtp") return handleEmailSendOtp(this, u, q, ip);
     if (op === "emailVerifyOtp") return handleEmailVerifyOtp(this, u, q, ip, this.userAgent);
@@ -2678,7 +2678,8 @@ export class Pilot {
       405,
     );
     // HTTP/2 uploads can omit Content-Length. Apply the same cap while streaming.
-    const limit = path === "/api/pilot/verification" ? 850000 : path.endsWith("/photo") ? 100000 : 8192;
+    const rentalUpload = path === "/api/pilot" && request.headers.get("X-Rental-Images")==="1";
+    const limit = rentalUpload ? 430000 : path === "/api/pilot/verification" ? 850000 : path.endsWith("/photo") ? 100000 : 8192;
     check(
       request.body && Number(request.headers.get("Content-Length")) <= limit,
       "Check request size.",
@@ -2696,6 +2697,7 @@ export class Pilot {
       text += decoder.decode(value, { stream: true });
     }
     const q = JSON.parse(text + decoder.decode());
+    if (rentalUpload) check(q?.op==="rentals" && q.action==="save");
     check(q?.id == null || (typeof q.id === "string" && q.id.length <= 64));
     check(q?.amount == null || Number.isSafeInteger(q.amount));
     check(q?.s == null || Number.isSafeInteger(q.s));

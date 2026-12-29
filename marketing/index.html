@@ -18,8 +18,8 @@
   <meta property="og:image" content="https://matiwheels.com/assets/app-icon.png">
   <meta property="og:image:alt" content="MatiWheels app icon">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="/styles.css?v=rental-search-3">
-  <script src="/site.js?v=rental-search-3" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=rental-market-4">
+  <script src="/site.js?v=rental-market-4" defer></script>
 </head>
 <body itemscope itemtype="https://schema.org/WebSite">
   <meta itemprop="alternateName" content="Mati Wheels">
@@ -289,9 +289,12 @@
         <h2 id="rentals-heading">Rent a car in Mati</h2>
         <p>Choose your dates, compare daily rates and request a reservation. The owner confirms your booking and shares pickup details.</p>
         <fieldset id="rentalDates" aria-label="Rental dates">
-          <label>First day<input type="date" name="start" required></label>
-          <label>Last day<input type="date" name="end" required></label>
-          <small>Both dates count toward the rental price.</small>
+          <label>Pickup date<input type="date" name="start" required></label>
+          <label>Return date<input type="date" name="end" required></label>
+          <label>Pickup time<input type="time" name="pickup" required value="09:00"></label>
+          <label>Return time<input type="time" name="drop" required value="17:00"></label>
+          <label class="wide">Pickup location<input type="search" name="area" placeholder="All pickup areas in Mati"></label>
+          <small>Philippine time · Both dates count. Cars are reserved for whole days.</small>
           <button class="button button-lime" type="button">Check availability</button>
         </fieldset>
         <noscript><a href="https://app.matiwheels.com/?rentals=browse">Browse rentals in MatiWheels</a></noscript>
@@ -307,7 +310,7 @@
         <p>Apply for approval, then manage your fleet, rates, availability and booking requests.</p>
         <a href="https://app.matiwheels.com/?signup=1&amp;rentals=owner">Sign up to list your car ↗</a>
       </div>
-      <small>Already a member? Sign in and open Rentals → My fleet. Reservations only. Payments are disabled.</small>
+      <small><a href="https://app.matiwheels.com/?rentals=owner">Rental owner sign in ↗</a> · Reservations only. Payments are disabled.</small>
     </div>
   </section>
   <section class="section safety-section" id="safety" aria-labelledby="safety-heading">

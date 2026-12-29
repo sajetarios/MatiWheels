@@ -208,7 +208,8 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     return codes;
   };
   await t.test("car rentals check owner permissions and serialize overlapping approvals",async()=>{
-    const car={model:"Test car",area:"Mati",seats:5,gearbox:"Automatic",rate:1500,windows:[["2099-01-01","2099-01-10"]]};
+    const jpg="/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDi6KKK+ZP3E//Z";
+    const car={brand:"Make",year:2025,plate:"ABC1234",color:"Red",fuel:"Gasoline",mode:"Both",description:"Local car",features:"Air conditioning",policy:"Full tank",weekly:8500,monthly:30000,deposit:1000,extra:250,driverFee:500,photos:[jpg,jpg],model:"Test car",area:"Mati",seats:5,gearbox:"Automatic",rate:1500,windows:[["2099-01-01","2099-01-10"]]};
     await d("rentals",{action:"save",...car},409);
     const application={action:"apply",kind:"company",name:"Test Rentals",description:"Family cars",area:"Mati",publicConsent:true,revision:0};
     await d("rentals",{...application,publicConsent:false},409);
@@ -222,6 +223,12 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     await review("rentalReview",approveHost);
     await review("rentalReview",approveHost,409);
     await d("rentals",{action:"save",...car});
+    assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars.length,0);
+    const {cars:[vehicle]}=await review("rentalHosts");
+    assert.equal(vehicle.review,"pending");
+    await d("rentals",{action:"visibility",id:vehicle.id,revision:1,publish:true},409);
+    await review("rentalReview",{car:vehicle.id,from:"pending",state:"approved",revision:1});
+    assert.equal((await api(pk,passenger,"rentals",{action:"images",id:vehicle.id})).photos.length,2);
     assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars[0].hostName,"Test Rentals");
     await review("rentalReview",{owner:host.owner,revision:2,from:"approved",state:"suspended"});
     assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars.length,0);
@@ -231,7 +238,7 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     await api(other,passenger,"rentals",{action:"save",...car},409);
     await review("lock");
     const {cars:[{id,revision}]}=await d("rentals",{action:"list"});
-    const request={id,revision,action:"request",start:"2099-01-02",end:"2099-01-04"};
+    const request={id,revision,action:"request",mode:"With driver",pickup:"09:00",drop:"17:00",start:"2099-01-02",end:"2099-01-04"};
     await d("rentals",request,409);
     await api(pk,passenger,"rentals",{...request,end:"2099-01-11"},409);
     await api(pk,passenger,"rentals",{action:"visibility",id,revision,publish:false},409);
@@ -239,6 +246,7 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     await api(other,passenger,"rentals",{...request,start:request.end});
     const {bookings}=await d("rentals",{action:"list"});
     assert.equal(bookings.length,2);
+    assert.equal(bookings.find(b=>b.start===request.start).terms.due,7250);
     const approve={action:"confirm",meeting:"Plaza at 9 AM"};
     await api(pk,passenger,"rentals",{...approve,id:bookings[0].id},409);
     await race(bookings.map(b=>d("rentals",{...approve,id:b.id},0)));

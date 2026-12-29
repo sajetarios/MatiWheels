@@ -840,7 +840,7 @@ function verificationPanel(){
 }
 async function fleetAPI(op,fields={}){
  const requestToken=token
- const res=await fetch('/api/pilot'+(op==='submitVerification'?'/verification':op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(op==='submitVerification'?60000:12000)})
+ const res=await fetch('/api/pilot'+(op==='submitVerification'?'/verification':op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{...(op==="rentals"&&fields.photos?{"X-Rental-Images":"1"}:{}),Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(op==='submitVerification'?60000:12000)})
  const data=await res.json()
  if(requestToken!==token)throw Error('Session changed. Please try again.')
  if(res.status===401)expirePortalSession()

@@ -265,3 +265,12 @@ html[data-role] #app #dock:has(#rentalTab) button{min-width:0;flex:1 1 0;padding
 #sheet .rentals .rentalBrand{color:var(--l)}
 #sheet .rentals .publicConsent{display:flex;align-items:flex-start;gap:10px;line-height:1.5}
 #sheet .rentals .publicConsent input{flex:0 0 22px;width:22px;height:22px;accent-color:var(--l);margin:0}
+#sheet[data-page=rentals]>.split,#sheet .rentals .rnav{position:static}
+#sheet .rentals .vehicleForm fieldset,#sheet .rentals .previews{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:10px;min-width:0;margin:0;border:0;padding:0}
+#sheet .vehicleForm legend{color:var(--l);font-weight:700;padding:14px 0 6px}
+#sheet .rentals .vehicleForm label{display:flex;flex-direction:column;justify-content:end;gap:6px}
+#sheet .rentals :is(input,select,button){max-width:100%;min-width:0;min-height:44px;white-space:normal;height:auto;box-sizing:border-box}
+#sheet .rentals .vehicleForm :is(input,select){font-size:16px;margin:0;padding:10px}
+#sheet .rentals .rdates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}
+#sheet .rentals .previews img{display:block;width:100%;border-radius:14px}
+#sheet .rentals .previews>div{display:grid;gap:6px;text-align:center}

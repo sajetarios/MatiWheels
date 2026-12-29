@@ -581,9 +581,21 @@ function drawRidePanel(ctx, vehicles, index, phase) {
   }).catch(()=>{}); // Keep the static sedan if a file is unavailable.
 })();
 
+function rentalPrice(days, rate, info = {}, mode = "Self-drive") {
+  // Lowest price for an exact combination of 30, 7 and 1 day blocks.
+  let base = days * rate;
+  const week = Math.min(rate * 7, info.weekly || Infinity);
+  for (let months = 0; months <= (info.monthly ? Math.floor(days / 30) : 0); months++) {
+    const rest = days - months * 30;
+    base = Math.min(base, months * (info.monthly || 0) + Math.floor(rest / 7) * week + (rest % 7) * rate);
+  }
+  const fees = (info.extra || 0) + (mode === "With driver" ? days * (info.driverFee || 0) : 0);
+  const deposit = info.deposit || 0;
+  return {days, base, fees, deposit, total:base + fees, due:base + fees + deposit};
+}
 function rentalDirectory(list) {
   const form = document.getElementById("rentalDates");
-  const {start, end} = form.elements;
+  const {start,end,pickup,drop,area}=form.elements;
   const title = document.getElementById("rentalHeading");
   const review = document.getElementById("rentalReview");
   const today = () => new Date(Date.now()+28800000).toISOString().slice(0,10);
@@ -619,13 +631,20 @@ function rentalDirectory(list) {
   form.querySelector("button").onclick = event => {
     if (!start.reportValidity() || !end.reportValidity()) return;
     event.preventDefault();
+    if (!pickup.reportValidity() || !drop.reportValidity()) return;
+    if (Date.parse(start.value+"T"+pickup.value+":00+08:00")<=Date.now() ||
+        (start.value===end.value && pickup.value>=drop.value) ||
+        Date.parse(end.value)-Date.parse(start.value)>365*86400000) {
+      list.textContent="Choose a future pickup and a later return within 366 calendar days.";
+      return;
+    }
     load(start.value, end.value);
     focus(title);
   };
   async function load(a=null,b=null) {
     const version = ++request;
     clearReview();
-    title.textContent = a ? "Available cars" : "Rental owners in Mati";
+    title.textContent = a ? "Available cars" : "Explore local cars";
     list.textContent = "Checking listings…";
     const days = a ? 1+(Date.parse(b)-Date.parse(a))/86400000 : 0;
     const range = a === b ? (a ? pretty(a) : "") : pretty(a)+" – "+pretty(b);
@@ -642,57 +661,101 @@ function rentalDirectory(list) {
         list.textContent = a ? "No cars available for "+range+". Try different dates." : "No approved fleets have cars listed yet.";
         return;
       }
-      const filter = line(list,"input","");
-      filter.type = "search";
-      filter.placeholder = "Search by company, car or pickup area";
+      const filters=line(list,"div","");
+      filters.className="marketFilters";
+      const filter=line(filters,"input","");
+      filter.type="search";
+      filter.placeholder="Brand, vehicle, feature or owner";
       filter.setAttribute("aria-label",filter.placeholder);
-      const groups = line(list,"div","");
-      function select(h,c) {
+      function choose(label,options){
+        const el=line(filters,"select","");
+        el.setAttribute("aria-label",label);
+        options.forEach(x=>el.add(new Option(x,x)));
+        el.onchange=draw;
+        return el;
+      }
+      const gear=choose("Transmission",["All transmissions","Automatic","Manual"]);
+      const mode=choose("Rental option",["All options","Self-drive","With driver"]);
+      const order=choose("Sort by",["Recommended","Lowest daily rate","Highest daily rate","Most seats"]);
+      const groups=line(list,"div","");
+      groups.className="marketCards";
+      const name=c=>[c.info.brand,c.model,c.info.year].filter(Boolean).join(" ");
+      const image=(parent,c,i=0)=>{
+        const img=line(parent,"img","");
+        img.alt=name(c)+" · photo "+(i+1);
+        img.loading="lazy";
+        img.src="/api/rental-directory?photo="+c.id+"&index="+i;
+        return img;
+      };
+      function select(h,c){
+        const v=c.info;
         review.replaceChildren();
-        list.hidden = true;
-        review.hidden = false;
-        title.textContent = "Review your rental";
-        line(review,"h4",c.model);
-        line(review,"div",h.name+" · "+c.seats+" seats · "+c.gearbox);
-        line(review,"p","Pickup area · "+c.pickup);
-        line(review,"div",range);
-        line(review,"div",money(c.rate)+" × "+days+(days===1?" day":" days"));
-        line(review,"strong","Rental total "+money(c.rate*days));
-        line(review,"p","Use your MatiWheels account to review availability and send the request. The owner confirms pickup. No payment is collected.");
-        const link = line(review,"a","Continue with MatiWheels →");
-        link.className = "button button-lime";
-        link.href = "https://app.matiwheels.com/?rentals="+encodeURIComponent(["browse",c.id,a,b].join("."));
-        line(review,"button","Change car").onclick = () => {
+        list.hidden=true;
+        review.hidden=false;
+        title.textContent=name(c);
+        if(v.images){
+          const gallery=line(review,"div","");
+          gallery.className="marketGallery";
+          for(let i=0;i<v.images;i++)image(gallery,c,i);
+        }
+        line(review,"h4",h.name+" · "+c.pickup);
+        line(review,"div",[c.seats+" seats",c.gearbox,v.fuel,v.color,v.mode].filter(Boolean).join(" · "));
+        line(review,"p",v.description||h.description);
+        if(v.features)line(review,"div",v.features);
+        line(review,"p","Rental policy · "+(v.policy||"Confirm terms with the owner before pickup."));
+        line(review,"div",[money(c.rate)+"/day",v.weekly&&money(v.weekly)+"/7 days",v.monthly&&money(v.monthly)+"/30 days"].filter(Boolean).join(" · "));
+        line(review,"div","Deposit "+money(v.deposit||0)+" · Booking fee "+money(v.extra||0)+(v.driverFee?" · Driver "+money(v.driverFee)+"/day":""));
+        if(a){
+          line(review,"h4","Review your rental");
+          line(review,"div",range+" · "+pickup.value+" → "+drop.value+" PHT");
+          const option=line(review,"select","");
+          option.setAttribute("aria-label","Choose rental option");
+          for(const x of v.mode==="Both"?["Self-drive","With driver"]:[v.mode||"Self-drive"])option.add(new Option(x,x));
+          if(mode.selectedIndex)option.value=mode.value;
+          const breakdown=line(review,"div","");
+          const total=line(review,"strong","");
+          line(review,"p","Send a request in MatiWheels. The owner confirms pickup. No online payment.");
+          const link=line(review,"a","Reserve Now →");
+          link.className="button button-lime";
+          option.onchange=()=>{
+            const t=rentalPrice(days,c.rate,v,option.value);
+            breakdown.textContent=days+" day(s) · "+money(t.base)+" + "+money(t.fees)+" fees · Rental "+money(t.total);
+            total.textContent=money(t.due)+" including deposit";
+            link.href="https://app.matiwheels.com/?rentals="+encodeURIComponent(["browse",c.id,a,b,pickup.value,drop.value,option.value==="With driver"?"driver":"self"].join("."));
+          };
+          option.onchange();
+        }else line(review,"button","Choose dates").onclick=()=>focus(start);
+        line(review,"button","Back to cars").onclick=()=>{
           clearReview();
-          title.textContent = "Available cars";
+          title.textContent=a?"Available cars":"Explore local cars";
           focus(title);
         };
         focus(review);
       }
-      function draw() {
+      function draw(){
         groups.replaceChildren();
-        const term = filter.value.trim().toLowerCase();
-        for (const h of hosts) {
-          const cars = h.cars.filter(c=>[h.name,h.area,c.model,c.pickup,c.gearbox].join(" ").toLowerCase().includes(term));
-          if (!cars.length) continue;
-          const group = line(groups,"details","");
-          group.open = !!a || !!term;
-          line(group,"summary",h.name+" · "+cars.length+(cars.length===1?" car":" cars"));
-          line(group,"p",(h.kind==="company"?"Company":"Independent owner")+" · "+h.area+" · "+h.description);
-          for (const c of cars) {
-            const row = line(group,"article","");
-            line(row,"strong",c.model);
-            line(row,"div",c.seats+" seats · "+c.gearbox+" · "+c.pickup);
-            line(row,"div",money(c.rate)+"/day"+(a ? " · "+money(c.rate*days)+" total" : ""));
-            if (a) line(row,"button","Select car").onclick = () => select(h,c);
-          }
-          if (!a) line(group,"button","Choose dates").onclick = () => {
-            focus(start);
-          };
+        const term=filter.value.trim().toLowerCase();
+        const cars=hosts.flatMap(h=>h.cars.map(c=>({h,c})));
+        cars.sort(({c:x},{c:y})=>[0,x.rate-y.rate,y.rate-x.rate,y.seats-x.seats][order.selectedIndex]);
+        for(const {h,c} of cars){
+          const v=c.info;
+          if(!c.pickup.toLowerCase().includes(area.value.trim().toLowerCase()) ||
+             ![h.name,name(c),c.pickup,v.features,v.fuel].join(" ").toLowerCase().includes(term) ||
+             (gear.selectedIndex && gear.value!==c.gearbox) ||
+             (mode.selectedIndex && v.mode!=="Both" && mode.value!==(v.mode||"Self-drive")))continue;
+          const row=line(groups,"article","");
+          if(v.images)image(row,c);
+          line(row,"small",h.name+" · "+c.pickup);
+          line(row,"h4",name(c));
+          line(row,"div",[c.seats+" seats",c.gearbox,v.fuel,v.mode].filter(Boolean).join(" · "));
+          if(v.features)line(row,"div",v.features.split(",").slice(0,3).join(" · "));
+          line(row,"strong",money(c.rate)+" / day");
+          if(a)line(row,"div","Available · "+money(rentalPrice(days,c.rate,v,mode.selectedIndex?mode.value:v.mode).total)+" for "+days+" day(s) before deposit");
+          line(row,"button","View details →").onclick=()=>select(h,c);
         }
-        if (!groups.children.length) groups.textContent="No matching cars. Try a different name or area.";
+        if(!groups.children.length)groups.textContent="No matching cars. Try another area or filter.";
       }
-      filter.oninput = draw;
+      filter.oninput=draw;
       draw();
     } catch {
       if (version !== request) return;
