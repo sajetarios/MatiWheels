@@ -1,3 +1,4 @@
+import { rentals } from "./rentals.js";
 import {limitFor, radius, progress, fastest, plausible} from "./search.js";
 import {pickupSeconds} from "./routing.js";
 import {pinned,issuePair,ownerBegin,ownerFinish} from "./owner-passkey.js";
@@ -1466,6 +1467,7 @@ export class Pilot {
         this.cookies.push(browserCookie(this.browser.selector,token.slice(32),TRUST_WINDOW / 1000));
       }
     }
+    if (op === "rentals") return rentals(this,u,q);
     if (op === "securitySummary") return handleSecuritySummary(this, u);
     if (op === "emailSendOtp") return handleEmailSendOtp(this, u, q, ip);
     if (op === "emailVerifyOtp") return handleEmailVerifyOtp(this, u, q, ip, this.userAgent);

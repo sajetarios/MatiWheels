@@ -148,6 +148,6 @@ const portalSessions = (() => {
   const earlyDriver = globalThis.location?.pathname === '/' &&
     document.documentElement?.dataset?.role === 'passenger' &&
     !location.hash.startsWith('#alert=') && launchRole('passenger') === 'driver'
-  if (earlyDriver) location.replace('/driver/')
+  if (earlyDriver) location.replace('/driver/'+(new URLSearchParams(location.search).has('rentals')?location.search:''))
   return {read,put,remove,watch,end,endClients,endAll,tab,activate,launchRole,earlyDriver}
 })()

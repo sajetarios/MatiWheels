@@ -207,6 +207,32 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     assert.deepEqual(codes.sort(), [200, ...jobs.slice(1).map(() => 409)]);
     return codes;
   };
+  await t.test("car rentals check owner permissions and serialize overlapping approvals",async()=>{
+    const car={model:"Test car",area:"Mati",seats:5,gearbox:"Automatic",rate:1500,windows:[["2099-01-01","2099-01-10"]]};
+    await d("rentals",{action:"save",...car});
+    const {cars:[{id,revision}]}=await d("rentals",{action:"list"});
+    const request={id,revision,action:"request",start:"2099-01-02",end:"2099-01-04"};
+    await d("rentals",request,409);
+    await api(pk,passenger,"rentals",{...request,end:"2099-01-11"},409);
+    await api(pk,passenger,"rentals",{action:"visibility",id,publish:false},409);
+    await api(pk,passenger,"rentals",request);
+    await api(other,passenger,"rentals",{...request,start:request.end});
+    const {bookings}=await d("rentals",{action:"list"});
+    assert.equal(bookings.length,2);
+    const approve={action:"confirm",meeting:"Plaza at 9 AM"};
+    await api(pk,passenger,"rentals",{...approve,id:bookings[0].id},409);
+    await race(bookings.map(b=>d("rentals",{...approve,id:b.id},0)));
+    const records=await Promise.all([pk,other].map(k=>api(k,passenger,"rentals",{action:"list"})));
+    const winner=records.findIndex(r=>r.bookings[0].state==="confirmed");
+    assert.equal(records[winner].bookings[0].meeting,approve.meeting);
+    assert.equal(records[1-winner].bookings[0].meeting,null);
+    assert.equal(records[1-winner].bookings[0].state,"unavailable");
+    await d("rentals",{action:"save",id,revision,windows:[["2099-01-07","2099-01-10"]]},409);
+    await api([pk,other][winner],passenger,"rentals",{action:"cancel",id:records[winner].bookings[0].id});
+    await d("rentals",{action:"save",id,revision,windows:[["2099-01-07","2099-01-10"]]});
+    await d("rentals",{action:"visibility",id,publish:false});
+    assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars.length,0);
+  });
   await t.test(
     "sessions, role separation, verification, corrections and stale approvals",
     async () => {

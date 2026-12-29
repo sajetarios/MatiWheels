@@ -1,0 +1,300 @@
+// Use the current portal session and keep rental requests separate from live rides.
+function openRentals(tab = "browse") {
+  const body = sheet("Car rentals");
+  $("sheet").dataset.page = "rentals";
+  const root = part(body, "div", "rentals");
+  let data,
+    loading = false;
+  const money = (n) => "₱" + n.toLocaleString("en-PH");
+  const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000 + 1;
+  const fmt = (s) =>
+    new Date(s).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  const span = ([a, b]) => (a === b ? fmt(a) : fmt(a) + " – " + fmt(b));
+  const quote = (a, b, rate) =>
+    days(a, b) +
+    " day" +
+    (a === b ? "" : "s") +
+    " · " +
+    money(days(a, b) * rate);
+  const button = (box, label, fn, primary = false) => {
+    const el = add(box, label, () => {
+      if (!loading) fn();
+    });
+    el.type = "button";
+    if (primary) el.className = "primary";
+    return el;
+  };
+  function input(box, name, type, value = "", props = {}) {
+    const label = part(box, "label", "", name);
+    const el = part(label, "input", "");
+    Object.assign(el, { type, value, required: true, ...props });
+    return el;
+  }
+  const note = (box, msg) => part(box, "small", "", msg);
+  const card = () => part(root, "div", "journey");
+  async function run(next, action = "list", fields = {}) {
+    if (loading) return;
+    loading = true;
+    root.querySelector("[role=alert]")?.remove();
+    root.setAttribute("aria-busy", "true");
+    try {
+      if (action !== "list") await fleetAPI("rentals", { action, ...fields });
+      tab = next;
+      root.replaceChildren();
+      note(root, "Checking availability…");
+      data = await fleetAPI("rentals", { action: "list" });
+      if (root.isConnected) render();
+    } catch (e) {
+      const msg = part(root, "p", "", e.message);
+      msg.setAttribute("role", "alert");
+      button(msg, "Refresh", () => run(tab));
+      msg.scrollIntoView({ block: "nearest" });
+    } finally {
+      loading = false;
+      root.removeAttribute("aria-busy");
+    }
+  }
+  function render() {
+    root.replaceChildren();
+    $("sheet").scrollTop = 0;
+    const nav = part(root, "div", "rnav");
+    for (const [key, title] of [
+      ["browse", "Find a car"],
+      ["bookings", "Bookings"],
+      ["owner", "My cars"],
+    ])
+      button(nav, title, () => run(key), tab === key);
+    note(
+      root,
+      "Mati City · Both dates count toward the daily rate. No payment is collected.",
+    );
+    if (tab === "owner") {
+      button(root, "+ List your car", () => edit(), true);
+      for (const c of data.cars.filter((c) => c.mine)) {
+        const box = describe(c);
+        note(box, c.published ? "Published" : "Paused");
+        button(box, "Edit availability", () => edit(c));
+        button(box, c.published ? "Pause listing" : "Publish again", () =>
+          run(tab, "visibility", { id: c.id, publish: !c.published }),
+        );
+      }
+      note(
+        root,
+        "Check Bookings to respond to requests. Pausing keeps confirmed reservations.",
+      );
+    } else if (tab === "bookings") {
+      if (!data.bookings.length)
+        add(
+          card(),
+          "No requests yet. Your rentals and requests for your cars will appear here.",
+        );
+      for (const b of data.bookings) {
+        const box = card();
+        const state =
+          b.state === "pending" && b.start < data.today
+            ? "expired"
+            : b.state === "confirmed" && b.end < data.today
+              ? "completed"
+              : b.state;
+        part(
+          box,
+          "small",
+          "eyebrow",
+          (b.hosting ? "Hosting" : "Renting") + " · " + state,
+        );
+        part(box, "h3", "", b.model);
+        add(
+          box,
+          span([b.start, b.end]) + " · " + quote(b.start, b.end, b.rate),
+        );
+        note(
+          box,
+          b.area + " · " + (b.hosting ? "Renter" : "Owner") + " " + b.partner,
+        );
+        if(state==="unavailable") note(box,"This request is on hold until the dates are available again.")
+        if (b.meeting) add(box, "Pickup · " + b.meeting);
+        if (b.hosting && state === "pending") {
+          const meeting = input(
+            box,
+            "Public meeting point and pickup time",
+            "text",
+            "",
+            {
+              maxLength: 160,
+              minLength: 2,
+              placeholder: "e.g. Baywalk entrance, 9 AM",
+            },
+          );
+          note(
+            box,
+            "Only the confirmed renter sees these instructions. Leave out private details.",
+          );
+          button(
+            box,
+            "Confirm reservation",
+            () =>
+              meeting.reportValidity() &&
+              run(tab, "confirm", { id: b.id, meeting: meeting.value }),
+            true,
+          );
+          button(box, "Decline", () => run(tab, "decline", { id: b.id }));
+        } else if (
+          !b.hosting &&
+          ["pending", "unavailable", "confirmed"].includes(state) &&
+          b.start >= data.today
+        ) {
+          button(
+            box,
+            "Cancel " + (state === "confirmed" ? "reservation" : "request"),
+            () =>
+              confirm("Cancel this booking?") &&
+              run(tab, "cancel", { id: b.id }),
+          );
+        }
+      }
+    } else {
+      const filter = card(),
+        dates = part(filter, "div", "rdates");
+      const start = input(dates, "First day", "date", data.today, {
+        min: data.today,
+      });
+      const end = input(dates, "Last day", "date", data.today, {
+        min: data.today,
+      });
+      const results = part(root, "div", "");
+      function search() {
+        results.replaceChildren();
+        const a = start.value,
+          b = end.value;
+        if (!a || !b || a < data.today || a > b)
+          return note(results, "Choose valid rental dates.");
+        for (const c of data.cars.filter(
+          (c) =>
+            !c.mine &&
+            c.windows.some(([x, y]) => x <= a && b <= y) &&
+            !c.busy.some(([x, y]) => x <= b && y >= a),
+        )) {
+          const box = describe(c, results);
+          add(box, quote(a, b, c.rate));
+          button(
+            box,
+            "Request reservation",
+            () =>
+              run("bookings", "request", {
+                id: c.id,
+                revision: c.revision,
+                start: a,
+                end: b,
+              }),
+            true,
+          );
+          note(box, "The owner must confirm your request.");
+        }
+        if (!results.children.length) {
+          add(results, "No cars available for these dates.");
+          for (const c of data.cars.filter((c) => !c.mine))
+            describe(c, results);
+          button(results, "List your car", () => edit(), true);
+        }
+      }
+      start.onchange = () => {
+        end.min = start.value;
+        if (end.value < start.value) end.value = start.value;
+        search();
+      };
+      end.onchange = search;
+      search();
+    }
+  }
+  function describe(c, parent = root) {
+    const box = part(parent, "div", "journey");
+    part(box, "small", "eyebrow", money(c.rate) + " / day");
+    part(box, "h3", "", c.model);
+    add(box, c.area + " · " + c.seats + " seats · " + c.gearbox);
+    note(box, "Schedule · " + c.windows.map(span).join(", "));
+    if (c.busy.length) note(box, "Reserved · " + c.busy.map(span).join(", "));
+    return box;
+  }
+  function edit(c) {
+    root.replaceChildren();
+    $("sheet").scrollTop = 0;
+    button(root, "← Back", render);
+    const form = part(root, "form", "journey");
+    part(form, "h3", "", c ? c.model : "List your car");
+    let model, area, seats, rate, gearbox;
+    if (!c) {
+      note(
+        form,
+        "Visible to signed-in members. List only cars you have permission to rent. Omit plate numbers and private addresses.",
+      );
+      model = input(form, "Make, model and year", "text", "", {
+        placeholder: "Toyota Vios 2024",
+        maxLength: 60,
+        minLength: 2,
+      });
+      area = input(form, "Pickup area", "text", "", {
+        placeholder: "Dahican, Mati",
+        maxLength: 60,
+        minLength: 2,
+      });
+      const label = part(form, "label", "", "Transmission");
+      gearbox = part(label, "select", "");
+      for (const name of ["Automatic", "Manual"])
+        gearbox.add(new Option(name, name));
+      seats = input(form, "Seats", "number", 5, { min: 2, max: 15 });
+      rate = input(form, "Daily rate (₱)", "number", "", {
+        min: 1,
+        max: 100000,
+      });
+    }
+    part(form, "h3", "", "Available dates");
+    note(form, "Add ranges in order. Keep confirmed dates in your schedule.");
+    const ranges = part(form, "div", "");
+    function range([a, b]) {
+      const row = part(ranges, "div", "");
+      const pair = part(row, "div", "rdates");
+      const first = input(pair, "From", "date", a);
+      const last = input(pair, "Through", "date", b, { min: a });
+      first.onchange = () => {
+        last.min = first.value;
+        if (last.value < first.value) last.value = first.value;
+      };
+      button(row, "Remove range", () => row.remove());
+    }
+    for (const r of c?.windows || [[data.today, data.today]]) range(r);
+    button(form, "+ Add dates", () => {
+      if (ranges.children.length < 12) range(["", ""]);
+    });
+    const submit = part(
+      form,
+      "button",
+      "primary",
+      c ? "Save schedule" : "Publish car",
+    );
+    submit.type = "submit";
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const windows = Array.from(ranges.children, (row) =>
+        Array.from(row.querySelectorAll("input"), (el) => el.value),
+      );
+      run("owner", "save", {
+        windows,
+        ...(c
+          ? { id: c.id, revision: c.revision }
+          : {
+              model: model.value,
+              area: area.value,
+              seats: +seats.value,
+              rate: +rate.value,
+              gearbox: gearbox.value,
+            }),
+      });
+    };
+  }
+  run(tab);
+}
