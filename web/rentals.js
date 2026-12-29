@@ -125,6 +125,8 @@ function openRentals(tab = "browse") {
     try {
       if (action !== "list") await fleetAPI("rentals", { action, ...fields });
       if (!active()) return;
+      if (action==='confirm') view='confirmed';
+      if (action==='apply' || action==='save') view='overview';
       tab = next;
       data = null;
       root.replaceChildren();
@@ -143,22 +145,66 @@ function openRentals(tab = "browse") {
       root.removeAttribute("aria-busy");
     }
   }
+  let view = 'overview', chosenDay = '';
+  const group = b => {
+    if (b.end < data.today || (b.state === 'pending' && b.start < data.today)) return 'history';
+    if (b.state === 'confirmed') return 'confirmed';
+    return ['pending','unavailable'].includes(b.state) ? 'requests' : 'history';
+  };
+  function dashboard() {
+    const mine = data.cars.filter(c => c.mine);
+    const hosted = data.bookings.filter(b => b.hosting);
+    const count = key => hosted.filter(b => group(b) === key).length;
+    if (!data.host && !mine.length) { view='overview'; return; }
+    const head = card();
+    part(head, 'small', 'eyebrow', 'RENTAL OWNER');
+    part(head, 'h3', '', data.host?.name || 'Owner dashboard');
+    note(head, mine.filter(c=>c.published && data.host?.state==='approved').length + ' public cars · ' + count('requests') + ' requests · ' + count('confirmed') + ' confirmed');
+    const tools = part(head, 'div', '');
+    tools.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:8px;margin-top:12px';
+    for (const [key, title] of [['overview','Overview'],['fleet','Fleet listings'],['calendar','Availability'],['requests','Requests'],['confirmed','Confirmed'],['history','History'],['profile','Business profile']]) {
+      const item = button(tools, title, () => {view=key;render();}, key===view);
+      item.setAttribute('aria-pressed', String(key===view));
+      item.style.cssText='min-width:0;white-space:normal;height:auto;min-height:44px;padding:8px';
+    }
+    if (view !== 'calendar') return;
+    const box = card();
+    if (!chosenDay || chosenDay<data.today) chosenDay=data.today;
+    const day = input(box, 'Availability calendar', 'date', chosenDay, {min:data.today});
+    day.onchange = () => {if(day.value && day.reportValidity()){chosenDay=day.value;render();}};
+    if (!mine.length) note(box, 'Add a car to see its schedule.');
+    for (const car of mine) {
+      const row=card();
+      const contains = ([a,b]) => a<=chosenDay && chosenDay<=b;
+      const status = car.busy.some(contains) ? 'Reserved' : data.host?.state!=='approved' ? 'Hidden' : !car.published ? 'Paused' : car.windows.some(contains) ? 'Available' : 'Outside schedule';
+      part(row,'h3','',car.model);
+      add(row,fmt(chosenDay)+' · '+status);
+      note(row,'Schedule · '+car.windows.map(span).join(', '));
+      if(car.busy.length) note(row,'Reserved · '+car.busy.map(span).join(', '));
+      if(data.host?.state==='approved') button(row,'Edit availability',()=>edit(car));
+    }
+  }
   function render() {
     refreshResults = null;
     root.replaceChildren();
     $("sheet").scrollTop = 0;
+    const ownerMode=tab==='owner';
+    const filtered=ownerMode && ['requests','confirmed','history'].includes(view);
+    if ($('heading')) $('heading').textContent=ownerMode?'Rental owner dashboard':'Car rentals';
     const nav = part(root, "div", "rnav");
     for (const [key, title] of [
       ["browse", "Find a car"],
       ["bookings", "Bookings"],
       ["owner", "My fleet"],
     ])
-      button(nav, title, () => run(key), tab === key);
+      button(nav, title, () => {view='overview';run(key);}, tab === key);
     note(
       root,
       "Mati City · Both dates count toward the daily rate. No payment is collected.",
     );
-    if (tab === "owner") {
+    if(ownerMode) dashboard();
+    if(ownerMode && view==='calendar') return;
+    if (ownerMode && !filtered) {
       const h=data.host;
       const summary=card();
       part(summary,"small","eyebrow",h ? h.kind==="company" ? "COMPANY" : "INDIVIDUAL OWNER" : "RENTAL OWNER");
@@ -172,8 +218,18 @@ function openRentals(tab = "browse") {
       } else {
         note(summary,({pending:"Pending Super Admin review. Your cars stay hidden until approved.",rejected:"Application declined. Check your details and resubmit.",suspended:"Listing access suspended. Contact MatiWheels support."})[h?.state] || "Companies and individual owners need Super Admin approval before listing cars.");
       }
-      if(h) button(summary,"Booking requests ("+pending+")",()=>run("bookings"));
+      if(h) button(summary,"Booking requests ("+pending+")",()=>{view="requests";render();});
       if(h?.state!=="suspended")button(summary,h?"Edit public profile":"Apply as an owner",application,!h);
+      if(view==='profile') return;
+      if(view==='overview' && h && data.cars.some(c=>c.mine)) {
+        const upcoming=data.bookings.filter(b=>b.hosting && group(b)==='confirmed').sort((a,b)=>a.start.localeCompare(b.start));
+        if(upcoming.length) {
+          const next=card();
+          part(next,'h3','','Next reservation');
+          add(next,upcoming[0].model+' · '+span([upcoming[0].start,upcoming[0].end]));
+          button(next,'View confirmed',()=>{view='confirmed';render();});
+        }
+      }
       for (const c of data.cars.filter((c) => c.mine)) {
         const box = describe(c);
         note(box, h?.state!=="approved" ? "Hidden until approval" : c.published ? "Published" : "Paused");
@@ -190,13 +246,14 @@ function openRentals(tab = "browse") {
         root,
         "Check Bookings to respond to requests. Pausing keeps confirmed reservations.",
       );
-    } else if (tab === "bookings") {
-      if (!data.bookings.length)
+    } else if (tab === "bookings" || filtered) {
+      const bookings=filtered ? data.bookings.filter(b=>b.hosting && group(b)===view) : data.bookings;
+      if (!bookings.length)
         add(
           card(),
-          "No requests yet. Your rentals and requests for your cars will appear here.",
+          filtered ? "No matching reservations." : "No requests yet. Your rentals and requests for your cars will appear here.",
         );
-      for (const b of data.bookings) {
+      for (const b of bookings) {
         const box = card();
         const state =
           b.state === "pending" && b.start < data.today
@@ -456,4 +513,52 @@ function openRentals(tab = "browse") {
     };
   }
   run(tab);
+}
+
+// Rental ownership is an approved profile on the existing account. Keep
+// authentication, verification and active-trip handling in the shared portal.
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('DOMContentLoaded', () => {
+    const role = document.getElementById('accountRole');
+    const intro = document.getElementById('signupIntro');
+    if (!role || !intro || document.documentElement.dataset.role === 'driver') return;
+    const owner = typeof rentalIntent === 'string' && rentalIntent === 'owner';
+    const link = document.createElement('a');
+    link.href = owner ? '/?signup=1' : '/?signup=1&rentals=owner';
+    link.textContent = owner ? 'Register for rides instead' : 'Register as a rental owner';
+    link.style.cssText = 'display:block;padding:10px 0;font-weight:600;color:inherit;text-decoration:underline';
+    if (!owner) {
+      if (typeof rentalIntent === 'undefined' || !rentalIntent) $('roleBox').after(link);
+      const syncLink = () => { link.style.display = mode === 'signup' ? 'block' : 'none'; };
+      new MutationObserver(syncLink).observe($('newFields'), {attributes:true, attributeFilter:['hidden']});
+      syncLink();
+      return;
+    }
+    // Keep the owner's entry point on refresh, even after signup clears the query.
+    if (!location.search && !location.hash) history.replaceState(null, '', location.pathname + '?rentals=owner' + (mode==='signup'?'&signup=1':''));
+    const title = $('accountTitle'), submit = $('enter');
+    const label = $('auth').querySelector('.loginRole');
+    const set = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
+    function paintOwner() {
+      if (mode === 'link') return;
+      const signup = mode === 'signup';
+      set(label, 'Rental owner');
+      if (!signup) {
+        if (title.textContent === 'Sign in' || title.textContent === 'Sign in for car rentals') set(title, 'Rental owner sign in');
+        return;
+      }
+      $('roleBox').hidden = true;
+      // Preserve the standard privacy and account disclosures.
+      set(title, 'Register as a rental owner');
+      set(intro, 'Create your MatiWheels account, then apply as an individual or company. Already a member? Sign in below.');
+      set(submit, 'Create rental owner account');
+      const display = $('display');
+      if (display) display.placeholder = 'Your name';
+    }
+    $('newFields').append(link);
+    const updates = new MutationObserver(paintOwner);
+    for (const el of [title, submit, intro]) updates.observe(el, {childList:true});
+    updates.observe($('newFields'), {attributes:true, attributeFilter:['hidden']});
+    paintOwner();
+  }, {once:true});
 }
