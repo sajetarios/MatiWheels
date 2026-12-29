@@ -647,18 +647,36 @@ def exercise_owner_dashboard(browser, engine, origin):
         assert abs(box['height']-box['width'])<2 and box['width']>=20, box
         assert panel.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
         panel.evaluate('el=>el.scrollTop=el.scrollHeight')
-        for title in ('Submit for review','Back'):
+        for title in ('Review profile','Back'):
             target=form.get_by_role('button',name=title,exact=True)
             target.click(trial=True)
             bounds=target.bounding_box()
             assert bounds['y']+bounds['height']<=height-5, bounds
     page.set_viewport_size(dict(width=390,height=844))
-    go('Submit for review')
+    go('Review profile')
     assert page.evaluate('applications.length')==0
+    expect(consent).to_be_visible()
     consent.check()
+    go('Review profile')
+    expect(form.locator('section')).to_contain_text('Local cars Daily pickup')
+    assert page.evaluate('applications.length')==0
+    go('Edit')
+    expect(form.get_by_label('Public display name')).to_have_value('Mati Test')
+    expect(consent).to_be_checked()
+    go('Review profile')
+    for width,height in [(320,568),(390,844),(430,932),(844,390)]:
+        page.set_viewport_size(dict(width=width,height=height))
+        assert panel.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        for title in ('Submit for review','Edit'):
+            form.get_by_role('button',name=title,exact=True).click(trial=True)
     go('Submit for review')
-    expect(panel).to_contain_text('Pending Super Admin review')
+    expect(panel).to_contain_text('Application received')
     assert page.evaluate('applications')==[dict(action='apply',kind='individual',name='Mati Test',area='Dahican',description='Local cars Daily pickup',publicConsent=True,revision=0)]
+    page.evaluate("applications[0].state='approved'; fleetAPI=async()=>({today:'2099-01-01',cars:[],bookings:[],host:applications[0]})")
+    go('Check status')
+    expect(panel.get_by_role('button',name='Availability',exact=True)).to_have_count(0)
+    go('+ Add your first car')
+    expect(panel.locator('.vehicleForm')).to_be_visible()
     page.close()
     print(engine, 'rental owner screens passed', flush=True)
 
