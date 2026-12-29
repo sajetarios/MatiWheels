@@ -1252,7 +1252,14 @@ async function run(op = tab === "Routing & usage" && latestData ? "routingUsage"
     const refreshRoutingView = isRead && tab === "Routing & usage" && data.routingUsage;
     if ((presenceOnly || requestMain !== main) && !focusNext && !refreshRoutingView) updatePresence(data);
     else { draw(data, isRead); restoreFocus(); }
-    if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>focusAdmin(({safety:"Safety",finance:"Revenue",incident:"Accounts",service:"Routing & usage"})[a.kind]||"Drivers",a.target));
+    if(data.alertsAvailable)window.mwAlerts?.mount("admin",key,$("#lock"),a=>{
+      if(["rentalApplication","rentalVehicle"].includes(a.kind)){
+        rentalFocus=a.target;
+        selectTab("Rental owners");
+        return;
+      }
+      focusAdmin(({safety:"Safety",finance:"Revenue",incident:"Accounts",service:"Routing & usage"})[a.kind]||"Drivers",a.target);
+    });
     readSucceeded = op === "list";
     if (presenceOnly) return data;
     if (reviewDecision) {
@@ -3330,8 +3337,20 @@ else sessionChecked();
 
 addEventListener("pageshow",event=>{if(event.persisted)refreshVisible()});
 
+let rentalFocus=null;
 let refreshRentals=null;
 function mountRentalOwners(host){
+  const target=rentalFocus;
+  rentalFocus=null;
+  let focused=false;
+  function focusRecord(card,id){
+    if(!target || id!==target || focused)return;
+    focused=true;
+    card.tabIndex=-1;
+    card.style.outline="2px solid #b5d94c";
+    card.focus({preventScroll:true});
+    card.scrollIntoView({block:"center"});
+  }
   let busy=false;
   async function load(decision){
     if(busy||!host.isConnected)return;
@@ -3367,6 +3386,7 @@ function mountRentalOwners(host){
       for(const h of hosts){
         const card=el(host,"article","","adminRecord");
         el(card,"h3",h.name);
+        focusRecord(card,h.owner);
         el(card,"strong",h.kind+" · "+h.state+" · "+h.cars+" cars");
         el(card,"p",h.area+" · "+h.description);
         el(card,"small","Account: "+h.accountName+" · "+h.owner);
@@ -3389,6 +3409,7 @@ function mountRentalOwners(host){
           el(card,'p',car.model+' · Vehicle details unavailable. Reload before reviewing.');
           continue;
         }
+        focusRecord(card,car.id);
         el(card,"h3",[info.brand,car.model,info.year,car.review].filter(Boolean).join(" · "));
         el(card,"p",[car.name,car.area,car.plate,car.gearbox,car.seats+" seats","₱"+car.rate+"/day"].filter(Boolean).join(" · "));
         el(card,"p",[info.description,info.features,info.policy,info.mode,info.color,info.fuel].filter(Boolean).join(" · "));
