@@ -227,8 +227,10 @@ function openRentals(tab = "browse") {
     root.replaceChildren();
     $("sheet").scrollTop = 0;
     const ownerMode=tab==='owner';
+    const onboarding=ownerMode && !data.cars.some(c=>c.mine) && !data.bookings.some(b=>b.hosting);
+    if(onboarding) view='overview';
     const filtered=ownerMode && ['requests','confirmed','history'].includes(view);
-    if ($('heading')) $('heading').textContent=ownerMode?'Rental owner dashboard':'Car rentals';
+    if ($('heading')) $('heading').textContent=onboarding && !data.host ? 'Rental owner registration' : ownerMode?'Rental owner dashboard':'Car rentals';
     const nav = part(root, "div", "rnav");
     for (const [key, title] of [
       ["browse", "Find a car"],
@@ -236,11 +238,11 @@ function openRentals(tab = "browse") {
       ["owner", "My fleet"],
     ])
       button(nav, title, () => {view='overview';run(key);}, tab === key);
-    note(
+    if(!ownerMode) note(
       root,
       "Mati City · Both dates count toward the daily rate. No payment is collected.",
     );
-    if(ownerMode) dashboard();
+    if(ownerMode && !onboarding) dashboard();
     if(ownerMode && view==='calendar') return;
     if (ownerMode && !filtered) {
       const h=data.host;
@@ -249,15 +251,25 @@ function openRentals(tab = "browse") {
       part(summary,"h3","",h?.name || "List your car or fleet");
       const pending=data.bookings.filter(b=>b.hosting && b.state==="pending" && b.start>=data.today).length;
       if(h) note(summary,h.area+" · "+h.description);
+      if(onboarding && h?.state!=='suspended') {
+        const approved=h?.state==='approved';
+        const step=part(summary,'strong','rentalBrand',approved?'3 of 3 · Add your first car':h?.state==='pending'?'2 of 3 · Under review':'1 of 3 · Public profile');
+        step.setAttribute('role','status');
+        if(approved) note(summary,'Your profile is approved. Prepare vehicle photos, pricing and available dates. Your car goes public after vehicle approval.');
+      }
       if(h?.state==="approved"){
         const cars=data.cars.filter(c=>c.mine);
-        note(summary,"Approved · "+cars.filter(c=>c.published).length+" published · "+cars.filter(c=>!c.published).length+" paused");
-        button(summary,"+ Add car",()=>edit(),true);
+        if(!onboarding) note(summary,"Approved · "+cars.filter(c=>c.published).length+" published · "+cars.filter(c=>!c.published).length+" paused");
+        button(summary,onboarding?"+ Add your first car":"+ Add car",()=>edit(),true);
       } else {
-        note(summary,({pending:"Pending Super Admin review. Your cars stay hidden until approved.",rejected:"Application declined. Check your details and resubmit.",suspended:"Listing access suspended. Contact MatiWheels support."})[h?.state] || "Companies and individual owners need Super Admin approval before listing cars.");
+        note(summary,({pending:"Application received. Check back here for Super Admin approval before adding a car.",rejected:"Application declined. Check your details and resubmit.",suspended:"Listing access suspended. Contact MatiWheels support."})[h?.state] || "Companies and individual owners need Super Admin approval before listing cars.");
       }
-      if(h) button(summary,"Booking requests ("+pending+")",()=>{view="requests";render();});
+      if(h && !onboarding) button(summary,"Booking requests ("+pending+")",()=>{view="requests";render();});
       if(h?.state!=="suspended")button(summary,h?"Edit public profile":"Apply as an owner",application,!h);
+      if(onboarding) {
+        if(h?.state==='pending') button(summary,'Check status',()=>run('owner'));
+        return;
+      }
       if(view==='profile') return;
       if(view==='overview' && h && data.cars.some(c=>c.mine)) {
         const upcoming=data.bookings.filter(b=>b.hosting && group(b)==='confirmed').sort((a,b)=>a.start.localeCompare(b.start));
@@ -618,7 +630,7 @@ function openRentals(tab = "browse") {
 
       #sheet .ownerApplication:focus-within:has(:is(input[type=text],textarea):focus) .actions{position:static}
     `);
-    part(form,'p','intro',h ? 'Submitting changes hides your cars until a Super Admin approves the updated profile.' : 'Set up your public profile. Once a Super Admin approves it, you can publish your cars.');
+    part(form,'p','intro',h ? 'Submitting changes hides your cars until a Super Admin approves the updated profile.' : 'Step 1 of 3 · Create your public profile. After Super Admin review, you can add your first car.');
     const types = part(form,'fieldset','');
     part(types,'legend','','Owner type');
     const choices = part(types,'div','choices');
@@ -673,9 +685,36 @@ function openRentals(tab = "browse") {
     const consent = part(label,'input','');
     Object.assign(consent,{type:'checkbox',required:true});
     part(label,'span','','After approval, show my profile, published cars, pickup areas and daily rates on the MatiWheels website and app.');
+    const preview=part(form,'section','journey');
+    preview.hidden=true;
     const actions=part(form,'div','actions');
-    button(actions,'Back',()=>run('owner'));
-    const send=part(actions,'button','primary','Submit for review');
+    const back=button(actions,'Back',()=>{
+      if(preview.hidden) return run('owner');
+      review(false);
+    });
+    const send=part(actions,'button','primary','Review profile');
+    function review(show) {
+      for(const item of form.children) {
+        if(item===preview || item===actions || item.tagName==='STYLE') continue;
+        item.style.display=show?'none':'';
+      }
+      preview.hidden=!show;
+      preview.style.display=show?'block':'none';
+      back.textContent=show?'Edit':'Back';
+      send.textContent=show?'Submit for review':'Review profile';
+      if(show){
+        preview.replaceChildren();
+        preview.style.overflowWrap='anywhere';
+        part(preview,'small','eyebrow',kind()==='company'?'COMPANY':'INDIVIDUAL OWNER');
+        part(preview,'h3','',name.value.trim());
+        part(preview,'p','',area.value.trim());
+        part(preview,'p','',description.value.trim());
+        note(preview,h?'Submitting hides your cars until your updated profile is approved.':'After approval, renters can see this profile alongside your published cars.');
+      }
+      dialog.scrollTop=0;
+      (show?back:name).focus();
+    }
+    preview.style.display='none';
     send.type='submit';
     const fields = [name,area,description];
     for (const field of fields) field.oninput=()=>{field.setCustomValidity('');count();};
@@ -688,6 +727,7 @@ function openRentals(tab = "browse") {
         field.setCustomValidity(value.length<2?'Enter at least two characters.':/[<>\x00-\x1f]/.test(value)?'Remove angle brackets or special characters.':'');
         if(!field.reportValidity()) return;
       }
+      if(preview.hidden) return review(true);
       send.disabled=true;
       send.textContent='Submitting…';
       try {
