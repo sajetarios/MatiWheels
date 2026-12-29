@@ -278,7 +278,12 @@ window.mwVectorMap = (() => {
    const c=leaflet.getCenter(),drive=!!(s.drive&&s.position)
    // Fall back to the existing OpenFreeMap style beyond the local archive.
    const focus=drive?s.position:[c.lat,c.lng]
-   if(!isTomTom && typeof styleUrl==='object' && (leaflet.getZoom()<11 ||
+   // A valid center tile alone can leave streets cut off at the archive edge.
+   // Check the whole flat viewport before handing the preview to WebGL.
+   const bounds=preview&&typeof styleUrl==='object'&&leaflet.getBounds()
+   const clipped=bounds&&(bounds.getSouth()<6.84||bounds.getNorth()>7.05||
+      bounds.getWest()<126.09||bounds.getEast()>126.39)
+   if(!isTomTom && typeof styleUrl==='object' && (clipped || leaflet.getZoom()<11 ||
       focus[0]<6.85 || focus[0]>7.04 || focus[1]<126.10 || focus[1]>126.38)) {
     fail(Error('Outside local archive'));return
    }

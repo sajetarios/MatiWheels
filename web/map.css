@@ -128,7 +128,7 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 
 @media(max-width:470px){
  .mw-navigation .mw-navfooter{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:5px}
- .mw-navigation .mw-trip-summary{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:2px 1px}
+ .mw-navigation .mw-trip-summary{grid-column:1/-1;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:3px 8px;padding:2px 1px}
  .mw-guide .mw-navstatus{flex:none;margin:0}
  .mw-guide .mw-primary-actions{grid-column:1}
  .mw-guide .mw-start{width:100%!important}
@@ -372,7 +372,7 @@ html[data-role=driver] #app:not([data-stage="0"]) .mw-driver-ready{display:none}
 /* Route progress bar, GPS quality indicator, arrival highlight, and Day/Night modes. */
 .mw-navigation .mw-progress{position:absolute;top:0;left:0;right:0;height:3px;background:#263244;overflow:hidden;margin:0;pointer-events:none}
 .mw-navigation .mw-progress-fill{height:100%;width:0;background:linear-gradient(90deg,#22c55e,#b5d94c);transition:width .25s ease-out}
-.mw-navigation .mw-status-row{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;min-width:0}
+.mw-navigation .mw-status-row{display:flex;align-items:center;gap:3px 6px;flex-wrap:wrap;min-width:0}
 .mw-navigation .mw-gps-quality{display:inline-flex;align-items:center;gap:4px;font:650 10.5px/1.2 system-ui;color:#b9d4c4;white-space:nowrap}
 .mw-navigation .mw-gps-quality::before{content:"";width:7px;height:7px;border-radius:50%;background:#64748b;flex:none}
 .mw-navigation .mw-gps-quality[data-level=strong]::before{background:#22c55e}

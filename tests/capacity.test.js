@@ -93,7 +93,7 @@ test("A reconnect only refreshes the visible session, never replays a write", ()
     token: "synthetic", window: {mwAuthReady: true}, passengerReady: true,
     t: {trip: {s: 3}}, editingApplication: false, call: op => calls.push(op)
   };
-  const start = source.indexOf("function refreshSession()");
+  const start = source.indexOf("function refreshSession(");
   const refresh = runInNewContext("(" + source.slice(start, source.indexOf("\n}", start)+2) + ")", state);
   refresh();
   state.navigator.onLine = true;

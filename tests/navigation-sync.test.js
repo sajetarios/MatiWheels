@@ -76,3 +76,18 @@ test('an aborted route request is not sent after its GPS upload completes',async
  await assert.rejects(routing,/Trip changed/);
  assert.deepEqual(f.events.map(x=>x.op),['liveFix']);
 });
+
+test('only precise moving fixes use the shorter GPS interval',async()=>{
+ const f=fixture(),s=f.session;
+ s.last=f.now-2200;
+ s.fix.accuracy=30;
+ assert.equal(await f.run.stream(s),false);
+ s.fix.accuracy=5;
+ const sending=f.run.stream(s);
+ assert.equal(f.events.length,1);
+ s.fix={...s.fix,accuracy:9,time:f.now+1};
+ f.pending.shift().resolve({acceptedAt:f.now});
+ await sending;
+ assert.match(f.context.liveMsg,/±9 m/);
+ assert.equal(s.sent,f.now);
+});
