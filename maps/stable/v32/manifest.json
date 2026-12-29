@@ -1,0 +1,34 @@
+{
+  "revision": 32,
+  "worker": "181786ed",
+  "roles": {
+    "passenger": {
+      "streets.js": {
+        "url": "/mw-map-hotfix-f6de26b/coast7/static/35121c5fe406f6027d9688fc/streets.js?passengerDark=18&matiView=32",
+        "sha256": "8c2454f07ca6813c84f74d53edcafaf071beb3a0bf05c6cebf56fe32653a800c"
+      },
+      "vector-map.js": {
+        "url": "/mw-map-hotfix-f6de26b/night-7/static/a2a907edba385733bc113acf/vector-map.js?passengerDark=18&city=1&matiView=32",
+        "sha256": "4076e797680dc8701568aa3f3ce08ee1e068d0257195be00e5f92a8cfa4139fe"
+      }
+    },
+    "driver": {
+      "streets.js": {
+        "url": "/mw-map-hotfix-f6de26b/night-driver-10/static/35121c5fe406f6027d9688fc/streets.js?driverCamera=11&matiView=32",
+        "sha256": "855a3a89e07979414681fb14eb443abf9e7937ddac4061a107917076e8ea7da8"
+      },
+      "vector-map.js": {
+        "url": "/mw-map-hotfix-f6de26b/night-driver-10/static/a2a907edba385733bc113acf/vector-map.js?driverContext=16&city=1&matiView=32",
+        "sha256": "1d8a3ed2acaaef16ec13dd4a6a1fd2e50f15035b3ecea824401045d6abb7eff7"
+      }
+    }
+  },
+  "dependencies": {
+    "streets.js": "35121c5fe406f6027d9688fc09eae59688de17e500791e83826295c81aa69ee2",
+    "vector-map.js": "a2a907edba385733bc113acf820cb39d4838e0a795bb6854c2367f9d52855377",
+    "leaf.js": "db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a",
+    "leaf.css": "e9f2e2144a39349b3fd0b466e78c448772729f42c1f9bf2ca09df6c2f1e70d18",
+    "coverage.js": "24e788920106cf784505daf8537c9925a6b6fc9142fbdcc7b6c1fe0b68b7ecdf",
+    "map.css": "5a44fe7ac544484fc6dbe27907d1f64ec6a12b0054a4ace1355c27aa359943e4"
+  }
+}
