@@ -146,16 +146,21 @@ let refreshRecovery = null;
 async function adminRequest(op, fields = {}) {
   const session = key;
   if (!session) throw Error("Admin console is locked.");
-  const res = await fetch("/admin/placements", {
+  const rentalSession = privateConsole && (op === "rentalHosts" || op === "rentalReview");
+  const res = await fetch(rentalSession ? "/session" : "/admin/placements", {
     method: "POST",
+    ...(rentalSession ? {credentials:"same-origin", redirect:"manual", cache:"no-store", referrerPolicy:"same-origin"} : {}),
     headers: {
       "Content-Type": "application/json",
-      Authorization: "Bearer " + session,
+      ...(rentalSession ? {} : {Authorization: "Bearer " + session}),
       "X-MW-Browser": location.protocol === "https:" ? "1" : "0",
     },
-    body: JSON.stringify({ op, ...fields }),
+    body: JSON.stringify({ op, ...fields, ...(rentalSession ? {sessionProof:session} : {}) }),
     signal: AbortSignal.timeout(12000),
   });
+  if (rentalSession && (res.type === "opaqueredirect" || res.headers.get("content-type")?.includes("text/html"))) {
+    throw Error("Refresh this page and sign in to Super Admin again.");
+  }
   const data = await res.json().catch(() => ({}));
   if (key !== session) throw Error("Session changed.");
   if (res.status === 403 && op !== "recoveryApprove") closeConsole();
