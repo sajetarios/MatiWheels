@@ -580,3 +580,47 @@ function drawRidePanel(ctx, vehicles, index, phase) {
     }).observe(root);
   }).catch(()=>{}); // Keep the static sedan if a file is unavailable.
 })();
+
+async function rentalDirectory(list){
+  try{
+    const response=await fetch("/api/rental-directory",{credentials:"omit",cache:"no-store"});
+    if(!response.ok)throw Error();
+    const {hosts}=await response.json();
+    list.replaceChildren();
+    if(!hosts.length){list.textContent="No approved fleets have cars listed yet.";return;}
+    function line(parent,tag,text){
+      const el=document.createElement(tag);
+      el.textContent=text;
+      parent.append(el);
+      return el;
+    }
+    const filter=line(list,"input","");
+    filter.type="search";
+    filter.placeholder="Search by company, car or pickup area";
+    filter.setAttribute("aria-label",filter.placeholder);
+    const groups=line(list,"div","");
+    function draw(){
+      const query=filter.value.trim().toLowerCase();
+      groups.replaceChildren();
+      for(const h of hosts){
+        const cars=h.cars.filter(c=>[h.name,h.area,c.model,c.pickup,c.gearbox].join(" ").toLowerCase().includes(query));
+        if(!cars.length)continue;
+        const group=line(groups,"details","");
+        group.open=!!query;
+        line(group,"summary",h.name+" · "+cars.length+(cars.length===1?" car":" cars"));
+        line(group,"p",(h.kind==="company"?"Company":"Independent owner")+" · "+h.area+" · "+h.description);
+        for(const c of cars){
+          const row=line(group,"article","");
+          line(row,"strong",c.model+" · ₱"+c.rate.toLocaleString("en-PH")+"/day");
+          line(row,"div",c.seats+" seats · "+c.gearbox+" · "+c.pickup);
+        }
+        line(group,"a","Check dates in MatiWheels ↗").href="https://app.matiwheels.com/?rentals=browse";
+      }
+      if(!groups.children.length)groups.textContent="No matching cars. Try a different name or area.";
+    }
+    filter.oninput=draw;
+    draw();
+  }catch{list.textContent="The directory is unavailable. Open Find a car to check listings in the app.";}
+}
+const fleetList=document.getElementById("fleetList");
+if(fleetList)rentalDirectory(fleetList);

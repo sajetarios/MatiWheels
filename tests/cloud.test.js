@@ -209,7 +209,27 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
   };
   await t.test("car rentals check owner permissions and serialize overlapping approvals",async()=>{
     const car={model:"Test car",area:"Mati",seats:5,gearbox:"Automatic",rate:1500,windows:[["2099-01-01","2099-01-10"]]};
+    await d("rentals",{action:"save",...car},409);
+    const application={action:"apply",kind:"company",name:"Test Rentals",description:"Family cars",area:"Mati",publicConsent:true,revision:0};
+    await d("rentals",{...application,publicConsent:false},409);
+    await d("rentals",application);
+    await d("rentals",{action:"save",...car},409);
+    const reviewToken=(await api(bindings.MW_ADMIN_KEY,"admin","unlock")).token;
+    const review=(op,fields,status)=>api(reviewToken,"admin",op,fields,status);
+    const {hosts:[host]}=await review("rentalHosts");
+    assert.equal(host.state,"pending");
+    const approveHost={owner:host.owner,revision:host.revision,from:"pending",state:"approved"};
+    await review("rentalReview",approveHost);
+    await review("rentalReview",approveHost,409);
     await d("rentals",{action:"save",...car});
+    assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars[0].hostName,"Test Rentals");
+    await review("rentalReview",{owner:host.owner,revision:2,from:"approved",state:"suspended"});
+    assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars.length,0);
+    await d("rentals",{...application,revision:3},409);
+    await review("rentalReview",{owner:host.owner,revision:3,from:"suspended",state:"approved"});
+    await api(other,passenger,"rentals",{...application,kind:"individual",name:"Test individual"});
+    await api(other,passenger,"rentals",{action:"save",...car},409);
+    await review("lock");
     const {cars:[{id,revision}]}=await d("rentals",{action:"list"});
     const request={id,revision,action:"request",start:"2099-01-02",end:"2099-01-04"};
     await d("rentals",request,409);

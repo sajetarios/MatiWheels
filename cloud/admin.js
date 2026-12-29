@@ -567,7 +567,7 @@ function mountAccountRecovery(host) {
 }
 
 const adminSections = [
-  ["Operations", [["Overview", "Overview"], ["Accounts", "Accounts"], ["Account Recovery", "Account recovery"], ["Drivers", "Drivers"], ["Rides", "Live rides"]]],
+  ["Operations", [["Overview", "Overview"], ["Accounts", "Accounts"], ["Account Recovery", "Account recovery"], ["Drivers", "Drivers"], ["Rental owners", "Rental owners"], ["Rides", "Live rides"]]],
   ["Safety", [["Safety", "Safety & SOS"], ["Compliance", "Compliance"]]],
   ["Money & pricing", [["Wallet", "Test credits"], ["Revenue", "Revenue"], ["Sponsored", "Driver advertising"], ["Fares & tariffs", "Fares & tariffs"]]],
   ["System", [["Coverage", "Service area"], ["Routing & usage", "Service status"], ["Activity", "Activity log"], ["Simulation", "Ride simulator"]]],
@@ -901,7 +901,7 @@ function refreshVisible() {
   updateRoutingFreshness();
   if (!key || document.hidden || form.style.display !== "none") return;
   // This local preview has no live account data and must not reset inputs during polling.
-  if (tab==="Coverage" || tab==="Safety" || tab==="Compliance" || tab==="Account Recovery" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
+  if (tab==="Rental owners" || tab==="Coverage" || tab==="Safety" || tab==="Compliance" || tab==="Account Recovery" || tab === "Revenue" || tab === "Fares & tariffs" || tab === "Simulation") return;
   // Refresh presence even during driver review without replacing the open form.
   if (["Drivers", "Sponsored", "Accounts", "Rides", "Wallet", "Activity"].includes(tab)) {
     if (main.querySelector("details[open]") || main.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")) {
@@ -2069,6 +2069,7 @@ function draw(data, preserveInputs = true) {
   const actions = el(toolbar, "div", "", "adminActions");
   const refresh = button(actions, "Refresh", () => {
     if(tab==="Safety" || tab==="Compliance")return refreshSafety?.();
+    if(tab==="Rental owners")return refreshRentals?.();
     if(tab==="Account Recovery")return refreshRecovery?.();
     if (tab === "Revenue") {
       if (main.querySelector(".revPanel[aria-busy=true]")) return;
@@ -2115,6 +2116,7 @@ function draw(data, preserveInputs = true) {
   } else button(sessionActions, "Sign out of all portals", () => portalSessions.endAll("admin",key,closeConsole));
   refreshSafety=null;
   refreshRecovery=null;
+  refreshRentals=null;
   if(tab!=="Safety"){
     const notice=button(main,"",()=>selectTab("Safety"));
     notice.className="safetyNotice";
@@ -2126,6 +2128,7 @@ function draw(data, preserveInputs = true) {
     mountSafety(el(main,"section","","overviewPanel"),tab==="Compliance");
     return;
   }
+  if(tab==="Rental owners"){ mountRentalOwners(el(main,"section","","overviewPanel"));return; }
   if(tab==="Account Recovery"){
     mountAccountRecovery(el(main,"section","","overviewPanel"));
     return;
@@ -3321,3 +3324,41 @@ if (key) run().finally(sessionChecked);
 else sessionChecked();
 
 addEventListener("pageshow",event=>{if(event.persisted)refreshVisible()});
+
+let refreshRentals=null;
+function mountRentalOwners(host){
+  let busy=false;
+  async function load(decision){
+    if(busy||!host.isConnected)return;
+    busy=true;
+    host.replaceChildren();
+    el(host,"h2","Rental owners");
+    const status=el(host,"p","Loading applications…","adminSync");
+    try{
+      if(decision)await adminRequest("rentalReview",decision);
+      const {hosts}=await adminRequest("rentalHosts");
+      if(!host.isConnected)return;
+      status.textContent=hosts.filter(h=>h.state==="pending").length+" pending · "+hosts.length+" total";
+      el(host,"p","Check the owner’s identity, right to list vehicles and public profile before approval. Approval makes published cars visible on the website and in the app.","adminHelp");
+      for(const h of hosts){
+        const card=el(host,"article","","adminRecord");
+        el(card,"h3",h.name);
+        el(card,"strong",h.kind+" · "+h.state+" · "+h.cars+" cars");
+        el(card,"p",h.area+" · "+h.description);
+        el(card,"small","Account: "+h.accountName+" · "+h.owner);
+        const actions=el(card,"div","","adminActions");
+        function action(label,state){
+          button(actions,label,()=>{
+            if(confirm(label+" — "+h.name+"?"))load({owner:h.owner,revision:h.revision,from:h.state,state});
+          },state==="approved");
+        }
+        if(h.state==="pending"){action("Approve","approved");action("Reject","rejected");}
+        if(h.state==="approved")action("Suspend listings","suspended");
+        if(h.state==="suspended")action("Reinstate","approved");
+      }
+    }catch(error){status.textContent=error.message;button(host,"Reload applications",()=>load());}
+    finally{busy=false;}
+  }
+  refreshRentals=()=>load();
+  load();
+}

@@ -2364,6 +2364,14 @@ function renderExtras(s,edit,tr){
   if(i===3){if(t.service)serviceWallet(body);return walletPage(body)}
   return driverEarningsPage(body)
  })
+ if(!t.trip){
+  const dock=$('dock'), entry=document.createElement('button')
+  entry.type='button'
+  entry.id='rentalTab'
+  entry.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-5-5 3-3m0 6 3-3"/></svg>Rentals'
+  entry.onclick=()=>openRentals('home')
+  dock.insertBefore(entry,dock.lastElementChild)
+ }
 }
 $('saveRoute').onclick=()=>{
  const r=selection()

@@ -40,6 +40,19 @@ export default {
  async fetch(request,env,ctx) {
   const url=new URL(request.url);
   if(url.pathname==='/admin'||url.pathname.startsWith('/admin/'))return serveOwner(request,url);
+  if(url.pathname==='/api/rental-directory'){
+   if(request.method!=='GET')return new Response(null,{status:405,headers});
+   try{
+    const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    const result=await env.FARE_SOURCE.prepare(`SELECT h.name,h.kind,h.area,h.description,
+     json_group_array(json_object('model',c.model,'seats',c.seats,'gearbox',c.gearbox,'pickup',c.area,'rate',c.rate)) cars
+     FROM rental_hosts h JOIN accounts a ON a.id=h.owner JOIN rental_cars c ON c.owner=h.owner
+     WHERE h.state='approved' AND c.published=1 AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
+     AND json_extract(c.windows,'$[#-1][1]')>=? GROUP BY h.owner ORDER BY h.name COLLATE NOCASE`).bind(today).all();
+    if(!result.success)throw Error();
+    return Response.json({hosts:result.results.map(h=>({...h,cars:JSON.parse(h.cars)}))},{headers});
+   }catch{return Response.json({error:"Directory unavailable"},{status:503,headers});}
+  }
   if(url.pathname!=='/api/fare-rates')return env.ASSETS.fetch(request);
   if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}});
   if(url.search)return new Response(null,{status:400,headers});

@@ -29,7 +29,8 @@ function openRentals(tab = "browse") {
       const next = await fleetAPI("rentals", { action: "list" });
       if (!active() || version !== epoch) return;
       root.querySelector(".syncWarning")?.remove();
-      const changed =
+      const hostChanged = JSON.stringify(next.host)!==JSON.stringify(data.host);
+      const changed = hostChanged || (tab==="owner" && JSON.stringify(next.bookings)!==JSON.stringify(data.bookings)) ||
         next.today !== data.today ||
         JSON.stringify(tab === "bookings" ? next.bookings : next.cars) !==
           JSON.stringify(tab === "bookings" ? data.bookings : data.cars);
@@ -124,6 +125,7 @@ function openRentals(tab = "browse") {
       root.replaceChildren();
       note(root, "Checking availability…");
       data = await fleetAPI("rentals", { action: "list" });
+      if (tab==="home") tab=data.host || data.cars.some(c=>c.mine) ? "owner" : "browse";
       if (active()) render();
     } catch (e) {
       if (!active()) return;
@@ -144,7 +146,7 @@ function openRentals(tab = "browse") {
     for (const [key, title] of [
       ["browse", "Find a car"],
       ["bookings", "Bookings"],
-      ["owner", "My cars"],
+      ["owner", "My fleet"],
     ])
       button(nav, title, () => run(key), tab === key);
     note(
@@ -152,12 +154,26 @@ function openRentals(tab = "browse") {
       "Mati City · Both dates count toward the daily rate. No payment is collected.",
     );
     if (tab === "owner") {
-      button(root, "+ List your car", () => edit(), true);
+      const h=data.host;
+      const summary=card();
+      part(summary,"small","eyebrow",h ? h.kind==="company" ? "COMPANY" : "INDIVIDUAL OWNER" : "RENTAL OWNER");
+      part(summary,"h3","",h?.name || "List your car or fleet");
+      const pending=data.bookings.filter(b=>b.hosting && b.state==="pending" && b.start>=data.today).length;
+      if(h) note(summary,h.area+" · "+h.description);
+      if(h?.state==="approved"){
+        const cars=data.cars.filter(c=>c.mine);
+        note(summary,"Approved · "+cars.filter(c=>c.published).length+" published · "+cars.filter(c=>!c.published).length+" paused");
+        button(summary,"+ Add car",()=>edit(),true);
+      } else {
+        note(summary,({pending:"Pending Super Admin review. Your cars stay hidden until approved.",rejected:"Application declined. Check your details and resubmit.",suspended:"Listing access suspended. Contact MatiWheels support."})[h?.state] || "Companies and individual owners need Super Admin approval before listing cars.");
+      }
+      if(h) button(summary,"Booking requests ("+pending+")",()=>run("bookings"));
+      if(h?.state!=="suspended")button(summary,h?"Edit public profile":"Apply as an owner",application,!h);
       for (const c of data.cars.filter((c) => c.mine)) {
         const box = describe(c);
-        note(box, c.published ? "Published" : "Paused");
+        note(box, h?.state!=="approved" ? "Hidden until approval" : c.published ? "Published" : "Paused");
         button(box, "Edit availability", () => edit(c));
-        button(box, c.published ? "Pause listing" : "Publish again", () =>
+        if(h?.state==="approved" || c.published) button(box, c.published ? "Pause listing" : "Publish again", () =>
           run(tab, "visibility", {
             id: c.id,
             revision: c.revision,
@@ -245,6 +261,7 @@ function openRentals(tab = "browse") {
         }
       }
     } else {
+      if(!data.host) button(root,"List your car or company",()=>run("owner"));
       const filter = card(),
         dates = part(filter, "div", "rdates");
       const start = input(dates, "First day", "date", data.today, {
@@ -254,15 +271,19 @@ function openRentals(tab = "browse") {
         min: data.today,
       });
       const results = part(root, "div", "");
+      const company=input(filter,"Company, car or area","search","",{required:false,placeholder:"Search rentals"});
+      company.oninput=search;
       function search() {
         results.replaceChildren();
         const a = start.value,
           b = end.value;
         if (!a || !b || a < data.today || a > b)
           return note(results, "Choose valid rental dates.");
+        const term=company.value.trim().toLowerCase();
+        const matches=c=>!c.mine && [c.hostName,c.model,c.area,c.gearbox].join(" ").toLowerCase().includes(term);
         for (const c of data.cars.filter(
           (c) =>
-            !c.mine &&
+            matches(c) &&
             c.windows.some(([x, y]) => x <= a && b <= y) &&
             !c.busy.some(([x, y]) => x <= b && y >= a),
         )) {
@@ -284,9 +305,9 @@ function openRentals(tab = "browse") {
         }
         if (!results.children.length) {
           add(results, "No cars available for these dates.");
-          for (const c of data.cars.filter((c) => !c.mine))
+          for (const c of data.cars.filter(matches))
             describe(c, results);
-          button(results, "List your car", () => edit(), true);
+          button(results, "Manage rentals", () => run("owner"), true);
         }
       }
       start.onchange = () => {
@@ -307,10 +328,38 @@ function openRentals(tab = "browse") {
     const box = part(parent, "div", "journey");
     part(box, "small", "eyebrow", money(c.rate) + " / day");
     part(box, "h3", "", c.model);
+    if(c.hostName) part(box,"strong","rentalBrand",c.hostName);
+    if(!c.mine && c.hostDescription) note(box,c.hostDescription);
     add(box, c.area + " · " + c.seats + " seats · " + c.gearbox);
     note(box, "Schedule · " + c.windows.map(span).join(", "));
     if (c.busy.length) note(box, "Reserved · " + c.busy.map(span).join(", "));
     return box;
+  }
+  function application(){
+    epoch++;
+    root.replaceChildren();
+    dialog.scrollTop=0;
+    button(root,"← My fleet",()=>run("owner"));
+    const h=data.host, form=part(root,"form","journey");
+    part(form,"h3","",h?"Edit public profile":"Rental owner application");
+    const kind=part(part(form,"label","","Owner type"),"select","");
+    kind.add(new Option("Company","company"));
+    kind.add(new Option("Individual","individual"));
+    kind.value=h?.kind || "company";
+    const name=input(form,"Company or public owner name","text",h?.name||"",{minLength:2,maxLength:60});
+    const area=input(form,"Service area","text",h?.area||"",{minLength:2,maxLength:60});
+    const description=input(form,"Short description","text",h?.description||"",{minLength:2,maxLength:200});
+    note(form,"Use a public name. Leave out private addresses, IDs and personal contact details. Changes require another review and hide your cars until approved.");
+    const label=part(form,"label","publicConsent");
+    const consent=part(label,"input","");
+    consent.type="checkbox";consent.required=true;
+    part(label,"span","","Show this profile and my published cars, pickup areas and daily rates on the public website and in the app after approval.");
+    const send=part(form,"button","primary","Submit for review");
+    send.type="submit";
+    form.onsubmit=e=>{
+      e.preventDefault();
+      run("owner","apply",{kind:kind.value,name:name.value,area:area.value,description:description.value,publicConsent:consent.checked,revision:h?.revision||0});
+    };
   }
   function edit(c) {
     epoch++;
@@ -323,7 +372,7 @@ function openRentals(tab = "browse") {
     if (!c) {
       note(
         form,
-        "Visible to signed-in members. List only cars you have permission to rent. Omit plate numbers and private addresses.",
+        "Visible on the public website and in the app. List only cars you have permission to rent. Omit plate numbers and private addresses.",
       );
       model = input(form, "Make, model and year", "text", "", {
         placeholder: "Toyota Vios 2024",
