@@ -145,7 +145,14 @@ function openRentals(tab = "browse") {
       note(root, "Checking availability…");
       data = await fleetAPI("rentals", { action: "list" });
       if (tab==="home") tab=data.host || data.cars.some(c=>c.mine) ? "owner" : "browse";
-      if (active()) render();
+      if (active()) {
+        render();
+        if (action === "pricing") {
+          const status = part(root, "p", "rentalBrand", "Pricing saved for new requests.");
+          status.setAttribute("role", "status");
+          root.prepend(status);
+        }
+      }
     } catch (e) {
       if (!active()) return;
       const msg = part(root, "p", "", e.message);
@@ -247,6 +254,8 @@ function openRentals(tab = "browse") {
       for (const c of data.cars.filter((c) => c.mine)) {
         const box = describe(c);
         note(box, c.review && c.review!=="approved" ? "Vehicle · "+c.review : h?.state!=="approved" ? "Hidden until approval" : c.published ? "Published" : "Paused");
+        if (h?.state === "approved" && !["suspended", "rejected"].includes(c.review))
+          button(box, "Edit pricing", () => editPricing(c));
         button(box, "Edit availability", () => edit(c));
         if((!c.review||c.review==="approved") && (h?.state==="approved" || c.published)) button(box, c.published ? "Pause listing" : "Publish again", () =>
           run(tab, "visibility", {
@@ -544,6 +553,47 @@ function openRentals(tab = "browse") {
     };
     dialog.scrollTop=0;
   }
+  function priceFields(rates, amount) {
+    amount(rates,"rate","Daily rate",1,100000);
+    amount(rates,"weekly","7 days · optional");
+    amount(rates,"monthly","30 days · optional");
+    amount(rates,"deposit","Security deposit");
+    amount(rates,"extra","One-time fee");
+    amount(rates,"driverFee","Driver per day");
+  }
+  function editPricing(car) {
+    epoch++;
+    root.replaceChildren();
+    dialog.scrollTop = 0;
+    const info = car.info || {};
+    const form = part(root, "form", "journey vehicleForm");
+    part(form, "small", "eyebrow", "EDIT PRICING");
+    part(form, "h3", "", [info.brand, car.model, info.year].filter(Boolean).join(" "));
+    note(form, "Changes apply to new requests only. Pending and confirmed reservations keep their original prices.");
+    const fields = {};
+    const group = part(form, "fieldset", "");
+    part(group, "legend", "", "Rates and fees · PHP");
+    priceFields(group, (box, key, title, min = 0, max = 3000000) => {
+      if (key === "driverFee" && !["Both", "With driver"].includes(info.mode)) return;
+      const value = key === "rate" ? car.rate : info[key] || "";
+      fields[key] = input(box, title, "number", value, {min, max, step:1, required:min>0});
+    });
+    note(form, "Clear an optional amount to remove it. The lowest combination of daily, weekly and monthly rates applies.");
+    const save = part(form, "button", "primary", "Save pricing");
+    save.type = "submit";
+    button(form, "Cancel", () => run("owner"));
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const prices = {driverFee:0};
+      for (const [key, field] of Object.entries(fields)) prices[key] = Number(field.value);
+      save.disabled = true;
+      try {
+        await run("owner", "pricing", {id:car.id, revision:car.revision, ...prices});
+      } finally {
+        save.disabled = false;
+      }
+    };
+  }
   function edit(c) {
     epoch++;
     root.replaceChildren();
@@ -582,12 +632,7 @@ function openRentals(tab = "browse") {
       field(details,"description","Vehicle description",300);
       field(details,"policy","Rental policies and requirements",300);
       const rates=section("Pricing · PHP");
-      amount(rates,"rate","Daily rate",1,100000);
-      amount(rates,"weekly","7 days · optional");
-      amount(rates,"monthly","30 days · optional");
-      amount(rates,"deposit","Security deposit");
-      amount(rates,"extra","One-time fee");
-      amount(rates,"driverFee","Driver per day");
+      priceFields(rates, amount);
       controls.mode.onchange=()=>{
         controls.driverFee.disabled=controls.mode.value==="Self-drive";
         if(controls.driverFee.disabled)controls.driverFee.value="";
