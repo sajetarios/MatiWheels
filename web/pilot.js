@@ -2394,8 +2394,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   completeStartup()
  }
 },{once:true})
-function refreshSession(){
- if(navigator.onLine===false||document.hidden||busy)return
+function refreshSession(event){
+ if(navigator.onLine===false||document.hidden)return
+ if(busy){
+  if(event?.type==='mwPushSync'&&callInFlight)queuePushRefresh()
+  return
+ }
  if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication)))call('get')
 }
 // Keep booking and live ride latency independent of the previous idle interval.
@@ -2405,16 +2409,15 @@ setInterval(()=>{
 },1000)
 // A notification can arrive after a snapshot was taken but before it returns.
 // Coalesce the burst on that request, without replaying any ride action.
-function refreshAfterPush(){
+function queuePushRefresh(){
  const pending=callInFlight,session=token
- if(!pending)return refreshSession()
  if(pending.pushQueued)return
  pending.pushQueued=true
  pending.done.then(()=>{
   if(session&&session===token&&!pending.superseded)refreshSession()
  })
 }
-window.addEventListener('mwPushSync',refreshAfterPush)
+window.addEventListener('mwPushSync',refreshSession)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return
  lastInteraction=Date.now()

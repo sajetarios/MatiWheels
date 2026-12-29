@@ -124,17 +124,22 @@ for(const reason of ['TimeoutError','NotAllowedError','success'])test('passkey s
 
 test('pushes during an account read cause one follow-up read for the same session',async()=>{
  let resolve,reads=0
- const ctx={callInFlight:{done:new Promise(ok=>{resolve=ok})},token:'a',refreshSession:()=>reads++}
- vm.runInNewContext(source.slice(source.indexOf('function refreshAfterPush()'),source.indexOf("window.addEventListener('mwPushSync'")),ctx)
- ctx.refreshAfterPush()
- ctx.refreshAfterPush()
+ const ctx={callInFlight:{done:new Promise(ok=>{resolve=ok})},token:'a',busy:true,navigator:{},document:{},
+  window:{mwAuthReady:true},passengerReady:true,editingApplication:false,t:{},call:op=>{assert.equal(op,'get');reads++}}
+ vm.runInNewContext(source.slice(source.indexOf('function refreshSession(event)'),source.indexOf('// Keep booking and live ride'))+
+  source.slice(source.indexOf('function queuePushRefresh()'),source.indexOf("window.addEventListener('mwPushSync'")),ctx)
+ ctx.refreshSession({type:'mwPushSync'})
+ ctx.refreshSession({type:'mwPushSync'})
  assert.equal(reads,0)
+ ctx.busy=false
  resolve()
  await ctx.callInFlight.done
  assert.equal(reads,1)
+ ctx.busy=true
  ctx.callInFlight={done:Promise.resolve()}
- ctx.refreshAfterPush()
+ ctx.refreshSession({type:'mwPushSync'})
  ctx.token='b'
+ ctx.busy=false
  await ctx.callInFlight.done
  assert.equal(reads,1)
 })
