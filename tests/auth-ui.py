@@ -593,6 +593,45 @@ def exercise_owner_dashboard(browser, engine, origin):
     expect(panel).to_contain_text('· Reserved')
     go('Business profile')
     expect(panel.get_by_text('Edit public profile')).to_be_visible()
+    go('Edit public profile')
+    expect(panel.get_by_label('Public company name')).to_have_value('Mati Cars')
+    go('Back')
+    page.evaluate("""() => {
+        window.applications=[];
+        fleetAPI=async(op,payload)=>{
+          if(payload.action==='apply') applications.push(payload);
+          return {today:'2099-01-01',cars:[],bookings:[],host:applications.length?{...applications[0],state:'pending'}:null};
+        };
+    }""")
+    go('My fleet')
+    go('Apply as an owner')
+    form=panel.locator('.ownerApplication')
+    expect(form.get_by_role('radio',name='Company')).to_be_checked()
+    form.get_by_role('radio',name='Individual').check()
+    form.get_by_label('Public display name').fill('Mati Test')
+    form.get_by_label('Service area').fill('Dahican')
+    form.locator('textarea').fill('Local cars\nDaily pickup')
+    expect(form).to_contain_text('23 / 200 characters')
+    consent=form.get_by_role('checkbox')
+    for width,height in [(320,568),(390,844),(430,932),(844,390)]:
+        page.set_viewport_size(dict(width=width,height=height))
+        consent.scroll_into_view_if_needed()
+        box=consent.bounding_box()
+        assert abs(box['height']-box['width'])<2 and box['width']>=20, box
+        assert panel.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+        panel.evaluate('el=>el.scrollTop=el.scrollHeight')
+        for title in ('Submit for review','Back'):
+            target=form.get_by_role('button',name=title,exact=True)
+            target.click(trial=True)
+            bounds=target.bounding_box()
+            assert bounds['y']+bounds['height']<=height-5, bounds
+    page.set_viewport_size(dict(width=390,height=844))
+    go('Submit for review')
+    assert page.evaluate('applications.length')==0
+    consent.check()
+    go('Submit for review')
+    expect(panel).to_contain_text('Pending Super Admin review')
+    assert page.evaluate('applications')==[dict(action='apply',kind='individual',name='Mati Test',area='Dahican',description='Local cars Daily pickup',publicConsent=True,revision=0)]
     page.close()
     print(engine, 'rental owner screens passed', flush=True)
 

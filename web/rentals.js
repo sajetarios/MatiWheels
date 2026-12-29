@@ -409,31 +409,95 @@ function openRentals(tab = "browse") {
     if (c.busy.length) note(box, "Reserved · " + c.busy.map(span).join(", "));
     return box;
   }
-  function application(){
+  function application() {
     epoch++;
     root.replaceChildren();
-    dialog.scrollTop=0;
-    button(root,"← My fleet",()=>run("owner"));
-    const h=data.host, form=part(root,"form","journey");
-    part(form,"h3","",h?"Edit public profile":"Rental owner application");
-    const kind=part(part(form,"label","","Owner type"),"select","");
-    kind.add(new Option("Company","company"));
-    kind.add(new Option("Individual","individual"));
-    kind.value=h?.kind || "company";
-    const name=input(form,"Company or public owner name","text",h?.name||"",{minLength:2,maxLength:60});
-    const area=input(form,"Service area","text",h?.area||"",{minLength:2,maxLength:60});
-    const description=input(form,"Short description","text",h?.description||"",{minLength:2,maxLength:200});
-    note(form,"Use a public name. Leave out private addresses, IDs and personal contact details. Changes require another review and hide your cars until approved.");
-    const label=part(form,"label","publicConsent");
-    const consent=part(label,"input","");
-    consent.type="checkbox";consent.required=true;
-    part(label,"span","","Show this profile and my published cars, pickup areas and daily rates on the public website and in the app after approval.");
-    const send=part(form,"button","primary","Submit for review");
-    send.type="submit";
-    form.onsubmit=e=>{
+    const h = data.host;
+    const heading = $('heading');
+    if (heading) heading.textContent = h ? 'Edit owner profile' : 'Owner application';
+    const form = part(root, 'form', 'ownerApplication');
+    // Scope these rules to this form. The ride sheets share the same dialog.
+    part(form, 'style', '', `
+      #sheet:has(.ownerApplication){padding-bottom:0;scroll-padding:78px 0 92px}
+      #sheet:has(.ownerApplication)>.split{background:#17191c;padding:12px 0;border-bottom:1px solid #35393c}
+      #sheet:has(.ownerApplication) #heading{font-size:clamp(18px,5vw,22px);line-height:1.2;margin:0}
+      #sheet:has(.ownerApplication) #close{min-height:44px;flex-shrink:0}
+      #sheet .rentals .ownerApplication{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;padding:4px 0 0;margin:0;color:#f7faf8;text-align:left}
+      #sheet .ownerApplication .intro{font-size:14px;line-height:1.45;color:#c4cbcc;margin:0}
+      #sheet .ownerApplication fieldset{border:0;min-width:0;margin:0;padding:0}
+      #sheet .ownerApplication :is(legend,label){padding:0;font-size:14px;font-weight:600;color:#f3f5f5;line-height:1.4}
+      #sheet .ownerApplication .choices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:7px}
+      #sheet .ownerApplication .choice{display:flex;align-items:center;justify-content:center;gap:7px;min-height:48px;background:#23272a;border:1px solid #51575a;border-radius:14px;cursor:pointer}
+      #sheet .ownerApplication .choice:has(:checked){color:var(--l);border-color:var(--l);background:#293121}
+      #sheet .ownerApplication input:is([type=checkbox],[type=radio]){appearance:auto;-webkit-appearance:auto;display:block;flex:none;width:20px;height:20px;min-height:20px;max-height:20px;padding:0;margin:0;accent-color:var(--l);box-shadow:none}
+      #sheet .ownerApplication :is(input[type=text],textarea){display:block;box-sizing:border-box;min-height:48px;width:100%;margin:6px 0 0;padding:12px;border:1px solid #51575a;border-radius:12px;background:#222629;color:white;font-family:inherit;font-size:16px;font-weight:400;line-height:1.4;resize:vertical}
+      #sheet .ownerApplication :is(input,textarea)::placeholder{color:#a6adaf;opacity:1}
+      #sheet .ownerApplication :focus-visible{outline:2px solid var(--l);outline-offset:2px}
+      #sheet .ownerApplication .hint{display:block;margin-top:5px;font-size:13px;font-weight:400;color:#b8c0c1}
+      #sheet .ownerApplication .consent{display:flex;align-items:flex-start;gap:12px;border:1px solid #394145;border-radius:14px;background:#202527;padding:13px;color:#e4e9e9;font-weight:400;cursor:pointer}
+      #sheet .ownerApplication .consent input[type=checkbox]{width:23px;height:23px;min-height:23px;max-height:23px}
+      #sheet .ownerApplication .actions{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:12px 0 calc(16px + env(safe-area-inset-bottom,0px));background:#17191c;border-top:1px solid #343a3d}
+      #sheet .ownerApplication .actions button{font-size:15px;min-height:48px;height:auto;padding:10px 16px;line-height:1.3;white-space:normal;margin:0}
+      @media(min-height:620px){#sheet .ownerApplication .actions{position:sticky;bottom:0;z-index:1}}
+      #sheet .ownerApplication:focus-within:has(:is(input[type=text],textarea):focus) .actions{position:static}
+    `);
+    part(form,'p','intro',h ? 'Submitting changes hides your cars until a Super Admin approves the updated profile.' : 'Set up your public profile. Once a Super Admin approves it, you can publish your cars.');
+    const types = part(form,'fieldset','');
+    part(types,'legend','','Owner type');
+    const choices = part(types,'div','choices');
+    for (const [value, title] of [['individual','Individual'],['company','Company']]) {
+      const label = part(choices,'label','choice');
+      const option = part(label,'input','');
+      Object.assign(option,{type:'radio',name:'kind',value,checked:value===(h?.kind || 'company')});
+      part(label,'span','',title);
+    }
+    const kind = () => form.elements.namedItem('kind').value;
+    const name = input(form,'Public name','text',h?.name||'',{minLength:2,maxLength:60});
+    function updateName() {
+      const company = kind()==='company';
+      name.parentElement.firstChild.textContent=company?'Public company name':'Public display name';
+      name.placeholder=company?'e.g. Mati Car Rentals':'e.g. Rhea’s Rentals';
+    }
+    choices.onchange=updateName;
+    updateName();
+    const area = input(form,'Service area','text',h?.area||'',{minLength:2,maxLength:60,placeholder:'e.g. Mati City and Dahican'});
+    const about = part(form,'label','','Short description');
+    const description = part(about,'textarea','');
+    Object.assign(description,{required:true,minLength:2,maxLength:200,rows:3,value:h?.description||'',placeholder:'Describe your cars, pickup areas or rental options.'});
+    const counter = part(about,'small','hint');
+    counter.setAttribute('aria-hidden','true');
+    const count = () => {counter.textContent=description.value.length+' / 200 characters';};
+    count();
+    part(form,'small','hint','Leave out personal contact details, IDs and private addresses.');
+    const label = part(form,'label','consent');
+    const consent = part(label,'input','');
+    Object.assign(consent,{type:'checkbox',required:true});
+    part(label,'span','','After approval, show my profile, published cars, pickup areas and daily rates on the MatiWheels website and app.');
+    const actions=part(form,'div','actions');
+    button(actions,'Back',()=>run('owner'));
+    const send=part(actions,'button','primary','Submit for review');
+    send.type='submit';
+    const fields = [name,area,description];
+    for (const field of fields) field.oninput=()=>{field.setCustomValidity('');count();};
+    form.onsubmit=async e=>{
       e.preventDefault();
-      run("owner","apply",{kind:kind.value,name:name.value,area:area.value,description:description.value,publicConsent:consent.checked,revision:h?.revision||0});
+      if (loading) return;
+      for(const field of fields){
+        if(field===description) field.value=field.value.replace(/\s*[\r\n]+\s*/g,' ');
+        const value=field.value.trim();
+        field.setCustomValidity(value.length<2?'Enter at least two characters.':/[<>\x00-\x1f]/.test(value)?'Remove angle brackets or special characters.':'');
+        if(!field.reportValidity()) return;
+      }
+      send.disabled=true;
+      send.textContent='Submitting…';
+      try {
+        await run('owner','apply',{kind:kind(),name:name.value.trim(),area:area.value.trim(),description:description.value.trim(),publicConsent:consent.checked,revision:h?.revision||0});
+      } finally {
+        send.disabled=false;
+        send.textContent='Submit for review';
+      }
     };
+    dialog.scrollTop=0;
   }
   function edit(c) {
     epoch++;
