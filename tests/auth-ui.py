@@ -552,6 +552,51 @@ def exercise_super_admin_recovery_workflow(browser, engine, origin):
     print(f"{engine} Super Admin Account Recovery workflow PASS", flush=True)
 
 
+def exercise_owner_dashboard(browser, engine, origin):
+    page = browser.new_page(viewport={'width': 375, 'height': 812})
+    page.set_default_timeout(6000)
+    page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin + '/') else r.abort())
+    page.goto(origin + '/?signup=1')
+    expect(page.locator('#accountRole')).to_be_visible()
+    page.get_by_role('link', name='Register as a rental owner').click()
+    expect(page.locator('#enter')).to_have_text('Create rental owner account')
+    expect(page.locator('#accountRole')).to_be_hidden()
+    check_no_overflow(page, 375, 'owner signup')
+    page.locator('#switchAuth').click()
+    expect(page.locator('#accountTitle')).to_have_text('Rental owner sign in')
+    page.locator('#switchAuth').click()
+    expect(page.locator('#accountRole')).to_be_hidden()
+    page.evaluate("""() => {
+        const booking={id:'a',model:'Vios',rate:1500,partner:'Alex',area:'Mati',state:'pending',hosting:1,start:'2099-01-02',end:'2099-01-03'};
+        const fixture={today:'2099-01-01',host:{state:'approved',name:'Mati Cars',kind:'company',area:'Mati',description:'Local'},
+          cars:[{...booking,mine:1,gearbox:'Automatic',seats:5,published:1,windows:[['2099-01-01','2099-01-10']],busy:[['2099-01-06','2099-01-07']]}],
+          bookings:[booking,{...booking,hosting:0,partner:'Personal rental',id:'b'},
+          {...booking,id:'c',start:'2099-01-06',end:'2099-01-07',state:'confirmed'}, {...booking,id:'d',state:'declined'}]};
+        fleetAPI=async()=>structuredClone(fixture);
+        show('login',false);show('app',true);
+        openRentals('owner');
+    }""")
+    panel = page.locator('#sheet')
+    expect(panel.get_by_text('+ Add car',exact=True)).to_be_visible()
+    def go(label):
+        panel.get_by_role('button',name=label,exact=True).click()
+    go('Requests')
+    expect(panel.get_by_text('Confirm reservation',exact=True)).to_have_count(1)
+    expect(panel).not_to_contain_text('Personal rental')
+    go('Confirmed')
+    expect(panel).to_contain_text('Hosting · confirmed')
+    go('History')
+    expect(panel).to_contain_text('Hosting · declined')
+    go('Availability')
+    expect(panel).to_contain_text('· Available')
+    panel.get_by_label('Availability calendar').fill('2099-01-07')
+    expect(panel).to_contain_text('· Reserved')
+    go('Business profile')
+    expect(panel.get_by_text('Edit public profile')).to_be_visible()
+    page.close()
+    print(engine, 'rental owner screens passed', flush=True)
+
+
 def main():
     off_srv, off_origin = serve_dir(OFFICIAL)
     pg_srv, pg_origin = serve_dir(PAGES)
@@ -561,6 +606,7 @@ def main():
                 binary = os.environ.get("MW_CHROME" if engine == "chromium" else "MW_WEBKIT")
                 browser = getattr(pw, engine).launch(**({"executable_path": binary} if binary else {}))
                 try:
+                    exercise_owner_dashboard(browser, engine, off_origin)
                     exercise_portal_auth_and_security(browser, engine, off_origin, "light", 390, disable_passkey=False)
                     exercise_portal_auth_and_security(browser, engine, off_origin, "dark", 390, disable_passkey=True)
                     exercise_portal_auth_and_security(browser, engine, off_origin, "dark", 1280, disable_passkey=False)
