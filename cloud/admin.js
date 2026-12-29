@@ -3334,9 +3334,28 @@ function mountRentalOwners(host){
     host.replaceChildren();
     el(host,"h2","Rental owners");
     const status=el(host,"p","Loading applications…","adminSync");
+    status.setAttribute('role','status');
+    const session=key;
+    const transient=e=>['TypeError','TimeoutError','AbortError'].includes(e.name);
+    let saved=false;
     try{
-      if(decision)await adminRequest("rentalReview",decision);
-      const {hosts,cars=[],bookings=[]}=await adminRequest("rentalHosts");
+      if(decision){
+        await adminRequest('rentalReview',decision);
+        saved=true;
+      }
+      if(!host.isConnected || key!==session) return;
+      let result;
+      try{
+        result=await adminRequest('rentalHosts');
+      }catch(error){
+        if(!transient(error)) throw error;
+        status.textContent='Connection interrupted. Retrying applications…';
+        await new Promise(resolve=>setTimeout(resolve,900));
+        if(!host.isConnected || key!==session) return;
+        result=await adminRequest('rentalHosts');
+      }
+      const {hosts,cars=[],bookings=[]}=result || {};
+      if(![hosts,cars,bookings].every(Array.isArray)) throw Error('Incomplete rental data. Reload applications.');
       if(!host.isConnected)return;
       status.textContent=hosts.filter(h=>h.state==="pending").length+" pending · "+hosts.length+" total";
       el(host,"p","Check the owner’s identity, right to list vehicles and public profile before approval. Approval makes published cars visible on the website and in the app.","adminHelp");
@@ -3359,7 +3378,12 @@ function mountRentalOwners(host){
       el(host,"h2","Vehicle review");
       for(const car of cars){
         const card=el(host,"article","","adminRecord");
-        const info=JSON.parse(car.info||"{}");
+        let info;
+        try { info=JSON.parse(car.info||'{}'); } catch { info=null; }
+        if(!info || typeof info!=='object' || Array.isArray(info)){
+          el(card,'p',car.model+' · Vehicle details unavailable. Reload before reviewing.');
+          continue;
+        }
         el(card,"h3",[info.brand,car.model,info.year,car.review].filter(Boolean).join(" · "));
         el(card,"p",[car.name,car.area,car.plate,car.gearbox,car.seats+" seats","₱"+car.rate+"/day"].filter(Boolean).join(" · "));
         el(card,"p",[info.description,info.features,info.policy,info.mode,info.color,info.fuel].filter(Boolean).join(" · "));
@@ -3392,7 +3416,13 @@ function mountRentalOwners(host){
       const value=bookings.reduce((n,b)=>n+(b.state==="confirmed"?b.total:0),0);
       el(host,"p","Confirmed rental value across these "+bookings.length+" reservations · ₱"+value.toLocaleString("en-PH")+" excluding deposits. Payments are disabled.");
       for(const b of bookings)el(host,"p",b.name+" · "+b.model+" · "+b.start+" – "+b.end+" · "+b.state+" · ₱"+b.total);
-    }catch(error){status.textContent=error.message;button(host,"Reload applications",()=>load());}
+    }catch(error){
+      if(!host.isConnected || key!==session)return;
+      const reason=transient(error)?'Could not reach the rental service. Check your connection and reload.':error.message;
+      const prefix=saved?'Decision saved. ':decision?'Reload to check the decision before trying again. ':'';
+      status.textContent=prefix+reason;
+      button(host,'Reload applications',()=>load());
+    }
     finally{busy=false;}
   }
   refreshRentals=()=>load();
