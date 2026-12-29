@@ -1,0 +1,341 @@
+/* MatiWheels commercial UI. Shared tokens, restrained surfaces and controls.
+   The map renderer, map layers, viewport sizing and in-trip navigation geometry
+   intentionally remain owned by their existing stylesheets. */
+:root {
+  --mw-brand: #b5d94c;
+  --mw-ink: #17191c;
+  --mw-canvas: #f0f1ed;
+  --mw-surface: #fff;
+  --mw-soft: #e8ebe4;
+  --mw-line: #dce0d7;
+  --mw-muted: #505951;
+  --mw-accent-text: #405b12;
+  --mw-danger: #a52c35;
+  --mw-radius: 22px;
+  --mw-shadow: 0 6px 24px #19241912;
+  --mw-modal-shadow: 0 24px 80px #11191438;
+}
+html { accent-color: var(--mw-brand); }
+button, input, select, textarea, summary { -webkit-tap-highlight-color: transparent; }
+:where(button, a, input, textarea, select, summary):focus-visible {
+  outline: 2px solid #648517; outline-offset: 3px;
+}
+:where(button, select, input, textarea) { font-family: inherit; }
+button:disabled { cursor: not-allowed; }
+:where(dialog) { box-sizing: border-box; overscroll-behavior: contain; }
+:where(dialog)[open] { scrollbar-width: thin; }
+dialog::backdrop { background: #11191780; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
+
+/* Phone, tablet and desktop booking workspace. No map rules in this section. */
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) {
+  --ink: var(--mw-canvas);
+  --card: var(--mw-surface);
+  --line: var(--mw-line);
+  --lime: var(--mw-brand);
+  --l: var(--mw-brand);
+  --p: var(--mw-surface);
+  background: var(--mw-canvas);
+  color: var(--mw-ink);
+  color-scheme: light;
+}
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main,
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main > header {
+  background: var(--mw-canvas);
+}
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main > header :is(strong,.mwMark) { color: var(--mw-ink); }
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main > header .mwMark > span { color: var(--mw-accent-text); }
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main > header small,
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) main > footer,
+html[data-role=passenger] #app[data-stage="0"] :is(#note,#conn,#rideAvailability,#estimate) { color: var(--mw-muted); }
+html[data-role=passenger] #app[data-stage="0"] :is(#hello,#title,.bookingHeading h2) {
+  color: var(--mw-ink); font-weight: 780; letter-spacing: -.045em;
+}
+html[data-role=passenger] #app[data-stage="0"] :is(#form,#pay,#ridebox,#explore,#homeMore,#selectionActions,#placeSearch,.bookingQuick,.bookingSummary) {
+  color: var(--mw-ink);
+}
+html[data-role=passenger] #app[data-stage="0"] :is(#form,#pay,#explore,#homeMore,#selectionActions,#placeSearch,.bookingQuick,.bookingSummary)
+  :is(p,small,label,legend,.homeEyebrow) { color: var(--mw-muted); }
+html[data-role=passenger] #app[data-stage="0"] :is(#form .routeFields,#explore .routeOptions,#explore #feature,#homeMore .discoveryEmpty,#homeMore .driverCard,#placeSearch .placeQuick,.bookingQuick) {
+  background: var(--mw-surface); border-color: var(--mw-line);
+}
+html[data-role=passenger] #app[data-stage="0"] #form .routeFields { border-radius: var(--mw-radius); padding-block: 7px; box-shadow: var(--mw-shadow); }
+html[data-role=passenger] #app[data-stage="0"] #form :is(label,.placeField strong,.placeField,select,#placeFieldA small) { color: var(--mw-ink); }
+html[data-role=passenger] #app[data-stage="0"] #form label { color: var(--mw-muted); }
+html[data-role=passenger] #app[data-stage="0"] #form label:last-child:before { border-color: #646e60; }
+html[data-role=passenger] #app[data-stage="0"] #form :is(hr,.placeField:after) { border-color: var(--mw-line); }
+html[data-role=passenger] #app[data-stage="0"] :is(#swap,#bookingBack,#placeSearch button,#explore .routeOptions select,#pay #partyMode,#methods button,#homeMore #pastDrivers,#homeMore #refreshDiscovery,#choices button,.quickRow button) {
+  background: var(--mw-soft); color: var(--mw-ink); border-color: var(--mw-line);
+}
+html[data-role=passenger] #app[data-stage="0"] :is(#swap,#bookingBack) { border-radius: 50%; }
+html[data-role=passenger] #app[data-stage="0"] #explore #cars button {
+  background: var(--mw-surface); color: var(--mw-ink); border-color: var(--mw-line); border-radius: 18px;
+}
+html[data-role=passenger] #app[data-stage="0"] #explore #cars button.on {
+  background: #eaf4c9; color: var(--mw-ink); border-color: #86a930; box-shadow: inset 0 0 0 1px #86a930;
+}
+html[data-role=passenger] #app[data-stage="0"] #explore #feature {
+  border-radius: 24px; box-shadow: var(--mw-shadow);
+}
+html[data-role=passenger] #app[data-stage="0"] #feature :is(#carName,#fareTime,#suggestion) { color: var(--mw-ink); }
+html[data-role=passenger] #app[data-stage="0"] #feature :is(.homeStatus,#featureBadge) { background: #e8f1d6; color: #38561d; border-color: #cdddb4; }
+html[data-role=passenger] #app[data-stage="0"] #feature #featureRating { color: var(--mw-accent-text); }
+html[data-role=passenger] #app[data-stage="0"] #feature #openImage { background: #f0f2ed; border-color: var(--mw-line); }
+html[data-role=passenger] #app[data-stage="0"] #explore .routeOptions :is(.rideCount,#rideOptions:not([hidden])),
+html[data-role=passenger] #app[data-stage="0"] #placeSearch summary { color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role=passenger] #app[data-stage="0"] #placeSearch summary:before,
+html[data-role=passenger] #app[data-stage="0"] #tools button:before { filter: brightness(.36); }
+html[data-role=passenger] #app[data-stage="0"] #placeSearch :is(input,#pickupNote),
+html[data-role=passenger] #app[data-stage="0"] #pickupNote {
+  background: var(--mw-surface); border: 1px solid #b9c1b5; color: var(--mw-ink); color-scheme: light;
+}
+html[data-role=passenger] #app[data-stage="0"] #placeSearch .placeResults button { background: transparent; border-color: var(--mw-line); }
+html[data-role=passenger] #app[data-stage="0"] #placeSearch .placeResults button strong { color: var(--mw-ink); }
+html[data-role=passenger] #app[data-stage="0"] #placeSearch .placeResults button:is(:hover,:focus) { background: var(--mw-soft); }
+html[data-role=passenger] #app[data-stage="0"] #placeSearch[open] { background: var(--mw-canvas); }
+html[data-role=passenger] #app[data-stage="0"] #tools:not([hidden]) { background: var(--mw-surface); border-color: var(--mw-line); color: var(--mw-ink); }
+html[data-role=passenger] #app[data-stage="0"] #tools button { color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role=passenger] #app[data-stage="0"] :is(#quote,#saveRoute,#rideOptions:not([hidden]),#tools #gps) { color: var(--mw-accent-text); }
+html[data-role=passenger] #app[data-stage="0"] :is(#go,#rideJump,#methods button.on,#placeSearch button[aria-pressed=true],.primary) {
+  background: var(--mw-brand); color: var(--mw-ink); border-color: var(--mw-brand);
+}
+html[data-role=passenger] #app[data-stage="0"] #go { border-radius: 999px; box-shadow: 0 5px 16px #34491522; }
+html[data-role=passenger] #app[data-stage="0"] #go:disabled { background: #dce1d8; color: #5b645a; box-shadow: none; }
+html[data-role=passenger] #app[data-stage="0"] #selectionActions p,
+html[data-role=passenger] #app[data-stage="0"] #saveRoute { color: var(--mw-accent-text); }
+html[data-role=passenger] #app[data-stage="0"] #homeMore { border-color: var(--mw-line); }
+html[data-role=passenger] #app[data-stage="0"] #homeMore .driverShelf { border-color: var(--mw-line); }
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) #alert:not(:empty) { color: var(--mw-danger); }
+html[data-role=passenger] body:has(#app[data-stage="0"]:not([hidden])) #feedback { color: var(--mw-accent-text); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) {
+  --ink: var(--mw-canvas); --card: var(--mw-surface); --line: var(--mw-line);
+}
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] .bookingHeading,
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #form {
+  color: var(--mw-ink);
+}
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] :is(#bookingBack,#explore #cars button,.bookingSummary,.bookingQuick button) { color: var(--mw-ink); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #explore #cars small { color: var(--mw-muted); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #placeSearch[open] { background: var(--mw-canvas); color: var(--mw-ink); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #explore .routeOptions #pay label:has(select) { color: var(--mw-muted); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #explore .routeOptions #pay label select { background: var(--mw-surface); color: var(--mw-ink); border-color: var(--mw-line); }
+@media (max-width: 767px) {
+  html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #rideScroll:before { background: var(--mw-canvas); }
+  html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #form { background: var(--mw-canvas) !important; border-color: var(--mw-line) !important; }
+  html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #form label { background: transparent; border-color: var(--mw-line); }
+  html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app.mapBooking[data-stage="0"] #tools:not([hidden]) { background: var(--mw-surface); }
+}
+
+/* A single navigation treatment. Keep each portal's calculated dock inset. */
+html[data-role] body #app #dock:not([hidden]) {
+  background: var(--mw-ink) !important; border-color: var(--mw-ink) !important;
+}
+html[data-role] body #app #dock:not([hidden]) button {
+  color: #f9faf7; background: #30352f; border-radius: 999px; letter-spacing: 0;
+}
+html[data-role] body #app #dock:not([hidden]) button:is(.sel,[aria-current=page]) {
+  color: #17191c; background: var(--mw-brand);
+}
+body.mw-driver-home #dock button.sel::before { display: none; }
+@media (min-width: 768px) {
+  html[data-role=passenger] body #app #dock:not([hidden]) { border-radius: 999px; box-shadow: 0 8px 28px #10191424; gap: 5px; }
+}
+
+/* Driver dashboard uses a light, high-contrast panel when waiting. During a
+   matched trip the dark, glare-resistant maneuver view remains untouched. */
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) {
+  --driver-ink: var(--mw-ink); --driver-muted: var(--mw-muted);
+}
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) :is(#driverTop,#driverPanel,#driverActions) {
+  background: var(--mw-surface); color: var(--mw-ink); border-color: var(--mw-line);
+}
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverTop { border-radius: 22px; box-shadow: var(--mw-shadow); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) :is(#driverBrand .mwMark,#driverEarnings strong,#title) { color: var(--mw-ink); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverBrand .mwMark > span { color: var(--mw-accent-text); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) :is(#driverEarnings small,.driverWordmarkLabel,#driverVehicleTag,#driverAvailability p,#driverAvailability #driverUntil,#driverDisclaimer,#note,#driverOptions summary,#driverVehicle summary,#base small,#base label,#base strong,#driverFixedLocation p,#driverOptionsContent #driverBalance) { color: var(--mw-muted); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverStatus { background: var(--mw-surface); color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverStatus[data-state=online] { background: var(--mw-brand); color: var(--mw-ink); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverStatus[data-state=online]::before { background: #405b12; }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) :is(#driverQuick .mw-bell,#driverOptionsContent button,#driverFixedLocation,#zone,#verified) { background: var(--mw-soft); color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverActions #go { border-radius: 999px; }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverActions #go:disabled { background: var(--mw-soft); color: var(--mw-muted); }
+
+/* Consistent dialog surfaces. Sensitive, active-trip and payment actions keep
+   their existing event handlers and state. Safety retains its red visual cue. */
+html[data-role] body #sheet[data-page], html[data-role] body #sheet,
+body dialog.mw-inbox, body dialog.mwAuthModal, body dialog.modePicker,
+html[data-role] body dialog#suggestPlaceDialog {
+  border-radius: var(--mw-radius); box-shadow: var(--mw-modal-shadow);
+  border: 1px solid var(--mw-line); max-width: calc(100% - 16px);
+}
+html[data-role] body #sheet[data-page], html[data-role] body #sheet {
+  background: #f3f4f0; color: var(--mw-ink); color-scheme: light;
+}
+html[data-role] body #sheet[data-page] > .split, html[data-role] body #sheet > .split {
+  background: #f3f4f0; border-bottom: 1px solid var(--mw-line); gap: 10px;
+}
+html[data-role] body #sheet #heading { color: var(--mw-ink); font-size: clamp(21px,5vw,26px); line-height: 1.2; overflow-wrap: anywhere; }
+html[data-role] body #sheet #close { color: var(--mw-ink); background: var(--mw-surface); border: 1px solid var(--mw-line); border-radius: 999px; flex: none; min-height: 44px; }
+html[data-role] body #sheet :is(.journey,.identity,.metrics,.links,.mwWalletBreakdown,.mwWalletNotice,.mwWalletPromo,.listingPreview,.mwSecCard) {
+  background: var(--mw-surface); color: var(--mw-ink); border-color: var(--mw-line);
+}
+html[data-role] body #sheet :is(p,small,label,legend,.between,.mwWalletLine,.mwWalletCount,.mwWalletPrice span,.fieldCount) { color: var(--mw-muted); }
+html[data-role] body #sheet :is(h2,h3,.between strong,.mwWalletLine strong,.mwWalletNotice strong) { color: var(--mw-ink); }
+html[data-role] body #sheet :is(.eyebrow,.rentalBrand,.vehicleForm legend,.links svg,.mwWalletTotal strong) { color: var(--mw-accent-text); }
+html[data-role] body #sheet :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {
+  background: var(--mw-surface); color: var(--mw-ink); border: 1px solid #bfc6ba; color-scheme: light;
+}
+html[data-role] body #sheet button { color: var(--mw-ink); background: var(--mw-soft); border-color: var(--mw-line); }
+html[data-role] body #sheet :is(button.primary,button.on,button.sel,button[aria-pressed=true]) { background: var(--mw-brand); color: var(--mw-ink); border-color: #8eab3e; }
+html[data-role] body #sheet button.exit, html[data-role] body #sheet button.danger { background: #fbe8e6; color: var(--mw-danger); border-color: #e9b4ae; }
+html[data-role] body #sheet .links button { background: transparent; border-color: var(--mw-line); }
+html[data-role] body #sheet :is(.badge,.mwTestTag,.mwWalletStatus,.mwWalletTotal,.mwWalletNoticeIcon) { background: #e6f0d3; color: #38551f; border-color: #cfdfb4; }
+html[data-role] body #sheet .rideSummary { background: var(--mw-brand); color: var(--mw-ink); }
+html[data-role] body #sheet .mwWalletHero { background: var(--mw-brand); color: var(--mw-ink); }
+html[data-role] body #sheet :is(.rideSummary,.mwWalletHero) :is(p,small) { color: #36421d; }
+html[data-role] body #sheet .mwWalletHero .mwTestTag { background: var(--mw-ink); color: #eff7d7; }
+html[data-role] body #sheet .rentals :is(.rnav,.ownerApplication .actions) { background: #f3f4f0; border-color: var(--mw-line); }
+html[data-role] body #sheet:has(.ownerApplication) > .split { background: #f3f4f0; border-color: var(--mw-line); }
+html[data-role] body #sheet .rentals :is(.ownerApplication,.ownerApplication .intro,.ownerApplication .hint,.ownerApplication legend,.ownerApplication label) { color: var(--mw-ink); }
+html[data-role] body #sheet .rentals :is(.ownerApplication .choice,.ownerApplication .consent,.equipmentGrid button,.rentalIdeas button) { background: var(--mw-soft); color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role] body #sheet .rentals :is(.ownerApplication .choice:has(:checked),.equipmentGrid button[aria-pressed=true]) { background: #e6f0d3; color: #36521a; border-color: #8eab3e; }
+html[data-role] body #sheet .rentals [role=alert],html[data-role] body #sheet .syncWarning { color: var(--mw-danger); }
+html[data-role] body #sheet .rentals .rdates { gap: 10px; }
+html[data-role] body #sheet .rentals .rdates label { padding: 6px 0; }
+html[data-role] body #sheet :is(.rentals,.journey,.actions) > * { min-width: 0; }
+body dialog.mw-inbox {
+  background: #f3f4f0; color: var(--mw-ink); color-scheme: light;
+}
+body dialog.mw-inbox .mw-inbox-head { background: #f3f4f0; border-color: var(--mw-line); }
+body dialog.mw-inbox :is(h2,h3,button,.mw-event span) { color: var(--mw-ink); }
+body dialog.mw-inbox :is(p,time,small,[role=status],.mw-event time,.mw-event span+span) { color: var(--mw-muted); }
+body dialog.mw-inbox :is(.mw-event,.mw-filters button,.mw-options button,details,details button,.mw-empty>div,.mw-parking) { background: var(--mw-surface); border-color: var(--mw-line); }
+body dialog.mw-inbox .mw-filters button[aria-pressed=true] { background: var(--mw-brand); color: var(--mw-ink); }
+body dialog.mw-inbox button[role=switch] span { border: 1px solid #8d9688; }
+body dialog.mw-inbox button[aria-checked=true] span { background: var(--mw-brand); }
+body dialog.mw-inbox button[aria-checked=true] span:after { background: var(--mw-ink); }
+
+/* Responsive sheets use centered dialogs on large screens and soft bottom
+   sheets on touch-sized portrait screens. Keep existing viewport/keyboard math. */
+@media (min-width: 768px) {
+  html[data-role] body #sheet[data-page] { width: min(620px, calc(100vw - 40px)); margin: auto; }
+  html[data-role] body #sheet[data-page=rentals] { width: min(760px, calc(100vw - 40px)); }
+}
+@media (max-width: 767px) and (orientation: portrait) {
+  html[data-role] body #sheet[data-page] { border-radius: 26px 26px 0 0; margin: auto auto 0; max-width: 100%; }
+}
+@media (max-width: 360px) {
+  html[data-role] body #sheet[data-page] { padding-inline: 12px; }
+  html[data-role] body #sheet .rentals .rnav { flex-wrap: wrap; }
+  html[data-role] body #sheet .rentals .rnav button { flex: 1 1 75px; }
+}
+
+/* Admin: dedicated dark operations workspace, using the same shape, typography,
+   brand accents, and the same light notification dialog as the consumer app. */
+html[data-mw-admin]:not(.locked) { background: #17191c; color-scheme: dark; }
+html[data-mw-admin]:not(.locked) body { color: #f5f6f3; max-width: 1480px; }
+html[data-mw-admin]:not(.locked) body > header { background: #252a27; border: 1px solid #3b4439; border-radius: 22px; padding: 16px; }
+html[data-mw-admin]:not(.locked) :is(.stats div,.adminRecord,.revBox,.tariffVehicle,.tariffManagement,.tariffRecords,.tariffHistory,.tariffReference) { border-radius: 18px; box-shadow: 0 5px 16px #0002; }
+html[data-mw-admin]:not(.locked) nav { border-radius: 18px; padding: 7px; gap: 6px; }
+html[data-mw-admin]:not(.locked) nav button { min-height: 44px; border-radius: 999px; }
+html[data-mw-admin]:not(.locked) :is(input,select,textarea) { border-radius: 13px; }
+html[data-mw-admin] :is(button.primary,button.on) { background: var(--mw-brand); color: var(--mw-ink); }
+html[data-mw-admin] body dialog.mw-inbox { color-scheme: light; }
+
+/* The passenger sheet's existing fixed backdrop and route card also use the
+   light surfaces. This overrides paint only, not the measured sheet height. */
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main::before {
+  background: var(--mw-canvas);
+}
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-stage="0"] :is(.routeFields,#routePill) {
+  background: var(--mw-surface) !important; border-color: var(--mw-line) !important; color: var(--mw-ink);
+}
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #rideScroll > header :is(strong,.mwMark) { color: var(--mw-ink); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #rideScroll > header .mwMark > span { color: var(--mw-accent-text); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #rideScroll > header small { color: var(--mw-muted); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-stage="0"] #form .routeFields label+hr+label { border-color: var(--mw-line) !important; }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-stage="0"] #placeSearch[open] { background: var(--mw-canvas); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-stage="0"] #go { border-radius: 999px; }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #rideScroll > footer,
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #rideScroll > footer .releaseVersion { color: var(--mw-muted); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #rideScroll .mw-bell { background: var(--mw-surface); color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #placeSearch .placeRow span { color: var(--mw-muted); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #placeSearch .placeResults button.placeMore { color: var(--mw-accent-text); }
+html[data-role=passenger] body:has(#app.mapBooking[data-stage="0"]:not([hidden])) #app #form .placeField small { color: var(--mw-muted); }
+
+/* Login and profile selection share the light commercial palette without
+   modifying the official phone/password/passkey, keyboard or recovery flow. */
+html[data-official][data-role] body:not(.intro):has(#login.mwCompact.signInView:not([hidden])),
+html[data-official][data-role] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])),
+html[data-official][data-role] body:not(.intro) main #login.mwCompact.signInView {
+  background: var(--mw-canvas); color: var(--mw-ink); color-scheme: light;
+  --acid: var(--mw-brand); --soft: var(--mw-muted);
+}
+html[data-official][data-role] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header strong,
+html[data-official][data-role] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header .mwMark,
+html[data-official][data-role] body #login.mwCompact.signInView #auth #accountTitle,
+html[data-official][data-role] body #login.mwCompact.signInView #auth #accountPrompt,
+html[data-role] #mwEditNumber { color: var(--mw-ink); }
+html[data-official][data-role] body:not(.intro) main:has(#login.mwCompact.signInView:not([hidden])) > header .mwMark > span { color: var(--mw-accent-text); }
+html[data-official][data-role] body #login.mwCompact.signInView #auth .mwNumber { border-color: #b7bfb3; }
+html[data-official][data-role] body #login.mwCompact.signInView #auth .mwNumber #mobile { color: var(--mw-ink); }
+html[data-official][data-role] body #login.mwCompact.signInView #auth .mwSecret input { background: var(--mw-surface); color: var(--mw-ink); border-color: #b7bfb3; }
+html[data-official][data-role] body #login.mwCompact.signInView #auth .mwSecret :is(label,#reveal),
+html[data-official][data-role] body #login.mwCompact.signInView #auth #rememberLabel { color: var(--mw-ink); background: transparent; }
+html[data-official][data-role] body #login.mwCompact.signInView #auth .mwSecret > svg { stroke: var(--mw-muted); }
+html[data-official][data-role] body #login.mwCompact.signInView #auth :is(#switchAuth,#forgotPasswordBtn,#passkeySigninBtn),
+html[data-official][data-role] body #login.mwCompact.signInView #helpLogin button { color: var(--mw-accent-text); }
+html[data-official][data-role] body #login.mwCompact.signInView #auth #authError { color: var(--mw-danger); }
+html[data-official][data-role] body #login.mwCompact.signInView #auth #enter { border-radius: 999px; }
+html[data-official][data-role] body #login.mwCompact.signInView :is(#accountTerms,#helpLogin)[open] { background: var(--mw-surface); border-color: var(--mw-line); color: var(--mw-ink); }
+html[data-official][data-role] body #login.mwCompact.signInView :is(#accountTerms,#helpLogin)[open] :is(p,small,summary,a) { color: var(--mw-muted); }
+html[data-role] body dialog#mwProfiles {
+  background: var(--mw-canvas); color: var(--mw-ink); color-scheme: light;
+  --acid: var(--mw-brand); --soft: var(--mw-muted);
+}
+html[data-role] body #mwProfiles::backdrop { background: var(--mw-canvas); }
+html[data-role] body #mwProfiles :is(h2,label,.mwTop button,.mwTop strong,.mwMark) { color: var(--mw-ink); }
+html[data-role] body #mwProfiles .mwMark > span { color: var(--mw-accent-text); }
+html[data-role] body #mwProfiles fieldset { background: var(--mw-surface); border: 1px solid var(--mw-line); border-radius: var(--mw-radius); padding: 0 14px; }
+html[data-role] body #mwProfiles label+label { border-color: var(--mw-line); }
+html[data-role] body #mwProfiles input[type=radio]:checked { border-color: #66891d; box-shadow: inset 0 0 0 3px white; }
+html[data-role] body #mwProfiles .mwConfirm { border-radius: 999px; }
+html[data-role] body #auth :is(#enter,#switchAuth) { min-height: 48px; }
+html[data-role] body #auth #enter { border-radius: 999px; }
+
+/* Ride details and decision sheets use the same commercial surface. This
+   covers booking, cancellation and completion dialogs, not the road map. */
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) dialog:is(.rideDecision,#rideDetails) {
+  background: #f3f4f0; color: var(--mw-ink); border-color: var(--mw-line); box-shadow: var(--mw-modal-shadow); color-scheme: light;
+}
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) dialog.rideDecision :is(p,legend,small,label) { color: var(--mw-muted); border-color: var(--mw-line); }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) dialog.rideDecision button:not(.primary):not(.danger) { background: var(--mw-soft); color: var(--mw-ink); }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) dialog.rideDecision .danger { background: #fbe8e6; color: var(--mw-danger); border-color: #e9b4ae; }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #rideDetails :is(.rdTop,.rdInfo,.rdBottom) { background: #f3f4f0; color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #rideDetails :is(.rdTop button,.rdStage>div,.rdStats>div,.rdFacts>div,#driverInfo,#photoNotice,#rdRefresh,#anyDriver,.rdAlternative) { background: var(--mw-surface); color: var(--mw-ink); border-color: var(--mw-line); }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #rideDetails :is(.rdStats strong,.rdFacts strong,.rdStage button,.rdInfo h2) { color: var(--mw-ink); }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #rideDetails :is(small,p,#rdRoute,#rdFareBreakdown) { color: var(--mw-muted); }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #rideDetails #rdCost { color: var(--mw-ink); }
+html[data-role=passenger] body:has(#app.mapBooking:not([hidden])) #rideDetails #rdBook { background: var(--mw-brand); color: var(--mw-ink); border-radius: 999px; }
+html[data-role] body #sheet :is(section,article):not(.mwWalletHero):not(.rideSummary) { background: var(--mw-surface); border-color: var(--mw-line); }
+html[data-role] body #sheet :is(b,em,.stars) { color: var(--mw-accent-text); }
+html[data-role] body #sheet .mwSecRow :is(strong,.mwStrengthMeta strong) { color: var(--mw-ink); }
+html[data-role] body #sheet :is(.mwSecRow,.metrics>div+div,.mwWalletLine+.mwWalletLine) { border-color: var(--mw-line); }
+html[data-role] body #sheet .mwSecCard .mwEyeBtn { color: var(--mw-muted) !important; }
+html[data-role] body #sheet .mwSecCard .mwStrengthMeta { color: var(--mw-muted); }
+html[data-role] body #sheet .mwSecCard .mwStrengthMeta strong { color: var(--mw-ink); }
+html[data-role] body #sheet .mwSecCard .mwStrengthBars i { background: var(--mw-soft); }
+html[data-role] body #sheet .modePicker a { color: var(--mw-ink); }
+html[data-role] body #sheet .mwWalletHero .mwWalletIcon { background: var(--mw-ink); color: var(--mw-brand); }
+html[data-role] body #sheet .rentals :is(input,textarea)::placeholder { color: #707b70; }
+html[data-role] body #sheet .rentals .equipmentList svg { stroke: var(--mw-accent-text); }
+html[data-role] body #sheet .rentals .equipmentGrid svg { stroke: var(--mw-accent-text); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) #driverPanel :is(p,small,label,#driverFixedLocation>summary,#waitControls>p,#base>small) { color: var(--mw-muted); }
+html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden])) :is(#driverOptions,#driverVehicle) { border-color: var(--mw-line); }
+
+/* Preserve documented printing behavior and a dedicated safety appearance. */
+@media print {
+  html[data-role] body #sheet[data-page=receipt] { background: white; padding: 0; max-width: none; border: 0; box-shadow: none; border-radius: 0; }
+}

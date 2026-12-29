@@ -8,8 +8,10 @@ permissions:
   contents: read
 jobs:
   synthetic-pilot:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # Pin a stable LTS runner: ubuntu-latest moved to a newer image that
+    # downloads many additional Playwright OS packages and timed out on CI.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           browser_status=0
-          for suite in auth-ui passenger-layout navigation discovery-ui admin-routing admin-usability revenue-ui; do
+          for suite in auth-ui passenger-layout driver-layout navigation discovery-ui admin-routing admin-usability revenue-ui rental-sync; do
             python "tests/$suite.py" || browser_status=1
           done
           exit "$browser_status"

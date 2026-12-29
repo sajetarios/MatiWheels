@@ -320,6 +320,13 @@ def run(engine, name, origin):
         assert page.locator("#mapStage #feature").count() == 0
         assert page.locator("#dock button:not(#rentalTab)").count() == 5
         assert page.locator("#dock button#rentalTab").text_content().strip() == "Rentals"
+        # Do not confuse Profile with the newly inserted Rentals tab.
+        page.locator('#dock [data-dock-key=user]').click()
+        assert page.locator('#heading').inner_text() == 'Profile'
+        assert page.locator('#dock [aria-current=page]').get_attribute('data-dock-key') == 'user'
+        page.locator('#close').click()
+        page.wait_for_function("$('dock').querySelector('[aria-current=page]')?.dataset.dockKey==='home'")
+
         # A standalone iPhone must paint the map above and the dock below the scroller.
         page.set_viewport_size({"width": 430, "height": 932})
         page.wait_for_function("""() => {

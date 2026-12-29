@@ -35,6 +35,7 @@ function openSecuritySettings(extra={}){
   return
  }
  const body=sheet('Security & Login')
+ $('sheet').dataset.page='security'
  window.mwSecurity.renderSecuritySheet(body,opts)
 }
 function profilePage(body){

@@ -71,7 +71,6 @@
   let previousStage = -1;
   let resizeFrame = 0;
   let previousLayout = '';
-  let tab = 0;
 
   // Map resizing follows the actual panel dimensions, including native details
   // and dynamic type. It never creates or replaces a map instance.
@@ -126,31 +125,12 @@
     until.dataset.available = String(!!(current.online && lease && !current.coveragePaused && !reconnecting));
   }
 
-  function selectTab(index) {
-    tab = index;
-    [...byId('dock').children].forEach((button, i) => {
-      button.classList.toggle('sel', i === index);
-      if (i === index) button.setAttribute('aria-current', 'page');
-      else button.removeAttribute('aria-current');
-    });
-  }
   byId('dock').addEventListener('click', event => {
-    const button = event.target.closest('button');
-    const index = [...byId('dock').children].indexOf(button);
-    if (index < 0) return;
-    if (!index) {
+    if (event.target.closest('[data-dock-key=car]')) {
       byId('sheet').close();
-      scroller.scrollTo({top: 0, behavior: 'smooth'});
+      scroller.scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     }
-    selectTab(index);
   });
-  byId('sheet').addEventListener('close', () => selectTab(0));
-  new MutationObserver(() => {
-    const sheet = byId('sheet');
-    const pages = {earnings: 1, messages: 2, chat: 2, wallet: 3, profile: 4};
-    if (!sheet.open) return selectTab(0);
-    if (pages[sheet.dataset.page] !== undefined) selectTab(pages[sheet.dataset.page]);
-  }).observe(byId('sheet'), {attributes: true, attributeFilter: ['open', 'data-page']});
 
   function compactEarnings(state) {
     const card = byId('card');
@@ -221,7 +201,7 @@
     compactEarnings(state);
     byId('dock').setAttribute('aria-label', 'Driver navigation');
     byId('dock').setAttribute('role', 'navigation');
-    selectTab(byId('sheet').open ? tab : 0);
+    syncPortalDock();
     updateAvailability();
     resize();
   }

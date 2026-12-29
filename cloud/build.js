@@ -55,6 +55,7 @@ await writeFile(output + "/release.json", JSON.stringify({ ...release, revision 
 for (const path of ["passenger/index.html", "driver/index.html", "join/index.html", "admin/index.html"]) {
   const file = output + "/" + path;
   let html = (await readFile(file, "utf8"))
+    .replace("<!-- MW_PORTAL_THEME -->", "<style>" + await readFile("web/portal-theme.css","utf8") + "</style>")
     .replace("</title>", '</title><script' + (/^(passenger|driver)\//.test(path) ? ' defer' : '') +
       ' src="/alerts.js?v=1"></script><style>' + await readFile('web/alerts.css','utf8') + '</style>')
     .replace(/\?v=\d+/g, "?v=" + release.androidVersionCode)
