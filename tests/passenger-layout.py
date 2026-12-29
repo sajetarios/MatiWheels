@@ -314,6 +314,31 @@ def run(engine, name, origin):
         assert page.locator('#go').is_disabled()
         assert not any(r["op"]=="preview" for r in requests)
         assert "Current location" in page.locator('#placeFieldA').inner_text()
+        # Check the default post-login composition, not only the booking sheet.
+        page.locator('#app[data-mw-home=overview] #mwHomeIntro').wait_for(state="visible")
+        page.evaluate("window.referenceMap=document.getElementById('map')")
+        for width,height in [(320,568),(390,844),(1440,900)]:
+            page.set_viewport_size({"width":width,"height":height})
+            page.evaluate("document.querySelector('main').scrollTop=0; view?.resize()")
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            assert page.evaluate("""() => {
+              const r=id=>document.getElementById(id).getBoundingClientRect();
+              const intro=r('mwHomeIntro'), map=r('mapStage'), recent=r('mwHomeHistory'), dock=r('dock');
+              return intro.width>230 && intro.bottom<=map.top+1 && map.bottom<=recent.top+1 &&
+                map.height>=200 && map.height<innerHeight && map.width<=innerWidth &&
+                dock.x>=0 && dock.right<=innerWidth+1 && dock.bottom<=innerHeight+1 &&
+                document.documentElement.scrollWidth<=innerWidth+1;
+            }"""), (name,width,height,"Commercial overview composition")
+            if os.environ.get("MW_REFERENCE_SHOTS"):
+                shots=Path(os.environ["MW_REFERENCE_SHOTS"])
+                shots.mkdir(parents=True,exist_ok=True)
+                page.screenshot(path=str(shots/f"passenger-{name}-{width}.png"))
+        page.set_viewport_size({"width":390,"height":844})
+        page.locator("#mwHomeIntro .mw-home-search").click()
+        assert page.locator("#placeSearch[open]").is_visible()
+        page.locator("#placeSearch summary").click()
+        assert page.evaluate("referenceMap===document.getElementById('map')")
+        assert page.locator("#app[data-mw-home=booking]").count()==1
         page.evaluate("$('b').value=2;$('b').dispatchEvent(new Event('change'))")
         assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
@@ -546,6 +571,8 @@ def run(engine, name, origin):
         page.locator('#dock [aria-label="Home"]').click()
         page.wait_for_function("document.querySelector('#rideScroll').scrollTop <= 1")
         assert page.evaluate("scrollY <= 1")
+        page.locator("#app[data-mw-home=overview] #mwHomeIntro").wait_for(state="visible")
+        page.locator("#mwHomeIntro .mw-home-map-link").click()
 
         assert page.locator("#homeMore").is_hidden()
         assert page.locator("#methods").is_hidden()

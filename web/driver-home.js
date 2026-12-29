@@ -45,6 +45,13 @@
   const scroller = make('div', 'driverScroll', panel);
   const heading = make('div', 'driverHeading', scroller);
   const vehicleTag = make('div', 'driverVehicleTag', heading);
+  const hero = make('section', 'driverVehicleHero', heading);
+  hero.hidden = true;
+  const heroCaption = make('small', '', hero, 'Your registered vehicle');
+  const heroName = make('h2', 'driverHeroName', hero);
+  const heroImage = make('img', 'driverHeroImage', hero);
+  heroImage.alt = 'Vehicle category illustration';
+  const heroMeta = make('small', 'driverHeroMeta', hero);
   const availability = make('div', 'driverAvailability', heading);
   const location = make('p', 'driverLocation', availability);
   const until = make('p', 'driverUntil', availability);
@@ -180,6 +187,15 @@
     icon.innerHTML = window.mwNearbyVehicles?.icon(state.vehicle) || '';
     make('span', '', vehicleTag, window.mwNearbyVehicles?.names[state.vehicle] || 'Driver');
     const number = state.check?.vehicle?.number;
+    const registered = state.check?.vehicle;
+    hero.hidden = !!stage || !!state.online;
+    if (!hero.hidden) {
+      heroName.textContent = [registered?.make, registered?.model].filter(Boolean).join(' ') || window.mwNearbyVehicles?.names[state.vehicle] || 'Your vehicle';
+      heroMeta.textContent = [registered?.year,registered?.color,number].filter(Boolean).join(' · ');
+      const source = typeof artwork !== 'undefined' ? artwork[state.vehicle] : null;
+      if (source && heroImage.getAttribute('src') !== source) heroImage.src = source;
+      heroImage.hidden = !source;
+    }
     if (number) make('span', 'driverVehicleNumber', vehicleTag, number);
     const tripControls = move('tripControls', scroller);
     const tripOrder = stage === 5 ? ['pay', 'ridebox', 'selectionActions', 'tracking'] : ['ridebox', 'selectionActions', 'tracking', 'pay'];

@@ -339,3 +339,145 @@ html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden]
 @media print {
   html[data-role] body #sheet[data-page=receipt] { background: white; padding: 0; max-width: none; border: 0; box-shadow: none; border-radius: 0; }
 }
+
+/* Reference-inspired commercial home. Keep booking and navigation as their
+   own workspace: the map element, controls and route state are never cloned. */
+html[data-role=passenger] { --mw-reference-home-ready: 1; }
+#mwHomeIntro,#mwHomeHistory { display:none; }
+html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) {
+  background: #eeefec !important;
+  overflow: hidden !important;
+  & main {
+    position:relative!important; width:100%!important; max-width:780px!important;
+    height:100dvh!important; margin:0 auto!important; box-sizing:border-box;
+    padding: max(12px,env(safe-area-inset-top)) clamp(14px,4vw,32px) calc(108px + env(safe-area-inset-bottom))!important;
+    overflow-y:auto!important; overflow-x:hidden!important; overscroll-behavior-y:contain;
+    background:#eeefec!important; scrollbar-width:thin;
+    &::before { display:none!important; }
+    & #rideGrip { display:none!important; }
+    & #app.mapBooking[data-mw-home=overview]:not([hidden]) {
+      position:relative!important; display:flex!important; flex-direction:column;
+      align-items:stretch; height:auto!important; min-height:0!important; max-height:none!important;
+      padding:0!important; width:100%!important; margin:0!important; overflow:visible!important;
+      gap:14px!important; background:transparent!important;
+      & #rideScroll { display:contents!important; visibility:visible!important; }
+      & #rideScroll::before { display:none!important; }
+      & #rideScroll > header {
+        order:-100!important; display:flex!important; flex-wrap:nowrap!important;
+        align-items:center; justify-content:space-between; gap:10px;
+        padding:0 0 4px!important; margin:0!important; background:transparent!important;
+      }
+      & #rideScroll > header small { margin-left:auto; }
+      & #rideScroll > header .mw-bell { flex:0 0 44px; border:0!important; border-radius:50%!important; }
+      & #mwHomeIntro { display:block; order:-90; }
+      & #mapStage:not([hidden]) {
+        display:grid!important; position:relative!important; inset:auto!important;
+        width:100%!important; height:clamp(210px,30dvh,380px)!important;
+        min-height:0!important; max-height:none!important; margin:0!important;
+        border:0!important; border-radius:24px!important; overflow:hidden!important; order:-80; z-index:0!important;
+      }
+      & #mapStage #map { width:100%!important; height:100%!important; min-height:0!important; margin:0!important; }
+      & #mapStage #nearbyDrivers { top:12px!important; bottom:auto!important; left:50%!important; right:auto!important; transform:translateX(-50%); max-width:calc(100% - 110px); }
+      & #mapStage:not([data-navigation]) .leaflet-top.leaflet-left { top:10px!important; left:8px!important; bottom:auto!important; }
+      & #mapStage .credit { bottom:0!important; left:auto!important; right:0!important; }
+      & #mapStage #safetyShield { top:10px!important; right:10px!important; bottom:auto!important; }
+      & #mapStage #bookingRoad { bottom:16px!important; left:50%!important; max-width:calc(100% - 60px)!important; }
+      & #mwHomeHistory { display:block; order:-70; }
+      & #tools:not([hidden]) { position:static!important; inset:auto!important; transform:none!important; width:100%!important; order:-60!important; margin:0!important; border-radius:18px!important; background:#fff!important; }
+      & #form { order:-50!important; position:relative!important; inset:auto!important; width:100%!important; height:auto!important; margin:0!important; border:0!important; background:transparent!important; }
+      & #form .routeFields { position:relative!important; inset:auto!important; transform:none!important; width:100%!important; background:#fff!important; color:#17191c!important; box-shadow:none!important; }
+      & :is(#whereMati,.bookingHeading,#routePill) { display:none!important; }
+      & #go { position:static!important; inset:auto!important; transform:none!important; width:100%!important; margin:0!important; z-index:auto!important; }
+      & #rideScroll > :is(#alert,#feedback) { order:-95!important; }
+      & #rideScroll > footer { order:100!important; }
+      & #dock:not([hidden]) {
+        bottom:max(12px,env(safe-area-inset-bottom))!important; left:50%!important; right:auto!important;
+        transform:translateX(-50%)!important; margin:0!important; width:max-content!important; max-width:calc(100vw - 16px)!important;
+        height:auto!important; min-height:0!important; padding:7px!important; gap:clamp(3px,1vw,9px)!important;
+        border:0!important; border-radius:999px!important; background:#17191c!important; box-shadow:0 8px 26px #17191c33!important;
+      }
+      & #dock:not([hidden]) button {
+        flex:0 1 auto; width:clamp(44px,12.5vw,56px)!important; height:clamp(44px,12.5vw,56px)!important;
+        min-width:0!important; min-height:44px!important; padding:2px!important; font-size:0!important;
+      }
+    }
+  }
+}
+.mw-home-top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.mw-home-intro .mw-home-greeting { font-size:14px; font-weight:500; color:#606961; margin:0; }
+.mw-home-intro .mw-home-avatar { width:44px; height:44px; min-height:44px; border-radius:50%; background:white; color:#17191c; font-weight:800; font-size:17px; border:0; padding:0; flex-shrink:0; }
+.mw-home-intro h1 { font-size:clamp(30px,6vw,43px)!important; line-height:1.06!important; letter-spacing:-.045em; font-weight:800; max-width:420px; color:#17191c!important; margin:8px 0 16px!important; text-wrap:balance; }
+.mw-home-intro .mw-home-search { display:flex; align-items:center; gap:12px; width:100%; min-height:56px; border-radius:999px; background:white!important; color:#5b635c!important; border:0; padding:12px 18px; font-weight:500; font-size:15px; text-align:left; }
+.mw-home-search-icon { font-size:27px; line-height:1; color:#17191c; }
+.mw-home-arrow { margin-left:auto; color:#17191c; font-size:20px; }
+.mw-home-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.mw-home-actions button { border:0; border-radius:999px; min-height:44px; padding:9px 16px; font-size:13px; font-weight:700; }
+.mw-home-actions .mw-home-map-link { background:#b5d94c!important; color:#17191c!important; }
+.mw-home-actions .mw-home-rent-link { background:white!important; color:#17191c!important; }
+.mw-home-section-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:6px; }
+.mw-home-section-head h2 { color:#17191c!important; font-size:18px!important; margin:0!important; letter-spacing:-.02em; }
+.mw-home-section-head .mw-home-see-all { min-height:44px; border:0; margin:0; padding:8px 0 8px 12px; background:transparent!important; color:#52664a!important; font-size:13px; }
+.mw-home-trip-card { border-radius:19px; overflow:hidden; background:white; color:#17191c; }
+.mw-home-trip-route { display:flex; gap:12px; align-items:center; padding:12px 14px; }
+.mw-home-trip-mark { display:grid; place-items:center; align-self:stretch; width:48px; min-height:48px; flex-shrink:0; background:#e8efd8; border-radius:12px; font-size:26px; color:#405723; }
+.mw-home-trip-route > div { min-width:0; display:grid; gap:4px; }
+.mw-home-trip-route small { color:#687067!important; font-size:12px; word-break:break-word; }
+.mw-home-trip-route strong { color:#17191c; font-size:15px; overflow-wrap:anywhere; }
+.mw-home-trip-facts { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:10px; padding:12px 14px; background:#17191c; color:white; }
+.mw-home-trip-facts > div { display:grid; gap:4px; min-width:0; }
+.mw-home-trip-facts small { color:#b9c0b8!important; font-size:11px; }
+.mw-home-trip-facts strong { color:#fff; font-size:13px; overflow-wrap:anywhere; }
+.mw-home-empty { padding:16px; margin:0; color:#606961!important; font-size:14px; }
+/* Existing destinations remain in the dock. Text labels are exposed to
+   assistive technologies and a tiny visible label supports discovery. */
+html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) {
+  background:#17191c!important; border:0!important; border-radius:999px!important;
+  width:max-content!important; max-width:calc(100vw - 16px)!important; height:auto!important;
+  gap:clamp(3px,1vw,9px)!important; padding:7px!important; box-shadow:0 8px 26px #17191c33!important;
+}
+html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) button {
+  display:flex!important; flex-direction:column; justify-content:center; align-items:center;
+  background:#fff!important; color:#17191c!important; border:0!important; border-radius:50%!important;
+  flex:0 1 auto; width:clamp(44px,12.5vw,56px)!important; height:clamp(44px,12.5vw,56px)!important;
+  min-width:0!important; min-height:44px!important; margin:0!important; padding:2px!important; font-size:0!important;
+  gap:0!important;
+}
+html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) button svg { width:23px!important; height:23px!important; }
+html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) button:is(.sel,[aria-current=page]) { background:#b5d94c!important; color:#17191c!important; }
+html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) button::before { display:none!important; }
+html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) button .unreadCount { font-size:10px; }
+@media(max-width:350px) {
+ html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) button { width:44px!important; height:44px!important; min-height:44px!important; }
+}
+
+/* Vehicle dashboard uses existing registered vehicle details and category
+   artwork. The online/active driver map is deliberately not restyled. */
+html[data-role=driver] body.mw-driver-home #driverVehicleHero:not([hidden]) {
+  padding:14px 16px; margin:10px 0 14px; border-radius:22px; background:#fff; color:#17191c;
+  box-shadow:0 3px 18px #17191c09;
+}
+html[data-role=driver] body.mw-driver-home #driverHeroName { color:#17191c; font-size:clamp(22px,5vw,30px); margin:5px 0; letter-spacing:-.035em; }
+html[data-role=driver] body.mw-driver-home #driverHeroImage:not([hidden]) { display:block; width:100%; max-height:150px; object-fit:contain; margin:0 auto; }
+html[data-role=driver] body.mw-driver-home #driverVehicleHero small { color:#606961!important; }
+html[data-role=driver] body.mw-driver-home #driverHeading:has(#driverVehicleHero:not([hidden])) #driverVehicleTag { display:none; }
+/* Rental date/time presentation. Native fields remain accessible and keep
+   the same validation, PHT time semantics and reservation search. */
+html[data-role] body #sheet .mw-rental-calendar {
+  display:grid; gap:10px; background:#eeefec; border-radius:22px; padding:16px;
+  color:#17191c; margin:12px 0;
+}
+html[data-role] body #sheet .mw-rental-calendar h3 { margin:0 0 3px; font-size:19px; color:#17191c; font-weight:750; letter-spacing:-.025em; }
+html[data-role] body #sheet .mw-cal-nav { display:flex; align-items:center; justify-content:space-between; border-radius:999px; background:#b5d94c; padding:3px 6px; gap:5px; }
+html[data-role] body #sheet .mw-cal-nav strong { color:#17191c; font-size:14px; }
+html[data-role] body #sheet .mw-cal-nav button { width:44px; min-height:44px; padding:0; margin:0; background:transparent!important; border:0; color:#17191c!important; font-size:24px; border-radius:50%; }
+html[data-role] body #sheet .mw-cal-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px 0; text-align:center; }
+html[data-role] body #sheet .mw-cal-weekday { font-size:12px; font-weight:700; padding:8px 0; color:#17191c; }
+html[data-role] body #sheet .mw-cal-grid button { width:100%; min-width:0; min-height:44px; margin:0; padding:0; border:0; border-radius:0; color:#17191c!important; background:transparent!important; font-size:14px; }
+html[data-role] body #sheet .mw-cal-grid button.mw-cal-range { background:#dce8b8!important; }
+html[data-role] body #sheet .mw-cal-grid button[aria-pressed=true] { background:#17191c!important; color:#fff!important; border-radius:50%; }
+html[data-role] body #sheet .mw-cal-grid button:disabled { color:#737972!important; opacity:.65; }
+html[data-role] body #sheet .mw-rental-calendar > small { color:#606961!important; }
+html[data-role] body #sheet .rentals .rdates input { border-radius:18px; background:#fff; color:#17191c; min-height:46px; }
+@media (max-width:350px) {
+ html[data-role] body #sheet .mw-rental-calendar { padding:10px 5px; }
+}

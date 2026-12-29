@@ -34,6 +34,9 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium webkit
       - name: Passenger and Super Admin browser regressions
+        env:
+          MW_REFERENCE_SHOTS: out/reference-screens
+          MW_DRIVER_SHOTS: out/reference-screens/driver
         shell: bash
         run: |
           set -euo pipefail
@@ -42,6 +45,14 @@ jobs:
             python "tests/$suite.py" || browser_status=1
           done
           exit "$browser_status"
+      - name: Save visual regression screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reference-screens
+          path: out/reference-screens/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Browser and synthetic D1 restore checks
         shell: bash
         run: |
