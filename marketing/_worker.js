@@ -44,6 +44,18 @@ export default {
    if(request.method!=='GET')return new Response(null,{status:405,headers});
    try{
     const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    if(url.searchParams.has('photo')){
+      const car=url.searchParams.get('photo'),slot=url.searchParams.get('slot');
+      if(!/^[a-f0-9]{32}$/.test(car)||!/^[0-2]$/.test(slot))return new Response(null,{status:400,headers});
+      const result=await env.FARE_SOURCE.prepare(`SELECT json_extract(x.photos,?1) jpeg
+        FROM rental_catalog x JOIN rental_cars c ON c.id=x.car JOIN rental_hosts h ON h.owner=c.owner
+        JOIN accounts a ON a.id=h.owner WHERE c.id=?2 AND h.state='approved' AND c.published=1
+        AND coalesce(json_extract(a.profile,'$.disabled'),0)=0 AND json_extract(c.windows,'$[#-1][1]')>=?3`)
+        .bind('$['+slot+']',car,today).all();
+      const jpeg=result.results[0]?.jpeg;
+      if(!jpeg)return new Response(null,{status:404,headers});
+      return new Response(Uint8Array.from(atob(jpeg),x=>x.charCodeAt(0)),{headers:{...headers,'Content-Type':'image/jpeg','Cross-Origin-Resource-Policy':'same-origin'}});
+    }
     const start=url.searchParams.get('start'), end=url.searchParams.get('end');
     const valid=v=>/^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) &&
       new Date(v).toISOString().slice(0,10)===v;
@@ -52,8 +64,8 @@ export default {
       return Response.json({error:"Choose valid rental dates"},{status:400,headers});
     // Match the inclusive calendar in cloud/rentals.js without publishing schedules.
     const result=await env.FARE_SOURCE.prepare(`SELECT h.name,h.kind,h.area,h.description,
-     json_group_array(json_object('id',c.id,'model',c.model,'seats',c.seats,'gearbox',c.gearbox,'pickup',c.area,'rate',c.rate)) cars
-     FROM rental_hosts h JOIN accounts a ON a.id=h.owner JOIN rental_cars c ON c.owner=h.owner
+     json_group_array(json_object('id',c.id,'model',c.model,'seats',c.seats,'gearbox',c.gearbox,'pickup',c.area,'rate',c.rate,'catalog',json(x.details))) cars
+     FROM rental_hosts h JOIN accounts a ON a.id=h.owner JOIN rental_cars c ON c.owner=h.owner LEFT JOIN rental_catalog x ON x.car=c.id
      WHERE h.state='approved' AND c.published=1 AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
      AND EXISTS (SELECT 1 FROM json_each(c.windows) w
        WHERE (?1 IS NULL OR json_extract(w.value,'$[0]')<=?1) AND json_extract(w.value,'$[1]')>=?2)

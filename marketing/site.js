@@ -625,7 +625,7 @@ function rentalDirectory(list) {
   async function load(a=null,b=null) {
     const version = ++request;
     clearReview();
-    title.textContent = a ? "Available cars" : "Rental owners in Mati";
+    title.textContent = a ? "Available cars" : "Cars for rent in Mati";
     list.textContent = "Checking listings…";
     const days = a ? 1+(Date.parse(b)-Date.parse(a))/86400000 : 0;
     const range = a === b ? (a ? pretty(a) : "") : pretty(a)+" – "+pretty(b);
@@ -644,53 +644,111 @@ function rentalDirectory(list) {
       }
       const filter = line(list,"input","");
       filter.type = "search";
-      filter.placeholder = "Search by company, car or pickup area";
-      filter.setAttribute("aria-label",filter.placeholder);
-      const groups = line(list,"div","");
-      function select(h,c) {
-        review.replaceChildren();
-        list.hidden = true;
-        review.hidden = false;
-        title.textContent = "Review your rental";
-        line(review,"h4",c.model);
-        line(review,"div",h.name+" · "+c.seats+" seats · "+c.gearbox);
-        line(review,"p","Pickup area · "+c.pickup);
-        line(review,"div",range);
-        line(review,"div",money(c.rate)+" × "+days+(days===1?" day":" days"));
-        line(review,"strong","Rental total "+money(c.rate*days));
-        line(review,"p","Use your MatiWheels account to review availability and send the request. The owner confirms pickup. No payment is collected.");
-        const link = line(review,"a","Continue with MatiWheels →");
-        link.className = "button button-lime";
-        link.href = "https://app.matiwheels.com/?rentals="+encodeURIComponent(["browse",c.id,a,b].join("."));
-        line(review,"button","Change car").onclick = () => {
-          clearReview();
-          title.textContent = "Available cars";
-          focus(title);
+      filter.placeholder='Search by car, owner, feature or pickup area';
+      filter.setAttribute('aria-label',filter.placeholder);
+      const filters=line(list,'div','');
+      filters.className='catalogFilters';
+      function choice(label,items){
+        const select=line(filters,'select','');
+        select.setAttribute('aria-label',label);
+        select.add(new Option(label,''));
+        for(const value of items)select.add(new Option(value,value));
+        select.onchange=draw;
+        return select;
+      }
+      const types=[...new Set(hosts.flatMap(h=>h.cars.map(c=>c.catalog?.body)).filter(Boolean))].sort();
+      const type=choice('All vehicle types',types);
+      const gear=choice('Transmission',['Automatic','Manual']);
+      const seats=choice('Minimum seats',[2,4,5,6,7,8,10,12,15]);
+      const price=line(filters,'input','');
+      Object.assign(price,{type:'number',min:1,placeholder:'Max ₱ per day'});
+      price.setAttribute('aria-label','Maximum daily rate in pesos');
+      price.oninput=draw;
+      const count=line(list,'p','');
+      const groups = line(list,'div','');
+      groups.className='catalogGrid';
+      const total=c=>c.catalog?.weekly ? Math.floor(days/7)*c.catalog.weekly+days%7*c.rate : days*c.rate;
+      function photo(row,c){
+        const n=c.catalog?.count||0;
+        if(!n)return;
+        const frame=line(row,'div','');
+        frame.className='catalogImage';
+        const img=line(frame,'img','');
+        img.loading='lazy';
+        const set=i=>{
+          img.src='/api/rental-directory?photo='+encodeURIComponent(c.id)+'&slot='+i;
+          img.alt=c.model+' · photo '+(i+1)+' of '+n;
         };
+        set(0);
+        if(n>1){
+          const nav=line(frame,'div','');
+          for(let i=0;i<n;i++){
+            const thumb=line(nav,'button',String(i+1));
+            thumb.setAttribute('aria-label','View photo '+(i+1)+' of '+n);
+            thumb.setAttribute('aria-pressed',String(i===0));
+            thumb.onclick=()=>{
+              set(i);
+              for(const b of nav.children)b.setAttribute('aria-pressed',String(b===thumb));
+            };
+          }
+        }
+      }
+      function rates(parent,c){
+        const d=c.catalog||{};
+        line(parent,'strong',money(c.rate)+' / day').className='catalogPrice';
+        if(d.weekly)line(parent,'div',money(d.weekly)+' per full week');
+        if(days)line(parent,'div',money(total(c))+' total for '+days+(days===1?' day':' days')).className='catalogTotal';
+        if(d.deposit)line(parent,'small',money(d.deposit)+' security deposit, separate from rental');
+      }
+      function select(h,c){
+        review.replaceChildren();list.hidden=true;review.hidden=false;
+        title.textContent='Review your rental';
+        photo(review,c);
+        line(review,'h4',c.model);
+        line(review,'div',h.name+' · '+c.seats+' seats · '+c.gearbox);
+        line(review,'p','Pickup area · '+c.pickup);
+        line(review,'div',range);
+        rates(review,c);
+        if(c.catalog?.terms)line(review,'p',c.catalog.terms);
+        line(review,'p','Send your request in MatiWheels. The owner confirms pickup. No payment is collected.');
+        const link=line(review,'a','Continue with MatiWheels →');
+        link.className='button button-lime';
+        link.href='https://app.matiwheels.com/?rentals='+encodeURIComponent(['browse',c.id,a,b].join('.'));
+        line(review,'button','Change car').onclick=()=>{clearReview();title.textContent='Available cars';focus(title);};
         focus(review);
       }
-      function draw() {
+      function draw(){
         groups.replaceChildren();
-        const term = filter.value.trim().toLowerCase();
-        for (const h of hosts) {
-          const cars = h.cars.filter(c=>[h.name,h.area,c.model,c.pickup,c.gearbox].join(" ").toLowerCase().includes(term));
-          if (!cars.length) continue;
-          const group = line(groups,"details","");
-          group.open = !!a || !!term;
-          line(group,"summary",h.name+" · "+cars.length+(cars.length===1?" car":" cars"));
-          line(group,"p",(h.kind==="company"?"Company":"Independent owner")+" · "+h.area+" · "+h.description);
-          for (const c of cars) {
-            const row = line(group,"article","");
-            line(row,"strong",c.model);
-            line(row,"div",c.seats+" seats · "+c.gearbox+" · "+c.pickup);
-            line(row,"div",money(c.rate)+"/day"+(a ? " · "+money(c.rate*days)+" total" : ""));
-            if (a) line(row,"button","Select car").onclick = () => select(h,c);
-          }
-          if (!a) line(group,"button","Choose dates").onclick = () => {
-            focus(start);
-          };
+        const term=filter.value.trim().toLowerCase();
+        for(const h of hosts)for(const c of h.cars){
+          const d=c.catalog||{};
+          if(type.value && d.body!==type.value || gear.value && c.gearbox!==gear.value ||
+             c.seats<Number(seats.value) || price.value && c.rate>Number(price.value))continue;
+          if(![h.name,h.area,c.model,c.pickup,c.gearbox,d.fuel,d.body,d.service,...(d.features||[])].join(' ').toLowerCase().includes(term))continue;
+          const row=line(groups,'article','');
+          photo(row,c);
+          const content=line(row,'div','');
+          content.className='catalogBody';
+          line(content,'small','✓ Approved owner · '+h.name).className='catalogOwner';
+          line(content,'h4',c.model);
+          line(content,'p','Pickup · '+c.pickup);
+          const specs=line(content,'div','');
+          specs.className='catalogSpecs';
+          for(const value of [d.body,c.seats+' seats',c.gearbox,d.fuel,d.doors,d.service].filter(Boolean))line(specs,'span',value);
+          if(d.features?.length)line(content,'p',d.features.slice(0,4).join(' · '));
+          const more=line(content,'details','');
+          line(more,'summary','View details');
+          if(d.features?.length)line(more,'p',d.features.join(' · '));
+          if(d.terms)line(more,'p',d.terms);
+          line(more,'small',h.name+' · '+h.area+' — '+h.description);
+          const pricing=line(content,'div','');
+          pricing.className='catalogRates';
+          rates(pricing,c);
+          const action=line(content,'button',a?'Select car':'Choose dates');
+          action.className='catalogAction';
+          action.onclick=()=>a?select(h,c):focus(start);
         }
-        if (!groups.children.length) groups.textContent="No matching cars. Try a different name or area.";
+        count.textContent=groups.children.length ? groups.children.length+(groups.children.length===1?' car':' cars')+(a?' available · '+range:' listed') : 'No matching cars. Try changing your filters.';
       }
       filter.oninput = draw;
       draw();
