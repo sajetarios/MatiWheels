@@ -121,3 +121,20 @@ for(const reason of ['TimeoutError','NotAllowedError','success'])test('passkey s
  if(reason==='TimeoutError')assert.match(err.textContent,/connection/)
  if(reason==='NotAllowedError')assert.match(err.textContent,/password/)
 })
+
+test('pushes during an account read cause one follow-up read for the same session',async()=>{
+ let resolve,reads=0
+ const ctx={callInFlight:{done:new Promise(ok=>{resolve=ok})},token:'a',refreshSession:()=>reads++}
+ vm.runInNewContext(source.slice(source.indexOf('function refreshAfterPush()'),source.indexOf("window.addEventListener('mwPushSync'")),ctx)
+ ctx.refreshAfterPush()
+ ctx.refreshAfterPush()
+ assert.equal(reads,0)
+ resolve()
+ await ctx.callInFlight.done
+ assert.equal(reads,1)
+ ctx.callInFlight={done:Promise.resolve()}
+ ctx.refreshAfterPush()
+ ctx.token='b'
+ await ctx.callInFlight.done
+ assert.equal(reads,1)
+})

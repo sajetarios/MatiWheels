@@ -1866,7 +1866,8 @@ async function stream(s,force=false){
  if(!p||Date.now()-p.time>24000)return false
  if(p.time<=s.sent)return true
  const moving=movingFix(p,s.delivered)
- const cadence=moving?3000:8000
+ // Send precise moving fixes sooner. Keep weak and stationary fixes throttled.
+ const cadence=moving?(p.accuracy<=15?2000:3000):8000
  const improved=p.accuracy<=35&&s.delivered?.accuracy>35
  if(!force&&!improved&&(Date.now()-s.last<cadence||holdStationary(s,p,Date.now())))return false
  s.sending=true;s.last=Date.now()
@@ -1875,7 +1876,7 @@ async function stream(s,force=false){
   if(ack?.acceptedAt!=null&&ack.acceptedAt!==p.time)throw Error('GPS upload was not confirmed')
   if(sharing!==s)return
   s.delivered=p;s.sent=p.time;s.weakReported=false
-  if(s.fix)liveMsg='Sharing GPS · '+(typeof gpsQualityLabel==='function'?gpsQualityLabel(p.accuracy):'±'+Math.round(p.accuracy)+' m')
+  if(s.fix)liveMsg='Sharing GPS · '+(typeof gpsQualityLabel==='function'?gpsQualityLabel(s.fix.accuracy):'±'+Math.round(s.fix.accuracy)+' m')
   renderLive()
   return Date.now()-p.time<=24000
  }catch(e){
@@ -1968,7 +1969,8 @@ async function startLiveNavigation(){
    s.fix={pos,time,accuracy}
    if(Number.isFinite(heading)&&heading>=0&&heading<360)s.fix.heading=heading
    if(Number.isFinite(speed)&&speed>=0&&speed<=85)s.fix.speed=speed
-   if(!s.sent||Date.now()-s.sent>24000)liveMsg='Sending GPS to passenger…'
+   if(s.sent&&Date.now()-s.sent<=24000)liveMsg='Sharing GPS · '+gpsQualityLabel(accuracy)
+   else liveMsg='Sending GPS to passenger…'
    refreshLive();stream(s)
   }
   const failed=e=>{
@@ -2401,7 +2403,18 @@ setInterval(()=>{
  const now=Date.now()
  if(now-lastSync>=syncDelay(t,now-lastInteraction,syncFailures,window.mwAlerts?.ready?.(token)===true))refreshSession()
 },1000)
-window.addEventListener('mwPushSync',refreshSession)
+// A notification can arrive after a snapshot was taken but before it returns.
+// Coalesce the burst on that request, without replaying any ride action.
+function refreshAfterPush(){
+ const pending=callInFlight,session=token
+ if(!pending)return refreshSession()
+ if(pending.pushQueued)return
+ pending.pushQueued=true
+ pending.done.then(()=>{
+  if(session&&session===token&&!pending.superseded)refreshSession()
+ })
+}
+window.addEventListener('mwPushSync',refreshAfterPush)
 document.addEventListener('visibilitychange',()=>{
  if(document.hidden)return
  lastInteraction=Date.now()
