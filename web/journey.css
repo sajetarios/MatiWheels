@@ -72,7 +72,7 @@ body:has(#sheet[open]){overflow:hidden}
 
 #card .shift{display:flex;justify-content:space-between;align-items:center;color:#b5d94c;border-top:1px solid #ffffff24;margin-top:14px;padding-top:14px;font-weight:650;font-size:14px}
 
-/* The same five destinations remain visible on both mobile apps. */
+/* The rental shortcut is available outside active trips. */
 html[data-role] #dock{display:flex;width:min(calc(100% - 20px),470px);background:#24272bf7;border:1px solid #414247;gap:2px;border-radius:30px;padding:5px;box-shadow:0 8px 26px #0008}
 html[data-role] #dock button{display:grid;align-content:center;justify-items:center;gap:3px;position:relative;flex:1 1 0;min-width:0;padding:3px 0;height:54px;border-radius:25px;background:none;font-size:clamp(10px,2.8vw,12px);color:#dedee2;letter-spacing:-.2px}
 html[data-role] #dock svg{width:21px;height:21px}
@@ -258,3 +258,10 @@ body.mw-passenger-trip #mapStage[data-navigation]{height:clamp(345px,calc(100dvh
 #sheet .rentals small{line-height:1.5}
 #sheet .rentals [role=alert]{color:#ffbfac}
 #sheet .rentals[aria-busy=true]{opacity:.72}
+html[data-role] #app #dock:has(#rentalTab) button{min-width:0;flex:1 1 0;padding-inline:0;font-size:clamp(9px,2.55vw,11px);letter-spacing:-.25px}
+#sheet[data-page=rentals]{max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;padding-bottom:calc(18px + env(safe-area-inset-bottom))}
+#sheet .rentals .rnav{position:sticky;top:78px;background:#171b1c;padding-block:6px;z-index:1}
+#sheet .rentals .rnav button{min-height:44px}
+#sheet .rentals .rentalBrand{color:var(--l)}
+#sheet .rentals .publicConsent{display:flex;align-items:flex-start;gap:10px;line-height:1.5}
+#sheet .rentals .publicConsent input{flex:0 0 22px;width:22px;height:22px;accent-color:var(--l);margin:0}

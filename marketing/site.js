@@ -580,3 +580,127 @@ function drawRidePanel(ctx, vehicles, index, phase) {
     }).observe(root);
   }).catch(()=>{}); // Keep the static sedan if a file is unavailable.
 })();
+
+function rentalDirectory(list) {
+  const form = document.getElementById("rentalDates");
+  const {start, end} = form.elements;
+  const title = document.getElementById("rentalHeading");
+  const review = document.getElementById("rentalReview");
+  const today = () => new Date(Date.now()+28800000).toISOString().slice(0,10);
+  start.min = end.min = today();
+  const money = n => "₱" + n.toLocaleString("en-PH");
+  const pretty = d => new Date(d).toLocaleDateString("en-GB", {
+    day:"numeric", month:"short", year:"numeric", timeZone:"UTC"
+  });
+  function line(parent, tag, text) {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  }
+  function focus(el) {
+    el.focus({preventScroll:true});
+    el.scrollIntoView({block:"start"});
+  }
+  let request = 0;
+  function clearReview() {
+    review.hidden = true;
+    review.replaceChildren();
+    list.hidden = false;
+  }
+  form.oninput = () => {
+    request++;
+    clearReview();
+    end.min = start.value || today();
+    if (end.value < end.min) end.value = "";
+    title.textContent = "Choose your dates";
+    list.textContent = "Check availability to see cars for this trip.";
+  };
+  form.querySelector("button").onclick = event => {
+    if (!start.reportValidity() || !end.reportValidity()) return;
+    event.preventDefault();
+    load(start.value, end.value);
+    focus(title);
+  };
+  async function load(a=null,b=null) {
+    const version = ++request;
+    clearReview();
+    title.textContent = a ? "Available cars" : "Rental owners in Mati";
+    list.textContent = "Checking listings…";
+    const days = a ? 1+(Date.parse(b)-Date.parse(a))/86400000 : 0;
+    const range = a === b ? (a ? pretty(a) : "") : pretty(a)+" – "+pretty(b);
+    try {
+      const response = await fetch("/api/rental-directory"+(a ? "?"+new URLSearchParams({start:a,end:b}) : ""),
+        {credentials:"omit",cache:"no-store"});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (version !== request) return;
+      if (a && (data.start!==a || data.end!==b)) throw Error();
+      const hosts = data.hosts;
+      list.replaceChildren();
+      if (!hosts.length) {
+        list.textContent = a ? "No cars available for "+range+". Try different dates." : "No approved fleets have cars listed yet.";
+        return;
+      }
+      const filter = line(list,"input","");
+      filter.type = "search";
+      filter.placeholder = "Search by company, car or pickup area";
+      filter.setAttribute("aria-label",filter.placeholder);
+      const groups = line(list,"div","");
+      function select(h,c) {
+        review.replaceChildren();
+        list.hidden = true;
+        review.hidden = false;
+        title.textContent = "Review your rental";
+        line(review,"h4",c.model);
+        line(review,"div",h.name+" · "+c.seats+" seats · "+c.gearbox);
+        line(review,"p","Pickup area · "+c.pickup);
+        line(review,"div",range);
+        line(review,"div",money(c.rate)+" × "+days+(days===1?" day":" days"));
+        line(review,"strong","Rental total "+money(c.rate*days));
+        line(review,"p","Use your MatiWheels account to review availability and send the request. The owner confirms pickup. No payment is collected.");
+        const link = line(review,"a","Continue with MatiWheels →");
+        link.className = "button button-lime";
+        link.href = "https://app.matiwheels.com/?rentals="+encodeURIComponent(["browse",c.id,a,b].join("."));
+        line(review,"button","Change car").onclick = () => {
+          clearReview();
+          title.textContent = "Available cars";
+          focus(title);
+        };
+        focus(review);
+      }
+      function draw() {
+        groups.replaceChildren();
+        const term = filter.value.trim().toLowerCase();
+        for (const h of hosts) {
+          const cars = h.cars.filter(c=>[h.name,h.area,c.model,c.pickup,c.gearbox].join(" ").toLowerCase().includes(term));
+          if (!cars.length) continue;
+          const group = line(groups,"details","");
+          group.open = !!a || !!term;
+          line(group,"summary",h.name+" · "+cars.length+(cars.length===1?" car":" cars"));
+          line(group,"p",(h.kind==="company"?"Company":"Independent owner")+" · "+h.area+" · "+h.description);
+          for (const c of cars) {
+            const row = line(group,"article","");
+            line(row,"strong",c.model);
+            line(row,"div",c.seats+" seats · "+c.gearbox+" · "+c.pickup);
+            line(row,"div",money(c.rate)+"/day"+(a ? " · "+money(c.rate*days)+" total" : ""));
+            if (a) line(row,"button","Select car").onclick = () => select(h,c);
+          }
+          if (!a) line(group,"button","Choose dates").onclick = () => {
+            focus(start);
+          };
+        }
+        if (!groups.children.length) groups.textContent="No matching cars. Try a different name or area.";
+      }
+      filter.oninput = draw;
+      draw();
+    } catch {
+      if (version !== request) return;
+      list.textContent = "Couldn’t verify availability. ";
+      line(list,"button","Try again").onclick = () => load(a,b);
+    }
+  }
+  load();
+}
+const fleetList = document.getElementById("fleetList");
+if (fleetList) rentalDirectory(fleetList);

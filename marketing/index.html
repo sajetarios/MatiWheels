@@ -5,21 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#17191c">
   <meta name="color-scheme" content="light">
-  <title>MatiWheels | Ride-Hailing App for Mati City</title>
+  <title>MatiWheels | Rides &amp; Car Rentals in Mati City</title>
   <meta name="description" content="Use MatiWheels to estimate fares for car, pedicab and motorcycle rides in Mati City, Davao Oriental. Get the app or sign up as a passenger or driver.">
   <link rel="canonical" href="https://matiwheels.com/">
   <link rel="icon" type="image/png" href="/assets/app-icon.png">
   <link rel="apple-touch-icon" href="/assets/app-icon.png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="MatiWheels">
-  <meta property="og:title" content="MatiWheels | Ride-Hailing App for Mati City">
+  <meta property="og:title" content="MatiWheels | Rides &amp; Car Rentals in Mati City">
   <meta property="og:description" content="Use MatiWheels to estimate fares for car, pedicab and motorcycle rides in Mati City, Davao Oriental. Get the app or sign up as a passenger or driver.">
   <meta property="og:url" content="https://matiwheels.com/">
   <meta property="og:image" content="https://matiwheels.com/assets/app-icon.png">
   <meta property="og:image:alt" content="MatiWheels app icon">
   <meta name="twitter:card" content="summary">
-  <link rel="stylesheet" href="/styles.css?v=rentals-1">
-  <script src="/site.js?v=terminal-1" defer></script>
+  <link rel="stylesheet" href="/styles.css?v=rental-search-3">
+  <script src="/site.js?v=rental-search-3" defer></script>
 </head>
 <body itemscope itemtype="https://schema.org/WebSite">
   <meta itemprop="alternateName" content="Mati Wheels">
@@ -286,17 +286,28 @@
     <div class="container rental-grid">
       <div>
         <p class="eyebrow green">CAR RENTALS IN MATI</p>
-        <h2 id="rentals-heading">Need a car for a few days?</h2>
+        <h2 id="rentals-heading">Rent a car in Mati</h2>
         <p>Choose your dates, compare daily rates and request a reservation. The owner confirms your booking and shares pickup details.</p>
-        <a class="button button-lime" href="https://app.matiwheels.com/?rentals=browse">Find a car ↗</a>
+        <fieldset id="rentalDates" aria-label="Rental dates">
+          <label>First day<input type="date" name="start" required></label>
+          <label>Last day<input type="date" name="end" required></label>
+          <small>Both dates count toward the rental price.</small>
+          <button class="button button-lime" type="button">Check availability</button>
+        </fieldset>
+        <noscript><a href="https://app.matiwheels.com/?rentals=browse">Browse rentals in MatiWheels</a></noscript>
+      </div>
+      <div class="fleet-directory">
+        <h3 id="rentalHeading" tabindex="-1">Rental owners in Mati</h3>
+        <div id="rentalReview" hidden tabindex="-1"></div>
+        <div id="fleetList" aria-live="polite">Loading rental listings…</div>
       </div>
       <div class="rental-owner">
         <img src="/assets/mw-sedan.webp" alt="" loading="lazy">
-        <h3>Own a car?</h3>
-        <p>Set your daily rate, publish available dates and choose which requests to accept.</p>
+        <h3>Own a car or run a rental company?</h3>
+        <p>Apply for approval, then manage your fleet, rates, availability and booking requests.</p>
         <a href="https://app.matiwheels.com/?signup=1&amp;rentals=owner">Sign up to list your car ↗</a>
       </div>
-      <small>Already a member? Sign in and open Profile → Car rentals. Reservations only. Payments are disabled.</small>
+      <small>Already a member? Sign in and open Rentals → My fleet. Reservations only. Payments are disabled.</small>
     </div>
   </section>
   <section class="section safety-section" id="safety" aria-labelledby="safety-heading">

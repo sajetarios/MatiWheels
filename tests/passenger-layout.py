@@ -318,7 +318,8 @@ def run(engine, name, origin):
         assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
-        assert page.locator("#dock button").count() == 5
+        assert page.locator("#dock button:not(#rentalTab)").count() == 5
+        assert page.locator("#dock button#rentalTab").text_content().strip() == "Rentals"
         # A standalone iPhone must paint the map above and the dock below the scroller.
         page.set_viewport_size({"width": 430, "height": 932})
         page.wait_for_function("""() => {

@@ -19,7 +19,8 @@ function label(value, max) {
 const active = "coalesce(json_extract(a.profile,'$.disabled'),0)=0";
 // Both dates are inclusive. The availability check and each reservation
 // transition run in the same SQLite statement, including under concurrent writes.
-const available = `c.published=1 AND EXISTS (SELECT 1 FROM json_each(c.windows) w
+const approved = "EXISTS (SELECT 1 FROM rental_hosts h WHERE h.owner=c.owner AND h.state='approved')";
+const available = `${approved} AND c.published=1 AND EXISTS (SELECT 1 FROM json_each(c.windows) w
  WHERE json_extract(w.value,'$[0]')<=d.start AND json_extract(w.value,'$[1]')>=d.end)
  AND NOT EXISTS (SELECT 1 FROM rental_requests b WHERE b.car=c.id AND b.state='confirmed'
  AND b.start<=d.end AND b.end>=d.start)`;
@@ -39,6 +40,15 @@ export async function rentals(p, user, q) {
     return q.id;
   };
   switch (q.action) {
+    case "apply": {
+      check(["company","individual"].includes(q.kind) && q.publicConsent===true && integer(q.revision,0,1e9));
+      const values=[q.kind,label(q.name,60),label(q.area,60),label(q.description,200),Date.now()];
+      if (!q.revision) return write(
+        "INSERT INTO rental_hosts(kind,name,area,description,updated,owner) VALUES(?,?,?,?,?,?) ON CONFLICT(owner) DO NOTHING",
+        ...values,me);
+      return write(`UPDATE rental_hosts SET kind=?,name=?,area=?,description=?,updated=?,state='pending',revision=revision+1
+        WHERE owner=? AND revision=? AND state!='suspended'`,...values,me,q.revision);
+    }
     case "save": {
       check(
         Array.isArray(q.windows) && integer(q.windows.length, 1, 12),
@@ -81,7 +91,7 @@ export async function rentals(p, user, q) {
       );
       return write(
         `INSERT INTO rental_cars(id,owner,model,area,seats,gearbox,rate,windows)
-    SELECT ?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM rental_cars WHERE owner=?)<20`,
+    SELECT ?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM rental_cars WHERE owner=?)<20 AND EXISTS (SELECT 1 FROM rental_hosts WHERE owner=? AND state='approved')`,
         id(),
         me,
         label(q.model, 60),
@@ -91,16 +101,18 @@ export async function rentals(p, user, q) {
         q.rate,
         windows,
         me,
+        me,
       );
     }
     case "visibility":
       check(typeof q.publish === "boolean" && integer(q.revision, 1, 1e9));
       return write(
-        "UPDATE rental_cars SET published=?,revision=revision+1 WHERE id=? AND owner=? AND revision=?",
+        "UPDATE rental_cars SET published=?,revision=revision+1 WHERE id=? AND owner=? AND revision=? AND (?=0 OR EXISTS (SELECT 1 FROM rental_hosts h WHERE h.owner=rental_cars.owner AND h.state='approved'))",
         Number(q.publish),
         key(),
         me,
         q.revision,
+        Number(q.publish),
       );
     case "request":
       check(
@@ -153,10 +165,10 @@ export async function rentals(p, user, q) {
       // Read schedules and booking states in one transaction so changes made
       // on another device cannot land between the two queries.
       const carQuery = p.sql(
-        `SELECT c.id,c.model,c.area,c.seats,c.gearbox,c.rate,c.windows,c.published,c.revision,
+        `SELECT h.name hostName,h.kind hostKind,h.description hostDescription,c.id,c.model,c.area,c.seats,c.gearbox,c.rate,c.windows,c.published,c.revision,
     c.owner=? mine,(SELECT json_group_array(json_array(start,end)) FROM rental_requests WHERE car=c.id AND state='confirmed' AND end>=?) busy
-    FROM rental_cars c JOIN accounts a ON a.id=c.owner WHERE ${active} AND
-    (c.owner=? OR (c.published=1 AND a.phone<>(SELECT phone FROM accounts WHERE id=?) AND json_extract(c.windows,'$[#-1][1]')>=?))
+    FROM rental_cars c JOIN accounts a ON a.id=c.owner LEFT JOIN rental_hosts h ON h.owner=c.owner WHERE ${active} AND
+    (c.owner=? OR (h.state='approved' AND c.published=1 AND a.phone<>(SELECT phone FROM accounts WHERE id=?) AND json_extract(c.windows,'$[#-1][1]')>=?))
     ORDER BY mine DESC,c.rowid DESC LIMIT 200`,
         me,
         today,
@@ -166,7 +178,7 @@ export async function rentals(p, user, q) {
       );
       const bookingQuery = p.sql(
         `SELECT d.id,d.start,d.end,CASE WHEN d.state='pending' AND NOT (${available}) THEN 'unavailable' ELSE d.state END state,c.model,c.area,c.rate,c.owner=? hosting,
-    json_extract(a.profile,'$.name') partner,CASE WHEN d.state='confirmed' AND d.end>=? THEN d.meeting END meeting
+    coalesce((SELECT name FROM rental_hosts WHERE owner=a.id AND a.id=c.owner AND state='approved'),json_extract(a.profile,'$.name')) partner,CASE WHEN d.state='confirmed' AND d.end>=? THEN d.meeting END meeting
     FROM rental_requests d JOIN rental_cars c ON c.id=d.car JOIN accounts a ON a.id=CASE WHEN c.owner=? THEN d.renter ELSE c.owner END
     WHERE (c.owner=? OR d.renter=?) AND ${active}
     ORDER BY (d.end>=? AND d.state IN ('pending','confirmed')) DESC,d.created DESC LIMIT 200`,
@@ -177,16 +189,19 @@ export async function rentals(p, user, q) {
         me,
         today,
       );
-      const [inventory, reservations] = await p.db.batch([
+      const [inventory, reservations, profile] = await p.db.batch([
         carQuery,
         bookingQuery,
+        p.sql("SELECT kind,name,area,description,state,revision FROM rental_hosts WHERE owner=?",me),
       ]);
+      p.sample?.add(profile);
       p.sample?.add(inventory);
       p.sample?.add(reservations);
       const cars = inventory.results;
       const bookings = reservations.results;
       return {
         today,
+        host: profile.results[0] || null,
         cars: cars.map((c) => ({
           ...c,
           windows: JSON.parse(c.windows),
@@ -198,4 +213,27 @@ export async function rentals(p, user, q) {
     default:
       check(false);
   }
+}
+
+// Called exclusively from the authenticated owner console.
+export async function rentalReview(p,q) {
+  if (q.op === "rentalHosts") {
+    const hosts=await p.all(`SELECT h.*,json_extract(a.profile,'$.name') accountName,
+      (SELECT count(*) FROM rental_cars WHERE owner=h.owner) cars
+      FROM rental_hosts h JOIN accounts a ON h.owner=a.id
+      ORDER BY (h.state='pending') DESC,h.updated DESC`);
+    return {hosts};
+  }
+  const changes = {
+    approved:["pending","suspended"],
+    rejected:["pending"],
+    suspended:["approved"]
+  };
+  check(typeof q.owner==="string" && integer(q.revision,1,1e9) &&
+    Object.hasOwn(changes,q.state) && changes[q.state].includes(q.from));
+  p.guard("SELECT 1 FROM rental_hosts WHERE owner=? AND revision=? AND state=?",q.owner,q.revision,q.from);
+  p.add("UPDATE rental_hosts SET state=?,revision=revision+1,updated=? WHERE owner=?",q.state,Date.now(),q.owner);
+  p.audit("rentalReview",q.owner,{from:q.from,state:q.state,revision:q.revision});
+  await p.commit();
+  return {ok:true};
 }

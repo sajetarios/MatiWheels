@@ -659,3 +659,27 @@ h1,h2,h3{overflow-wrap:anywhere}
 .rental-owner a{color:#465811;font-weight:750;text-decoration:underline;text-underline-offset:5px}
 .rental-grid small{grid-column:1/-1;color:#4d5649}
 @media(max-width:720px){.rental-grid{grid-template-columns:1fr}}
+.fleet-directory{align-self:start;min-width:0;overflow-wrap:anywhere}
+.fleet-directory h3{font-size:clamp(24px,3vw,34px);letter-spacing:-.035em;margin-bottom:16px}
+.fleet-directory input{width:100%;border:1px solid #afbb98;border-radius:14px;padding:14px;background:white;font-size:16px;color:#18200f}
+.fleet-directory details{margin-top:12px;padding:18px;border-radius:16px;background:white}
+.fleet-directory summary{cursor:pointer;font-size:18px;font-weight:700}
+.fleet-directory article{border-top:1px solid #e3e9da;padding:14px 0}
+.fleet-directory a{display:inline-block;padding:10px 0;color:#465811;font-weight:700}
+#rentals .rental-grid{align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 5%}
+#rentalDates{border:0;margin:0;padding:0;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#rentalDates label{font-weight:700;font-size:14px;min-width:0}
+#rentalDates input{display:block;appearance:none;min-width:0;width:100%;min-height:50px;padding:12px;margin-top:7px;border:1px solid #afbb98;border-radius:12px;background:white;color:#18200f;font:inherit;font-size:16px}
+#rentalDates button,#rentals .rental-owner{grid-column:1/-1}
+#rentals .rental-owner img{float:right;width:28%;margin-left:18px}
+#rentals .rental-owner p{max-width:68ch}
+#rentalHeading,#rentalReview,#rentalDates input{scroll-margin-top:110px}
+#rentalReview{padding:24px;border-radius:22px;background:#fff}
+#rentalReview h4{font-size:24px;margin:0 0 8px}
+#rentalReview strong{display:block;font-size:22px;margin-top:16px;border-top:1px solid #dae2cb;padding-top:16px}
+#rentalReview a{width:100%;padding:16px;color:#17191c;text-align:center}
+#rentals button{cursor:pointer;font:inherit;font-weight:700;border:none}
+.fleet-directory button{padding:12px 18px;margin-top:10px;border-radius:24px;background:#1b211a;color:white}
+#rentalReview button{background:transparent;color:#42560a;width:100%}
+@media(max-width:800px){#rentals .rental-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){#rentalDates{grid-template-columns:minmax(0,1fr)}#rentals .rental-owner img{float:none;width:100%;margin:0}}

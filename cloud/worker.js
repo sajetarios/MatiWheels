@@ -1,4 +1,4 @@
-import { rentals } from "./rentals.js";
+import { rentals, rentalReview } from "./rentals.js";
 import {limitFor, radius, progress, fastest, plausible} from "./search.js";
 import {pickupSeconds} from "./routing.js";
 import {pinned,issuePair,ownerBegin,ownerFinish} from "./owner-passkey.js";
@@ -2368,6 +2368,7 @@ export class Pilot {
     }
     if(op==="safetyCount")return {count:await pending(this)};
     if(["safety","respond","compliance"].includes(op))return consoleSafety(this,q,liveDeadline);
+    if (op === "rentalHosts" || op === "rentalReview") return rentalReview(this,q);
     if (op === "recoveryList") return handleAdminRecoveryList(this);
     if (op === "recoveryVerify") return handleAdminRecoveryVerify(this, q);
     if (op === "recoveryApprove") return handleAdminRecoveryApprove(this, q);

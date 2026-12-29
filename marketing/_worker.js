@@ -40,6 +40,30 @@ export default {
  async fetch(request,env,ctx) {
   const url=new URL(request.url);
   if(url.pathname==='/admin'||url.pathname.startsWith('/admin/'))return serveOwner(request,url);
+  if(url.pathname==='/api/rental-directory'){
+   if(request.method!=='GET')return new Response(null,{status:405,headers});
+   try{
+    const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    const start=url.searchParams.get('start'), end=url.searchParams.get('end');
+    const valid=v=>/^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v)) &&
+      new Date(v).toISOString().slice(0,10)===v;
+    const dated=start!==null || end!==null;
+    if(dated && (!valid(start)||!valid(end)||start<today||end<start))
+      return Response.json({error:"Choose valid rental dates"},{status:400,headers});
+    // Match the inclusive calendar in cloud/rentals.js without publishing schedules.
+    const result=await env.FARE_SOURCE.prepare(`SELECT h.name,h.kind,h.area,h.description,
+     json_group_array(json_object('id',c.id,'model',c.model,'seats',c.seats,'gearbox',c.gearbox,'pickup',c.area,'rate',c.rate)) cars
+     FROM rental_hosts h JOIN accounts a ON a.id=h.owner JOIN rental_cars c ON c.owner=h.owner
+     WHERE h.state='approved' AND c.published=1 AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
+     AND EXISTS (SELECT 1 FROM json_each(c.windows) w
+       WHERE (?1 IS NULL OR json_extract(w.value,'$[0]')<=?1) AND json_extract(w.value,'$[1]')>=?2)
+     AND (?1 IS NULL OR NOT EXISTS (SELECT 1 FROM rental_requests b WHERE b.car=c.id
+       AND b.state='confirmed' AND b.start<=?2 AND b.end>=?1))
+     GROUP BY h.owner ORDER BY h.name COLLATE NOCASE`).bind(start,end??today).all();
+    if(!result.success)throw Error();
+    return Response.json({start,end,hosts:result.results.map(h=>({...h,cars:JSON.parse(h.cars)}))},{headers});
+   }catch{return Response.json({error:"Directory unavailable"},{status:503,headers});}
+  }
   if(url.pathname!=='/api/fare-rates')return env.ASSETS.fetch(request);
   if(request.method!=='GET')return new Response(null,{status:405,headers:{...headers,Allow:'GET'}});
   if(url.search)return new Response(null,{status:400,headers});

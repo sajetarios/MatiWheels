@@ -1013,7 +1013,7 @@ export async function handleDeleteAccount(pilot, u, q, ip) {
   check(!activeRide, "Finish or resolve your active ride before deleting your account.", 409);
 
   const optionalTables = [
-    "rental_requests", "rental_cars",
+    "rental_requests", "rental_cars", "rental_hosts",
     "driver_reviews",
     "alert_jobs",
     "alert_devices",
@@ -1066,6 +1066,7 @@ export async function handleDeleteAccount(pilot, u, q, ip) {
 
   // Optional migration tables (erased atomically in the same D1 batch when present)
   if (existing.has("rental_requests")) pilot.add("DELETE FROM rental_requests WHERE renter=? OR car IN (SELECT id FROM rental_cars WHERE owner=?)", u.id, u.id);
+  if (existing.has("rental_hosts")) pilot.add("DELETE FROM rental_hosts WHERE owner=?", u.id);
   if (existing.has("rental_cars")) pilot.add("DELETE FROM rental_cars WHERE owner=?", u.id);
   if (existing.has("driver_reviews")) pilot.add("DELETE FROM driver_reviews WHERE driver=?", u.id);
   if (existing.has("alert_jobs")) {
