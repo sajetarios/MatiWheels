@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import worker from '../marketing/_worker.js';
 const db = new DatabaseSync(':memory:');
 db.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,profile TEXT); INSERT INTO accounts VALUES('h','{}'),('r','{}')");
-for (const file of ['0012-rentals','0013-rental-hosts'])
+for (const file of ['0012-rentals','0013-rental-hosts','0014-rental-market'])
   db.exec(readFileSync(new URL('../cloud/migrations/'+file+'.sql',import.meta.url),'utf8'));
 db.exec(`INSERT INTO rental_hosts VALUES('h','company','Test Fleet','Mati','Local rentals','approved',1,0);
 INSERT INTO rental_cars VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','h','Sedan','Central',5,'Automatic',1500,

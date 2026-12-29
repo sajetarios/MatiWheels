@@ -50,11 +50,23 @@ export default {
     const dated=start!==null || end!==null;
     if(dated && (!valid(start)||!valid(end)||start<today||end<start))
       return Response.json({error:"Choose valid rental dates"},{status:400,headers});
+    if(url.searchParams.has("photo")){
+      const id=url.searchParams.get("photo"), index=url.searchParams.get("index");
+      if(!/^[a-f0-9]{32}$/.test(id)||! /^[0-4]$/.test(index))return new Response(null,{status:400,headers});
+      const row=await env.FARE_SOURCE.prepare(`SELECT i.jpeg FROM rental_images i
+        JOIN rental_cars c ON i.car=c.id JOIN rental_details v ON v.car=c.id
+        JOIN rental_hosts h ON h.owner=c.owner JOIN accounts a ON a.id=h.owner
+        WHERE c.id=? AND i.position=? AND c.published=1 AND h.state='approved'
+        AND v.review='approved' AND coalesce(json_extract(a.profile,'$.disabled'),0)=0`).bind(id,+index).first();
+      if(!row)return new Response(null,{status:404,headers});
+      return new Response(Uint8Array.from(atob(row.jpeg),x=>x.charCodeAt(0)),{headers:{...headers,"Content-Type":"image/jpeg"}});
+    }
     // Match the inclusive calendar in cloud/rentals.js without publishing schedules.
     const result=await env.FARE_SOURCE.prepare(`SELECT h.name,h.kind,h.area,h.description,
-     json_group_array(json_object('id',c.id,'model',c.model,'seats',c.seats,'gearbox',c.gearbox,'pickup',c.area,'rate',c.rate)) cars
+     json_group_array(json_object('id',c.id,'info',json(coalesce(v.info,'{}')),'model',c.model,'seats',c.seats,'gearbox',c.gearbox,'pickup',c.area,'rate',c.rate)) cars
      FROM rental_hosts h JOIN accounts a ON a.id=h.owner JOIN rental_cars c ON c.owner=h.owner
-     WHERE h.state='approved' AND c.published=1 AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
+     LEFT JOIN rental_details v ON v.car=c.id
+     WHERE coalesce(v.review,'approved')='approved' AND h.state='approved' AND c.published=1 AND coalesce(json_extract(a.profile,'$.disabled'),0)=0
      AND EXISTS (SELECT 1 FROM json_each(c.windows) w
        WHERE (?1 IS NULL OR json_extract(w.value,'$[0]')<=?1) AND json_extract(w.value,'$[1]')>=?2)
      AND (?1 IS NULL OR NOT EXISTS (SELECT 1 FROM rental_requests b WHERE b.car=c.id

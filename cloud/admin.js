@@ -3336,7 +3336,7 @@ function mountRentalOwners(host){
     const status=el(host,"p","Loading applications…","adminSync");
     try{
       if(decision)await adminRequest("rentalReview",decision);
-      const {hosts}=await adminRequest("rentalHosts");
+      const {hosts,cars=[],bookings=[]}=await adminRequest("rentalHosts");
       if(!host.isConnected)return;
       status.textContent=hosts.filter(h=>h.state==="pending").length+" pending · "+hosts.length+" total";
       el(host,"p","Check the owner’s identity, right to list vehicles and public profile before approval. Approval makes published cars visible on the website and in the app.","adminHelp");
@@ -3356,6 +3356,42 @@ function mountRentalOwners(host){
         if(h.state==="approved")action("Suspend listings","suspended");
         if(h.state==="suspended")action("Reinstate","approved");
       }
+      el(host,"h2","Vehicle review");
+      for(const car of cars){
+        const card=el(host,"article","","adminRecord");
+        const info=JSON.parse(car.info||"{}");
+        el(card,"h3",[info.brand,car.model,info.year,car.review].filter(Boolean).join(" · "));
+        el(card,"p",[car.name,car.area,car.plate,car.gearbox,car.seats+" seats","₱"+car.rate+"/day"].filter(Boolean).join(" · "));
+        el(card,"p",[info.description,info.features,info.policy,info.mode,info.color,info.fuel].filter(Boolean).join(" · "));
+        if(info.images){
+          el(card,"p","Weekly ₱"+info.weekly+" · Monthly ₱"+info.monthly+" · Deposit ₱"+info.deposit+" · Fee ₱"+info.extra+" · Driver/day ₱"+info.driverFee);
+          const gallery=el(card,"div","");
+          button(card,"Review photos",async()=>{
+            try{
+              const data=await adminRequest("rentalReview",{car:car.id,images:true});
+              gallery.replaceChildren();
+              for(const {jpeg} of data.photos){
+                const img=el(gallery,"img","");
+                img.alt=car.model;
+                img.style.maxWidth="100%";
+                img.src="data:image/jpeg;base64,"+jpeg;
+              }
+            }catch(e){gallery.textContent=e.message}
+          });
+        }
+        const actions=el(card,"div","","adminActions");
+        const choices={pending:["approved","rejected"],approved:["suspended"],suspended:["approved"]};
+        for(const state of choices[car.review]||[]){
+          const title={approved:"Approve and publish",rejected:"Reject",suspended:"Suspend listing"}[state];
+          button(actions,title,()=>{
+            if(confirm(title+" — "+car.model+"?"))load({car:car.id,revision:car.revision,from:car.review,state});
+          });
+        }
+      }
+      el(host,"h2","Latest reservations");
+      const value=bookings.reduce((n,b)=>n+(b.state==="confirmed"?b.total:0),0);
+      el(host,"p","Confirmed rental value across these "+bookings.length+" reservations · ₱"+value.toLocaleString("en-PH")+" excluding deposits. Payments are disabled.");
+      for(const b of bookings)el(host,"p",b.name+" · "+b.model+" · "+b.start+" – "+b.end+" · "+b.state+" · ₱"+b.total);
     }catch(error){status.textContent=error.message;button(host,"Reload applications",()=>load());}
     finally{busy=false;}
   }
