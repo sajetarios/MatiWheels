@@ -93,12 +93,13 @@ function openRentals(tab = "browse") {
       timeZone: "UTC",
     });
   const span = ([a, b]) => (a === b ? fmt(a) : fmt(a) + " – " + fmt(b));
-  const quote = (a, b, rate) =>
+  const total = (n,rate,weekly) => weekly ? Math.floor(n/7)*weekly + n%7*rate : n*rate;
+  const quote = (a, b, rate, weekly) =>
     days(a, b) +
     " day" +
     (a === b ? "" : "s") +
     " · " +
-    money(days(a, b) * rate);
+    money(total(days(a,b),rate,weekly));
   const button = (box, label, fn, primary = false) => {
     const el = add(box, label, () => {
       if (!loading) fn();
@@ -123,7 +124,8 @@ function openRentals(tab = "browse") {
     root.querySelector("[role=alert]")?.remove();
     root.setAttribute("aria-busy", "true");
     try {
-      if (action !== "list") await fleetAPI("rentals", { action, ...fields });
+      if (action==="save" && fields.catalog) await saveListing(fields);
+      else if (action !== "list") await fleetAPI("rentals", { action, ...fields });
       if (!active()) return;
       if (action==='confirm') view='confirmed';
       if (action==='apply' || action==='save') view='overview';
@@ -233,6 +235,8 @@ function openRentals(tab = "browse") {
       for (const c of data.cars.filter((c) => c.mine)) {
         const box = describe(c);
         note(box, h?.state!=="approved" ? "Hidden until approval" : c.published ? "Published" : "Paused");
+        if(c.editable && h?.state==='approved')button(box,'Edit listing',()=>edit(c,true));
+        if(!c.editable)note(box,'Listing terms stay fixed after a request. You can update dates or pause the listing.');
         button(box, "Edit availability", () => edit(c));
         if(h?.state==="approved" || c.published) button(box, c.published ? "Pause listing" : "Publish again", () =>
           run(tab, "visibility", {
@@ -270,7 +274,7 @@ function openRentals(tab = "browse") {
         part(box, "h3", "", b.model);
         add(
           box,
-          span([b.start, b.end]) + " · " + quote(b.start, b.end, b.rate),
+          span([b.start, b.end]) + " · " + quote(b.start, b.end, b.rate,b.catalog?.weekly),
         );
         note(
           box,
@@ -281,6 +285,7 @@ function openRentals(tab = "browse") {
             box,
             "This request is on hold until the dates are available again.",
           );
+        if(b.catalog?.deposit)note(box,"Separate deposit · "+money(b.catalog.deposit));
         if (b.meeting) add(box, "Pickup · " + b.meeting);
         if (b.hosting && state === "pending") {
           const meeting = input(
@@ -354,7 +359,7 @@ function openRentals(tab = "browse") {
         }
         const available = data.cars.filter(
           (c) =>
-            (!selected || c.id===selected) && matches(c) &&
+            !c.mine && c.published!==0 && (!selected || c.id===selected) && matches(c) &&
             c.windows.some(([x, y]) => x <= a && b <= y) &&
             !c.busy.some(([x, y]) => x <= b && y >= a),
         );
@@ -362,7 +367,7 @@ function openRentals(tab = "browse") {
           return note(results, "This car is unavailable for these dates or this account. Choose other dates or show all cars.");
         for (const c of available) {
           const box = describe(c, results);
-          add(box, quote(a, b, c.rate));
+          add(box, quote(a, b, c.rate,c.catalog?.weekly));
           button(
             box,
             "Request reservation",
@@ -379,7 +384,7 @@ function openRentals(tab = "browse") {
         }
         if (!results.children.length) {
           add(results, "No cars available for these dates.");
-          for (const c of data.cars.filter(matches))
+          for (const c of data.cars.filter(c=>!c.mine && matches(c)))
             describe(c, results);
           button(results, "Manage rentals", () => run("owner"), true);
         }
@@ -405,6 +410,17 @@ function openRentals(tab = "browse") {
     if(c.hostName) part(box,"strong","rentalBrand",c.hostName);
     if(!c.mine && c.hostDescription) note(box,c.hostDescription);
     add(box, c.area + " · " + c.seats + " seats · " + c.gearbox);
+    specs(box,c.catalog);
+    if(c.catalog?.count){
+      const gallery=part(box,'div','');
+      const show=button(gallery,'View photos ('+c.catalog.count+')',async()=>{
+        show.disabled=true;
+        try{
+          const result=await fleetAPI('rentals',{action:'gallery',id:c.id});
+          if(active() && gallery.isConnected){gallery.replaceChildren();showGallery(gallery,result.photos,c.model);}
+        }catch{show.textContent='Retry photos';show.disabled=false;}
+      });
+    }
     note(box, "Schedule · " + c.windows.map(span).join(", "));
     if (c.busy.length) note(box, "Reserved · " + c.busy.map(span).join(", "));
     return box;
@@ -419,7 +435,7 @@ function openRentals(tab = "browse") {
     // Scope these rules to this form. The ride sheets share the same dialog.
     part(form, 'style', '', `
       #sheet:has(.ownerApplication){padding-bottom:0;scroll-padding:78px 0 92px}
-      #sheet:has(.ownerApplication)>.split{background:#17191c;padding:12px 0;border-bottom:1px solid #35393c}
+      #sheet:has(.ownerApplication)>.split{position:static!important;background:#17191c;padding:12px 0;border-bottom:1px solid #35393c}
       #sheet:has(.ownerApplication) #heading{font-size:clamp(18px,5vw,22px);line-height:1.2;margin:0}
       #sheet:has(.ownerApplication) #close{min-height:44px;flex-shrink:0}
       #sheet .rentals .ownerApplication{display:grid;grid-template-columns:minmax(0,1fr);gap:15px;padding:4px 0 0;margin:0;color:#f7faf8;text-align:left}
@@ -438,8 +454,8 @@ function openRentals(tab = "browse") {
       #sheet .ownerApplication .consent input[type=checkbox]{width:23px;height:23px;min-height:23px;max-height:23px}
       #sheet .ownerApplication .actions{display:grid;grid-template-columns:auto 1fr;gap:10px;padding:12px 0 calc(16px + env(safe-area-inset-bottom,0px));background:#17191c;border-top:1px solid #343a3d}
       #sheet .ownerApplication .actions button{font-size:15px;min-height:48px;height:auto;padding:10px 16px;line-height:1.3;white-space:normal;margin:0}
-      @media(min-height:620px){#sheet .ownerApplication .actions{position:sticky;bottom:0;z-index:1}}
-      #sheet .ownerApplication:focus-within:has(:is(input[type=text],textarea):focus) .actions{position:static}
+      #sheet .ownerApplication .actions{position:static!important}
+
     `);
     part(form,'p','intro',h ? 'Submitting changes hides your cars until a Super Admin approves the updated profile.' : 'Set up your public profile. Once a Super Admin approves it, you can publish your cars.');
     const types = part(form,'fieldset','');
@@ -499,15 +515,143 @@ function openRentals(tab = "browse") {
     };
     dialog.scrollTop=0;
   }
-  function edit(c) {
+  async function saveListing(fields) {
+    const res=await fetch('/api/pilot/photo',{method:'POST',headers:{Authorization:'Bearer '+session,'Content-Type':'application/json'},
+      body:JSON.stringify(forApp({op:'rentals',action:'save',...fields})),signal:AbortSignal.timeout(45000)});
+    if (session!==token) throw Error('Session changed.');
+    if(res.status===401)expirePortalSession();
+    if(!res.ok)throw Error((await res.json()).error||'Check the listing and try again.');
+  }
+  function showGallery(box,photos,model) {
+    const gallery=part(box,'div','carGallery');
+    gallery.style.cssText='display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:8px;min-width:0';
+    photos.forEach((photo,i)=>{
+      const img=part(gallery,'img','');
+      img.style.cssText='flex:0 0 100%;width:100%;height:auto;aspect-ratio:16/10;object-fit:contain;border-radius:14px;background:#121514;scroll-snap-align:start';
+      img.alt=model+' · '+(i+1)+' of '+photos.length;
+      img.src='data:image/jpeg;base64,'+photo;
+    });
+    if(photos.length>1)note(box,'Swipe to see all '+photos.length+' photos.');
+  }
+  function specs(box,d) {
+    if(!d)return;
+    const info=[d.body,d.fuel,d.doors,d.service].filter(Boolean);
+    if(info.length)note(box,info.join(' · '));
+    if(d.features?.length)add(box,d.features.join('  ·  '));
+    if(d.weekly)note(box,money(d.weekly)+' per full week');
+    if(d.deposit)note(box,'Separate security deposit · '+money(d.deposit));
+    if(d.terms)note(box,d.terms);
+  }
+  async function photoData(file) {
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>15000000)throw Error('Use a JPEG, PNG or WebP up to 15 MB.');
+    const img=new Image(), url=URL.createObjectURL(file);
+    try {
+      img.src=url;
+      await img.decode();
+      if(img.naturalWidth*img.naturalHeight>52000000)throw Error('Choose a smaller image.');
+      const canvas=document.createElement('canvas');
+      for(const width of [960,800,640,480,360]){
+        const scale=Math.min(1,width/Math.max(img.naturalWidth,img.naturalHeight));
+        canvas.width=Math.round(img.naturalWidth*scale);
+        canvas.height=Math.round(img.naturalHeight*scale);
+        if(Math.min(canvas.width,canvas.height)<32)break;
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(img,0,0,canvas.width,canvas.height);
+        for(const q of [.84,.7,.55]){
+          const jpg=canvas.toDataURL('image/jpeg',q).split(',')[1];
+          if(jpg.length<=29800)return jpg;
+        }
+      }
+      throw Error('Try a clearer, smaller landscape photo.');
+    } finally {URL.revokeObjectURL(url);}
+  }
+  function listingFields(form,c) {
+    const d=c?.catalog||{};
+    const select=(text,key,values)=>{
+      const el=part(part(form,'label','',text),'select','');
+      el.add(new Option('Choose an option',''));
+      for(const item of values)el.add(new Option(item,item));
+      el.value=d[key]||'';
+      return el;
+    };
+    const body=select('Vehicle type','body',['Sedan','SUV','MPV','Van','Hatchback','Pickup','Crossover','Other']);
+    const fuel=select('Fuel','fuel',['Gasoline','Diesel','Hybrid','Electric']);
+    const doors=select('Doors','doors',['2 doors','3 doors','4 doors','5 doors']);
+    const service=select('Rental option','service',['Self-drive','With driver','Self-drive or with driver']);
+    const weekly=input(form,'Weekly rate (₱, optional)','number',d.weekly||'',{required:false,min:1,max:700000});
+    note(form,'Each full week uses this rate. Extra days use the daily rate.');
+    const deposit=input(form,'Security deposit (₱, optional)','number',d.deposit||'',{required:false,min:0,max:1000000});
+    note(form,'Shown separately. No payment is collected online.');
+    part(form,'h3','','Features');
+    const options=part(form,'div','');
+    options.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+    const features=new Set(d.features||[]);
+    for(const title of ['Air conditioning','Bluetooth','GPS','USB charging','Apple CarPlay','Android Auto','4×4','Leather seats','Sunroof','Reverse camera','Child seat','ABS']){
+      const chip=button(options,title,()=>{if(features.has(title))features.delete(title);else features.add(title);paint();});
+      const paint=()=>{chip.className=features.has(title)?'primary':'';chip.setAttribute('aria-pressed',String(features.has(title)));};
+      paint();
+    }
+    const terms=part(part(form,'label','','Rental terms (optional)'),'textarea','');
+    terms.style.cssText='width:100%;padding:12px;font:inherit;font-size:16px;color:white;background:#141619;border:1px solid #555;border-radius:12px;margin-top:6px';
+    Object.assign(terms,{maxLength:300,rows:4,value:d.terms||'',placeholder:'Mileage, delivery, insurance coverage and cancellation policy'});
+    part(form,'h3','','Vehicle photos');
+    note(form,'Add up to 3 photos you own. The first is the cover. Keep faces, IDs and license plates out of view. Photos appear publicly when published.');
+    const picker=input(form,'Add photos','file','',{multiple:true,accept:'image/jpeg,image/png,image/webp',required:false});
+    const message=part(form,'small','');
+    message.setAttribute('role','status');
+    const gallery=part(form,'div','');
+    let photos=[],pending=false,failed=false;
+    function draw(){
+      gallery.replaceChildren();
+      photos.forEach((photo,i)=>{
+        const row=part(gallery,'div','');
+        const image=part(row,'img','');
+        image.style.cssText='width:100%;max-height:210px;object-fit:contain;border-radius:12px;margin:12px 0 4px';
+        image.alt=i?'Photo '+(i+1):'Cover photo';
+        image.src='data:image/jpeg;base64,'+photo;
+        if(i)button(row,'Make cover',()=>{photos.unshift(...photos.splice(i,1));draw();});
+        button(row,'Remove photo '+(i+1),()=>{photos.splice(i,1);draw();});
+      });
+      picker.disabled=pending||failed||photos.length>=3;
+    }
+    if(d.count){
+      pending=picker.disabled=true;
+      message.textContent='Loading photos…';
+      fleetAPI('rentals',{action:'gallery',id:c.id}).then(result=>{
+        photos=result.photos;message.textContent='';
+      }).catch(()=>{failed=true;message.textContent='Could not load photos. Reopen the listing before editing.';}).finally(()=>{pending=false;draw();});
+    }
+    picker.onchange=async()=>{
+      const files=Array.from(picker.files);picker.value='';
+      if(files.length+photos.length>3){message.textContent='Choose up to 3 photos in total.';return;}
+      pending=picker.disabled=true;message.textContent='Preparing photos…';
+      try {
+        for(const file of files)photos.push(await photoData(file));
+        message.textContent='';
+      }catch(e){message.textContent=e.message;}
+      finally{pending=false;draw();}
+    };
+    return ()=>{
+      if(pending||failed){message.scrollIntoView({block:'center'});return null;}
+      return {body:body.value,fuel:fuel.value,doors:doors.value,service:service.value,features:[...features],weekly:+weekly.value,deposit:+deposit.value,terms:terms.value.trim().replace(/\s+/g,' '),photos};
+    };
+  }
+  function edit(c,full=!c) {
     epoch++;
     root.replaceChildren();
     $("sheet").scrollTop = 0;
     button(root, "← Back", () => run(tab));
     const form = part(root, "form", "journey");
     part(form, "h3", "", c ? c.model : "List your car");
-    let model, area, seats, rate, gearbox;
-    if (!c) {
+    let model, area, seats, rate, gearbox, readDetails;
+    part(form,'style','',`#sheet:has(.rentals form)>.split{position:static!important}
+      #sheet .rentals form button{min-height:44px;white-space:normal;height:auto}
+      #sheet .rentals form .rdates{flex-wrap:wrap}
+      #sheet .rentals form .rdates label{flex:1 1 130px}
+      #sheet .rentals form .rdates input{appearance:none;min-height:46px}
+      #sheet .rentals form input[type=file]{font-size:14px;overflow:hidden}`);
+    if (full) {
       note(
         form,
         "Visible on the public website and in the app. List only cars you have permission to rent. Omit plate numbers and private addresses.",
@@ -531,6 +675,8 @@ function openRentals(tab = "browse") {
         min: 1,
         max: 100000,
       });
+      if(c){model.value=c.model;area.value=c.area;seats.value=c.seats;gearbox.value=c.gearbox;rate.value=c.rate;}
+      readDetails=listingFields(form,c);
     }
     part(form, "h3", "", "Available dates");
     note(form, "Add ranges in order. Keep confirmed dates in your schedule.");
@@ -554,7 +700,7 @@ function openRentals(tab = "browse") {
       form,
       "button",
       "primary",
-      c ? "Save schedule" : "Publish car",
+      full ? "Preview listing" : "Save schedule",
     );
     submit.type = "submit";
     form.onsubmit = (e) => {
@@ -562,18 +708,30 @@ function openRentals(tab = "browse") {
       const windows = Array.from(ranges.children, (row) =>
         Array.from(row.querySelectorAll("input"), (el) => el.value),
       );
-      run("owner", "save", {
-        windows,
-        ...(c
-          ? { id: c.id, revision: c.revision }
-          : {
-              model: model.value,
-              area: area.value,
-              seats: +seats.value,
-              rate: +rate.value,
-              gearbox: gearbox.value,
-            }),
-      });
+      if(!windows.length){range([data.today,data.today]);return;}
+      const fields={windows,...(c?{id:c.id,revision:c.revision}:{})};
+      if(!full)return run('owner','save',fields);
+      const catalog=readDetails();
+      if(!catalog)return;
+      {
+        const weekly=form.querySelectorAll('input[type=number]')[2];
+        weekly.setCustomValidity(catalog.weekly>+rate.value*7?'Weekly rate must not exceed seven daily rates.':'');
+        weekly.oninput=rate.oninput=()=>weekly.setCustomValidity('');
+        if(!weekly.reportValidity())return;
+      }
+      Object.assign(fields,{model:model.value.trim(),area:area.value.trim(),seats:+seats.value,gearbox:gearbox.value,rate:+rate.value,catalog});
+      const preview=card();
+      form.style.display='none';
+      part(preview,'small','eyebrow','LISTING PREVIEW');
+      part(preview,'h3','',fields.model);
+      if(catalog.photos.length)showGallery(preview,catalog.photos,fields.model);
+      add(preview,data.host.name+' · '+fields.area);
+      add(preview,fields.seats+' seats · '+fields.gearbox+' · '+money(fields.rate)+' / day');
+      specs(preview,catalog);
+      note(preview,windows.map(span).join(', '));
+      button(preview,'Edit details',()=>{preview.remove();form.style.display='';dialog.scrollTop=0;});
+      button(preview,c?'Save listing':'Publish car',()=>run('owner','save',fields),true);
+      dialog.scrollTop=0;
     };
   }
   run(tab);
