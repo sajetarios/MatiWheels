@@ -5,6 +5,78 @@ function openRentals(tab = "browse") {
   const root = part(body, "div", "rentals");
   let data,
     loading = false;
+  const dialog = $("sheet");
+  const session = token;
+  let epoch = 0,
+    polling = false,
+    refreshResults;
+  const active = () => root.isConnected && dialog.open && token === session;
+  // Only poll an open rental sheet. Ignore late responses after a write,
+  // account switch, navigation or close. Never overwrite a schedule draft.
+  async function sync() {
+    if (!active()) return stop();
+    if (
+      document.hidden ||
+      loading ||
+      polling ||
+      !data ||
+      root.querySelector("form")
+    )
+      return;
+    const version = epoch;
+    polling = true;
+    try {
+      const next = await fleetAPI("rentals", { action: "list" });
+      if (!active() || version !== epoch) return;
+      root.querySelector(".syncWarning")?.remove();
+      const changed =
+        next.today !== data.today ||
+        JSON.stringify(tab === "bookings" ? next.bookings : next.cars) !==
+          JSON.stringify(tab === "bookings" ? data.bookings : data.cars);
+      data = next;
+      if (!changed) return;
+      if (refreshResults) return refreshResults();
+      const top = dialog.scrollTop;
+      const drafts = new Map(
+        Array.from(root.querySelectorAll("[data-request]"), (el) => [
+          el.dataset.request,
+          el.value,
+        ]),
+      );
+      const focused = document.activeElement?.dataset.request;
+      render();
+      for (const el of root.querySelectorAll("[data-request]")) {
+        el.value = drafts.get(el.dataset.request) || "";
+        if (el.dataset.request === focused) el.focus({ preventScroll: true });
+      }
+      dialog.scrollTop = top;
+    } catch {
+      if (
+        active() &&
+        version === epoch &&
+        !root.querySelector(".syncWarning")
+      ) {
+        const warning = part(
+          root,
+          "small",
+          "syncWarning",
+          "Connection interrupted. Dates may be outdated. Retrying…",
+        );
+        warning.setAttribute("role", "status");
+        root.prepend(warning);
+      }
+    } finally {
+      polling = false;
+    }
+  }
+  const timer = setInterval(sync, 15000);
+  function stop() {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", sync);
+    dialog.removeEventListener("close", stop);
+  }
+  document.addEventListener("visibilitychange", sync);
+  dialog.addEventListener("close", stop);
   const money = (n) => "₱" + n.toLocaleString("en-PH");
   const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000 + 1;
   const fmt = (s) =>
@@ -39,17 +111,22 @@ function openRentals(tab = "browse") {
   const card = () => part(root, "div", "journey");
   async function run(next, action = "list", fields = {}) {
     if (loading) return;
+    if (!active()) return;
+    epoch++;
     loading = true;
     root.querySelector("[role=alert]")?.remove();
     root.setAttribute("aria-busy", "true");
     try {
       if (action !== "list") await fleetAPI("rentals", { action, ...fields });
+      if (!active()) return;
       tab = next;
+      data = null;
       root.replaceChildren();
       note(root, "Checking availability…");
       data = await fleetAPI("rentals", { action: "list" });
-      if (root.isConnected) render();
+      if (active()) render();
     } catch (e) {
+      if (!active()) return;
       const msg = part(root, "p", "", e.message);
       msg.setAttribute("role", "alert");
       button(msg, "Refresh", () => run(tab));
@@ -60,6 +137,7 @@ function openRentals(tab = "browse") {
     }
   }
   function render() {
+    refreshResults = null;
     root.replaceChildren();
     $("sheet").scrollTop = 0;
     const nav = part(root, "div", "rnav");
@@ -80,7 +158,11 @@ function openRentals(tab = "browse") {
         note(box, c.published ? "Published" : "Paused");
         button(box, "Edit availability", () => edit(c));
         button(box, c.published ? "Pause listing" : "Publish again", () =>
-          run(tab, "visibility", { id: c.id, publish: !c.published }),
+          run(tab, "visibility", {
+            id: c.id,
+            revision: c.revision,
+            publish: !c.published,
+          }),
         );
       }
       note(
@@ -116,7 +198,11 @@ function openRentals(tab = "browse") {
           box,
           b.area + " · " + (b.hosting ? "Renter" : "Owner") + " " + b.partner,
         );
-        if(state==="unavailable") note(box,"This request is on hold until the dates are available again.")
+        if (state === "unavailable")
+          note(
+            box,
+            "This request is on hold until the dates are available again.",
+          );
         if (b.meeting) add(box, "Pickup · " + b.meeting);
         if (b.hosting && state === "pending") {
           const meeting = input(
@@ -130,6 +216,7 @@ function openRentals(tab = "browse") {
               placeholder: "e.g. Baywalk entrance, 9 AM",
             },
           );
+          meeting.dataset.request = b.id;
           note(
             box,
             "Only the confirmed renter sees these instructions. Leave out private details.",
@@ -207,6 +294,11 @@ function openRentals(tab = "browse") {
         if (end.value < start.value) end.value = start.value;
         search();
       };
+      refreshResults = () => {
+        start.min = data.today;
+        end.min = start.value > data.today ? start.value : data.today;
+        search();
+      };
       end.onchange = search;
       search();
     }
@@ -221,9 +313,10 @@ function openRentals(tab = "browse") {
     return box;
   }
   function edit(c) {
+    epoch++;
     root.replaceChildren();
     $("sheet").scrollTop = 0;
-    button(root, "← Back", render);
+    button(root, "← Back", () => run(tab));
     const form = part(root, "form", "journey");
     part(form, "h3", "", c ? c.model : "List your car");
     let model, area, seats, rate, gearbox;

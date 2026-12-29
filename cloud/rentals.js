@@ -94,12 +94,13 @@ export async function rentals(p, user, q) {
       );
     }
     case "visibility":
-      check(typeof q.publish === "boolean");
+      check(typeof q.publish === "boolean" && integer(q.revision, 1, 1e9));
       return write(
-        "UPDATE rental_cars SET published=?,revision=revision+1 WHERE id=? AND owner=?",
+        "UPDATE rental_cars SET published=?,revision=revision+1 WHERE id=? AND owner=? AND revision=?",
         Number(q.publish),
         key(),
         me,
+        q.revision,
       );
     case "request":
       check(
@@ -149,7 +150,9 @@ export async function rentals(p, user, q) {
         today,
       );
     case "list": {
-      const cars = await p.all(
+      // Read schedules and booking states in one transaction so changes made
+      // on another device cannot land between the two queries.
+      const carQuery = p.sql(
         `SELECT c.id,c.model,c.area,c.seats,c.gearbox,c.rate,c.windows,c.published,c.revision,
     c.owner=? mine,(SELECT json_group_array(json_array(start,end)) FROM rental_requests WHERE car=c.id AND state='confirmed' AND end>=?) busy
     FROM rental_cars c JOIN accounts a ON a.id=c.owner WHERE ${active} AND
@@ -161,7 +164,7 @@ export async function rentals(p, user, q) {
         me,
         today,
       );
-      const bookings = await p.all(
+      const bookingQuery = p.sql(
         `SELECT d.id,d.start,d.end,CASE WHEN d.state='pending' AND NOT (${available}) THEN 'unavailable' ELSE d.state END state,c.model,c.area,c.rate,c.owner=? hosting,
     json_extract(a.profile,'$.name') partner,CASE WHEN d.state='confirmed' AND d.end>=? THEN d.meeting END meeting
     FROM rental_requests d JOIN rental_cars c ON c.id=d.car JOIN accounts a ON a.id=CASE WHEN c.owner=? THEN d.renter ELSE c.owner END
@@ -174,6 +177,14 @@ export async function rentals(p, user, q) {
         me,
         today,
       );
+      const [inventory, reservations] = await p.db.batch([
+        carQuery,
+        bookingQuery,
+      ]);
+      p.sample?.add(inventory);
+      p.sample?.add(reservations);
+      const cars = inventory.results;
+      const bookings = reservations.results;
       return {
         today,
         cars: cars.map((c) => ({

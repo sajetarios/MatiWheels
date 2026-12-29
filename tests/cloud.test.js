@@ -214,7 +214,7 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     const request={id,revision,action:"request",start:"2099-01-02",end:"2099-01-04"};
     await d("rentals",request,409);
     await api(pk,passenger,"rentals",{...request,end:"2099-01-11"},409);
-    await api(pk,passenger,"rentals",{action:"visibility",id,publish:false},409);
+    await api(pk,passenger,"rentals",{action:"visibility",id,revision,publish:false},409);
     await api(pk,passenger,"rentals",request);
     await api(other,passenger,"rentals",{...request,start:request.end});
     const {bookings}=await d("rentals",{action:"list"});
@@ -224,13 +224,20 @@ async function exercisePilot(t,dispatchOnly,batch = 0) {
     await race(bookings.map(b=>d("rentals",{...approve,id:b.id},0)));
     const records=await Promise.all([pk,other].map(k=>api(k,passenger,"rentals",{action:"list"})));
     const winner=records.findIndex(r=>r.bookings[0].state==="confirmed");
+    const confirmed=records[winner].bookings[0];
+    for(const record of records) assert.deepEqual(record.cars[0].busy,[[confirmed.start,confirmed.end]]);
     assert.equal(records[winner].bookings[0].meeting,approve.meeting);
     assert.equal(records[1-winner].bookings[0].meeting,null);
     assert.equal(records[1-winner].bookings[0].state,"unavailable");
     await d("rentals",{action:"save",id,revision,windows:[["2099-01-07","2099-01-10"]]},409);
     await api([pk,other][winner],passenger,"rentals",{action:"cancel",id:records[winner].bookings[0].id});
     await d("rentals",{action:"save",id,revision,windows:[["2099-01-07","2099-01-10"]]});
-    await d("rentals",{action:"visibility",id,publish:false});
+    await d("rentals",{action:"visibility",id,revision,publish:false},409);
+    const refreshed=await api(other,passenger,"rentals",{action:"list"});
+    assert.deepEqual(refreshed.cars[0].busy,[]);
+    assert.deepEqual(refreshed.cars[0].windows,[["2099-01-07","2099-01-10"]]);
+    await api(pk,passenger,"rentals",{...request,start:"2099-01-07",end:"2099-01-08"},409);
+    await d("rentals",{action:"visibility",id,revision:refreshed.cars[0].revision,publish:false});
     assert.equal((await api(pk,passenger,"rentals",{action:"list"})).cars.length,0);
   });
   await t.test(
