@@ -143,3 +143,52 @@ test('pushes during an account read cause one follow-up read for the same sessio
  await ctx.callInFlight.done
  assert.equal(reads,1)
 })
+
+test('a slow background account read does not swallow a driver going offline',async()=>{
+ const {ctx,requests}=scenario(1)
+ ctx.t={role:'driver',online:true,history:[]}
+ const poll=ctx.call('get')
+ const action=ctx.call('offline')
+ await poll
+ await tick()
+ assert.deepEqual(requests.map(r=>r.op),['get','offline'])
+ requests[1].reply({...ctx.t,online:false})
+ await action
+ assert.equal(ctx.t.online,false)
+ assert.equal(ctx.syncFailures,0)
+})
+
+test('foreground payment acknowledgement waits for the read without resending a write',async()=>{
+ const {ctx,requests}=scenario(5)
+ ctx.appRole='passenger';ctx.driver=false
+ ctx.t={role:'passenger',trip:{id:7,s:5},history:[]}
+ const poll=ctx.call('get')
+ const action=ctx.call('offerPayment',{id:7,idempotencyKey:'same-intent'})
+ await poll
+ await tick()
+ assert.deepEqual(requests.map(r=>r.op),['get','offerPayment'])
+ assert.equal(requests[1].idempotencyKey,'same-intent')
+ requests[1].reply(ctx.t)
+ await action
+ assert.equal(requests.length,2)
+ assert.equal(ctx.busy,false)
+})
+
+test('a queued reconnect/visibility burst is coalesced after the active request',async()=>{
+ let finish,reads=0
+ const ctx={callInFlight:{done:new Promise(ok=>{finish=ok})},token:'a',busy:true,navigator:{},document:{},
+  window:{mwAuthReady:true},passengerReady:true,editingApplication:false,t:{},call:op=>{assert.equal(op,'get');reads++}}
+ vm.runInNewContext(source.slice(source.indexOf('function refreshSession(event)'),source.indexOf('// Keep booking and live ride'))+
+  source.slice(source.indexOf('function queuePushRefresh()'),source.indexOf("window.addEventListener('mwPushSync'")),ctx)
+ for(const type of ['online','visibilitychange','mwPushSync','pageshow'])ctx.refreshSession({type})
+ assert.equal(reads,0)
+ ctx.busy=false;finish()
+ await ctx.callInFlight.done
+ assert.equal(reads,1)
+ let finish2
+ ctx.busy=true;ctx.callInFlight={intentWaiting:true,done:new Promise(ok=>{finish2=ok})}
+ ctx.refreshSession({type:'online'})
+ ctx.busy=false;finish2()
+ await ctx.callInFlight.done
+ assert.equal(reads,1,'confirmed action must retain priority over a queued poll')
+})

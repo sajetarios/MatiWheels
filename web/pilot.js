@@ -446,7 +446,7 @@ function matchingFields(){
  return matchingRelease&&shouldMatchGPS()&&matchingSample&&Date.now()-matchingSample.time<=20000&&matchingSample.time>(t.matchingAt||0)?{matchingFix:matchingSample}:{}
 }
 async function selectedMatching(){
- if(busy||matchingStarting||!driverOffline())return
+ if((busy&&callInFlight?.op!=='get')||matchingStarting||!driverOffline())return
  const point=driverSelectedPoint()
  if(!point){driverGpsMessage='Choose a fixed waiting point in Driver options first, or use Go online for current GPS.';paint(false);return}
  const chosen=point.slice(),session=token,request=driverGpsRequest
@@ -456,7 +456,7 @@ async function selectedMatching(){
  await call('online',{locationCount:places.length,zone:driverZoneFor(chosen),pin:chosen,fixedShift:true})
 }
 async function goOnlineGPS(){
- if(busy||matchingStarting||!driverOffline())return
+ if((busy&&callInFlight?.op!=='get')||matchingStarting||!driverOffline())return
  if(!confirm('Go online using GPS? TomTom may use your location to estimate pickup time. You stay visible at your last confirmed location for up to 1 hour, even if you switch apps or lock your phone. Go offline before moving if GPS is paused. Enable ride alerts to hear new requests in the background.'))return
  await readDriverLocation(true)
 }
@@ -840,7 +840,7 @@ function verificationPanel(){
 }
 async function fleetAPI(op,fields={}){
  const requestToken=token
- const res=await fetch('/api/pilot'+(op==='submitVerification'?'/verification':op==='vehiclePhoto'?'/photo':''),{method:'POST',headers:{...(op==="rentals"&&fields.photos?{"X-Rental-Images":"1"}:{}),Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(op==='submitVerification'?60000:12000)})
+ const res=await fetch('/api/pilot'+(op==='submitVerification'?'/verification':op==='vehiclePhoto'?'/photo':''),{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{...(op==="rentals"&&fields.photos?{"X-Rental-Images":"1"}:{}),Authorization:'Bearer '+requestToken,'Content-Type':'application/json'},body:JSON.stringify(forApp({op,...fields})),signal:AbortSignal.timeout(op==='submitVerification'?60000:12000)})
  const data=await res.json()
  if(requestToken!==token)throw Error('Session changed. Please try again.')
  if(res.status===401)expirePortalSession()
@@ -1275,7 +1275,10 @@ function expirePortalSession(){
  window.mwAlerts?.reset()
  clearSafety()
  stopMatchingWatch();if(typeof resetDiscovery==='function')resetDiscovery()
- clearChat();$('sheet').close();saved=[];method='Cash';stopSharing();forgetSession()
+ clearChat()
+ for(const dialog of document.querySelectorAll('dialog[open]'))dialog.close()
+ $('body').replaceChildren()
+ saved=[];method='Cash';stopSharing();forgetSession()
  token='';t=null;resetPickup();storedTag='';storedJPEG=''
  show('app',false);show('login',true);show('bar',false);show('pending',false)
  $('pending').replaceChildren();editingApplication=false;view?.guide(null);view?.track(null)
@@ -1316,13 +1319,27 @@ async function call(op,extra={}){
  if(driver&&(op==='accept'||op==='advance')){
   const session=token,pending=callInFlight
   if(pending?.op==='get'){
+   pending.intentWaiting=true
    const timer=setTimeout(()=>pending.yieldToRide?.(),300)
    try{await pending.done}finally{clearTimeout(timer)}
   }
   if(!session||session!==token||!driver||document.hidden||
      extra.id!==t?.trip?.id||extra.s!==t.trip.s)return
  }
- const background=op==='get'&&driver&&!!t&&!extra.focus
+ // A foreground user action takes precedence over a disposable account read.
+ // Validate the exact session/ride after yielding. Never retry a mutation.
+ if(['online','offline','request','offerPayment','confirmPayment','cancel','skip'].includes(op)&&callInFlight?.op==='get'){
+  const session=token,ride=t?.trip?.id,stage=t?.trip?.s,availability=t?.online
+  const pending=callInFlight
+  pending.intentWaiting=true
+  const timer=setTimeout(()=>pending.yieldToRide?.(),300)
+  try{await pending.done}finally{clearTimeout(timer)}
+  if(!session||token!==session||document.hidden||ride!==t?.trip?.id||stage!==t?.trip?.s||availability!==t?.online){
+   if(session===token)$('feedback').textContent='Your ride or availability changed. Review the current status and try again.'
+   return
+  }
+ }
+ const background=op==='get'&&!!t&&!extra.focus
  if(driver&&!document.hidden&&(op==='get'||op==='online')){
    extra={...extra,foreground:true,push:window.mwAlerts?.ready?.(token)}
  }
@@ -1353,7 +1370,7 @@ async function call(op,extra={}){
   restoreStatus()
   restoreTimer=setTimeout(()=>abort.abort(),12000)
  }
- const send=()=>fetch('/api/pilot',{method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
+ const send=()=>fetch('/api/pilot',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+requestToken},body:JSON.stringify(forApp({op,...extra})),signal:abort?.signal??AbortSignal.timeout(12000)})
  let r=await send()
  let data=await r.json()
  if(currentCall.superseded)return
@@ -1652,7 +1669,11 @@ $('cancel').onclick=async()=>{
   // A background refresh must not consume a confirmed cancellation tap.
   // Its existing request timeout bounds this wait; mutations are never queued.
   const pending=callInFlight
-  if(busy&&pending?.op==='get')await pending.done
+  if(busy&&pending?.op==='get'){
+   pending.intentWaiting=true
+   const timer=setTimeout(()=>pending.yieldToRide?.(),300)
+   try{await pending.done}finally{clearTimeout(timer)}
+  }
   if(token!==session||t?.role!==role)return
   if(t?.trip?.id!==intent.id||t.trip.s!==intent.s){
    $('feedback').textContent='Your ride changed. Review its current status before cancelling.';return
@@ -2048,7 +2069,7 @@ async function startLiveNavigation(){
 $('startGps').onclick=()=>sharing?stopSharing():startLiveNavigation()
 function keyForGps(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('')}
 $('centerCar').onclick=()=>view?.focusCar()
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&sharing&&!sharing.native)stopSharing('Sharing paused. Tap Share live GPS to restart.');else if(!document.hidden&&t&&!editingApplication)call('get')})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&sharing&&!sharing.native)stopSharing('Sharing paused. Tap Share live GPS to restart.');else if(!document.hidden&&t&&!editingApplication)refreshSession({type:'visibilitychange'})})
 window.addEventListener('pagehide',()=>{if(sharing)stopSharing()})
 const artwork=['data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQ4LDk0KSBzY2FsZSgwLjkpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTE5LDk2KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMjA0LDg3KSBzY2FsZSgwLjg1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxwYXRoIGZpbGw9InVybCgjc2lsdmVyKSIgZD0iTTEwIDk3TDE0IDcyUTE5IDYyIDYyIDU0TDEwMyAzMFExMjcgMjEgMTY3IDI2UTE4MSAyNyAyMDkgNDdMMjI5IDUxTDIzMyA3NEwyMjYgOTFMMjIzIDkxUTIyMCA2MiAyMDUgNjVRMTg1IDY2IDE4NCA5NEwxNDUgMTAyUTE0NCA3MSAxMjEgNzBROTUgNzIgOTMgMTA3TDIzIDEwNVoiLz4KPHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik03MCA1NEwxMDYgMzJRMTI0IDI3IDE1NCAzMEwxMjQgNTRaTTEzMiA1NEwxNTkgMzBMMTY3IDMxTDE3NCA1MFpNMTc4IDUwTDE3MiAzMkwyMDEgNDdaIi8+CjxwYXRoIGZpbGw9IiMxNTE5MWQiIGQ9Ik0xNSA3OEw3MCA3OUw1NSA5NkwyNCA5NVpNNjkgODdMODggNzlMODIgOTlMNjMgMTAyWk0xMiA5OEw5NCAxMDFMODkgMTA2TDIwIDEwNFoiLz4KPHBhdGggZmlsbD0iI2U3ZmRmZiIgc3Ryb2tlPSIjNTY2MDY3IiBkPSJNNjUgNzVMOTggNjVMODkgNzZMNjUgODBaTTEzIDcwTDI1IDc2TDE0IDc2WiIvPgo8cGF0aCBzdHJva2U9IiM2ODZlNzEiIGZpbGw9Im5vbmUiIGQ9Ik0xNDUgOTVMMTg4IDg3TTEzNiA1N0wxNDcgOTJNMTc2IDUyTDE3NyA4OE0xNDIgNjFMMTU0IDYwTTE4MyA1N0wxOTEgNTYiLz48cGF0aCBmaWxsPSIjMTAxNTE5IiBkPSJNMTI4IDU3TDEzMCA0N0wxNDcgNDVMMTQ1IDU0WiIvPjxwYXRoIGZpbGw9IiNiZjNiMzUiIGQ9Ik0yMTUgNTdMMjMxIDU0TDIzMiA2MUwyMjIgNjNaIi8+PHBhdGggc3Ryb2tlPSJ3aGl0ZSIgZD0iTTI4IDgzSDU3TTMxIDg3SDU0TTM2IDkxSDQ5TTI0IDY2TDkyIDYxIi8+PC9zdmc+', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDYwLDk5KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMTc1LDk1KSBzY2FsZSgxLjEpIj48Y2lyY2xlIHI9IjIxIiBmaWxsPSIjMGIwZDBlIiBzdHJva2U9IiM0ODQ5NGMiLz48Y2lyY2xlIHI9IjE0IiBmaWxsPSIjMjEyMzI0IiBzdHJva2U9InVybCgjc2lsdmVyKSIgc3Ryb2tlLXdpZHRoPSIyIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoNDUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg5MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDEzNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDE4MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDIyNSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDI3MCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDMxNSkiLz48Y2lyY2xlIHI9IjUiIGZpbGw9IiM1YzYxNjQiLz48L2c+PHBhdGggc3Ryb2tlPSIjOTM5YmExIiBzdHJva2Utd2lkdGg9IjYiIGQ9Ik02MCA5OUw4NSAzN00xMzAgODhMMTc1IDk1Ii8+PHBhdGggZmlsbD0idXJsKCNnbGFzcykiIGQ9Ik02MyA2MUw3NyAyN0wxMTEgMjRMOTUgNzBMMTIzIDgyTDEzOSA1M0wyMDkgNDNMMTczIDc4TDE1MSAxMDJMOTQgOTlaIi8+PHBhdGggZmlsbD0idXJsKCNvcmFuZ2UpIiBkPSJNMzIgOTBRNDggNjIgODMgODJMODEgOTBRNjIgNzcgMzIgOTBNNTQgMzdMNzQgMjRMOTcgMzFMNzkgNzZMNTUgNjdaTTEyOCA3M0wxNDAgNTRMMjEwIDQ0TDE4MyA2NkwxNDAgODZMOTYgODVMODMgNjRMMTA1IDc4WiIvPjxwYXRoIGZpbGw9IiNkN2ZhZmYiIGQ9Ik01OSA0M0w4MCA0OEw2OCA2MUw1OCA1NVoiLz48cGF0aCBzdHJva2U9IiM4NTg5OGMiIHN0cm9rZS13aWR0aD0iNCIgZD0iTTcxIDMxTDUyIDlNOTMgMzJMMTE1IDExTTcyIDMwTDExOCAzNiIvPjxwYXRoIGZpbGw9IiMxODE5MWIiIGQ9Ik00MSA0SDU3TDYwIDE1SDQ1Wk0xMDggNUgxMjlMMTI2IDE0SDEwOVpNMTI2IDQ3TDE2MSA0NkwxODkgMzhMMjExIDQwTDIwMyA0OEwxMzkgNThaIi8+PHBhdGggZmlsbD0idXJsKCNzaWx2ZXIpIiBkPSJNMTMxIDk0TDE4OCA4M0wxODMgOTVMMTMzIDEwM1oiLz48L3N2Zz4=', 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDAgMTM0IiB3aWR0aD0iNDgwIiBoZWlnaHQ9IjI2OCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJzaWx2ZXIiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNhZGI0YjciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZmZmZmYiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzkyOWFhMSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2UwZTZlYyIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjNTE1ODVlIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImdsYXNzIiB4Mj0iMCIgeTI9IjEiPjxzdG9wIG9mZnNldD0iMC4wIiBzdG9wLWNvbG9yPSIjMTAxMzE1Ii8+PHN0b3Agb2Zmc2V0PSIwLjI1IiBzdG9wLWNvbG9yPSIjM2Y1MzYwIi8+PHN0b3Agb2Zmc2V0PSIwLjUiIHN0b3AtY29sb3I9IiMyNTMxMzgiLz48c3RvcCBvZmZzZXQ9IjAuNzUiIHN0b3AtY29sb3I9IiMxMTE4MWQiLz48c3RvcCBvZmZzZXQ9IjEuMCIgc3RvcC1jb2xvcj0iIzBiMGQxMCIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJvcmFuZ2UiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiNmZmNhNjYiLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiNmZTg0MjIiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iI2JhNDMwNCIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iI2ZmOTUzMCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjOGMyYTA1Ii8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImphZGUiIHgyPSIwIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwLjAiIHN0b3AtY29sb3I9IiM5ZmZkZDciLz48c3RvcCBvZmZzZXQ9IjAuMjUiIHN0b3AtY29sb3I9IiMxZWJlOTMiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzA1Nzc1ZSIvPjxzdG9wIG9mZnNldD0iMC43NSIgc3RvcC1jb2xvcj0iIzExYjk5MCIvPjxzdG9wIG9mZnNldD0iMS4wIiBzdG9wLWNvbG9yPSIjMDA0OTNiIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PGVsbGlwc2UgY3g9IjEyMCIgY3k9IjExNCIgcng9IjEwNiIgcnk9IjgiIG9wYWNpdHk9Ii4zNSIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDY0LDk5KSBzY2FsZSgwLjk1KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDE4OCw5MCkgc2NhbGUoMC45KSI+PGNpcmNsZSByPSIyMSIgZmlsbD0iIzBiMGQwZSIgc3Ryb2tlPSIjNDg0OTRjIi8+PGNpcmNsZSByPSIxNCIgZmlsbD0iIzIxMjMyNCIgc3Ryb2tlPSJ1cmwoI3NpbHZlcikiIHN0cm9rZS13aWR0aD0iMiIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMCkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDQ1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoOTApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxMzUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgxODApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyMjUpIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgyNzApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSgzMTUpIi8+PGNpcmNsZSByPSI1IiBmaWxsPSIjNWM2MTY0Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEzNiwxMDIpIHNjYWxlKDEuMCkiPjxjaXJjbGUgcj0iMjEiIGZpbGw9IiMwYjBkMGUiIHN0cm9rZT0iIzQ4NDk0YyIvPjxjaXJjbGUgcj0iMTQiIGZpbGw9IiMyMTIzMjQiIHN0cm9rZT0idXJsKCNzaWx2ZXIpIiBzdHJva2Utd2lkdGg9IjIiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDApIi8+PHBhdGggZD0iTS0yIDBMLTEgLTEzSDJMMiAwIiBmaWxsPSIjYjViY2MwIiB0cmFuc2Zvcm09InJvdGF0ZSg0NSkiLz48cGF0aCBkPSJNLTIgMEwtMSAtMTNIMkwyIDAiIGZpbGw9IiNiNWJjYzAiIHRyYW5zZm9ybT0icm90YXRlKDkwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTM1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMTgwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjI1KSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMjcwKSIvPjxwYXRoIGQ9Ik0tMiAwTC0xIC0xM0gyTDIgMCIgZmlsbD0iI2I1YmNjMCIgdHJhbnNmb3JtPSJyb3RhdGUoMzE1KSIvPjxjaXJjbGUgcj0iNSIgZmlsbD0iIzVjNjE2NCIvPjwvZz48cGF0aCBmaWxsPSJ1cmwoI2phZGUpIiBkPSJNMjIgODhMMzUgMjRMNTIgMTZMMTgyIDEyTDIxMyAyMkwyMTcgNzdMMjA3IDkyUTE5OSA1NyAxNzQgNzdMMTY0IDk3TDE2MSAxMDFMMTE0IDEwMkw4NyA5OVE3OCA3MCA0NCA4MkwzOSA5N1oiLz48cGF0aCBmaWxsPSJ1cmwoI2dsYXNzKSIgZD0iTTMyIDYyTDQyIDI4SDExMkwxMDggNjJaTTExOCA2MkwxMjIgMjhIMTU4TDE2MSA1OVpNMTY4IDI2TDIwMSAyNEwyMDUgNTdMMTY5IDU5WiIvPjxwYXRoIGZpbGw9IiMxMzE1MTYiIGQ9Ik0xNjYgNjVMMTkyIDYzTDE2MiA5MlpNMjUgMjlMMzkgMTZMMTg0IDEwTDIyMCAyMUwyMTQgMjZMMTU2IDIzTDEyMyAyOVoiLz48cGF0aCBmaWxsPSJ1cmwoI3NpbHZlcikiIGQ9Ik0yNSA2OEgxMDNMOTQgNzZMMjYgNzVaTTEyNyA1NkgxMzlMMTQzIDk5SDEzNVpNMjAgODlINDBWOTVIMjBaIi8+PHBhdGggZmlsbD0iI2VkZmZmOSIgZD0iTTMwIDY5SDQ0Vjc2SDMwWk03NyA2OUg5M1Y3Nkg3N1oiLz48cGF0aCBzdHJva2U9IiNiYmIiIHN0cm9rZS13aWR0aD0iMyIgZD0iTTEyNSA1MUwxMTEgNDRNMTM1IDU1TDE1NyA0NE03MCAzMEw2NSA2MSIvPjxwYXRoIGZpbGw9InVybCgjamFkZSkiIGQ9Ik0xMTAgOTRRMTIyIDY0IDE1MyA4MUwxNTggOTFRMTMwIDgwIDExMCA5NFoiLz48L3N2Zz4='],symbols={'home': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L12 3L21 10V21H15V14H9V21H3Z"/></svg>', 'clock': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 .01 0M12 6V12L16 15"/></svg>', 'heart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 21L3 12C-3 3 8 0 12 7C16 0 27 3 21 12Z"/></svg>', 'user': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3a4 4 0 1 0 .01 0M4 21Q4 14 12 14T20 21"/></svg>', 'car': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 10L6 4H18L21 10V19H3ZM3 10H21M6 14H8M16 14H18M6 19V21M18 19V21"/></svg>', 'chart': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 20V12M12 20V4M19 20V9"/></svg>', 'wallet': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 6L17 2V6M3 6H21V20H3ZM21 11H15V15H21"/></svg>', 'grid': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z"/></svg>', 'key': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 13a6 6 0 1 0 -1 -1L2 18V22H6V19H9Z"/></svg>', 'list': '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 3H20V21H4ZM8 8H16M8 12H16M8 16H13"/></svg>'}
 function progress(s){return '<div class="track">'+(t?.controlledBooking?['Request','Accept','Pickup','Trip','Finish']:['Request','Accept','Pickup','Trip','Payment','Settled']).map((x,i)=>'<span class="'+(i<s?'done':'')+'"><i>'+(i+1<s||s===6?'✓':i+1)+'</i>'+x+'</span>').join('')+'</div>'}
@@ -2057,6 +2078,30 @@ const localDay=ms=>new Date(ms+28800000).toISOString().slice(0,10)
 let saved=[],lastTripId
 $('expand').onclick=()=>{$('expand').textContent=$('map').classList.toggle('big')?'Reduce':'Expand';view.resize();paint(true)}
 $('close').onclick=()=>$('sheet').close()
+// Match the visible dialog to semantic destinations, not button positions.
+function syncPortalDock(){
+ const dock=$('dock'),panel=$('sheet')
+ const pages={history:'clock',receipt:driver?'chart':'clock',messages:'chat',chat:'chat',earnings:'chart',wallet:'wallet',profile:'user',security:'user',saved:'heart',rentals:'rentals','favorite-drivers':'heart'}
+ const key=panel.open?(pages[panel.dataset.page]||dock.querySelector('[aria-current=page]')?.dataset.dockKey):(driver?'car':'home')
+ for(const button of dock.querySelectorAll('[data-dock-key]')){
+  const selected=button.dataset.dockKey===key
+  button.classList.toggle('sel',selected)
+  if(selected)button.setAttribute('aria-current','page')
+  else button.removeAttribute('aria-current')
+ }
+}
+$('dock').addEventListener('click',event=>{
+ const button=event.target.closest('[data-dock-key]')
+ if(!button)return
+ for(const other of $('dock').querySelectorAll('[data-dock-key]')){
+  const selected=button===other
+  other.classList.toggle('sel',selected)
+  if(selected)other.setAttribute('aria-current','page')
+  else other.removeAttribute('aria-current')
+ }
+})
+$('sheet').addEventListener('close',syncPortalDock)
+new MutationObserver(syncPortalDock).observe($('sheet'),{attributes:true,attributeFilter:['open','data-page']})
 function sheet(label){$('sheet').scrollTop=0;$('sheet').removeAttribute('data-page');$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
 function serviceWallet(body){
  const {cents,pass,until}=t.service
@@ -2326,10 +2371,11 @@ function renderExtras(s,edit,tr){
  }
  $('stage').innerHTML=s?(driver?'<hr><div class=split><small>'+(tr.testRide?'Simulated net':'You earn')+' · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!pickupProblem()&&!destDraft&&!draft&&$('a').value!==$('b').value)
+ const focusedDockKey=$('dock').contains(document.activeElement)?document.activeElement.dataset.dockKey:null
  const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
  const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
  symbols.chat='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z M8 9h8 M8 13h5"/></svg>'
- $('dock').innerHTML=labels.map((x,i)=>'<button aria-label="'+x+'" class="'+(i?'':'sel')+'">'+symbols[keys[i]]+x+'</button>').join('')
+ $('dock').innerHTML=labels.map((x,i)=>'<button type="button" data-dock-key="'+keys[i]+'" aria-label="'+x+'" class="'+(i?'':'sel')+'"'+(i?'':' aria-current="page"')+'>'+symbols[keys[i]]+x+'</button>').join('')
  const msg=$('dock').children[2]
  msg.id='messagesTab'
  msg.dataset.messages='1'
@@ -2359,6 +2405,7 @@ function renderExtras(s,edit,tr){
   if(i===4)return profilePage(body)
   if(i===1&&!driver)return historyPage(body)
   if(i===3&&!driver){
+   $('sheet').dataset.page='saved'
    if(appRole==='passenger'&&!t.trip)add(body,'Favorite drivers & past rides',previousDrivers)
    if(!saved.length)add(body,'Save a landmark route from Home to use it again during this session.')
    saved.forEach((r,index)=>{
@@ -2373,10 +2420,13 @@ function renderExtras(s,edit,tr){
   const dock=$('dock'), entry=document.createElement('button')
   entry.type='button'
   entry.id='rentalTab'
+  entry.dataset.dockKey='rentals'
   entry.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-5-5 3-3m0 6 3-3"/></svg>Rentals'
   entry.onclick=()=>openRentals('home')
   dock.insertBefore(entry,dock.lastElementChild)
  }
+ syncPortalDock()
+ if(focusedDockKey&&!$('sheet').open)$('dock').querySelector('[data-dock-key='+focusedDockKey+']')?.focus({preventScroll:true})
 }
 $('saveRoute').onclick=()=>{
  const r=selection()
@@ -2413,7 +2463,7 @@ document.addEventListener('DOMContentLoaded',()=>{
 function refreshSession(event){
  if(navigator.onLine===false||document.hidden)return
  if(busy){
-  if(event?.type==='mwPushSync'&&callInFlight)queuePushRefresh()
+  if(['mwPushSync','online','pageshow','visibilitychange'].includes(event?.type)&&callInFlight)queuePushRefresh()
   return
  }
  if(token&&window.mwAuthReady&&passengerReady&&(!t||(!t.register&&!editingApplication)))call('get')
@@ -2427,25 +2477,25 @@ setInterval(()=>{
 // Coalesce the burst on that request, without replaying any ride action.
 function queuePushRefresh(){
  const pending=callInFlight,session=token
- if(pending.pushQueued)return
+ if(!pending||pending.pushQueued)return
  pending.pushQueued=true
  pending.done.then(()=>{
-  if(session&&session===token&&!pending.superseded)refreshSession()
+  if(session&&session===token&&!pending.superseded&&!pending.intentWaiting)refreshSession()
  })
 }
 window.addEventListener('mwPushSync',refreshSession)
-document.addEventListener('visibilitychange',()=>{
+document.addEventListener('visibilitychange',event=>{
  if(document.hidden)return
  lastInteraction=Date.now()
  if(conversation&&t?.trip)tripActions(t.trip.s,t.trip)
- refreshSession()
+ refreshSession(event)
  if(appRole==='passenger'&&t?.approved&&!t.trip&&!$('rideDetails').open)suggestions(true)
 })
 window.addEventListener('online',refreshSession)
 window.addEventListener('pageshow',event=>{
- if(event.persisted&&appRole==='driver'){
-  syncMatchingWatch()
-  refreshSession()
+ if(event.persisted){
+  if(appRole==='driver')syncMatchingWatch()
+  refreshSession(event)
  }
 })
 

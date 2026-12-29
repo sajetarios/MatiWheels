@@ -223,14 +223,17 @@ def run(playwright):
         # Menu routes survive polling and maintain their selected tab.
         page.set_viewport_size({"width": 390, "height": 844})
         refresh(online)
-        for index, heading in ((1, "Earnings"), (2, "Messages"), (3, "Wallet"), (4, "Profile")):
-            page.locator("#dock > button").nth(index).click()
+        for key, heading in (("chart", "Earnings"), ("chat", "Messages"), ("wallet", "Wallet"), ("user", "Profile")):
+            tab_button = page.locator(f'#dock > button[data-dock-key="{key}"]')
+            tab_button.click()
             assert page.locator("#sheet").is_visible()
             assert page.locator("#heading").inner_text() == heading
             refresh(online)
-            assert page.locator("#dock > button").nth(index).get_attribute("aria-current") == "page"
+            assert tab_button.get_attribute("aria-current") == "page"
+            assert page.locator("#dock [aria-current=page]").count() == 1
             target_is_clear(page, "#close")
             page.locator("#close").click()
+            page.wait_for_function("$('dock').querySelector('[aria-current=page]')?.dataset.dockKey==='car'")
         print("PASS menus and guarded ride actions")
 
         # Approval loss must restore a scrollable application/renewal surface.

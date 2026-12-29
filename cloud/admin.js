@@ -917,6 +917,7 @@ function refreshVisible() {
 }
 setInterval(refreshVisible, 15000);
 document.addEventListener("visibilitychange", refreshVisible);
+window.addEventListener("online", refreshVisible);
 function verificationTools(row,info,d) {
   const c=d.check, id=d.id, revision=c.revision, v=c.vehicle;
   const waiting=c.privateReview && c.state==="pending" && c.deadline>Date.now();

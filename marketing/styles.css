@@ -703,3 +703,20 @@ h1,h2,h3{overflow-wrap:anywhere}
 #rentalReview :is(select,a,h4){margin-top:16px}
 @media(max-width:520px){#rentalDates{grid-template-columns:repeat(2,minmax(0,1fr))}#rentalDates input{padding:7px;font-size:16px}}
 @media(max-width:370px){#rentalDates{grid-template-columns:minmax(0,1fr)}#rentalDates .wide{grid-column:auto}}
+
+/* Shared consumer design with the app: light surfaces, charcoal text, brand
+   lime actions. Keep existing market/filter/listing functionality. */
+#rentals.rental-band { background: #f0f1ed; }
+#rentals #rentalDates, #rentals .marketFilters {
+  padding: clamp(12px, 2vw, 22px); border: 1px solid #dce0d7;
+  border-radius: 24px; background: #fff; box-shadow: 0 6px 24px #19241912;
+}
+#rentals #rentalDates :is(input,select), #rentals .marketFilters select { border-color: #bfc6ba; color: #17191c; }
+#rentals #rentalDates button, #rentals #rentalReview .button { border-radius: 999px; background: #b5d94c; color: #17191c; }
+#fleetList .marketCards article { border-radius: 26px; }
+#fleetList .marketCards button { border-radius: 999px; background: #b5d94c; color: #17191c; }
+#fleetList .marketCards button:hover { background: #a4c83d; }
+#rentals #rentalReview, #rentals .rental-owner { border: 1px solid #dce0d7; border-radius: 26px; box-shadow: 0 6px 24px #19241912; }
+@media (max-width: 370px) {
+  #rentalDates .wide { grid-column: 1/-1; }
+}

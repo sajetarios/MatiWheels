@@ -6,6 +6,7 @@ await rm(out, { recursive: true, force: true });
 await mkdir(out + "/admin", { recursive: true });
 const read = (path) => readFile(path, "utf8");
 const html = (await read("cloud/admin.html"))
+  .replace("<!-- MW_PORTAL_THEME -->", "<style>" + (await read("web/portal-theme.css")) + "</style>")
   .replace("Pilot operations", "MatiWheels operations")
   .replace(
     "</title>",

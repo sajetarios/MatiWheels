@@ -33,7 +33,7 @@ function openRentals(tab = "browse", alert = null) {
   async function sync() {
     if (!active()) return stop();
     if (
-      document.hidden ||
+      document.hidden || navigator.onLine === false ||
       loading ||
       polling ||
       !data ||
@@ -87,7 +87,7 @@ function openRentals(tab = "browse", alert = null) {
       polling = false;
     }
   }
-  const timer = setInterval(sync, 15000);
+  const timer = setInterval(sync, 8000);
   // iOS shrinks the visual viewport while leaving the dialog at full height.
   function fitKeyboard() {
     const viewport = window.visualViewport;
@@ -108,9 +108,13 @@ function openRentals(tab = "browse", alert = null) {
     root.removeEventListener("focusin",fitKeyboard);
     clearInterval(timer);
     document.removeEventListener("visibilitychange", sync);
+    window.removeEventListener("online", sync);
+    window.removeEventListener("mwPushSync", sync);
     dialog.removeEventListener("close", stop);
   }
   document.addEventListener("visibilitychange", sync);
+  window.addEventListener("online", sync);
+  window.addEventListener("mwPushSync", sync);
   dialog.addEventListener("close", stop);
   const money = (n) => "₱" + n.toLocaleString("en-PH");
   const days = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000 + 1;
