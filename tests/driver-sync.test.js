@@ -192,3 +192,26 @@ test('a queued reconnect/visibility burst is coalesced after the active request'
  await ctx.callInFlight.done
  assert.equal(reads,1,'confirmed action must retain priority over a queued poll')
 })
+
+
+test('checksum-pinned passenger booking yields only after the booking is confirmed',()=>{
+ const callbacks=[],pending={op:'get',yielded:0,yieldToRide(){this.yielded++}}
+ const ctx={appRole:'passenger',callInFlight:pending,token:'current',t:{approved:true},document:{hidden:false},
+  bookingPending:false,$:()=>({open:true}),setTimeout:(f,ms)=>{assert.equal(ms,300);callbacks.push(f)}}
+ const start=source.indexOf('function yieldPassengerBookingRead(')
+ const end=source.indexOf("document.addEventListener('click',yieldPassengerBookingRead",start)
+ vm.runInNewContext(source.slice(start,end),ctx)
+ const click={target:{closest:selector=>selector==='#rdBook,#anyDriver'}}
+ ctx.yieldPassengerBookingRead(click)
+ callbacks.shift()()
+ assert.equal(pending.yielded,0,'cancelled confirmation never aborts the poll')
+ ctx.yieldPassengerBookingRead(click)
+ ctx.bookingPending=true
+ callbacks.shift()()
+ assert.equal(pending.yielded,1)
+ assert.equal(pending.intentWaiting,true)
+ ctx.yieldPassengerBookingRead(click)
+ ctx.token='different'
+ callbacks.shift()()
+ assert.equal(pending.yielded,1,'changed session never aborts the new user read')
+})

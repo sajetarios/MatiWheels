@@ -46,3 +46,24 @@ test('every packaged Mati tile has both vector and fallback street data',()=>{
   }
  }
 })
+
+
+// The existing production edge worker only applies the Map V2 passenger
+// directory/ride-layout overlay to these exact content-addressed inputs.
+// A changed file must not silently drop the live map protection on release.
+test('preserve the production-pinned Map V2 asset inputs',()=>{
+ const pinned={
+  'rides.js':'e5dbaf671c23b3c1d1b3f5879326998d209b929b296dc3c6cad75a1ad55dbd6d',
+  'vector-map.js':'a2a907edba385733bc113acf820cb39d4838e0a795bb6854c2367f9d52855377',
+  'streets.js':'35121c5fe406f6027d9688fc09eae59688de17e500791e83826295c81aa69ee2'
+ }
+ for(const [file,sha] of Object.entries(pinned)){
+  const bytes=read(file)
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),sha,'Production edge compatibility: '+file)
+  const path='static/'+sha.slice(0,24)+'/'+file
+  assert.deepEqual(read(path),bytes)
+  for(const page of ['index.html','passenger/index.html',...(file==='rides.js'?[]:['driver/index.html'])]){
+   assert.ok(read(page).toString().includes('"/'+path+'"'),page+' needs '+path)
+  }
+ }
+})
