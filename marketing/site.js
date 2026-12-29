@@ -616,7 +616,8 @@ function rentalDirectory(list) {
     title.textContent = "Choose your dates";
     list.textContent = "Check availability to see cars for this trip.";
   };
-  form.onsubmit = event => {
+  form.querySelector("button").onclick = event => {
+    if (!start.reportValidity() || !end.reportValidity()) return;
     event.preventDefault();
     load(start.value, end.value);
     focus(title);

@@ -667,7 +667,7 @@ h1,h2,h3{overflow-wrap:anywhere}
 .fleet-directory article{border-top:1px solid #e3e9da;padding:14px 0}
 .fleet-directory a{display:inline-block;padding:10px 0;color:#465811;font-weight:700}
 #rentals .rental-grid{align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px 5%}
-#rentalDates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#rentalDates{border:0;margin:0;padding:0;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 #rentalDates label{font-weight:700;font-size:14px;min-width:0}
 #rentalDates input{display:block;appearance:none;min-width:0;width:100%;min-height:50px;padding:12px;margin-top:7px;border:1px solid #afbb98;border-radius:12px;background:white;color:#18200f;font:inherit;font-size:16px}
 #rentalDates button,#rentals .rental-owner{grid-column:1/-1}

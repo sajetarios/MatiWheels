@@ -288,12 +288,12 @@
         <p class="eyebrow green">CAR RENTALS IN MATI</p>
         <h2 id="rentals-heading">Rent a car in Mati</h2>
         <p>Choose your dates, compare daily rates and request a reservation. The owner confirms your booking and shares pickup details.</p>
-        <form id="rentalDates">
+        <fieldset id="rentalDates" aria-label="Rental dates">
           <label>First day<input type="date" name="start" required></label>
           <label>Last day<input type="date" name="end" required></label>
           <small>Both dates count toward the rental price.</small>
-          <button class="button button-lime" type="submit">Check availability</button>
-        </form>
+          <button class="button button-lime" type="button">Check availability</button>
+        </fieldset>
         <noscript><a href="https://app.matiwheels.com/?rentals=browse">Browse rentals in MatiWheels</a></noscript>
       </div>
       <div class="fleet-directory">
