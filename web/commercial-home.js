@@ -98,7 +98,7 @@
   function sync() {
     queued = false;
     const stage = app.dataset.stage, step = app.dataset.booking;
-    const enteredRoute=stage==='0'&&step==='1'&&lastStep!=='1';
+    const enteredRoute=stage==='0'&&step==='1'&&lastStep==='0';
     lastStep=step;
     compactText();
     if(enteredRoute&&main.dataset.lift!=='low')byId('rideGrip')?.click();
