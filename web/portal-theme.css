@@ -748,3 +748,31 @@ html[data-role=passenger] body:has(#app.mapBooking:not([data-stage="0"]):not([hi
 }
 #rideCompact .mw-compact-title {font-size:14px;font-weight:750}
 #rideCompact .mw-compact-status {font-size:11px;font-weight:550;color:var(--mw-muted)}
+
+/* Keep the small active-driver header within its existing 62px slot: the
+   safety control and status row must never sit under a wrapped wordmark. */
+html[data-role=driver] body.mw-driver-home #app:not([data-driver-overview=true]) #driverBrand {
+  display:grid;grid-template-columns:24px minmax(0,1fr);grid-template-rows:auto auto;
+  column-gap:4px;row-gap:4px;flex:1;min-width:0;max-width:146px;
+  font-size:clamp(12px,4vw,17px);
+}
+html[data-role=driver] body.mw-driver-home #app:not([data-driver-overview=true]) #driverBrand > svg {
+  grid-row:1/3;width:24px;height:24px;
+}
+html[data-role=driver] body.mw-driver-home #app:not([data-driver-overview=true]) #driverBrand .mwMark {white-space:nowrap;line-height:1}
+html[data-role=driver] body.mw-driver-home #app:not([data-driver-overview=true]) #driverBrand .driverWordmarkLabel {
+  grid-column:2;padding-left:0;width:auto;
+}
+html[data-role=driver] body.mw-driver-home #app:not([data-driver-overview=true]) #driverQuick {flex:none;gap:4px}
+html[data-role=driver] body.mw-driver-home #app #driverBrand .mwMark > span {color:var(--mw-accent-text)}
+/* Light operations surfaces: give secondary text, zero-count badges and the
+   expandable session control their own readable foreground/background pair. */
+html[data-mw-admin][data-appearance=light] :is(.overviewTable thead th,.overviewField,.rideAxis,.rideLabels,.fareValues dt,.adminNavGroup > span,.adminListCount) {
+  color:var(--mw-muted)
+}
+html[data-mw-admin][data-appearance=light] :is(.adminSession > summary,.adminSectionPicker,.overviewEmpty,.queueCount:not(.needsReview)) {
+  background:var(--mw-soft);color:var(--mw-ink);border-color:var(--mw-line)
+}
+html[data-mw-admin][data-appearance=light] .adminSectionPicker label {color:var(--mw-muted)}
+html[data-mw-admin][data-appearance=light] :is(.overviewTable th,.overviewTable td,.rideBars) {border-color:var(--mw-line)}
+html[data-mw-admin][data-appearance=light] .rideBars {background:repeating-linear-gradient(to top,var(--mw-line) 0 1px,transparent 1px 25%)}

@@ -163,6 +163,11 @@ def run(playwright):
                     target_is_clear(page, f'#dock > button[data-dock-key="{key}"]')
                 target_is_clear(page, "#safetyShield")
                 target_is_clear(page, ".mw-bell")
+                if name != "offline" and width < 600:
+                    header = page.locator("#driverTop").bounding_box()
+                    shield = page.locator("#safetyShield").bounding_box()
+                    status = page.locator("#driverStatusRow").bounding_box()
+                    assert header["y"] + header["height"] <= min(shield["y"], status["y"]) + 1, (name, width, header, shield, status)
                 if 2 <= stage <= 4:
                     assert page.locator("#mapStage").get_attribute("data-navigation") == "driver"
                     if width < 600:
