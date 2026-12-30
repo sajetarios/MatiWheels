@@ -240,6 +240,31 @@ def exercise_width(browser, name, origin, width):
     page.get_by_role("button", name="Unlock", exact=True).click()
     page.locator("main nav").wait_for(state="attached")
     fixtures.idle(page)
+    if width == 390:
+        assert page.evaluate("""() => {
+            const luminance = c => {
+                const rgb=c.match(/[\\d.]+/g).slice(0,3).map(Number).map(n=>n/255)
+                    .map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);
+                return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
+            };
+            const check=(text,bg)=>{
+                const a=luminance(getComputedStyle(document.querySelector(text)).color);
+                const b=luminance(getComputedStyle(document.querySelector(bg)).backgroundColor);
+                return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=4.5;
+            };
+            return check('.overviewTable thead th','.overviewQueue') &&
+                check('.queueCount:not(.needsReview)','.queueCount:not(.needsReview)') &&
+                check('.adminSession > summary','.adminSession > summary');
+        }"""), "Admin light-mode text and status contrast"
+    if os.environ.get("MW_REFERENCE_SHOTS") and width in (390, 1440):
+        shots=Path(os.environ["MW_REFERENCE_SHOTS"])
+        shots.mkdir(parents=True,exist_ok=True)
+        page.screenshot(path=str(shots/f"admin-{name}-{width}.png"))
+        page.locator("header > .mw-appearance-toggle").click()
+        expect(page.locator("html")).to_have_attribute("data-appearance","dark")
+        page.screenshot(path=str(shots/f"admin-{name}-dark-{width}.png"))
+        page.locator("header > .mw-appearance-toggle").click()
+        expect(page.locator("html")).to_have_attribute("data-appearance","light")
     expect(page.locator('#admin-section option[value="Rental owners"]')).to_have_count(1)
     expect(page.locator("#admin-section option")).to_have_count(16)
     expect(page.locator("[data-admin-tab]")).to_have_count(16)

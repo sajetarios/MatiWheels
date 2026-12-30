@@ -146,6 +146,71 @@ function openRentals(tab = "browse", alert = null) {
     Object.assign(el, { type, value, required: true, ...props });
     return el;
   }
+  // A visual range picker shares the native date inputs and the existing
+  // availability search. Dates are calendar-day strings, never local instants.
+  function rentalCalendar(box, start, end, today) {
+    const calendar = part(box, "section", "mw-rental-calendar");
+    calendar.setAttribute("aria-label", "Rental date range");
+    part(calendar, "h3", "", "Select trip dates");
+    const nav = part(calendar, "div", "mw-cal-nav");
+    const prev = button(nav, "‹", () => shift(-1));
+    prev.setAttribute("aria-label", "Previous month");
+    const month = part(nav, "strong", "");
+    month.setAttribute("aria-live", "polite");
+    const next = button(nav, "›", () => shift(1));
+    next.setAttribute("aria-label", "Next month");
+    const grid = part(calendar, "div", "mw-cal-grid");
+    const footer = part(calendar, "small", "", "");
+    footer.setAttribute("aria-live", "polite");
+    const formatter = new Intl.DateTimeFormat("en-PH", {month:"long",year:"numeric",timeZone:"UTC"});
+    const dayLabel = new Intl.DateTimeFormat("en-PH", {dateStyle:"full",timeZone:"UTC"});
+    const parse = s => new Date(s + "T00:00:00Z");
+    let focus = parse(start.value || today);
+    focus.setUTCDate(1);
+    let choosingEnd = false, drawn = "";
+    function shift(n) { focus.setUTCMonth(focus.getUTCMonth()+n); render(); }
+    function render() {
+      const key = [focus.toISOString(), today, start.value, end.value, choosingEnd].join("|");
+      if(key===drawn)return;
+      drawn=key;
+      month.textContent = formatter.format(focus);
+      const floor = today.slice(0,7);
+      prev.disabled = focus.toISOString().slice(0,7) <= floor;
+      grid.replaceChildren();
+      for (const day of ["Su","Mo","Tu","We","Th","Fr","Sa"]) part(grid,"span","mw-cal-weekday",day);
+      const offset = focus.getUTCDay(), year = focus.getUTCFullYear(), m = focus.getUTCMonth();
+      for(let i=0;i<offset;i++) part(grid,"span","mw-cal-blank");
+      const total = new Date(Date.UTC(year,m+1,0)).getUTCDate();
+      for(let d=1;d<=total;d++) {
+        const date = new Date(Date.UTC(year,m,d)), key = date.toISOString().slice(0,10);
+        const cell = button(grid,String(d),() => {
+          if(!choosingEnd || key<start.value) {
+            start.value=key; end.value=key; choosingEnd=true;
+            start.dispatchEvent(new Event("change",{bubbles:true}));
+          } else {
+            end.value=key; choosingEnd=false;
+            end.dispatchEvent(new Event("change",{bubbles:true}));
+          }
+          render();
+          grid.querySelector('[data-date="'+key+'"]')?.focus();
+        });
+        cell.dataset.date=key;
+        cell.disabled=key<today;
+        cell.setAttribute("aria-label",dayLabel.format(date));
+        cell.setAttribute("aria-pressed",String(key===start.value||key===end.value));
+        if(key>=start.value&&key<=end.value)cell.classList.add("mw-cal-range");
+      }
+      footer.textContent=choosingEnd ? "Choose your return date." : "Choose your pickup date, then return date.";
+    }
+    function sync(currentToday) {
+      today=currentToday||today;
+      if (start.value && !Number.isNaN(parse(start.value).getTime()) &&
+          (focus.toISOString().slice(0,7) < today.slice(0,7))) focus=parse(today.slice(0,7)+"-01");
+      render();
+    }
+    render();
+    return sync;
+  }
   const note = (box, msg) => part(box, "small", "", msg);
   const card = () => part(root, "div", "journey");
   async function run(next, action = "list", fields = {}) {
@@ -409,6 +474,7 @@ function openRentals(tab = "browse", alert = null) {
         end.value = pick[3];
         end.min = start.value;
       }
+      const calendarSync=rentalCalendar(filter,start,end,data.today);
       const times=part(filter,"div","rdates");
       const pickup=input(times,"Pickup · PHT","time",pick?.[4]||"09:00");
       const drop=input(times,"Return · PHT","time",pick?.[5]||"17:00");
@@ -473,14 +539,16 @@ function openRentals(tab = "browse", alert = null) {
       start.onchange = () => {
         end.min = start.value;
         if (end.value < start.value) end.value = start.value;
+        calendarSync(data.today);
         search();
       };
       refreshResults = () => {
         start.min = data.today;
         end.min = start.value > data.today ? start.value : data.today;
+        calendarSync(data.today);
         search();
       };
-      end.onchange = search;
+      end.onchange = () => { calendarSync(data.today); search(); };
       search();
     }
   }

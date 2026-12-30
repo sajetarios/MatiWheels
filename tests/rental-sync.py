@@ -1,5 +1,6 @@
 """Run with python tests/rental-sync.py. Simulate another client's updates."""
 from pathlib import Path
+import os
 from shutil import which
 from playwright.sync_api import sync_playwright, expect
 
@@ -8,7 +9,8 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=which("chromium"))
     page = browser.new_page(viewport={"width": 390, "height": 844})
     page.set_default_timeout(4000)
-    page.set_content('<dialog id="sheet"><div id="body"></div></dialog>')
+    page.set_content('<html data-role="passenger"><body><dialog id="sheet"><div id="body"></div></dialog></body></html>')
+    page.add_style_tag(path=str(root / "web/portal-theme.css"))
     page.clock.install()
     page.add_script_tag(path=str(root / "web/journey.js"))
     page.add_script_tag(path=str(root / "web/rentals.js"))
@@ -26,6 +28,15 @@ with sync_playwright() as pw:
       openRentals();
     }""")
     first = page.get_by_label("First day")
+    page.locator('.mw-cal-grid button[data-date="2099-01-03"]').click()
+    page.locator('.mw-cal-grid button[data-date="2099-01-05"]').click()
+    expect(first).to_have_value("2099-01-03")
+    expect(page.get_by_label("Last day")).to_have_value("2099-01-05")
+    assert page.locator('.mw-cal-range').count() == 3
+    if os.environ.get("MW_REFERENCE_SHOTS"):
+        shots=Path(os.environ["MW_REFERENCE_SHOTS"]); shots.mkdir(parents=True,exist_ok=True)
+        page.locator('.mw-rental-calendar').screenshot(path=str(shots/"rental-calendar.png"))
+    page.get_by_label("Last day").fill("2099-01-03")
     first.fill("2099-01-03")
     reserve = page.get_by_text("Request reservation")
     expect(reserve).to_be_visible()

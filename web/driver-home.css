@@ -304,3 +304,4 @@ html[data-role=driver] body.mw-driver-home #mapStage[data-navigation] .mw-navfoo
     z-index: 3;
   }
 }
+body.mw-driver-home #driverGrip{touch-action:none}

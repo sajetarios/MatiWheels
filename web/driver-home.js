@@ -42,9 +42,20 @@
   grip.setAttribute('aria-label', 'Expand driver panel');
   grip.setAttribute('aria-expanded', 'false');
   grip.innerHTML = '<span aria-hidden="true"></span>';
+  const compact = make('div', 'driverCompact', panel);
+  compact.hidden = true;
   const scroller = make('div', 'driverScroll', panel);
   const heading = make('div', 'driverHeading', scroller);
   const vehicleTag = make('div', 'driverVehicleTag', heading);
+  const hero = make('section', 'driverVehicleHero', heading);
+  hero.hidden = true;
+  make('small', '', hero, 'Your registered vehicle');
+  const heroName = make('h2', 'driverHeroName', hero);
+  const heroImage = make('img', 'driverHeroImage', hero);
+  heroImage.alt = 'Vehicle category illustration';
+  const heroMeta = make('small', 'driverHeroMeta', hero);
+  const overviewStats = make('div', 'driverOverviewStats', heading);
+  overviewStats.hidden = true;
   const availability = make('div', 'driverAvailability', heading);
   const location = make('p', 'driverLocation', availability);
   const until = make('p', 'driverUntil', availability);
@@ -92,12 +103,31 @@
   window.visualViewport?.addEventListener('resize', resize);
   options.addEventListener('toggle', resize);
   vehicle.addEventListener('toggle', resize);
-  grip.addEventListener('click', () => {
-    const expanded = panel.dataset.expanded !== 'true';
-    panel.dataset.expanded = String(expanded);
-    grip.setAttribute('aria-expanded', String(expanded));
-    grip.setAttribute('aria-label', expanded ? 'Reduce driver panel' : 'Expand driver panel');
+  function setPanel(mode) {
+    panel.dataset.expanded=String(mode==='expanded');
+    panel.dataset.collapsed=String(mode==='collapsed');
+    compact.hidden=mode!=='collapsed';
+    grip.setAttribute('aria-expanded',String(mode!=='collapsed'));
+    grip.setAttribute('aria-label',mode==='collapsed'?'Expand driver panel':'Collapse driver panel');
     resize();
+  }
+  let gestureY=null, swiped=false;
+  grip.addEventListener('pointerdown',e=>{gestureY=e.clientY;swiped=false;grip.setPointerCapture(e.pointerId)});
+  grip.addEventListener('pointerup',e=>{
+    if(gestureY===null)return;
+    const dy=e.clientY-gestureY;gestureY=null;
+    if(Math.abs(dy)<25)return;
+    swiped=true;
+    setPanel(dy>0?'collapsed':panel.dataset.collapsed==='true'?'rest':'expanded');
+  });
+  grip.addEventListener('pointercancel',()=>{gestureY=null});
+  grip.addEventListener('click', () => {
+    if(swiped){swiped=false;return}
+    setPanel(panel.dataset.collapsed==='true'?'rest':panel.dataset.expanded==='true'?'collapsed':'expanded');
+  });
+  grip.addEventListener('keydown',e=>{
+    if(!['ArrowUp','ArrowDown'].includes(e.key))return;
+    e.preventDefault();setPanel(e.key==='ArrowUp'?'expanded':'collapsed')
   });
 
   function updateAvailability() {
@@ -128,7 +158,8 @@
   byId('dock').addEventListener('click', event => {
     if (event.target.closest('[data-dock-key=car]')) {
       byId('sheet').close();
-      scroller.scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+      const host = app.dataset.driverOverview === 'true' ? app.closest('main') : scroller;
+      host.scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     }
   });
 
@@ -151,7 +182,13 @@
     make('small', '', earnings, 'Today · last 10 rides').className = 'driverEarningsScope';
     earnings.addEventListener('click', () => byId('dock')?.children[1]?.click());
     card.replaceChildren(earnings);
-    quick.prepend(card);
+    if (app.dataset.driverOverview === 'true') {
+      if (card.parentNode !== overviewStats) overviewStats.prepend(card);
+      if (balance.parentNode !== overviewStats) overviewStats.append(balance);
+    } else {
+      if (card.parentNode !== quick) quick.prepend(card);
+      if (balance.parentNode !== optionsContent) optionsContent.insertBefore(balance, disclaimer);
+    }
   }
 
   function render(state, context = {}) {
@@ -165,21 +202,42 @@
     const stage = state.trip?.s || 0;
     document.body.classList.add('mw-driver-home');
     app.dataset.driverStage = String(stage);
-    if (stage !== previousStage) {
-      panel.dataset.expanded = 'false';
-      grip.setAttribute('aria-expanded', 'false');
-      grip.setAttribute('aria-label', 'Expand driver panel');
+    const overview = !stage && !state.online;
+    const layoutChanged = app.dataset.driverOverview !== String(overview);
+    app.dataset.driverOverview = String(overview);
+    overviewStats.hidden = !overview;
+    if (overview) {
+      // Keep the original emergency button accessible on the offline dashboard.
+      const shield = byId('safetyShield');
+      if (shield && shield.parentNode !== statusRow) statusRow.append(shield);
+    }
+    if (layoutChanged) {
+      app.closest('main').scrollTop = 0;
+      previousLayout = '';
+    }
+    if (stage !== previousStage || layoutChanged) {
+      setPanel('rest');
       options.open = false;
       scroller.scrollTop = 0;
       previousStage = stage;
     }
     const title = move('title', heading);
+    compact.textContent=title.textContent;
     heading.insertBefore(title, availability);
     vehicleTag.replaceChildren();
     const icon = make('span', '', vehicleTag);
     icon.innerHTML = window.mwNearbyVehicles?.icon(state.vehicle) || '';
     make('span', '', vehicleTag, window.mwNearbyVehicles?.names[state.vehicle] || 'Driver');
     const number = state.check?.vehicle?.number;
+    const registered = state.check?.vehicle;
+    hero.hidden = !overview;
+    if (!hero.hidden) {
+      heroName.textContent = [registered?.make, registered?.model].filter(Boolean).join(' ') || window.mwNearbyVehicles?.names[state.vehicle] || 'Your vehicle';
+      heroMeta.textContent = [registered?.year,registered?.color,number].filter(Boolean).join(' · ');
+      const source = typeof artwork !== 'undefined' ? artwork[state.vehicle] : null;
+      if (source && heroImage.getAttribute('src') !== source) heroImage.src = source;
+      heroImage.hidden = !source;
+    }
     if (number) make('span', 'driverVehicleNumber', vehicleTag, number);
     const tripControls = move('tripControls', scroller);
     const tripOrder = stage === 5 ? ['pay', 'ridebox', 'selectionActions', 'tracking'] : ['ridebox', 'selectionActions', 'tracking', 'pay'];
@@ -211,6 +269,7 @@
   new MutationObserver(() => {
     if (!app.hidden) return;
     document.body.classList.remove('mw-driver-home');
+    delete app.dataset.driverOverview;
     current = null;
     previousLayout = '';
   }).observe(app, {attributes: true, attributeFilter: ['hidden']});

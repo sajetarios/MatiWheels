@@ -1183,6 +1183,8 @@ function paint(force){
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+ (t.controlledBooking?' test rides · Simulated ₱':' settled · ₱')+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.pickupLabel||(h.custom?'Custom pickup':places[h.a]))+' → '+(h.destLabel||places[h.b])+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
+ window.mwAppearance?.map(view)
+ if(!driver)window.mwCommercialHome?.render(t,{view})
  if(driver){
   updateDriverLocationControls()
   window.mwDriverHome?.render(t,{view,...driverLocationContext()})
@@ -1787,7 +1789,8 @@ function safetyControls(tr,displayMap){
   }
  }
  // Keep the button outside Leaflet so a tap cannot change the pickup pin.
- const host=displayMap?$('mapStage'):$('app')
+ const dashboardSafety=driver&&!ride&&!t?.online&&$('driverStatusRow')
+ const host=dashboardSafety||(displayMap?$('mapStage'):$('app'))
  if(safetyButton.parentElement!==host)host.append(safetyButton)
  const info=ride?.safety
  const label=info?.caseId?'Check in · SOS':info?.sos?'SOS sent':'SOS'

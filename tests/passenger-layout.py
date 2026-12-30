@@ -39,6 +39,14 @@ CAR = {"ref": "layout-driver", "driver": "Mika Test", "make": "Suzuki",
        "tag": "synthetic-vehicle-photo", "jpeg": PHOTO}
 
 
+def capture(page, path):
+    if (ROOT / "out" / "official" / "mati").is_dir():
+        page.evaluate("view?.resize()")
+        page.wait_for_function("document.querySelector('.leaflet-tile-loaded') !== null", timeout=10000)
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    page.screenshot(path=str(path))
+
+
 def reachable(page, selector):
     """An action must scroll into view without a clipping ancestor or dock."""
     node = page.locator(selector)
@@ -314,7 +322,44 @@ def run(engine, name, origin):
         assert page.locator('#go').is_disabled()
         assert not any(r["op"]=="preview" for r in requests)
         assert "Current location" in page.locator('#placeFieldA').inner_text()
+        # Check the default post-login composition, not only the booking sheet.
+        page.locator('#app[data-mw-home=overview] #mwHomeIntro').wait_for(state="visible")
+        page.evaluate("window.referenceMap=document.getElementById('map')")
+        for width,height in [(320,568),(390,844),(1440,900)]:
+            page.set_viewport_size({"width":width,"height":height})
+            page.evaluate("document.querySelector('main').scrollTop=0; view?.resize()")
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            assert page.evaluate("""() => {
+              const r=id=>document.getElementById(id).getBoundingClientRect();
+              const intro=r('mwHomeIntro'), form=r('form'), map=r('mapStage'), go=r('go'), recent=r('mwHomeHistory'), dock=r('dock');
+              return intro.width>230 && intro.bottom<=form.top+1 && form.bottom<=map.top+1 && map.bottom<=go.top+1 && go.bottom<=recent.top+1 &&
+                map.height>=200 && map.height<innerHeight && map.width<=innerWidth &&
+                dock.x>=0 && dock.right<=innerWidth+1 && dock.bottom<=innerHeight+1 &&
+                document.documentElement.scrollWidth<=innerWidth+1;
+            }"""), (name,width,height,"Commercial overview composition")
+            if os.environ.get("MW_REFERENCE_SHOTS"):
+                shots=Path(os.environ["MW_REFERENCE_SHOTS"])
+                shots.mkdir(parents=True,exist_ok=True)
+                capture(page, shots/f"passenger-{name}-{width}.png")
+        page.set_viewport_size({"width":390,"height":844})
+        page.locator("#rideScroll > header > .mw-appearance-toggle").click()
+        page.wait_for_function("document.documentElement.dataset.appearance==='dark'&&$('mapStage').dataset.navTheme==='night'")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            capture(page, shots/f"passenger-{name}-dark-390.png")
+        page.locator("#rideScroll > header > .mw-appearance-toggle").click()
+        assert page.evaluate("localStorage.getItem('mw.appearance.v1')==='light'")
+        page.locator("#placeFieldB").click()
+        assert page.locator("#placeSearch[open]").is_visible()
+        page.locator("#placeSearch summary").click()
+        assert page.evaluate("referenceMap===document.getElementById('map')")
+        assert page.locator("#app[data-mw-home=booking]").count()==1
         page.evaluate("$('b').value=2;$('b').dispatchEvent(new Event('change'))")
+        page.wait_for_function("document.querySelector('main').dataset.lift==='low'")
+        assert page.locator("#routePill").is_visible() and page.locator("#form").is_hidden()
+        assert page.evaluate("referenceMap===document.getElementById('map')")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            capture(page, shots/f"passenger-{name}-route-collapsed-390.png")
+        page.locator("#rideGrip").click()
         assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
@@ -465,6 +510,9 @@ def run(engine, name, origin):
         assert page.locator('.bookingHeading h2').inner_text() == 'Confirm route'
         page.click('#go')
         assert page.locator('.bookingHeading h2').inner_text() == 'Choose a ride'
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.set_viewport_size({"width":390,"height":844})
+            capture(page, shots/f"passenger-{name}-ride-selection-390.png")
         for width, height in [(320, 568), (375, 667), (390, 682), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
@@ -515,6 +563,9 @@ def run(engine, name, origin):
                 assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (name, box)
             assert page.locator("#form").is_hidden() and page.locator("#ridebox").is_hidden()
             page.click("#bookingBack")
+            # Returning from ride selection must expose the two-field editor,
+            # not the shorter collapsed geometry; the grip must not intercept.
+            assert page.locator("#form").is_visible(), (name, width, height, "Route editor hidden")
             reachable(page, "#placeFieldB")
             page.locator("#placeFieldB").click()
             assert page.locator('#form #placeSearch[open] input').is_visible()
@@ -546,6 +597,7 @@ def run(engine, name, origin):
         page.locator('#dock [aria-label="Home"]').click()
         page.wait_for_function("document.querySelector('#rideScroll').scrollTop <= 1")
         assert page.evaluate("scrollY <= 1")
+        page.locator("#app[data-mw-home=overview] #mwHomeIntro").wait_for(state="visible")
 
         assert page.locator("#homeMore").is_hidden()
         assert page.locator("#methods").is_hidden()
@@ -637,6 +689,42 @@ def run(engine, name, origin):
         assert not page.locator("#explore").is_visible()
         assert not page.locator("#homeMore").is_visible()
         assert page.locator("#mapStage").is_visible()
+        page.set_viewport_size({"width":390,"height":844})
+        # The expanded sheet must not inherit white text over the light canvas.
+        for appearance in ("light", "dark"):
+            page.evaluate("mode => document.documentElement.dataset.appearance=mode", appearance)
+            contrasts = page.evaluate("""() => {
+                const luminance = color => {
+                    const rgb = color.match(/[\\d.]+/g).slice(0,3).map(Number)
+                        .map(n => n/255).map(n => n <= .04045 ? n/12.92 : ((n+.055)/1.055)**2.4);
+                    return rgb[0]*.2126 + rgb[1]*.7152 + rgb[2]*.0722;
+                };
+                const contrast = (text, bg) => {
+                    const a=luminance(text), b=luminance(bg);
+                    return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+                };
+                const color = selector => getComputedStyle(document.querySelector(selector)).color;
+                const bg = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+                return {
+                    title:contrast(color('#title'),getComputedStyle(document.querySelector('main'),'::before').backgroundColor),
+                    card:contrast(color('#card strong'),bg('#card section')),
+                    details:contrast(color('#detail'),bg('#ridebox')),
+                    progress:contrast(color('.bookingProgress'),getComputedStyle(document.querySelector('main'),'::before').backgroundColor),
+                    gps:contrast(color('#liveStatus'),bg('#tracking')),
+                };
+            }""")
+            assert all(c >= 4.5 for c in contrasts.values()), (appearance, contrasts)
+        page.evaluate("document.documentElement.dataset.appearance='light'")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            capture(page, shots/f"passenger-{name}-active-trip-390.png")
+        page.locator("#rideGrip").click()
+        assert page.locator("#rideCompact").is_visible()
+        assert page.locator("#rideCompact .mw-compact-title").inner_text() == "Driver arriving"
+        assert page.locator("#rideCompact .mw-compact-status").is_visible()
+        assert page.evaluate("referenceMap===document.getElementById('map')")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            capture(page, shots/f"passenger-{name}-active-collapsed-390.png")
+        page.locator("#rideCompact").click()
         account.pop("trip")
         page.wait_for_function("!busy")
         page.evaluate("call('get')")
@@ -644,10 +732,19 @@ def run(engine, name, origin):
         assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.evaluate("pickup.mode==='finding' && !draft")
         page.evaluate("fixes.at(-1).ok("+fix+")")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.set_viewport_size({"width":390,"height":844})
+            capture(page, shots/f"passenger-{name}-ready-390.png")
+            page.locator("#rideScroll > header > .mw-appearance-toggle").click()
+            capture(page, shots/f"passenger-{name}-ready-dark-390.png")
+            page.locator("#rideScroll > header > .mw-appearance-toggle").click()
         assert page.locator("#homeMore").is_hidden()
         assert page.locator("#methods").is_hidden()
         page.click('#app[data-booking="0"] #go')
         assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.wait_for_function("document.querySelector('main').dataset.lift==='low'")
+            capture(page, shots/f"passenger-{name}-confirmed-route-390.png")
         page.click('#app[data-booking="1"] #go')
         assert page.locator("#cars").is_visible()
         assert page.locator("#homeMore").is_visible()
@@ -782,6 +879,24 @@ def run(engine, name, origin):
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        # The build packages our real, offline Mati street tiles separately from
+        # web/. Preview them in the visual capture without allowing internet or
+        # changing the existing Map V2 renderer. Normal test runs stay isolated.
+        if os.environ.get("MW_REFERENCE_SHOTS") and path.startswith("/mati/"):
+            tiles = (ROOT / "out" / "official" / "mati").resolve()
+            tile = (tiles / path.split("?", 1)[0][len("/mati/"):]).resolve()
+            if tile.is_relative_to(tiles):
+                return str(tile)
+        return super().translate_path(path)
+
+    def copyfile(self, source, outputfile):
+        # The renderer cancels obsolete tile downloads while zooming/resizing.
+        try:
+            super().copyfile(source, outputfile)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def log_message(self, *args):
         pass
 

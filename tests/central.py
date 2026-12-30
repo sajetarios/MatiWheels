@@ -155,8 +155,14 @@ def run(engine, name, index):
             return true
         }""")
 
-    def check_emergency_call(client, on_map=True):
-        shield = client.locator("#mapStage > #safetyShield" if on_map else "#app > #safetyShield")
+    def check_emergency_call(client, on_map=True, driver_overview=False):
+        # The reference dashboard keeps the original, single SOS action in
+        # its status row; map-first and pre-acceptance placements are unchanged.
+        if driver_overview:
+            client.locator('#app[data-driver-overview="true"]').wait_for(state="visible")
+            shield = client.locator("#driverStatusRow > #safetyShield")
+        else:
+            shield = client.locator("#mapStage > #safetyShield" if on_map else "#app > #safetyShield")
         shield.wait_for(state="visible")
         assert client.locator("#safetyShield").count() == 1
         assert shield.bounding_box()["width"] >= 44 and shield.bounding_box()["height"] >= 44
@@ -209,7 +215,7 @@ def run(engine, name, index):
         a.get_by_text("approved", exact=True).last.wait_for()
         get(d)
         d.wait_for_selector("#app")
-        check_emergency_call(d)
+        check_emergency_call(d, driver_overview=True)
         if d.locator("#driverOptions").count():
             d.locator("#driverOptions > summary").click()
             d.locator("#driverVehicle > summary").click()
@@ -295,7 +301,9 @@ def run(engine, name, index):
         # Verify the GPS default before explicitly choosing the Baywalk route fixture.
         p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
         check_emergency_call(p)
+        # Enter the booking workspace through the new passenger dashboard.
         p.click("#placeFieldA")
+        assert p.locator('#app[data-mw-home="booking"]').count() == 1
         p.fill("#placeSearch input", "Mati Baywalk")
         p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
         assert p.evaluate("draft===null && +$('a').value===0")
