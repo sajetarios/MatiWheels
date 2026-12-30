@@ -563,6 +563,9 @@ def run(engine, name, origin):
                 assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= width + 1, (name, box)
             assert page.locator("#form").is_hidden() and page.locator("#ridebox").is_hidden()
             page.click("#bookingBack")
+            # Returning from ride selection must expose the two-field editor,
+            # not the shorter collapsed geometry; the grip must not intercept.
+            assert page.locator("#form").is_visible(), (name, width, height, "Route editor hidden")
             reachable(page, "#placeFieldB")
             page.locator("#placeFieldB").click()
             assert page.locator('#form #placeSearch[open] input').is_visible()
