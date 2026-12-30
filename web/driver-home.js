@@ -47,11 +47,13 @@
   const vehicleTag = make('div', 'driverVehicleTag', heading);
   const hero = make('section', 'driverVehicleHero', heading);
   hero.hidden = true;
-  const heroCaption = make('small', '', hero, 'Your registered vehicle');
+  make('small', '', hero, 'Your registered vehicle');
   const heroName = make('h2', 'driverHeroName', hero);
   const heroImage = make('img', 'driverHeroImage', hero);
   heroImage.alt = 'Vehicle category illustration';
   const heroMeta = make('small', 'driverHeroMeta', hero);
+  const overviewStats = make('div', 'driverOverviewStats', heading);
+  overviewStats.hidden = true;
   const availability = make('div', 'driverAvailability', heading);
   const location = make('p', 'driverLocation', availability);
   const until = make('p', 'driverUntil', availability);
@@ -135,7 +137,8 @@
   byId('dock').addEventListener('click', event => {
     if (event.target.closest('[data-dock-key=car]')) {
       byId('sheet').close();
-      scroller.scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+      const host = app.dataset.driverOverview === 'true' ? app.closest('main') : scroller;
+      host.scrollTo({top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
     }
   });
 
@@ -158,7 +161,13 @@
     make('small', '', earnings, 'Today · last 10 rides').className = 'driverEarningsScope';
     earnings.addEventListener('click', () => byId('dock')?.children[1]?.click());
     card.replaceChildren(earnings);
-    quick.prepend(card);
+    if (app.dataset.driverOverview === 'true') {
+      if (card.parentNode !== overviewStats) overviewStats.prepend(card);
+      if (balance.parentNode !== overviewStats) overviewStats.append(balance);
+    } else {
+      if (card.parentNode !== quick) quick.prepend(card);
+      if (balance.parentNode !== optionsContent) optionsContent.insertBefore(balance, disclaimer);
+    }
   }
 
   function render(state, context = {}) {
@@ -172,6 +181,19 @@
     const stage = state.trip?.s || 0;
     document.body.classList.add('mw-driver-home');
     app.dataset.driverStage = String(stage);
+    const overview = !stage && !state.online;
+    const layoutChanged = app.dataset.driverOverview !== String(overview);
+    app.dataset.driverOverview = String(overview);
+    overviewStats.hidden = !overview;
+    if (overview) {
+      // Keep the original emergency button accessible on the offline dashboard.
+      const shield = byId('safetyShield');
+      if (shield && shield.parentNode !== statusRow) statusRow.append(shield);
+    }
+    if (layoutChanged) {
+      app.closest('main').scrollTop = 0;
+      previousLayout = '';
+    }
     if (stage !== previousStage) {
       panel.dataset.expanded = 'false';
       grip.setAttribute('aria-expanded', 'false');
@@ -188,7 +210,7 @@
     make('span', '', vehicleTag, window.mwNearbyVehicles?.names[state.vehicle] || 'Driver');
     const number = state.check?.vehicle?.number;
     const registered = state.check?.vehicle;
-    hero.hidden = !!stage || !!state.online;
+    hero.hidden = !overview;
     if (!hero.hidden) {
       heroName.textContent = [registered?.make, registered?.model].filter(Boolean).join(' ') || window.mwNearbyVehicles?.names[state.vehicle] || 'Your vehicle';
       heroMeta.textContent = [registered?.year,registered?.color,number].filter(Boolean).join(' · ');
@@ -227,6 +249,7 @@
   new MutationObserver(() => {
     if (!app.hidden) return;
     document.body.classList.remove('mw-driver-home');
+    delete app.dataset.driverOverview;
     current = null;
     previousLayout = '';
   }).observe(app, {attributes: true, attributeFilter: ['hidden']});

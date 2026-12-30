@@ -152,6 +152,7 @@ def run(playwright):
                 page.evaluate("view?.resize()")
                 page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1"), (name, width)
+                if name == "offline": page.evaluate("document.querySelector('main').scrollTop=0")
                 target_is_clear(page, "#go", enabled=stage != 5)
                 if 1 <= stage <= 3:
                     target_is_clear(page, "#cancel")
@@ -177,13 +178,22 @@ def run(playwright):
                     target_is_clear(page, "#go")
                 if stage == 0:
                     box = page.locator("#map").bounding_box()
-                    assert box and box["height"] >= height * .7, (name, width, box)
                     assert page.locator("#driverStatus").is_visible()
-                    if width >= 900 or (width >= 600 and height <= 550):
-                        frame = page.locator("#mapStage").bounding_box()
-                        panel = page.locator("#driverPanel").bounding_box()
-                        assert frame["x"] >= panel["x"] + panel["width"], (name, width, frame, panel)
-                        assert frame["height"] >= height - 1, (name, width, frame)
+                    if name == "offline":
+                        assert page.locator('#app[data-driver-overview=true]').count()==1
+                        assert page.locator('#driverHeroName').inner_text() == "Toyota Avanza"
+                        assert page.locator('#driverOverviewStats').is_visible()
+                        assert box and box["height"] >= 200 and box["width"] <= width, (name,width,box)
+                        frame=page.locator("#mapStage").bounding_box()
+                        panel=page.locator("#driverPanel").bounding_box()
+                        assert frame["y"] >= panel["y"]+panel["height"]-2 or frame["x"]>=panel["x"]+panel["width"]-2
+                    else:
+                        assert box and box["height"] >= height * .7, (name, width, box)
+                        if width >= 900 or (width >= 600 and height <= 550):
+                            frame = page.locator("#mapStage").bounding_box()
+                            panel = page.locator("#driverPanel").bounding_box()
+                            assert frame["x"] >= panel["x"] + panel["width"], (name, width, frame, panel)
+                            assert frame["height"] >= height - 1, (name, width, frame)
                 if stage == 1:
                     assert not page.locator("#map").is_visible()
                 if name == "online":
@@ -192,7 +202,8 @@ def run(playwright):
                 if os.environ.get("MW_DRIVER_SHOTS") and (width, height) in ((390, 844), (1440, 900)):
                     shots = Path(os.environ["MW_DRIVER_SHOTS"])
                     shots.mkdir(parents=True, exist_ok=True)
-                    page.locator("#driverScroll").evaluate("e => e.scrollTo({top:0,behavior:'instant'})")
+                    if name=="offline": page.evaluate("document.querySelector('main').scrollTop=0")
+                    else: page.locator("#driverScroll").evaluate("e => e.scrollTo({top:0,behavior:'instant'})")
                     page.screenshot(path=str(shots / (name + "-" + str(width) + ".png")), full_page=True)
             print("PASS", name, "four responsive viewports, actions, dock, SOS, notifications")
 

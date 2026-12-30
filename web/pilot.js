@@ -1788,7 +1788,8 @@ function safetyControls(tr,displayMap){
   }
  }
  // Keep the button outside Leaflet so a tap cannot change the pickup pin.
- const host=displayMap?$('mapStage'):$('app')
+ const dashboardSafety=driver&&!ride&&!t?.online&&$('driverStatusRow')
+ const host=dashboardSafety||(displayMap?$('mapStage'):$('app'))
  if(safetyButton.parentElement!==host)host.append(safetyButton)
  const info=ride?.safety
  const label=info?.caseId?'Check in · SOS':info?.sos?'SOS sent':'SOS'

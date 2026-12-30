@@ -69,7 +69,8 @@
       make('strong', '', block, value);
     };
     value('Date', Number.isFinite(trip.updated) && trip.updated > 0 ? date.format(trip.updated) : '—');
-    value('Journey', Number.isFinite(trip.minutes) ? trip.minutes+' min' : '—');
+    if (Number.isFinite(trip.km)) value('Distance', trip.km.toLocaleString('en-PH',{maximumFractionDigits:1})+' km');
+    else value('Journey', Number.isFinite(trip.minutes) ? trip.minutes+' min' : '—');
     value('Fare', trip.s===6 && Number.isFinite(trip.fare) ? '₱'+trip.fare.toLocaleString('en-PH') : 'Cancelled');
   }
   function resize() {
@@ -118,6 +119,7 @@
   document.addEventListener('click', event => {
     if (event.target.closest('#dock [aria-label="Home"]')) {
       requested = true;
+      if (!state?.trip && byId('map')?.classList.contains('big')) byId('expand')?.click();
       schedule();
     } else if (app.dataset.mwHome === 'overview' && event.target.closest('#form,#go,#expand,#bookingBack,#routePill,#whereMati')){
       workspace();
