@@ -1,19 +1,19 @@
 /* The UI theme and map theme are separate only when the rider explicitly
    chooses a navigation display. Default to daylight at every hour. */
 html[data-appearance=light][data-role] body #app #dock:not([hidden]),
-html[data-appearance=light][data-role] body.mw-driver-home #app[data-driver-overview] #dock:not([hidden]),
-html[data-appearance=light][data-role] body #app[data-mw-home] #dock:not([hidden]) {
+html[data-appearance=light][data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #dock:not([hidden]),
+html[data-appearance=light][data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #dock:not([hidden]) {
   background:#ffffff!important; border:1px solid #d9e1d4!important;
   box-shadow:0 6px 22px #34432d1c!important;
 }
 html[data-appearance=light][data-role] body #app #dock:not([hidden]) button,
-html[data-appearance=light][data-role] body.mw-driver-home #app[data-driver-overview] #dock:not([hidden]) button,
-html[data-appearance=light][data-role] body #app[data-mw-home] #dock:not([hidden]) button {
+html[data-appearance=light][data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #dock:not([hidden]) button,
+html[data-appearance=light][data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #dock:not([hidden]) button {
   background:#f2f4ef!important;color:#26372a!important;
 }
 html[data-appearance=light][data-role] body #app #dock:not([hidden]) button:is(.sel,[aria-current=page]),
-html[data-appearance=light][data-role] body.mw-driver-home #app[data-driver-overview] #dock:not([hidden]) button:is(.sel,[aria-current=page]),
-html[data-appearance=light][data-role] body #app[data-mw-home] #dock:not([hidden]) button:is(.sel,[aria-current=page]) {
+html[data-appearance=light][data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #dock:not([hidden]) button:is(.sel,[aria-current=page]),
+html[data-appearance=light][data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #dock:not([hidden]) button:is(.sel,[aria-current=page]) {
   background:#b5d94c!important;color:#233516!important;
 }
 html[data-role] body #app #mapStage[data-nav-theme=day] :is(#map,.leaflet-container,.mw-vector,.mw-booking-map,.maplibregl-map),
@@ -37,6 +37,9 @@ html[data-role] body #app #mapStage[data-nav-theme=day] :is(.credit,.mw-vector-c
   background:#fffffff0!important;color:#35454b!important;
 }
 html[data-role] body #app #mapStage[data-nav-theme=day] .credit a {color:inherit!important}
+html[data-role] body #app #mapStage[data-nav-theme=day] .leaflet-tooltip.mw-label:not(.mw-nearby-label) {
+  color:#26372a!important;background:#fffffff2!important;border-color:#d9e1d4!important;text-shadow:none!important;
+}
 html[data-role] body #app #mapStage[data-nav-theme=day] :is(.mw-recenter,.mw-overview,.mw-dim-toggle,.mw-theme-toggle,.mw-camera-control,.mw-map-health,.mw-preview-health):not(:disabled) {
   background:#fffffff5!important;color:#26372a!important;
   border:1px solid #d9e1d4!important;box-shadow:0 2px 8px #34432d20!important;
@@ -69,7 +72,9 @@ html[data-appearance=light][data-role=passenger] body #app[data-stage="0"] #form
 html[data-appearance=light][data-role=passenger] body #app[data-stage="0"] #form #swap:disabled {
   background:#f0f2ee!important;color:#7b8779!important;opacity:1!important;
 }
-html[data-appearance=light][data-role] body #app :is(#rideScroll>header .mw-bell,#driverQuick .mw-bell) {
+html[data-appearance=light][data-role] body #app :is(#rideScroll>header .mw-bell,#driverQuick .mw-bell),
+html[data-appearance=light][data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #rideScroll > header > .mw-bell,
+html[data-appearance=light][data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #driverQuick .mw-bell {
   background:white!important;color:#26372a!important;border:1px solid #d9e1d4!important;box-shadow:none!important;
 }
 html[data-appearance=light][data-role] body #app #mapStage[data-nav-theme=day] .leaflet-control-zoom a {
@@ -83,20 +88,23 @@ html[data-appearance=light][data-role=passenger] body #app #mwHomeHistory .mw-ho
 }
 html[data-appearance=light][data-role=passenger] body #app #mwHomeHistory .mw-home-trip-facts small {color:#505951!important}
 html[data-appearance=light][data-role=passenger] body #app #mwHomeHistory .mw-home-trip-facts strong {color:#26372a!important}
-html[data-role=passenger] body:has(#app[data-mw-home=overview]) main {
+html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main {
   scroll-padding-bottom:110px!important;padding-bottom:calc(122px + env(safe-area-inset-bottom))!important;
 }
 html[data-role=passenger] body #app[data-mw-home=overview] #mwHomeHistory .mw-home-section-head {
   justify-content:space-between;gap:6px;
 }
-html[data-role] body #app:is([data-mw-home=overview],[data-driver-overview=true]) #dock:not([hidden]) button {
+html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #dock:not([hidden]) button,
+html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #dock:not([hidden]) button {
   font-size:9px!important;font-weight:650;gap:2px!important;line-height:1.05!important;
   min-height:48px!important; height:clamp(48px,13vw,56px)!important;
   border-radius:16px!important;
 }
-html[data-role] body #app:is([data-mw-home=overview],[data-driver-overview=true]) #dock:not([hidden]) button svg {
+html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #dock:not([hidden]) button svg,
+html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #dock:not([hidden]) button svg {
   width:20px!important;height:20px!important;flex-shrink:0;
 }
 @media(max-width:350px) {
- html[data-role] body #app:is([data-mw-home=overview],[data-driver-overview=true]) #dock:not([hidden]) button {font-size:8px!important}
+ html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #dock:not([hidden]) button,
+html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #dock:not([hidden]) button {font-size:8px!important}
 }
