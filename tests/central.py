@@ -302,9 +302,8 @@ def run(engine, name, index):
         p.wait_for_function("() => draft?.[0]===6.95 && draft?.[1]===126.21")
         check_emergency_call(p)
         # Enter the booking workspace through the new passenger dashboard.
-        p.locator('#app[data-mw-home="overview"] #mwHomeIntro .mw-home-map-link').click()
-        assert p.locator('#app[data-mw-home="booking"]').count() == 1
         p.click("#placeFieldA")
+        assert p.locator('#app[data-mw-home="booking"]').count() == 1
         p.fill("#placeSearch input", "Mati Baywalk")
         p.locator(".placeResults button").filter(has_text="Mati Baywalk").first.click()
         assert p.evaluate("draft===null && +$('a').value===0")

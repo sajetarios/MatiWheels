@@ -282,7 +282,8 @@ async function exerciseWorker(assertion, key, signAdmin, other) {
       const nonce = page.headers.get("Content-Security-Policy").match(/'nonce-([a-f0-9]+)'/)[1];
       assert.equal(html.includes("MW_REQUEST_NONCE"), false);
       assert.equal(html.includes("<script src="), false);
-      assert.equal(html.split('<script nonce="' + nonce + '">').length - 1, 7);
+      assert.equal(html.split('<script nonce="' + nonce + '">').length - 1, 8);
+      assert.match(html, /mw\.appearance\.v1/);
       assert.equal((await get()).headers.get("Content-Security-Policy").includes(nonce), false);
     }
     assert.match(page.headers.get("Cache-Control"), /no-store/);

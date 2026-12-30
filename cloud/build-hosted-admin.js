@@ -8,7 +8,7 @@ const output = "out/hosted-admin";
 const read = path => readFile(path,"utf8");
 const files = {};
 for (const path of ["/", "/alerts.js", "/coverage.js", "/locations.js",
-  "/sessions.js", "/tariff-preview.js", "/admin/admin.js", "/admin/owner-login.js",
+  "/sessions.js", "/appearance.js", "/tariff-preview.js", "/admin/admin.js", "/admin/owner-login.js",
   "/admin/revenue-ui.js", "/admin/simulation.js"]) {
   files[path] = await read("out/admin" + (path === "/" ? "/index.html" : path));
 }

@@ -42,6 +42,8 @@
   grip.setAttribute('aria-label', 'Expand driver panel');
   grip.setAttribute('aria-expanded', 'false');
   grip.innerHTML = '<span aria-hidden="true"></span>';
+  const compact = make('div', 'driverCompact', panel);
+  compact.hidden = true;
   const scroller = make('div', 'driverScroll', panel);
   const heading = make('div', 'driverHeading', scroller);
   const vehicleTag = make('div', 'driverVehicleTag', heading);
@@ -101,12 +103,31 @@
   window.visualViewport?.addEventListener('resize', resize);
   options.addEventListener('toggle', resize);
   vehicle.addEventListener('toggle', resize);
-  grip.addEventListener('click', () => {
-    const expanded = panel.dataset.expanded !== 'true';
-    panel.dataset.expanded = String(expanded);
-    grip.setAttribute('aria-expanded', String(expanded));
-    grip.setAttribute('aria-label', expanded ? 'Reduce driver panel' : 'Expand driver panel');
+  function setPanel(mode) {
+    panel.dataset.expanded=String(mode==='expanded');
+    panel.dataset.collapsed=String(mode==='collapsed');
+    compact.hidden=mode!=='collapsed';
+    grip.setAttribute('aria-expanded',String(mode!=='collapsed'));
+    grip.setAttribute('aria-label',mode==='collapsed'?'Expand driver panel':'Collapse driver panel');
     resize();
+  }
+  let gestureY=null, swiped=false;
+  grip.addEventListener('pointerdown',e=>{gestureY=e.clientY;swiped=false;grip.setPointerCapture(e.pointerId)});
+  grip.addEventListener('pointerup',e=>{
+    if(gestureY===null)return;
+    const dy=e.clientY-gestureY;gestureY=null;
+    if(Math.abs(dy)<25)return;
+    swiped=true;
+    setPanel(dy>0?'collapsed':panel.dataset.collapsed==='true'?'rest':'expanded');
+  });
+  grip.addEventListener('pointercancel',()=>{gestureY=null});
+  grip.addEventListener('click', () => {
+    if(swiped){swiped=false;return}
+    setPanel(panel.dataset.collapsed==='true'?'rest':panel.dataset.expanded==='true'?'collapsed':'expanded');
+  });
+  grip.addEventListener('keydown',e=>{
+    if(!['ArrowUp','ArrowDown'].includes(e.key))return;
+    e.preventDefault();setPanel(e.key==='ArrowUp'?'expanded':'collapsed')
   });
 
   function updateAvailability() {
@@ -194,15 +215,14 @@
       app.closest('main').scrollTop = 0;
       previousLayout = '';
     }
-    if (stage !== previousStage) {
-      panel.dataset.expanded = 'false';
-      grip.setAttribute('aria-expanded', 'false');
-      grip.setAttribute('aria-label', 'Expand driver panel');
+    if (stage !== previousStage || layoutChanged) {
+      setPanel('rest');
       options.open = false;
       scroller.scrollTop = 0;
       previousStage = stage;
     }
     const title = move('title', heading);
+    compact.textContent=title.textContent;
     heading.insertBefore(title, availability);
     vehicleTag.replaceChildren();
     const icon = make('span', '', vehicleTag);

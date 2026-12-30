@@ -218,6 +218,12 @@ def run(playwright):
             target_is_clear(page, "#rideChat", scroll=True)
             target_is_clear(page, "#startGps", scroll=True)
             page.locator("#driverGrip").click()
+            assert page.locator("#driverCompact").is_visible()
+            target_is_clear(page, "#go")
+            target_is_clear(page, "#cancel")
+            target_is_clear(page, "#safetyShield")
+            if os.environ.get("MW_DRIVER_SHOTS") and width==390:
+                page.screenshot(path=str(shots/"active-collapsed-390.png"))
             refresh(online)
             page.locator("#driverOptions > summary").click()
             target_is_clear(page, "#emailReminderBanner .mwRemPrimary", scroll=True)

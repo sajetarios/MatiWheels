@@ -18,26 +18,34 @@
     el.onclick = action;
     return el;
   };
-  let requested = true, lastStage, lastAccount, state, mapView, queued = false;
+  let requested = true, lastStage, lastStep, lastAccount, state, mapView, queued = false;
   const main = app.closest('main');
+  const compact = button(main,'mw-ride-compact','',()=>byId('rideGrip')?.click());
+  compact.id='rideCompact';
+  compact.hidden=true;
+  compact.setAttribute('aria-label','Expand trip details');
+  function compactText(){
+    const text=[byId('title')?.textContent,byId('liveStatus')?.textContent].map(t=>t?.trim()).filter(Boolean).join(' · ');
+    if(compact.textContent!==text)compact.textContent=text||'Trip details';
+    compact.hidden=app.hidden||app.dataset.stage==='0'||main.dataset.lift!=='low';
+  }
+  new MutationObserver(compactText).observe(main,{attributes:true,attributeFilter:['data-lift']});
+  for(const id of ['title','liveStatus']) new MutationObserver(compactText).observe(byId(id),{childList:true,subtree:true});
+  // On the confirmed-route screen, the existing route pill opens the actual
+  // route editor rather than introducing a second destination control.
+  byId('routePill')?.addEventListener('click',event=>{
+    if(app.dataset.booking!=='1'||main.dataset.lift!=='low')return;
+    event.stopImmediatePropagation();
+    byId('rideGrip')?.click();
+    byId('placeFieldB')?.click();
+  },true);
   const intro = make('section', 'mw-home-intro');
   intro.id = 'mwHomeIntro';
   const top = make('div', 'mw-home-top', intro);
   const greeting = make('p', 'mw-home-greeting', top);
   const profile = button(top, 'mw-home-avatar', '', () => byId('dock')?.querySelector('[aria-label="Profile"]')?.click());
   profile.setAttribute('aria-label', 'Open profile');
-  make('h1', '', intro, 'Where do you want to go?');
-  const search = button(intro, 'mw-home-search', '', () => {
-    workspace();
-    byId('placeFieldB')?.click();
-  });
-  const mark = make('span', 'mw-home-search-icon', search, '⌕');
-  mark.setAttribute('aria-hidden', 'true');
-  make('span', '', search, 'Find your destination');
-  make('span', 'mw-home-arrow', search, '→').setAttribute('aria-hidden','true');
-  const actions = make('div', 'mw-home-actions', intro);
-  button(actions, 'mw-home-map-link', 'Open booking map', workspace);
-  button(actions, 'mw-home-rent-link', 'Rent a car', () => byId('rentalTab')?.click());
+  make('h1', '', intro, 'Where to?');
 
   const recent = make('section', 'mw-home-recent');
   recent.id = 'mwHomeHistory';
@@ -90,6 +98,10 @@
   function sync() {
     queued = false;
     const stage = app.dataset.stage, step = app.dataset.booking;
+    const enteredRoute=stage==='0'&&step==='1'&&lastStep!=='1';
+    lastStep=step;
+    compactText();
+    if(enteredRoute&&main.dataset.lift!=='low')byId('rideGrip')?.click();
     if (app.hidden) { requested = true; state = null; historyKey = ''; card.replaceChildren(); greeting.textContent=''; profile.textContent=''; }
     const visible = state?.approved && !app.hidden && stage === '0' && !byId('mapStage')?.hidden && !byId('map')?.hidden;
     if (lastStage && lastStage !== '0' && stage === '0') requested = true;
@@ -104,7 +116,6 @@
     const hello = state.name ? 'Hello, '+state.name.split(' ')[0] : 'Ready for your next ride?';
     if (greeting.textContent !== hello) greeting.textContent = hello;
     renderHistory();
-    byId('rentalTab') ? actions.lastElementChild.hidden = false : actions.lastElementChild.hidden = true;
     mode(requested && step === '0' && !byId('map')?.classList.contains('big'));
   }
   function schedule() {
@@ -126,7 +137,7 @@
     schedule();
   });
   document.addEventListener('click', event => {
-    if (app.dataset.mwHome === 'overview' && event.target.closest('#form,#go,#expand,#bookingBack,#routePill,#whereMati')) workspace();
+    if (app.dataset.mwHome === 'overview' && event.target.closest('#placeFieldA,#placeFieldB,#go,#expand,#whereMati')) workspace();
   },true);
   window.mwCommercialHome = {
     render(next, context) {

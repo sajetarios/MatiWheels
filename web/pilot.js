@@ -1183,6 +1183,7 @@ function paint(force){
  const completed=t.history.filter(x=>x.s===6)
  $('total').textContent=completed.length+ (t.controlledBooking?' test rides · Simulated ₱':' settled · ₱')+completed.reduce((sum,h)=>sum+h.fare,0)
  $('history').innerHTML=t.history.map(h=>'<p>'+(h.pickupLabel||(h.custom?'Custom pickup':places[h.a]))+' → '+(h.destLabel||places[h.b])+' · '+(h.s===6?'₱'+h.fare:'Cancelled or expired')+'</p>').join('')||'<p>No trips yet.</p>'
+ window.mwAppearance?.map(view)
  if(!driver)window.mwCommercialHome?.render(t,{view})
  if(driver){
   updateDriverLocationControls()

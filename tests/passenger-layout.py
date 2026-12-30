@@ -323,8 +323,8 @@ def run(engine, name, origin):
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             assert page.evaluate("""() => {
               const r=id=>document.getElementById(id).getBoundingClientRect();
-              const intro=r('mwHomeIntro'), map=r('mapStage'), recent=r('mwHomeHistory'), dock=r('dock');
-              return intro.width>230 && intro.bottom<=map.top+1 && map.bottom<=recent.top+1 &&
+              const intro=r('mwHomeIntro'), form=r('form'), map=r('mapStage'), go=r('go'), recent=r('mwHomeHistory'), dock=r('dock');
+              return intro.width>230 && intro.bottom<=form.top+1 && form.bottom<=map.top+1 && map.bottom<=go.top+1 && go.bottom<=recent.top+1 &&
                 map.height>=200 && map.height<innerHeight && map.width<=innerWidth &&
                 dock.x>=0 && dock.right<=innerWidth+1 && dock.bottom<=innerHeight+1 &&
                 document.documentElement.scrollWidth<=innerWidth+1;
@@ -334,12 +334,24 @@ def run(engine, name, origin):
                 shots.mkdir(parents=True,exist_ok=True)
                 page.screenshot(path=str(shots/f"passenger-{name}-{width}.png"))
         page.set_viewport_size({"width":390,"height":844})
-        page.locator("#mwHomeIntro .mw-home-search").click()
+        page.locator("#rideScroll > header > .mw-appearance-toggle").click()
+        page.wait_for_function("document.documentElement.dataset.appearance==='dark'&&$('mapStage').dataset.navTheme==='night'")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.screenshot(path=str(shots/f"passenger-{name}-dark-390.png"))
+        page.locator("#rideScroll > header > .mw-appearance-toggle").click()
+        assert page.evaluate("localStorage.getItem('mw.appearance.v1')==='light'")
+        page.locator("#placeFieldB").click()
         assert page.locator("#placeSearch[open]").is_visible()
         page.locator("#placeSearch summary").click()
         assert page.evaluate("referenceMap===document.getElementById('map')")
         assert page.locator("#app[data-mw-home=booking]").count()==1
         page.evaluate("$('b').value=2;$('b').dispatchEvent(new Event('change'))")
+        page.wait_for_function("document.querySelector('main').dataset.lift==='low'")
+        assert page.locator("#routePill").is_visible() and page.locator("#form").is_hidden()
+        assert page.evaluate("referenceMap===document.getElementById('map')")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.screenshot(path=str(shots/f"passenger-{name}-route-collapsed-390.png"))
+        page.locator("#rideGrip").click()
         assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
         assert page.locator("#mapStage #feature").count() == 0
@@ -490,6 +502,9 @@ def run(engine, name, origin):
         assert page.locator('.bookingHeading h2').inner_text() == 'Confirm route'
         page.click('#go')
         assert page.locator('.bookingHeading h2').inner_text() == 'Choose a ride'
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.set_viewport_size({"width":390,"height":844})
+            page.screenshot(path=str(shots/f"passenger-{name}-ride-selection-390.png"))
         for width, height in [(320, 568), (375, 667), (390, 682), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
@@ -572,7 +587,6 @@ def run(engine, name, origin):
         page.wait_for_function("document.querySelector('#rideScroll').scrollTop <= 1")
         assert page.evaluate("scrollY <= 1")
         page.locator("#app[data-mw-home=overview] #mwHomeIntro").wait_for(state="visible")
-        page.locator("#mwHomeIntro .mw-home-map-link").click()
 
         assert page.locator("#homeMore").is_hidden()
         assert page.locator("#methods").is_hidden()
@@ -664,6 +678,15 @@ def run(engine, name, origin):
         assert not page.locator("#explore").is_visible()
         assert not page.locator("#homeMore").is_visible()
         assert page.locator("#mapStage").is_visible()
+        page.set_viewport_size({"width":390,"height":844})
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.screenshot(path=str(shots/f"passenger-{name}-active-trip-390.png"))
+        page.locator("#rideGrip").click()
+        assert page.locator("#rideCompact").is_visible()
+        assert page.evaluate("referenceMap===document.getElementById('map')")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.screenshot(path=str(shots/f"passenger-{name}-active-collapsed-390.png"))
+        page.locator("#rideCompact").click()
         account.pop("trip")
         page.wait_for_function("!busy")
         page.evaluate("call('get')")

@@ -345,21 +345,21 @@ html[data-role=driver] body.mw-driver-home:has(#app[data-stage="0"]:not([hidden]
 html[data-role=passenger] { --mw-reference-home-ready: 1; }
 #mwHomeIntro,#mwHomeHistory { display:none; }
 html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) {
-  background: #eeefec !important;
+  background: var(--mw-canvas) !important;
   overflow: hidden !important;
   & main {
     position:relative!important; width:100%!important; max-width:780px!important;
     height:100dvh!important; margin:0 auto!important; box-sizing:border-box;
     padding: max(12px,env(safe-area-inset-top)) clamp(14px,4vw,32px) calc(108px + env(safe-area-inset-bottom))!important;
     overflow-y:auto!important; overflow-x:hidden!important; overscroll-behavior-y:contain;
-    background:#eeefec!important; scrollbar-width:thin;
+    background:var(--mw-canvas)!important; scrollbar-width:thin;
     &::before { display:none!important; }
     & #rideGrip { display:none!important; }
     & #app.mapBooking[data-mw-home=overview]:not([hidden]) {
       position:relative!important; display:flex!important; flex-direction:column;
       align-items:stretch; height:auto!important; min-height:0!important; max-height:none!important;
       padding:0!important; width:100%!important; margin:0!important; overflow:visible!important;
-      gap:14px!important; background:transparent!important;
+      gap:12px!important; background:transparent!important;
       & #rideScroll { display:contents!important; visibility:visible!important; }
       & #rideScroll::before { display:none!important; }
       & #rideScroll > header {
@@ -373,7 +373,7 @@ html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-s
       & #mwHomeIntro { display:block; order:-90; }
       & #mapStage:not([hidden]) {
         display:grid!important; position:relative!important; inset:auto!important;
-        width:100%!important; height:clamp(210px,30dvh,380px)!important;
+        width:100%!important; height:clamp(200px,31dvh,380px)!important;
         min-height:0!important; max-height:none!important; margin:0!important;
         border:0!important; border-radius:24px!important; overflow:hidden!important; order:-80; z-index:0!important;
       }
@@ -383,19 +383,19 @@ html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-s
       & #mapStage .credit { bottom:0!important; left:auto!important; right:0!important; }
       & #mapStage #safetyShield { top:10px!important; right:10px!important; bottom:auto!important; }
       & #mapStage #bookingRoad { bottom:16px!important; left:50%!important; max-width:calc(100% - 60px)!important; }
-      & #mwHomeHistory { display:block; order:-70; }
-      & #tools:not([hidden]) { position:static!important; inset:auto!important; transform:none!important; width:100%!important; order:-60!important; margin:0!important; border-radius:18px!important; background:#fff!important; }
-      & #form { order:-50!important; position:relative!important; inset:auto!important; width:100%!important; height:auto!important; margin:0!important; border:0!important; background:transparent!important; }
-      & #form .routeFields { position:relative!important; inset:auto!important; transform:none!important; width:100%!important; background:#fff!important; color:#17191c!important; box-shadow:none!important; }
+      & #mwHomeHistory { display:block; order:-65; }
+      & #tools:not([hidden]) { position:static!important; inset:auto!important; transform:none!important; width:100%!important; order:-60!important; margin:0!important; border-radius:18px!important; background:var(--mw-surface)!important; }
+      & #form { order:-85!important; position:relative!important; inset:auto!important; width:100%!important; height:auto!important; margin:0!important; border:0!important; background:transparent!important; }
+      & #form .routeFields { position:relative!important; inset:auto!important; transform:none!important; width:100%!important; background:var(--mw-surface)!important; color:var(--mw-ink)!important; box-shadow:none!important; }
       & :is(#whereMati,.bookingHeading,#routePill) { display:none!important; }
-      & #go { position:static!important; inset:auto!important; transform:none!important; width:100%!important; margin:0!important; z-index:auto!important; }
+      & #go { order:-75!important; position:static!important; inset:auto!important; transform:none!important; width:100%!important; margin:0!important; z-index:auto!important; }
       & #rideScroll > :is(#alert,#feedback) { order:-95!important; }
       & #rideScroll > footer { order:100!important; }
       & #dock:not([hidden]) {
         bottom:max(12px,env(safe-area-inset-bottom))!important; left:50%!important; right:auto!important;
         transform:translateX(-50%)!important; margin:0!important; width:max-content!important; max-width:calc(100vw - 16px)!important;
         height:auto!important; min-height:0!important; padding:7px!important; gap:clamp(3px,1vw,9px)!important;
-        border:0!important; border-radius:999px!important; background:#17191c!important; box-shadow:0 8px 26px #17191c33!important;
+        border:0!important; border-radius:999px!important; background:#17191c!important; box-shadow:0 8px 26px var(--mw-ink)33!important;
       }
       & #dock:not([hidden]) button {
         flex:0 1 auto; width:clamp(44px,12.5vw,56px)!important; height:clamp(44px,12.5vw,56px)!important;
@@ -405,40 +405,33 @@ html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-s
   }
 }
 .mw-home-top { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.mw-home-intro .mw-home-greeting { font-size:14px; font-weight:500; color:#606961; margin:0; }
-.mw-home-intro .mw-home-avatar { width:44px; height:44px; min-height:44px; border-radius:50%; background:white; color:#17191c; font-weight:800; font-size:17px; border:0; padding:0; flex-shrink:0; }
-.mw-home-intro h1 { font-size:clamp(30px,6vw,43px)!important; line-height:1.06!important; letter-spacing:-.045em; font-weight:800; max-width:420px; color:#17191c!important; margin:8px 0 16px!important; text-wrap:balance; }
-.mw-home-intro .mw-home-search { display:flex; align-items:center; gap:12px; width:100%; min-height:56px; border-radius:999px; background:white!important; color:#5b635c!important; border:0; padding:12px 18px; font-weight:500; font-size:15px; text-align:left; }
-.mw-home-search-icon { font-size:27px; line-height:1; color:#17191c; }
-.mw-home-arrow { margin-left:auto; color:#17191c; font-size:20px; }
-.mw-home-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px; }
-.mw-home-actions button { border:0; border-radius:999px; min-height:44px; padding:9px 16px; font-size:13px; font-weight:700; }
-.mw-home-actions .mw-home-map-link { background:#b5d94c!important; color:#17191c!important; }
-.mw-home-actions .mw-home-rent-link { background:white!important; color:#17191c!important; }
+.mw-home-intro .mw-home-greeting { font-size:14px; font-weight:500; color:var(--mw-muted); margin:0; }
+.mw-home-intro .mw-home-avatar { width:44px; height:44px; min-height:44px; border-radius:50%; background:var(--mw-surface); color:var(--mw-ink); font-weight:800; font-size:17px; border:0; padding:0; flex-shrink:0; }
+.mw-home-intro h1 { font-size:clamp(29px,6vw,40px)!important; line-height:1.06!important; letter-spacing:-.045em; font-weight:800; max-width:420px; color:var(--mw-ink)!important; margin:4px 0 0!important; text-wrap:balance; }
 .mw-home-section-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:6px; }
-.mw-home-section-head h2 { color:#17191c!important; font-size:18px!important; margin:0!important; letter-spacing:-.02em; }
-.mw-home-section-head .mw-home-see-all { min-height:44px; border:0; margin:0; padding:8px 0 8px 12px; background:transparent!important; color:#52664a!important; font-size:13px; }
-.mw-home-trip-card { border-radius:19px; overflow:hidden; background:white; color:#17191c; }
+.mw-home-section-head h2 { flex:1; white-space:nowrap; color:var(--mw-ink)!important; font-size:18px!important; margin:0!important; letter-spacing:-.02em; }
+.mw-home-section-head .mw-home-see-all { min-height:44px; border:0; margin:0; padding:8px 0 8px 12px; background:transparent!important; color:var(--mw-accent-text)!important; font-size:13px; }
+.mw-home-trip-card { border-radius:19px; overflow:hidden; background:var(--mw-surface); color:var(--mw-ink); }
 .mw-home-trip-route { display:flex; gap:12px; align-items:center; padding:12px 14px; }
 .mw-home-trip-mark { display:grid; place-items:center; align-self:stretch; width:48px; min-height:48px; flex-shrink:0; background:#e8efd8; border-radius:12px; font-size:26px; color:#405723; }
 .mw-home-trip-route > div { min-width:0; display:grid; gap:4px; }
-.mw-home-trip-route small { color:#687067!important; font-size:12px; word-break:break-word; }
-.mw-home-trip-route strong { color:#17191c; font-size:15px; overflow-wrap:anywhere; }
+.mw-home-trip-route small { color:var(--mw-muted)!important; font-size:12px; word-break:break-word; }
+.mw-home-trip-route strong { color:var(--mw-ink); font-size:15px; overflow-wrap:anywhere; }
 .mw-home-trip-facts { display:grid; grid-template-columns:1.3fr 1fr 1fr; gap:10px; padding:12px 14px; background:#17191c; color:white; }
 .mw-home-trip-facts > div { display:grid; gap:4px; min-width:0; }
 .mw-home-trip-facts small { color:#b9c0b8!important; font-size:11px; }
 .mw-home-trip-facts strong { color:#fff; font-size:13px; overflow-wrap:anywhere; }
-.mw-home-empty { padding:16px; margin:0; color:#606961!important; font-size:14px; }
+.mw-home-empty { padding:16px; margin:0; color:var(--mw-muted)!important; font-size:14px; }
 /* Existing destinations remain in the dock. Text labels are exposed to
    assistive technologies and a tiny visible label supports discovery. */
 html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) {
   background:#17191c!important; border:0!important; border-radius:999px!important;
   width:max-content!important; max-width:calc(100vw - 16px)!important; height:auto!important;
-  gap:clamp(3px,1vw,9px)!important; padding:7px!important; box-shadow:0 8px 26px #17191c33!important;
+  gap:clamp(3px,1vw,9px)!important; padding:7px!important; box-shadow:0 8px 26px var(--mw-ink)33!important;
 }
 html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) button {
   display:flex!important; flex-direction:column; justify-content:center; align-items:center;
-  background:#fff!important; color:#17191c!important; border:0!important; border-radius:50%!important;
+  background:var(--mw-surface)!important; color:var(--mw-ink)!important; border:0!important; border-radius:50%!important;
   flex:0 1 auto; width:clamp(44px,12.5vw,56px)!important; height:clamp(44px,12.5vw,56px)!important;
   min-width:0!important; min-height:44px!important; margin:0!important; padding:2px!important; font-size:0!important;
   gap:0!important;
@@ -454,31 +447,31 @@ html[data-role=passenger] body #app[data-mw-home=overview] #dock:not([hidden]) b
 /* Vehicle dashboard uses existing registered vehicle details and category
    artwork. The online/active driver map is deliberately not restyled. */
 html[data-role=driver] body.mw-driver-home #driverVehicleHero:not([hidden]) {
-  padding:14px 16px; margin:10px 0 14px; border-radius:22px; background:#fff; color:#17191c;
-  box-shadow:0 3px 18px #17191c09;
+  padding:14px 16px; margin:10px 0 14px; border-radius:22px; background:var(--mw-surface); color:var(--mw-ink);
+  box-shadow:0 3px 18px var(--mw-ink)09;
 }
-html[data-role=driver] body.mw-driver-home #driverHeroName { color:#17191c; font-size:clamp(22px,5vw,30px); margin:5px 0; letter-spacing:-.035em; }
+html[data-role=driver] body.mw-driver-home #driverHeroName { color:var(--mw-ink); font-size:clamp(22px,5vw,30px); margin:5px 0; letter-spacing:-.035em; }
 html[data-role=driver] body.mw-driver-home #driverHeroImage:not([hidden]) { display:block; width:100%; max-height:150px; object-fit:contain; margin:0 auto; }
-html[data-role=driver] body.mw-driver-home #driverVehicleHero small { color:#606961!important; }
+html[data-role=driver] body.mw-driver-home #driverVehicleHero small { color:var(--mw-muted)!important; }
 html[data-role=driver] body.mw-driver-home #driverHeading:has(#driverVehicleHero:not([hidden])) #driverVehicleTag { display:none; }
 /* Rental date/time presentation. Native fields remain accessible and keep
    the same validation, PHT time semantics and reservation search. */
 html[data-role] body #sheet .mw-rental-calendar {
-  display:grid; gap:10px; background:#eeefec; border-radius:22px; padding:16px;
-  color:#17191c; margin:12px 0;
+  display:grid; gap:10px; background:var(--mw-canvas); border-radius:22px; padding:16px;
+  color:var(--mw-ink); margin:12px 0;
 }
-html[data-role] body #sheet .mw-rental-calendar h3 { margin:0 0 3px; font-size:19px; color:#17191c; font-weight:750; letter-spacing:-.025em; }
+html[data-role] body #sheet .mw-rental-calendar h3 { margin:0 0 3px; font-size:19px; color:var(--mw-ink); font-weight:750; letter-spacing:-.025em; }
 html[data-role] body #sheet .mw-cal-nav { display:flex; align-items:center; justify-content:space-between; border-radius:999px; background:#b5d94c; padding:3px 6px; gap:5px; }
-html[data-role] body #sheet .mw-cal-nav strong { color:#17191c; font-size:14px; }
-html[data-role] body #sheet .mw-cal-nav button { width:44px; min-height:44px; padding:0; margin:0; background:transparent!important; border:0; color:#17191c!important; font-size:24px; border-radius:50%; }
+html[data-role] body #sheet .mw-cal-nav strong { color:var(--mw-ink); font-size:14px; }
+html[data-role] body #sheet .mw-cal-nav button { width:44px; min-height:44px; padding:0; margin:0; background:transparent!important; border:0; color:var(--mw-ink)!important; font-size:24px; border-radius:50%; }
 html[data-role] body #sheet .mw-cal-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px 0; text-align:center; }
-html[data-role] body #sheet .mw-cal-weekday { font-size:12px; font-weight:700; padding:8px 0; color:#17191c; }
-html[data-role] body #sheet .mw-cal-grid button { width:100%; min-width:0; min-height:44px; margin:0; padding:0; border:0; border-radius:0; color:#17191c!important; background:transparent!important; font-size:14px; }
+html[data-role] body #sheet .mw-cal-weekday { font-size:12px; font-weight:700; padding:8px 0; color:var(--mw-ink); }
+html[data-role] body #sheet .mw-cal-grid button { width:100%; min-width:0; min-height:44px; margin:0; padding:0; border:0; border-radius:0; color:var(--mw-ink)!important; background:transparent!important; font-size:14px; }
 html[data-role] body #sheet .mw-cal-grid button.mw-cal-range { background:#dce8b8!important; }
-html[data-role] body #sheet .mw-cal-grid button[aria-pressed=true] { background:#17191c!important; color:#fff!important; border-radius:50%; }
+html[data-role] body #sheet .mw-cal-grid button[aria-pressed=true] { background:var(--mw-ink)!important; color:var(--mw-surface)!important; border-radius:50%; }
 html[data-role] body #sheet .mw-cal-grid button:disabled { color:#737972!important; opacity:.65; }
-html[data-role] body #sheet .mw-rental-calendar > small { color:#606961!important; }
-html[data-role] body #sheet .rentals .rdates input { border-radius:18px; background:#fff; color:#17191c; min-height:46px; }
+html[data-role] body #sheet .mw-rental-calendar > small { color:var(--mw-muted)!important; }
+html[data-role] body #sheet .rentals .rdates input { border-radius:18px; background:var(--mw-surface); color:var(--mw-ink); min-height:46px; }
 @media (max-width:350px) {
  html[data-role] body #sheet .mw-rental-calendar { padding:10px 5px; }
 }
@@ -487,13 +480,13 @@ html[data-role] body #sheet .rentals .rdates input { border-radius:18px; backgro
    fullscreen road map. The online waiting map and active-trip layout are
    completely excluded from these rules. */
 html[data-role=driver] body.mw-driver-home:has(#app[data-driver-overview=true]:not([hidden])) {
-  background:#eeefec!important; color:#17191c!important; overflow:hidden!important;
+  background:var(--mw-canvas)!important; color:var(--mw-ink)!important; overflow:hidden!important;
 }
 html[data-role=driver] body.mw-driver-home:has(#app[data-driver-overview=true]:not([hidden])) main {
   position:relative!important; inset:auto!important; max-width:1120px!important;
   width:100%!important; height:100dvh!important; min-height:0!important; margin:0 auto!important;
   padding:max(12px,env(safe-area-inset-top)) clamp(14px,4vw,30px) calc(166px + env(safe-area-inset-bottom))!important;
-  background:#eeefec!important; overflow-x:hidden!important; overflow-y:auto!important;
+  background:var(--mw-canvas)!important; overflow-x:hidden!important; overflow-y:auto!important;
   box-sizing:border-box; overscroll-behavior-y:contain; scroll-padding-bottom:160px;
 }
 html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) {
@@ -506,10 +499,10 @@ html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:
     margin:0!important; padding:8px 12px; background:transparent!important; border:0!important;
     box-shadow:none!important; backdrop-filter:none;
   }
-  & #driverQuick .mw-bell { background:white!important; color:#17191c!important; border:0!important; border-radius:50%; }
+  & #driverQuick .mw-bell { background:var(--mw-surface)!important; color:var(--mw-ink)!important; border:0!important; border-radius:50%; }
   & #driverStatusRow {
     order:-90; position:sticky!important; inset:max(0px,env(safe-area-inset-top)) auto auto!important; width:100%!important; max-width:none!important;
-    padding:0 2px; margin:0; min-height:44px; flex-wrap:nowrap; background:#eeefec; border-radius:16px;
+    padding:0 2px; margin:0; min-height:44px; flex-wrap:nowrap; background:var(--mw-canvas); border-radius:16px;
   }
   & #driverStatusRow #safetyShield {
     position:static!important; inset:auto!important; margin:0 0 0 auto!important; flex:0 0 46px;
@@ -533,7 +526,7 @@ html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:
   }
   & #driverOverviewStats #card, & #driverOverviewStats #driverBalance {
     border:0!important; min-width:0; width:100%; min-height:80px;
-    margin:0!important; padding:12px!important; background:white!important; color:#17191c!important;
+    margin:0!important; padding:12px!important; background:var(--mw-surface)!important; color:var(--mw-ink)!important;
     border-radius:18px!important; box-shadow:none!important; text-align:left;
   }
   & #driverOverviewStats #driverEarnings {
@@ -542,14 +535,14 @@ html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:
   & #driverOverviewStats #driverEarnings strong { font-size:25px; }
   & #driverOverviewStats #driverEarnings small { white-space:normal; }
   & #title { margin:4px 0 0!important; font-size:clamp(22px,5vw,30px)!important; }
-  & #driverAvailability { padding:12px 14px; margin:0 0 9px; background:white; border-radius:18px; }
-  & #driverOptions { background:white!important; border:0!important; border-radius:18px; margin:0!important; padding:0 12px!important; }
-  & #driverOptions > summary { color:#17191c!important; }
+  & #driverAvailability { padding:12px 14px; margin:0 0 9px; background:var(--mw-surface); border-radius:18px; }
+  & #driverOptions { background:var(--mw-surface)!important; border:0!important; border-radius:18px; margin:0!important; padding:0 12px!important; }
+  & #driverOptions > summary { color:var(--mw-ink)!important; }
   & #driverActions {
     position:fixed!important; inset:auto auto calc(86px + env(safe-area-inset-bottom)) 50%!important;
     transform:translateX(-50%); width:min(480px,calc(100vw - 28px))!important; margin:0!important;
-    padding:7px!important; border:0!important; border-radius:999px!important; background:#eeefec!important;
-    box-shadow:0 2px 14px #17191c15; z-index:1300;
+    padding:7px!important; border:0!important; border-radius:999px!important; background:var(--mw-canvas)!important;
+    box-shadow:0 2px 14px var(--mw-ink)15; z-index:1300;
   }
   & #driverActions #go { border-radius:999px!important; min-height:50px!important; }
   & #mapStage:not([hidden]) {
@@ -567,13 +560,13 @@ html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:
     position:fixed!important; inset:auto auto max(12px,env(safe-area-inset-bottom)) 50%!important;
     transform:translateX(-50%)!important; width:max-content!important; max-width:calc(100vw - 16px)!important;
     height:auto!important; min-height:0!important; padding:7px!important; gap:clamp(3px,1vw,9px)!important;
-    margin:0!important; border:0!important; border-radius:999px!important; background:#17191c!important; box-shadow:0 8px 26px #17191c33!important;
+    margin:0!important; border:0!important; border-radius:999px!important; background:#17191c!important; box-shadow:0 8px 26px var(--mw-ink)33!important;
   }
   & #dock:not([hidden]) button {
     display:flex!important; flex-direction:column; justify-content:center; align-items:center;
     width:clamp(44px,12.5vw,56px)!important; height:clamp(44px,12.5vw,56px)!important;
     min-width:0!important; min-height:44px!important; flex:0 1 auto; margin:0!important; padding:2px!important;
-    background:#fff!important; color:#17191c!important; border:0!important; border-radius:50%!important;
+    background:var(--mw-surface)!important; color:var(--mw-ink)!important; border:0!important; border-radius:50%!important;
     font-size:0!important; gap:0!important;
   }
   & #dock:not([hidden]) button:is(.sel,[aria-current=page]) { background:#b5d94c!important; }
@@ -587,4 +580,120 @@ html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:
     & #driverPanel { grid-column:1; }
     & #mapStage:not([hidden]) { grid-column:2; align-self:start; height:clamp(320px,65dvh,640px)!important; }
   }
+}
+
+/* Clean-layout revision — one route editor, one ride selector, one map.
+   Appearance tokens change surfaces, not controls, geometry or data. */
+html[data-appearance=dark] {
+  --mw-ink:#f2f4ef; --mw-canvas:#141817; --mw-surface:#202624;
+  --mw-soft:#2b3430; --mw-line:#3e4941; --mw-muted:#b8c3bc;
+  --mw-accent-text:#c4e579; --mw-danger:#ff9da4;
+  --mw-shadow:0 6px 24px #0003; --mw-modal-shadow:0 20px 60px #0007;
+  color-scheme:dark;
+}
+html[data-appearance=dark] body {background:var(--mw-canvas);color:var(--mw-ink)}
+html[data-role] body #app #dock:not([hidden]) {background:#17191c!important;border-color:#17191c!important}
+html[data-appearance=dark] :is(#go:not(:disabled),button.primary,button.on,#methods button.on) {color:#17191c!important}
+html[data-appearance=dark] :is(#go:disabled,#app[data-stage="0"] #go:disabled) {background:#343d34;color:#b6beb4}
+html[data-appearance=dark] #app[data-stage="0"] #explore #cars button.on {background:#36482a;color:#e8f2d7}
+html[data-appearance=dark] #app[data-stage="0"] #placeSearch :is(input,#pickupNote),
+html[data-appearance=dark] #app[data-stage="0"] #pickupNote {color-scheme:dark}
+.mw-appearance-toggle {
+ display:inline-grid!important;place-items:center;flex:0 0 44px;width:44px;height:44px;min-width:44px;min-height:44px;
+ padding:0!important;margin:0!important;background:var(--mw-surface)!important;color:var(--mw-ink)!important;
+ border:1px solid var(--mw-line)!important;border-radius:50%!important;box-shadow:none!important;
+}
+.mw-appearance-toggle svg{width:22px;height:22px;pointer-events:none}
+html[data-role=passenger] #rideScroll > header > .mw-appearance-toggle{grid-area:1/2/3/3;justify-self:start}
+html[data-role=passenger] #rideScroll > header:has(.mw-appearance-toggle) {grid-template-columns:minmax(0,1fr) 44px 44px!important;gap:2px 8px!important}
+html[data-role=passenger] #rideScroll > header:has(.mw-appearance-toggle) > .mw-bell{grid-area:1/3/3/4!important}
+html[data-role=passenger] #app[data-mw-home=overview] #form .routeFields{padding:8px 14px!important;border:0!important;box-shadow:none!important}
+html[data-role=passenger] #app[data-mw-home=overview] #form .routeFields label{grid-template-columns:72px minmax(0,1fr)!important}
+html[data-role=passenger] #app[data-mw-home=overview] #form .routeFields .placeField{min-height:46px}
+html[data-role=passenger] #app[data-mw-home=overview] #go{min-height:52px!important;box-shadow:none!important}
+html[data-role=passenger] #app[data-mw-home=overview] #mwHomeIntro {padding:0 2px}
+html[data-role=passenger] #app[data-mw-home=overview] #rideScroll > header > small{color:var(--mw-muted)!important}
+html[data-role=passenger] #app[data-mw-home=overview] #mwHomeIntro .mw-home-avatar{background:var(--mw-surface);color:var(--mw-ink)}
+/* Confirmed route: start with compact map-first sheet and a single route pill.
+   Editing still opens the original search and fields. */
+@media screen {
+ html[data-role=passenger] body:has(#app.mapBooking:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main:not(:has(#app[data-mw-home=overview])){
+  &:before{background:var(--mw-canvas)!important;border-top:1px solid var(--mw-line)}
+  &:has(#app[data-stage="0"][data-booking="1"]){--route:48px}
+  &[data-lift=low]:has(#app[data-stage="0"][data-booking="1"]) #app:not(:has(#placeSearch[open])) #form{display:none!important}
+  &[data-lift=low] #app[data-stage="0"][data-booking="1"] #routePill{
+    display:block!important;min-height:46px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  & #app[data-stage="0"] :is(.routeFields,#routePill){
+    background:var(--mw-surface)!important;color:var(--mw-ink)!important;border:1px solid var(--mw-line)!important;
+    box-shadow:0 4px 16px #10191b1a!important;
+  }
+  & #app[data-stage="0"] #form{background:transparent!important}
+  & #app[data-stage="0"] .routeFields label+hr+label{border-color:var(--mw-line)!important}
+  & #rideCompact:not([hidden]){
+    position:fixed!important;left:50%;bottom:calc(62px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    display:block;width:min(510px,calc(100vw - 28px));min-height:44px;z-index:1050;
+    text-overflow:ellipsis;overflow:hidden;white-space:nowrap;text-align:left;
+    color:var(--mw-ink);background:var(--mw-surface);border:0;border-radius:16px;padding:8px 16px;
+  }
+  &[data-lift=low]:has(#app:not([data-stage="0"])){--size:calc(var(--foot) + 78px)!important}
+  & #app #dock:not([hidden]){width:min(100vw,540px)!important;max-width:100vw}
+  & #app[data-stage="0"] #go{color:#17191c}
+ }
+}
+/* Keep real driver actions and safety accessible when compact. */
+html[data-role=driver] body.mw-driver-home #app:not([data-driver-overview=true]) :is(#driverPanel,#driverActions,#driverTop){
+ background:var(--mw-surface)!important;color:var(--mw-ink)!important;border-color:var(--mw-line)!important
+}
+html[data-role=driver] body.mw-driver-home #app :is(#driverBrand .mwMark,#driverEarnings strong,#title){color:var(--mw-ink)!important}
+html[data-role=driver] body.mw-driver-home #app :is(#driverAvailability,#driverVehicleTag,.driverWordmarkLabel,#driverEarnings small){color:var(--mw-muted)!important}
+html[data-role=driver] body.mw-driver-home #driverOptions{background:var(--mw-surface);border-color:var(--mw-line);color:var(--mw-ink)}
+html[data-role=driver] body.mw-driver-home #driverOptions summary{color:var(--mw-ink)}
+html[data-role=driver] body.mw-driver-home #driverPanel[data-collapsed=true] #driverScroll{display:none}
+html[data-role=driver] body.mw-driver-home #driverCompact:not([hidden]){padding:0 16px 8px;font-size:15px;font-weight:700;color:var(--mw-ink)}
+@media(min-width:768px) and (min-height:551px) {
+ html[data-role=driver] body.mw-driver-home #driverPanel[data-collapsed=true]{top:auto;height:auto!important}
+ html[data-role=driver] body.mw-driver-home #app:not([data-driver-overview=true]) #driverGrip{display:grid}
+}
+@media(max-width:390px){body.mw-driver-home #driverQuick .mw-appearance-toggle{width:44px;min-width:44px}}
+/* Admin uses the same surface tokens, spacing, brand and appearance option.
+   Existing tables, permissions, dialogs and administrative buttons remain. */
+html[data-mw-admin][data-appearance=light]{background:var(--mw-canvas)!important;color-scheme:light}
+html[data-mw-admin][data-appearance=light] body{background:var(--mw-canvas);color:var(--mw-ink)}
+html[data-mw-admin][data-appearance=light] :is(body>header,section,nav,.stats div,.overviewPanel,.adminRecord,.revBox,.tariffVehicle,.tariffManagement,.tariffRecords,.tariffHistory,.tariffReference){
+ background:var(--mw-surface)!important;color:var(--mw-ink)!important;border-color:var(--mw-line)!important;box-shadow:none!important
+}
+html[data-mw-admin][data-appearance=light] :is(p,small,.metricContext,.adminSync span,.revPanel p){color:var(--mw-muted)!important}
+html[data-mw-admin][data-appearance=light] :is(input,select,textarea,button:not(.primary):not(.on):not([aria-current=page]):not([aria-selected=true])){background:var(--mw-soft);color:var(--mw-ink);border-color:var(--mw-line)}
+html[data-mw-admin][data-appearance=light] :is(.mwMark,.revValue,aside){color:var(--mw-accent-text)}
+html[data-mw-admin] header .mw-appearance-toggle{margin-left:auto!important}
+html[data-mw-admin] :is(button.primary,button.on){color:#17191c!important}
+html[data-appearance=dark] body :is(dialog,#sheet,.mw-inbox,.mw-rental-calendar) {background:var(--mw-surface)!important;color:var(--mw-ink)!important;color-scheme:dark;border-color:var(--mw-line)!important}
+html[data-appearance=dark] body #sheet :is(h2,h3,strong,b,label,summary,.mw-cal-weekday){color:var(--mw-ink)!important}
+html[data-appearance=dark] body #sheet :is(p,small){color:var(--mw-muted)!important}
+html[data-appearance=dark] body #sheet :is(input,select,textarea,button:not(.primary):not([aria-pressed=true])){background:var(--mw-soft)!important;color:var(--mw-ink)!important;border-color:var(--mw-line)!important}
+html[data-appearance=dark] body #sheet .mw-cal-nav :is(strong,button){color:#17191c!important;background:transparent!important}
+html[data-appearance=dark] body #sheet .mw-cal-grid button.mw-cal-range{background:#384a2c!important}
+html[data-appearance=dark] body #sheet .mw-cal-grid button[aria-pressed=true]{background:var(--mw-brand)!important;color:#17191c!important}
+
+/* Leaflet tile pane contains only basemap imagery. Marker, route and traffic
+   overlays stay unchanged; no filters on Map V2 vector routes or controls. */
+html[data-appearance] .mw-mapstage[data-nav-theme=day] .leaflet-tile-pane{filter:saturate(.65) contrast(1.03) brightness(1.015)}
+html[data-appearance] .mw-mapstage[data-nav-theme=night] .leaflet-tile-pane{filter:invert(.89) hue-rotate(180deg) saturate(.62) contrast(1.05)}
+html[data-appearance] .mw-mapstage[data-nav-theme=night],html[data-appearance] .mw-mapstage[data-nav-theme=night] #map{background:#202a2e}
+
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverHeading #driverVehicleHero{padding:4px 2px 0!important}
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverHeading #driverHeroImage{max-height:clamp(100px,17dvh,175px)}
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverHeading #driverOverviewStats{gap:8px}
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverOverviewStats #driverBalance{
+ text-align:left;overflow-wrap:anywhere;font-size:14px
+}
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverAvailability{margin-bottom:0;padding:9px 12px}
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverPanel #driverScroll{display:flex;flex-direction:column;gap:8px}
+html[data-appearance=dark] :is(.mw-inbox-head,#sheet:has(.ownerApplication)>.split,#sheet .rentals .rnav,#sheet .rentals .ownerApplication .actions){background:var(--mw-surface)!important}
+html[data-appearance=dark] #sheet :is(.rideSummary,.mwWalletHero){color:#17191c!important}
+html[data-appearance=dark] #sheet :is(.rideSummary,.mwWalletHero) :is(b,strong,p,small){color:#17191c!important}
+@media(max-width:359px){
+ body.mw-driver-home #driverQuick .driverEarningsScope{display:none}
+ body.mw-driver-home #driverBrand{max-width:110px}
 }

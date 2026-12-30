@@ -26,6 +26,7 @@ for (const name of [
   "tariff-preview",
   "alerts",
   "sessions",
+  "appearance",
 ])
   await copyFile("web/" + name + ".js", out + "/" + name + ".js");
 for (const name of ["admin", "revenue-ui"])
