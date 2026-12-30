@@ -25,8 +25,9 @@ html[data-role] body #app #mapStage[data-nav-theme=day] .leaflet-tile-pane img,
 html[data-role] body #app #mapStage[data-nav-theme=day] :is(.mw-vector,.mw-booking-map) canvas {
   filter:none!important;
 }
-html[data-role] body #app #mapStage[data-nav-theme=day] .leaflet-matiBoundary-pane path[fill="#102431"],
-html[data-role] body #app #mapStage[data-nav-theme=day] #map .mw-city-boundary {
+/* Recolor only the legacy filled exterior mask, never the city outline.
+   The passenger booking view deliberately hides the service boundary. */
+html[data-role] body #app #mapStage[data-nav-theme=day] .leaflet-matiBoundary-pane path[fill="#102431"]:not(.mw-city-boundary) {
   fill:#c9e0ea!important;stroke:#799c99!important;
 }
 html[data-role] body #app #mapStage[data-nav-theme=day] :is(.mw-city-place-labels,.mw-whole-names) span,
