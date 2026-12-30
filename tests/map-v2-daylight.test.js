@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {Script} from 'node:vm';
 import {attachDaylightPalette,installMapDaylight} from '../cloud/map-v2-daylight.mjs';
+import {checkedRelease} from '../maps/stable/check.mjs';
+import {protectMap} from '../maps/stable/guard.mjs';
 const css=readFileSync(new URL('../web/map-daylight.css',import.meta.url),'utf8');
 const origin='https://app.matiwheels.com';
 const paths={
@@ -78,18 +80,41 @@ test('live theme switching changes only basemap paint, restores night, and disco
     assert.equal(host.dataset.mwPalette,'day');close();assert.ok(disconnected);
   } finally {globalThis.document=prevDocument;globalThis.MutationObserver=prevObserver}
 });
-test('verify actual v32 map scripts when supplied by the authorized production backup',{skip:!process.env.MW_V32_PINNED_MAP_FIXTURE},async()=>{
- const pinned=JSON.parse(readFileSync(process.env.MW_V32_PINNED_MAP_FIXTURE,'utf8'));
- const files=new Map(Object.values(pinned).flatMap(Object.values).map(f=>[f.url,f.body]));
- const next=async request=>new Response(files.get(new URL(request.url).pathname+new URL(request.url).search),{headers:{'content-type':'application/javascript'}});
- const handle=installMapDaylight(next,attachDaylightPalette.toString(),css);
+test('daylight and map guard compose over all four immutable production v32 scripts',async()=>{
+ const pinned=checkedRelease();
+ // A release workspace may additionally supply a fresh private live fixture;
+ // it must match the immutable manifest before it can be used.
+ if(process.env.MW_V32_PINNED_MAP_FIXTURE){
+   const fixture=JSON.parse(readFileSync(process.env.MW_V32_PINNED_MAP_FIXTURE,'utf8'));
+   for(const [role,entries] of Object.entries(pinned))
+     for(const [name,file] of Object.entries(entries)){
+       assert.equal(fixture[role][name].url,file.url);
+       assert.equal(fixture[role][name].body,file.body);
+     }
+ }
+ const next=async request=>{
+   const url=new URL(request.url);
+   if(url.pathname==='/api/app')return new Response('unchanged');
+   const role=url.pathname==='/driver/'?'driver':'passenger';
+   return new Response(html(role),options);
+ };
+ const handle=installMapDaylight(protectMap(next,pinned),attachDaylightPalette.toString(),css);
  for(const [role,entries] of Object.entries(pinned)){
+   const page=await handle(new Request(origin+(role==='driver'?'/driver/':'/')));
+   assert.equal(page.headers.get('x-mw-map-appearance'),'33');
+   const markup=await page.text();
    for(const [name,file] of Object.entries(entries)){
+     assert.equal(markup.split(file.url+'&appearance=33').length,2);
      const response=await handle(new Request(origin+file.url+'&appearance=33'));
      assert.equal(response.headers.get('x-mw-map-appearance'),'33',role+' '+name);
+     assert.equal(response.headers.get('x-mw-map-guard'),'pinned-32');
      const body=await response.text();new Script(body);
      assert.notEqual(body,file.body);
-     assert.equal(await (await handle(new Request(origin+file.url))).text(),file.body);
+     const original=await handle(new Request(origin+file.url));
+     assert.equal(original.headers.get('x-mw-map-guard'),'pinned-32');
+     assert.equal(original.headers.get('x-mw-map-appearance'),null);
+     assert.equal(await original.text(),file.body);
    }
  }
+ assert.equal(await (await handle(new Request(origin+'/api/app',{method:'POST',body:'{}'}))).text(),'unchanged');
 });

@@ -8,20 +8,21 @@ Existing URLs remain byte-for-byte unchanged. API and other hosts pass through.
 
 ## Verification and release
 
-1. Run `npm test` and the passenger and driver browser layout regressions. In
-   an authorized release workspace, set `MW_V32_PINNED_MAP_FIXTURE` to the
-   previously verified production asset JSON and run
-   `node --test tests/map-v2-daylight.test.js`. The fixture contains the exact
-   production assets and is not committed or distributed.
+1. Run `npm test` and the passenger and driver browser layout regressions.
+   CI runs the adapter against all four immutable v32 scripts from the
+   map safeguard manifest. In an authorized release workspace, an optional
+   `MW_V32_PINNED_MAP_FIXTURE` may be provided to verify a fresh private backup
+   matches the manifest. Run `node --test tests/map-v2-daylight.test.js`.
 2. Confirm the existing edge worker still has the v32 protection wrapper and
    back up its active version. Do not replace the GPS or route wrappers.
-3. Generate an additive worker suffix using the exports from
-   `cloud/map-v2-daylight.mjs` and the contents of `web/map-daylight.css`:
-   append `navigationRelease.fetch=(<installMapDaylight function expression>)(navigationRelease.fetch.bind(navigationRelease),<JSON-encoded attachDaylightPalette source>,<JSON-encoded CSS>);`.
-   Preview and validate the exact appended worker. The existing worker and its
-   bindings, production data and payment configuration remain unchanged.
-4. Verify the new assets return `X-MW-Map-Appearance: 33`, old assets still
-   match their pinned hashes, and driver/passenger daylight maps are readable.
+3. Generate the additive Worker entry from the verified backup:
+   `node maps/stable/check.mjs daylight current.mjs EXPECTED_SHA256 daylight.mjs`.
+   Run `node --check daylight.mjs`. The generator requires the existing v32
+   guard to be the last wrapper and refuses hash mismatch or unknown suffixes.
+   Preview and validate the exact appended Worker, keeping its bindings,
+   production data and payment configuration unchanged.
+4. Run `node maps/stable/check.mjs live 33` after release and verify the
+   new assets return `X-MW-Map-Appearance: 33`, old assets still match their pinned hashes, and driver/passenger daylight maps are readable.
    Toggle optional dark mode and return to light; confirm the route and camera
    are retained. Check a small phone, landscape and desktop, and confirm the
    passenger route confirmation and collapsed map-first state still work.

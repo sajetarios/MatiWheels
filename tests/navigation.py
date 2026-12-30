@@ -7,6 +7,7 @@ from urllib.parse import unquote, urlsplit
 import os, subprocess, sys, time
 
 from playwright.sync_api import sync_playwright
+from stable_map import check as check_stable_map
 from navigation_recovery import exercise_cached_route_retry, exercise_gps_waiting_retry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1312,6 +1313,7 @@ if __name__ == "__main__":
     try:
         with sync_playwright() as playwright:
             for browser_name in sys.argv[1:] or ["chromium", "webkit"]:
+                check_stable_map(getattr(playwright, browser_name), os.getenv("MW_CHROME" if browser_name == "chromium" else "MW_WEBKIT"))
                 run(getattr(playwright, browser_name), browser_name, "http://127.0.0.1:" + str(server.server_port))
     finally:
         server.shutdown()

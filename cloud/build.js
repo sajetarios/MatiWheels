@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { build } from "esbuild";
 import { readdir, cp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { checkedRelease } from "../maps/stable/check.mjs";
+// Fail before clearing output or packaging map dependencies.
+checkedRelease();
 const release = JSON.parse(await readFile("release.json", "utf8"));
 if (!/^\d+\.\d+$/.test(release.version) || !Number.isSafeInteger(release.androidVersionCode))
   throw Error("Invalid shared release version");
