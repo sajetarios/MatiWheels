@@ -23,10 +23,15 @@
   const compact = button(main,'mw-ride-compact','',()=>byId('rideGrip')?.click());
   compact.id='rideCompact';
   compact.hidden=true;
-  compact.setAttribute('aria-label','Expand trip details');
+  const compactTitle=make('span','mw-compact-title',compact);
+  const compactStatus=make('span','mw-compact-status',compact);
   function compactText(){
-    const text=[byId('title')?.textContent,byId('liveStatus')?.textContent].map(t=>t?.trim()).filter(Boolean).join(' · ');
-    if(compact.textContent!==text)compact.textContent=text||'Trip details';
+    const title=byId('title')?.textContent.trim()||'Trip details';
+    const status=byId('tracking')?.hidden?'':byId('liveStatus')?.textContent.trim()||'';
+    if(compactTitle.textContent!==title)compactTitle.textContent=title;
+    if(compactStatus.textContent!==status)compactStatus.textContent=status;
+    compactStatus.hidden=!status;
+    compact.setAttribute('aria-label',['Expand trip details',title,status].filter(Boolean).join(' · '));
     compact.hidden=app.hidden||app.dataset.stage==='0'||main.dataset.lift!=='low';
   }
   new MutationObserver(compactText).observe(main,{attributes:true,attributeFilter:['data-lift']});

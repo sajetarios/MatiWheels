@@ -690,10 +690,37 @@ def run(engine, name, origin):
         assert not page.locator("#homeMore").is_visible()
         assert page.locator("#mapStage").is_visible()
         page.set_viewport_size({"width":390,"height":844})
+        # The expanded sheet must not inherit white text over the light canvas.
+        for appearance in ("light", "dark"):
+            page.evaluate("mode => document.documentElement.dataset.appearance=mode", appearance)
+            contrasts = page.evaluate("""() => {
+                const luminance = color => {
+                    const rgb = color.match(/[\\d.]+/g).slice(0,3).map(Number)
+                        .map(n => n/255).map(n => n <= .04045 ? n/12.92 : ((n+.055)/1.055)**2.4);
+                    return rgb[0]*.2126 + rgb[1]*.7152 + rgb[2]*.0722;
+                };
+                const contrast = (text, bg) => {
+                    const a=luminance(text), b=luminance(bg);
+                    return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+                };
+                const color = selector => getComputedStyle(document.querySelector(selector)).color;
+                const bg = selector => getComputedStyle(document.querySelector(selector)).backgroundColor;
+                return {
+                    title:contrast(color('#title'),getComputedStyle(document.querySelector('main'),'::before').backgroundColor),
+                    card:contrast(color('#card strong'),bg('#card section')),
+                    details:contrast(color('#detail'),bg('#ridebox')),
+                    progress:contrast(color('.bookingProgress'),getComputedStyle(document.querySelector('main'),'::before').backgroundColor),
+                    gps:contrast(color('#liveStatus'),bg('#tracking')),
+                };
+            }""")
+            assert all(c >= 4.5 for c in contrasts.values()), (appearance, contrasts)
+        page.evaluate("document.documentElement.dataset.appearance='light'")
         if os.environ.get("MW_REFERENCE_SHOTS"):
             capture(page, shots/f"passenger-{name}-active-trip-390.png")
         page.locator("#rideGrip").click()
         assert page.locator("#rideCompact").is_visible()
+        assert page.locator("#rideCompact .mw-compact-title").inner_text() == "Driver arriving"
+        assert page.locator("#rideCompact .mw-compact-status").is_visible()
         assert page.evaluate("referenceMap===document.getElementById('map')")
         if os.environ.get("MW_REFERENCE_SHOTS"):
             capture(page, shots/f"passenger-{name}-active-collapsed-390.png")

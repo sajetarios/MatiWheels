@@ -637,7 +637,7 @@ html[data-role=passenger] #app[data-mw-home=overview] #mwHomeIntro .mw-home-avat
     position:fixed!important;left:50%;bottom:calc(62px + env(safe-area-inset-bottom));transform:translateX(-50%);
     display:block;width:min(510px,calc(100vw - 28px));min-height:44px;z-index:1050;
     text-overflow:ellipsis;overflow:hidden;white-space:nowrap;text-align:left;
-    color:var(--mw-ink);background:var(--mw-surface);border:0;border-radius:16px;padding:8px 16px;
+    color:var(--mw-ink);background:var(--mw-surface);border:0;border-radius:16px;padding:5px 16px;
   }
   &[data-lift=low]:has(#app:not([data-stage="0"])){--size:calc(var(--foot) + 78px)!important}
   @media(min-width:900px),(min-width:660px) and (max-height:540px){
@@ -722,3 +722,29 @@ html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driv
 html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverHeading #driverVehicleHero{
   border:0!important;background:transparent!important;box-shadow:none!important
 }
+
+/* Post-booking details follow the chosen appearance. Keep the navigation
+   overlays independently styled for outdoor legibility. */
+html[data-role=passenger] body:has(#app.mapBooking:not([data-stage="0"]):not([hidden])) #rideScroll {
+  --ink:var(--mw-canvas); --card:var(--mw-surface); --line:var(--mw-line);
+  --p:var(--mw-surface);
+  color:var(--mw-ink);
+  & :is(#title,#card strong,#detail,.bookingProgress,#estimate) {color:var(--mw-ink)}
+  & :is(#card section,#tripControls,#ridebox,#tracking,#pay) {background:var(--mw-surface);color:var(--mw-ink);border-color:var(--mw-line)}
+  & #card section {margin-top:0;border:1px solid var(--mw-line);border-radius:20px}
+  & #tripControls {background:transparent;padding:0}
+  & :is(#card small,#card p,#tracking small,#pay p,#pay small,.bookingProgress small,.track span,header small,footer) {color:var(--mw-muted)}
+  & :is(#liveStatus,#quote,#pay b) {color:var(--mw-accent-text)}
+  & #tracking #centerCar {background:var(--mw-soft)!important;color:var(--mw-ink)}
+  & #cancel {background:var(--mw-surface);color:var(--mw-danger);border:1px solid var(--mw-line)}
+  & .track span:before {background:var(--mw-line)}
+  & .track i {background:var(--mw-soft);color:var(--mw-ink)}
+  & .track .done i {background:var(--mw-brand);color:#17191c}
+  & .track .done:before {background:var(--mw-brand)}
+  & header strong {color:var(--mw-ink)}
+}
+#rideCompact .mw-compact-title,#rideCompact .mw-compact-status {
+  display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25;
+}
+#rideCompact .mw-compact-title {font-size:14px;font-weight:750}
+#rideCompact .mw-compact-status {font-size:11px;font-weight:550;color:var(--mw-muted)}
