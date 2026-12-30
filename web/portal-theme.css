@@ -697,3 +697,22 @@ html[data-appearance=dark] #sheet :is(.rideSummary,.mwWalletHero) :is(b,strong,p
  body.mw-driver-home #driverQuick .driverEarningsScope{display:none}
  body.mw-driver-home #driverBrand{max-width:110px}
 }
+
+/* Editorial home surfaces: no enclosing outline around headings or the
+   vehicle illustration. Cards, not text blocks, carry the visual grouping. */
+html[data-role=passenger] #app[data-mw-home=overview] :is(#mwHomeIntro,#mwHomeHistory){
+  border:0!important;background:transparent!important;box-shadow:none!important;margin:0!important
+}
+html[data-role=passenger] #app[data-mw-home=overview] #mwHomeHistory{padding:0!important}
+html[data-role=passenger] #app[data-mw-home=overview] #mwHomeIntro .mw-home-avatar{
+  border:1px solid var(--mw-line)!important;display:grid;place-items:center
+}
+html[data-role=passenger] #app[data-mw-home=overview] #dock:not([hidden]){
+  border-radius:999px!important;box-shadow:0 8px 26px #10191b24!important
+}
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverBrand{
+  max-width:none;flex-wrap:wrap;white-space:nowrap;flex:0 0 auto
+}
+html[data-role=driver] body.mw-driver-home #app[data-driver-overview=true] #driverHeading #driverVehicleHero{
+  border:0!important;background:transparent!important;box-shadow:none!important
+}

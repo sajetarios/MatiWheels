@@ -39,6 +39,14 @@ CAR = {"ref": "layout-driver", "driver": "Mika Test", "make": "Suzuki",
        "tag": "synthetic-vehicle-photo", "jpeg": PHOTO}
 
 
+def capture(page, path):
+    if (ROOT / "out" / "official" / "mati").is_dir():
+        page.evaluate("view?.resize()")
+        page.wait_for_function("document.querySelector('.leaflet-tile-loaded') !== null", timeout=10000)
+        page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    page.screenshot(path=str(path))
+
+
 def reachable(page, selector):
     """An action must scroll into view without a clipping ancestor or dock."""
     node = page.locator(selector)
@@ -332,12 +340,12 @@ def run(engine, name, origin):
             if os.environ.get("MW_REFERENCE_SHOTS"):
                 shots=Path(os.environ["MW_REFERENCE_SHOTS"])
                 shots.mkdir(parents=True,exist_ok=True)
-                page.screenshot(path=str(shots/f"passenger-{name}-{width}.png"))
+                capture(page, shots/f"passenger-{name}-{width}.png")
         page.set_viewport_size({"width":390,"height":844})
         page.locator("#rideScroll > header > .mw-appearance-toggle").click()
         page.wait_for_function("document.documentElement.dataset.appearance==='dark'&&$('mapStage').dataset.navTheme==='night'")
         if os.environ.get("MW_REFERENCE_SHOTS"):
-            page.screenshot(path=str(shots/f"passenger-{name}-dark-390.png"))
+            capture(page, shots/f"passenger-{name}-dark-390.png")
         page.locator("#rideScroll > header > .mw-appearance-toggle").click()
         assert page.evaluate("localStorage.getItem('mw.appearance.v1')==='light'")
         page.locator("#placeFieldB").click()
@@ -350,7 +358,7 @@ def run(engine, name, origin):
         assert page.locator("#routePill").is_visible() and page.locator("#form").is_hidden()
         assert page.evaluate("referenceMap===document.getElementById('map')")
         if os.environ.get("MW_REFERENCE_SHOTS"):
-            page.screenshot(path=str(shots/f"passenger-{name}-route-collapsed-390.png"))
+            capture(page, shots/f"passenger-{name}-route-collapsed-390.png")
         page.locator("#rideGrip").click()
         assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.locator("#mapStage #explore").count() == 0, "Home must not be clipped inside the map"
@@ -504,7 +512,7 @@ def run(engine, name, origin):
         assert page.locator('.bookingHeading h2').inner_text() == 'Choose a ride'
         if os.environ.get("MW_REFERENCE_SHOTS"):
             page.set_viewport_size({"width":390,"height":844})
-            page.screenshot(path=str(shots/f"passenger-{name}-ride-selection-390.png"))
+            capture(page, shots/f"passenger-{name}-ride-selection-390.png")
         for width, height in [(320, 568), (375, 667), (390, 682), (390, 844), (430, 932),
                               (768, 1024), (1024, 768), (1366, 768), (1600, 900), (844, 390)]:
             page.set_viewport_size({"width": width, "height": height})
@@ -680,12 +688,12 @@ def run(engine, name, origin):
         assert page.locator("#mapStage").is_visible()
         page.set_viewport_size({"width":390,"height":844})
         if os.environ.get("MW_REFERENCE_SHOTS"):
-            page.screenshot(path=str(shots/f"passenger-{name}-active-trip-390.png"))
+            capture(page, shots/f"passenger-{name}-active-trip-390.png")
         page.locator("#rideGrip").click()
         assert page.locator("#rideCompact").is_visible()
         assert page.evaluate("referenceMap===document.getElementById('map')")
         if os.environ.get("MW_REFERENCE_SHOTS"):
-            page.screenshot(path=str(shots/f"passenger-{name}-active-collapsed-390.png"))
+            capture(page, shots/f"passenger-{name}-active-collapsed-390.png")
         page.locator("#rideCompact").click()
         account.pop("trip")
         page.wait_for_function("!busy")
@@ -694,10 +702,19 @@ def run(engine, name, origin):
         assert page.locator("#form").is_visible() and page.locator("#cars").is_hidden()
         assert page.evaluate("pickup.mode==='finding' && !draft")
         page.evaluate("fixes.at(-1).ok("+fix+")")
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.set_viewport_size({"width":390,"height":844})
+            capture(page, shots/f"passenger-{name}-ready-390.png")
+            page.locator("#rideScroll > header > .mw-appearance-toggle").click()
+            capture(page, shots/f"passenger-{name}-ready-dark-390.png")
+            page.locator("#rideScroll > header > .mw-appearance-toggle").click()
         assert page.locator("#homeMore").is_hidden()
         assert page.locator("#methods").is_hidden()
         page.click('#app[data-booking="0"] #go')
         assert page.locator("#cars").is_hidden() and page.locator("#pay").is_hidden()
+        if os.environ.get("MW_REFERENCE_SHOTS"):
+            page.wait_for_function("document.querySelector('main').dataset.lift==='low'")
+            capture(page, shots/f"passenger-{name}-confirmed-route-390.png")
         page.click('#app[data-booking="1"] #go')
         assert page.locator("#cars").is_visible()
         assert page.locator("#homeMore").is_visible()
@@ -832,6 +849,17 @@ def run(engine, name, origin):
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        # The build packages our real, offline Mati street tiles separately from
+        # web/. Preview them in the visual capture without allowing internet or
+        # changing the existing Map V2 renderer. Normal test runs stay isolated.
+        if os.environ.get("MW_REFERENCE_SHOTS") and path.startswith("/mati/"):
+            tiles = (ROOT / "out" / "official" / "mati").resolve()
+            tile = (tiles / path.split("?", 1)[0][len("/mati/"):]).resolve()
+            if tile.is_relative_to(tiles):
+                return str(tile)
+        return super().translate_path(path)
+
     def log_message(self, *args):
         pass
 
