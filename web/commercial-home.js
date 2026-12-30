@@ -116,14 +116,17 @@
   for (const el of [byId('mapStage'),byId('map')]) {
     if(el) observer.observe(el,{attributes:true,attributeFilter:['hidden','class']});
   }
+  // rides.js has the authoritative booking-step reset on #dock. Register
+  // after it, rather than a capture-phase microtask that can read step 2
+  // before the real Home handler runs and erase the user's intent.
+  byId('dock')?.addEventListener('click', event => {
+    if (!event.target.closest('[aria-label="Home"]') || state?.trip) return;
+    if (byId('map')?.classList.contains('big')) byId('expand')?.click();
+    requested = true;
+    schedule();
+  });
   document.addEventListener('click', event => {
-    if (event.target.closest('#dock [aria-label="Home"]')) {
-      requested = true;
-      if (!state?.trip && byId('map')?.classList.contains('big')) byId('expand')?.click();
-      schedule();
-    } else if (app.dataset.mwHome === 'overview' && event.target.closest('#form,#go,#expand,#bookingBack,#routePill,#whereMati')){
-      workspace();
-    }
+    if (app.dataset.mwHome === 'overview' && event.target.closest('#form,#go,#expand,#bookingBack,#routePill,#whereMati')) workspace();
   },true);
   window.mwCommercialHome = {
     render(next, context) {
