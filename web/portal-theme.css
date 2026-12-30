@@ -637,7 +637,7 @@ html[data-role=passenger] #app[data-mw-home=overview] #mwHomeIntro .mw-home-avat
     color:var(--mw-ink);background:var(--mw-surface);border:0;border-radius:16px;padding:8px 16px;
   }
   &[data-lift=low]:has(#app:not([data-stage="0"])){--size:calc(var(--foot) + 78px)!important}
-  & #app #dock:not([hidden]){width:min(100vw,540px)!important;max-width:100vw}
+  & #app #dock:not([hidden]){width:var(--panel)!important;max-width:100vw}
   & #app[data-stage="0"] #go{color:#17191c}
  }
 }

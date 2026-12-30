@@ -860,6 +860,13 @@ class QuietHandler(SimpleHTTPRequestHandler):
                 return str(tile)
         return super().translate_path(path)
 
+    def copyfile(self, source, outputfile):
+        # The renderer cancels obsolete tile downloads while zooming/resizing.
+        try:
+            super().copyfile(source, outputfile)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def log_message(self, *args):
         pass
 
