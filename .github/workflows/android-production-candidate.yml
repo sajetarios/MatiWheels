@@ -1,0 +1,252 @@
+name: Signed Android release candidate v0.60
+on:
+  workflow_dispatch:
+    inputs:
+      expected_revision:
+        description: "Reviewed release-branch commit SHA (40 lowercase hex characters)"
+        required: true
+        type: string
+
+# Never run on pull requests or pushes; no write or deployment token.
+permissions:
+  contents: read
+concurrency:
+  group: matiwheels-android-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.repository == 'sajetarios/MatiWheels' && github.ref == 'refs/heads/release/android-signed-candidate-v060'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: matiwheels-android-signing
+    env:
+      REVIEWED_APP: 320f36b53a6207ff7be53892dc1e836607a59e57
+      LIVE_REVISION: b1fb9a79a36a9e04d110be44b4572fb08e25908a
+      EXPECTED_CERT: 7bf4e47be0ddb56856b6c011993fa957e2d8ebc599369255692c6538bcb32603
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact approved application source and live revision
+        env:
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$EXPECTED_REVISION" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code "$REVIEWED_APP" HEAD -- . ':!.github/workflows/android-production-candidate.yml'
+          curl -fsS --retry 3 "https://app.matiwheels.com/release.json?revision=$LIVE_REVISION" |
+            jq -e --arg rev "$LIVE_REVISION" '.revision==$rev and .version=="0.60" and .androidVersionCode==60'
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          current = json.loads(Path("release.json").read_text())
+          previous = json.loads(Path("marketing/android-release.json").read_text())
+          assert current["version"] == "0.60" and current["androidVersionCode"] == 60
+          assert previous["code"] == 59
+          PY
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+      - name: Install pinned build tools and prepare official app assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          node marketing/tests/smoke.mjs
+          node cloud/build.js --official
+          mkdir -p out/android-assets
+          cp -r out/official/{mati,maplibre-5.24.2,vector-map.js} out/android-assets/
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          curl --retry 3 --max-time 180 -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o "$RUNNER_TEMP/mw-gradle.zip"
+          echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $RUNNER_TEMP/mw-gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/mw-gradle.zip" -d "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/mw-gradle.zip"
+      - name: Build and inspect unified app using a disposable intermediate identity
+        env:
+          MW_FIREBASE_B64: ${{ secrets.MW_FIREBASE_B64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          : "${MW_FIREBASE_B64:?Missing Firebase client configuration secret}"
+          private=$(mktemp -d "$RUNNER_TEMP/mw-build.XXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          export KEY="$private/build.p12" MW_SIGN_ALIAS=buildonly
+          export MW_GOOGLE_SERVICES_JSON="$private/client.json"
+          export MW_SIGN_PASSWORD="$(openssl rand -hex 32)"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+          export PATH="$JAVA_HOME/bin:$RUNNER_TEMP/gradle-8.11.1/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python - <<'PY'
+          import base64, json, os
+          try:
+              config = json.loads(base64.b64decode("".join(os.environ["MW_FIREBASE_B64"].split()), validate=True))
+              assert isinstance(config, dict) and not config.get("private_key")
+              assert config.get("type") != "service_account"
+              assert config.get("project_info", {}).get("project_id") == "matiwheels-5740b"
+          except Exception:
+              raise SystemExit("Invalid Firebase Android client configuration")
+          with open(os.environ["MW_GOOGLE_SERVICES_JSON"], "x") as f:
+              json.dump(config, f)
+          PY
+          unset MW_FIREBASE_B64
+          keytool -genkeypair -storetype PKCS12 -keystore "$KEY" -storepass:env MW_SIGN_PASSWORD -keyalg RSA -keysize 2048 -alias buildonly -dname 'CN=Intermediate only' -validity 1
+          gradle -p android --no-daemon assembleRelease
+          apk=android/build/outputs/apk/release/MatiWheels-release.apk
+          aapt dump badging "$apk" > "$private/badging.txt"
+          grep -F "package: name='ph.matiwheels.pilot.passenger' versionCode='60' versionName='0.60'" "$private/badging.txt"
+          grep -F "launchable-activity: name='ph.matiwheels.HybridActivity'" "$private/badging.txt"
+          ! grep -q 'application-debuggable' "$private/badging.txt" || exit 1
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' "$private/badging.txt"
+          grep -F 'android.permission.POST_NOTIFICATIONS' "$private/badging.txt"
+          aapt dump xmltree "$apk" AndroidManifest.xml > "$private/manifest.txt"
+          grep -F 'ph.matiwheels.pilot.passenger.updates' "$private/manifest.txt"
+          grep -F 'ph.matiwheels.RidePush' "$private/manifest.txt"
+          grep -F 'com.google.firebase.MESSAGING_EVENT' "$private/manifest.txt"
+          python - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as package:
+              content = b"".join(package.read(n) for n in package.namelist() if n.endswith(".dex") or n.startswith("assets/"))
+              assert b"https://app.matiwheels.com/api/app" in content
+              assert b"https://matiwheels.com/downloads/" in content
+              assert not any(x in content for x in (b".pages.dev", b"/api/pilot", b"private-pilot.invalid"))
+              paths = []
+              for name in package.namelist():
+                  if name.startswith("res/") and name.endswith(".xml"):
+                      data = package.read(name)
+                      if any(all(s.encode(enc) in data for s in ("cache-path", "verified-update/", "updates")) for enc in ("utf-8", "utf-16-le")):
+                          paths.append(name)
+              assert len(paths) == 1
+          PY
+          cp "$apk" "$RUNNER_TEMP/mw-input.apk"
+      - name: Sign only the inspected APK with the existing production identity
+        env:
+          MW_P12_B64: ${{ secrets.MW_P12_B64 }}
+          MW_SIGN_PASSWORD: ${{ secrets.MW_SIGN_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          : "${MW_P12_B64:?Missing signing key secret}"
+          : "${MW_SIGN_PASSWORD:?Missing signing password secret}"
+          private=$(mktemp -d "$RUNNER_TEMP/mw-sign.XXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          export KEY="$private/release.p12"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?JDK 21 required}"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          python - <<'PY'
+          import os, base64
+          try:
+              key = base64.b64decode("".join(os.environ["MW_P12_B64"].split()), validate=True)
+              assert 0 < len(key) <= 32768
+          except Exception:
+              raise SystemExit("Invalid PKCS12 Base64")
+          with open(os.environ["KEY"], "xb") as f:
+              f.write(key)
+          PY
+          unset MW_P12_B64
+          cat > "$private/FindAlias.java" <<'JAVA'
+          import java.io.InputStream;
+          import java.nio.file.*;
+          import java.security.*;
+          import java.security.cert.Certificate;
+          import java.util.*;
+          class FindAlias {
+              public static void main(String[] args) throws Exception {
+                  String expected = System.getenv("EXPECTED_CERT");
+                  KeyStore store = KeyStore.getInstance("PKCS12");
+                  char[] password = System.getenv("MW_SIGN_PASSWORD").toCharArray();
+                  try (InputStream stream = Files.newInputStream(Path.of(System.getenv("KEY")))) {
+                      store.load(stream, password);
+                      List<String> matches = new ArrayList<>();
+                      for (Enumeration<String> all = store.aliases(); all.hasMoreElements();) {
+                          String alias = all.nextElement();
+                          Certificate cert = store.getCertificate(alias);
+                          if (store.isKeyEntry(alias) && cert != null &&
+                              expected.equals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(cert.getEncoded())))) {
+                              matches.add(alias);
+                          }
+                      }
+                      if (matches.size() != 1) throw new IllegalStateException("Approved signing identity not found");
+                      System.out.print(matches.get(0));
+                  } finally {
+                      Arrays.fill(password, '\0');
+                  }
+              }
+          }
+          JAVA
+          alias_name=$("$JAVA_HOME/bin/java" "$private/FindAlias.java")
+          test -n "$alias_name"
+          apksigner sign --ks "$KEY" --ks-key-alias "$alias_name" --ks-pass env:MW_SIGN_PASSWORD --key-pass env:MW_SIGN_PASSWORD --out "$RUNNER_TEMP/MatiWheels-v0.60.apk" "$RUNNER_TEMP/mw-input.apk"
+          unset MW_SIGN_PASSWORD
+          apksigner verify --verbose --print-certs "$RUNNER_TEMP/MatiWheels-v0.60.apk" > "$private/signer.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$private/signer.txt"
+          zipalign -c 4 "$RUNNER_TEMP/MatiWheels-v0.60.apk"
+      - name: Generate release metadata and validate marketing package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          mkdir -p "$RUNNER_TEMP/verified-candidate"
+          cd "$RUNNER_TEMP/verified-candidate"
+          apk="$RUNNER_TEMP/MatiWheels-v0.60.apk"
+          jq -n --arg sha "$(sha256sum "$apk" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$apk")" '{code:60,version:"0.60",size:$size,sha256:$sha}' > android-release.json
+          printf '%s\n' "$GITHUB_SHA" > source-revision.txt
+          cp -a "$GITHUB_WORKSPACE/marketing" "$RUNNER_TEMP/marketing-check"
+          cp android-release.json "$RUNNER_TEMP/marketing-check/android-release.json"
+          python "$RUNNER_TEMP/marketing-check/tests/package.py" "$apk" "$RUNNER_TEMP/official-site.zip"
+      - name: Encrypt verified application and site package for private delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/verified-candidate"
+          # This is a short-lived transport certificate, NOT the Android signer.
+          cat > "$RUNNER_TEMP/mw-recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIETzCCAregAwIBAgIUWniFlDvs0PTrQIZL1e9JqdZ79+owDQYJKoZIhvcNAQEL
+          BQAwNzE1MDMGA1UEAwwsTWF0aVdoZWVscyB2MC42MCBwcml2YXRlIGNhbmRpZGF0
+          ZSB0cmFuc3BvcnQwHhcNMjYxMjI0MDc1MjAyWhcNMjYxMjMxMDc1MjAyWjA3MTUw
+          MwYDVQQDDCxNYXRpV2hlZWxzIHYwLjYwIHByaXZhdGUgY2FuZGlkYXRlIHRyYW5z
+          cG9ydDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAJnIeICewRAc2sBP
+          g4mTETPSfdfoNkgZo3787VfgJQAaEetl4A85Yb26ibFxTxHC2azcGJAJUF1Vycy6
+          dkDdcWg+ANKXHu8oCbODqZgv6k4UkDv0sFOLd5MFH0z0NbSPjOBsyJ3qXyPTHkVA
+          8HjF8nEo0f+9qZIcD4ud5XRnQMn5uUr92dTP6XeNdp3cBmLthzwHulLlBpBrvk3o
+          PlvjjT9WzE2vv3aMF3MLyI18TtI1CzUHGYrBxdECyX/fKzQt2VDXNpxwZwmEcFCO
+          iBYsMobbh0CiUX4uQCgcRAHmUVZSMXeDvmr0jv3GPCkGf/AAURpz0EbD5E3BGN16
+          1cC0Hd6kmT5r89i8JqNxl/7bGAQVOWc4Pt+wOon7C8WNsTTMCLw2CIyIj/54gTLD
+          V0a604M9XfMYGrdTq9H7R2bH4TKQuKPnZPERJFmyTrar22Hfaan5+C23QfvxpEhq
+          k2oYLH49IZxg1PR4OZM/S7zXWs3no6cXuWaF6+FMGnzhYfXMewIDAQABo1MwUTAd
+          BgNVHQ4EFgQU7mr1byObCrXmhiND1UFB771JEWYwHwYDVR0jBBgwFoAU7mr1byOb
+          CrXmhiND1UFB771JEWYwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AYEAb/Ejz59n5mSWfuq0zzUnTQNG2uqsT+xbEVlbf/9yDWmQkFIGApBbV6D6g3GB
+          BltpTpkToP5MsAwX9FaY56W1sXdxfpQfUhDoy0BCZesl70xVR33aNL3SEXlnspXE
+          NrVwOFPQzjfaZVpxsEEuEe/IZSRbQZEfwR+Mc9jDCoKsWNI+DSSsj27mtygDFAED
+          9Rfmqmymuqi+Rm5fXQulbKixV92/jxXf2776CsIKoHyrJoJtT+MhSnmBqM+vJgUz
+          CxAUSxdgqffWQggCjj/+l3uBtxuhlUAPgt8s4IXHk7+c52E1yB17Q0NIN7uuNIBG
+          I8sTloVhFJKSIsaYBAR3Bk0+vTaOf4cvMsNKozUxGMhgPFyi2JHzglj6Gf16rFDK
+          JQEQEwKrUNKXSkjiTDJZH9patWIk3EeDnrrmRQ9czBtMWPGaCGriOKIi2mzWMJTE
+          NPc4DpDaqDP4OpEzFTQYIT4aRakWbq25jtL9vY42rBZnTvvy2IfnjwuOlyeC08fV
+          kZcY
+          -----END CERTIFICATE-----
+          CERT
+          openssl x509 -in "$RUNNER_TEMP/mw-recipient.pem" -checkend 86400 -noout
+          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/MatiWheels-v0.60.apk" -outform DER -out MatiWheels-v0.60.cms "$RUNNER_TEMP/mw-recipient.pem"
+          openssl cms -encrypt -binary -aes-256-cbc -in "$RUNNER_TEMP/official-site.zip" -outform DER -out official-site.cms "$RUNNER_TEMP/mw-recipient.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MatiWheels-v060-private
+          path: |
+            ${{ runner.temp }}/verified-candidate/MatiWheels-v0.60.cms
+            ${{ runner.temp }}/verified-candidate/official-site.cms
+            ${{ runner.temp }}/verified-candidate/android-release.json
+            ${{ runner.temp }}/verified-candidate/source-revision.txt
+          if-no-files-found: error
+          retention-days: 3
