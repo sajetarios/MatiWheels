@@ -140,3 +140,34 @@ html[data-appearance=light][data-role=passenger] body:has(#app.mapBooking[data-b
   & #dock:not([hidden]) button.sel {background:#c3e455!important;color:#182309!important}
   & #go {bottom:calc(68px + var(--safe,0px))!important;box-shadow:0 0 0 8px var(--mw-canvas,#f1f3ed)!important}
 }
+
+/* Confirm route uses step 1. The collapsed sheet moves tools outside rideScroll. */
+@layer passengerRoute {
+  html[data-role=passenger][data-appearance=light] #app.mapBooking[data-stage="0"][data-booking="1"] {
+    & #tools:not([hidden]), & #dock:not([hidden]) {
+      background:#fff!important;
+      color:#24332b!important;
+      box-shadow:0 -2px 12px #14271c14!important;
+    }
+    & #tools:not([hidden]) {border:1px solid #dce3da!important}
+    & #dock:not([hidden]) {gap:2px!important;border-top:1px solid #dce3da!important}
+    & :is(#dock,#tools) button {
+      background:transparent!important;
+      color:#304037!important;
+      -webkit-text-fill-color:currentColor!important;
+      box-shadow:none!important;
+    }
+    & #tools button:before {filter:brightness(.25)!important;opacity:1!important}
+    & #tools #gps {color:#365800!important}
+    & #dock button {
+      flex:1 1 0!important;
+      min-width:0!important;
+      padding-inline:0!important;
+      border:0!important;
+      border-radius:14px!important;
+      font-size:clamp(9px,2.6vw,12px)!important;
+    }
+    & #dock button:is(.sel,[aria-current=page]) {background:#c3e455!important;color:#182309!important}
+    & #go {box-shadow:none!important}
+  }
+}
