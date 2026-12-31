@@ -109,3 +109,8 @@ html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:
  html[data-role=passenger] body:has(#app.mapBooking[data-mw-home=overview][data-stage="0"]:not([hidden]) #mapStage:not([hidden]) #map:not([hidden])) main #app.mapBooking[data-mw-home=overview]:not([hidden]) #dock:not([hidden]) button,
 html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:not([hidden]) #dock:not([hidden]) button {font-size:8px!important}
 }
+
+/* Leaflet draws a separate coast polyline over the filled exterior. */
+#mapStage[data-nav-theme="day"] .leaflet-matiBoundary-pane path[stroke="#6ea199"] {
+  stroke:none!important;
+}
