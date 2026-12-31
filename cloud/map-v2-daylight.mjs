@@ -12,9 +12,9 @@ export function attachDaylightPalette(map, stage, host, preview) {
     // The city clipping polygon is the only non-native basemap overlay to
     // recolor. Route, traffic, marker layers and their ordering stay intact.
     if (id === 'mw-exterior') {
-      set('fill-color', '#c9e0ea'); set('fill-outline-color', '#799c99'); continue;
+      set('fill-color', '#c9e0ea'); set('fill-outline-color', 'rgba(0,0,0,0)'); continue;
     }
-    if (id === 'mw-city-mask') {set('line-color', '#71948c'); continue;}
+    if (id === 'mw-city-mask') {set('line-opacity', 0); continue;}
     if (id === 'mw-3d-buildings') {set('fill-extrusion-color', '#d2d2c9'); continue;}
     if (id.startsWith('mw-') || type === 'raster' || type === 'heatmap') continue;
     if (type === 'background') set('background-color', '#f4f3ee');

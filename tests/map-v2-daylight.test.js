@@ -54,6 +54,7 @@ test('live theme switching changes only basemap paint, restores night, and disco
     {id:'road',type:'line','source-layer':'transportation',paint:{'line-color':'#92a5b8'}},
     {id:'place',type:'symbol','source-layer':'place',layout:{'text-field':['get','name']},paint:{'text-color':'#fff'}},
     {id:'mw-exterior',type:'fill',paint:{'fill-color':'#102431','fill-outline-color':'#6ea199'}},
+    {id:'mw-city-mask',type:'line',paint:{'line-opacity':0.45}},
     {id:'mw-line',type:'line',paint:{'line-color':['get','color']}},
     {id:'mw-traffic-flow',type:'raster',paint:{'raster-opacity':.8}}
   ];
@@ -72,6 +73,9 @@ test('live theme switching changes only basemap paint, restores night, and disco
     assert.equal(host.dataset.mwPalette,'day');
     assert.equal(layers[0].paint['background-color'],'#f4f3ee');
     assert.equal(layers[1].paint['fill-color'],'#c9e0ea');
+    assert.equal(map.getLayer('mw-exterior').paint['fill-outline-color'],'rgba(0,0,0,0)');
+    assert.equal(map.getLayer('mw-city-mask').paint['line-opacity'],0);
+    assert.match(css,/fill:#c9e0ea!important;stroke:none!important/);
     assert.deepEqual(layers.slice(-2),original.slice(-2));
     stage.dataset.navTheme='night';update();
     assert.equal(host.dataset.mwPalette,'night');
