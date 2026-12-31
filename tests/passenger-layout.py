@@ -511,6 +511,13 @@ def run(engine, name, origin):
         assert page.locator("#a").input_value()=="0" and page.locator("#b").input_value()=="1"
         page.click('#fit')
         assert page.locator('.bookingHeading h2').inner_text() == 'Confirm route'
+        page.wait_for_function("""() => {
+            const bg = s => getComputedStyle(document.querySelector(s)).backgroundColor
+            return document.documentElement.dataset.appearance === 'light'
+                && bg('#tools') === 'rgb(255, 255, 255)'
+                && bg('#dock') === 'rgb(255, 255, 255)'
+                && bg('#dock button:not(.sel):not([aria-current=page])') === 'rgba(0, 0, 0, 0)'
+        }""")
         page.click('#go')
         assert page.locator('.bookingHeading h2').inner_text() == 'Choose a ride'
         if os.environ.get("MW_REFERENCE_SHOTS"):
