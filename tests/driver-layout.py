@@ -130,6 +130,8 @@ def run(playwright):
     try:
         page.goto(ORIGIN + "/driver/")
         page.locator("#driverPanel").wait_for(state="visible")
+        page.wait_for_function("document.documentElement.dataset.appearance==='light'&&$('mapStage').dataset.navTheme==='day'")
+        assert page.locator('#dock').evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(255, 255, 255)"
         map_identity = page.evaluate("window.driverMapIdentity=document.getElementById('map'); true")
         assert map_identity
 

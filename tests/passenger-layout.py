@@ -325,6 +325,8 @@ def run(engine, name, origin):
         # Check the default post-login composition, not only the booking sheet.
         page.locator('#app[data-mw-home=overview] #mwHomeIntro').wait_for(state="visible")
         page.evaluate("window.referenceMap=document.getElementById('map')")
+        page.wait_for_function("document.documentElement.dataset.appearance==='light'&&$('mapStage').dataset.navTheme==='day'")
+        assert page.locator('#dock').evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(255, 255, 255)"
         for width,height in [(320,568),(390,844),(1440,900)]:
             page.set_viewport_size({"width":width,"height":height})
             page.evaluate("document.querySelector('main').scrollTop=0; view?.resize()")
@@ -348,6 +350,7 @@ def run(engine, name, origin):
             capture(page, shots/f"passenger-{name}-dark-390.png")
         page.locator("#rideScroll > header > .mw-appearance-toggle").click()
         assert page.evaluate("localStorage.getItem('mw.appearance.v1')==='light'")
+        page.wait_for_function("$('mapStage').dataset.navTheme==='day'")
         page.locator("#placeFieldB").click()
         assert page.locator("#placeSearch[open]").is_visible()
         page.locator("#placeSearch summary").click()
