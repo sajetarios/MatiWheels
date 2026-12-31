@@ -114,3 +114,29 @@ html[data-role=driver] body.mw-driver-home main #app[data-driver-overview=true]:
 #mapStage[data-nav-theme="day"] .leaflet-matiBoundary-pane path[stroke="#6ea199"] {
   stroke:none!important;
 }
+
+/* Reserve the fixed route summary above the raised vehicle sheet. */
+html[data-role=passenger] body main:has(#app.mapBooking[data-stage="0"][data-booking="2"]:not([hidden]) #rideScroll):has(#routePill) {
+  --route:54px!important;
+  --foot:calc(134px + var(--safe,0px))!important;
+}
+html[data-appearance=light][data-role=passenger] body:has(#app.mapBooking[data-booking="2"] #mapStage #map) main #app.mapBooking[data-stage="0"][data-booking="2"]:not([hidden]) {
+  & #rideScroll {scroll-padding-block:10px 24px!important;padding-bottom:24px!important}
+  & #rideScroll #explore .routeOptions :is(#n,#rideOptions,.rideCount,.rideCount svg,#rideOptions svg) {
+    color:#36531c!important;-webkit-text-fill-color:currentColor!important;
+  }
+  & #rideScroll #explore .routeOptions #n {color:#20291f!important;color-scheme:light}
+  & #rideScroll :is(#rideAvailability,#note,#pay.testOnly>strong,#pay label small) {
+    color:#475546!important;-webkit-text-fill-color:currentColor!important;
+  }
+  & #rideScroll #tools {background:#fff!important;border:1px solid #d8dfd2!important;border-radius:16px!important}
+  & #rideScroll #tools button {background:transparent!important;color:#384637!important;border-color:#dce3d8!important}
+  & #rideScroll #tools button:before {filter:brightness(.32)!important}
+  & #rideScroll #tools #gps {color:#395814!important}
+  & #rideScroll #cars button:not(.on):not([aria-pressed=true]) {border-color:#cdd6c8!important}
+  & #rideScroll #cars button:is(.on,[aria-pressed=true]) {border-color:#739929!important;background:#f6fbe9!important}
+  & #dock:not([hidden]) {background:#fff!important;border-top:1px solid #dce2d7!important;gap:2px!important}
+  & #dock:not([hidden]) button {flex:1 1 0!important;min-width:0!important;padding-inline:0!important;background:transparent!important;color:#334332!important;border-radius:16px!important;font-size:clamp(10px,2.7vw,12px)!important}
+  & #dock:not([hidden]) button.sel {background:#c3e455!important;color:#182309!important}
+  & #go {bottom:calc(68px + var(--safe,0px))!important;box-shadow:0 0 0 8px var(--mw-canvas,#f1f3ed)!important}
+}
