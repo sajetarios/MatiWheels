@@ -20,6 +20,33 @@
   };
   let requested = true, lastStage, lastStep, lastAccount, state, mapView, queued = false;
   const main = app.closest('main');
+  function bindTripSheet(main){
+    // Keep the map's control nodes intact when routing refreshes.
+    const stage=document.getElementById('mapStage');
+    if(!stage||!main||!window.ResizeObserver)return;
+    let row;
+    const measure=new ResizeObserver(()=>{
+      if(row)main.style.setProperty('--trip-row',row.offsetHeight+'px');
+    });
+    function sync(){
+      const next=stage.querySelector('.mw-navfooter');
+      if(next!==row){
+        measure.disconnect();
+        row=next;
+        if(row)measure.observe(row);
+        else main.style.removeProperty('--trip-row');
+      }
+      if(row&&main.dataset.lift==='low'){
+        const menu=row.querySelector('.mw-options[open]');
+        if(menu)menu.open=false;
+      }
+    }
+    const observer=new MutationObserver(sync);
+    observer.observe(stage,{childList:true,subtree:true});
+    observer.observe(main,{attributes:true,attributeFilter:['data-lift']});
+    sync();
+  }
+  bindTripSheet(main);
   const compact = button(main,'mw-ride-compact','',()=>byId('rideGrip')?.click());
   compact.id='rideCompact';
   compact.hidden=true;

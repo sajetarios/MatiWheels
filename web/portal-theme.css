@@ -852,3 +852,44 @@ html[data-role=passenger] body:has(#app:not([hidden])) main[data-lift=low] #ride
   }
  }
 }
+/* Passenger trip controls share the sheet's drag position. */
+@layer rideStudio {
+ @media(max-width:899px) and (orientation:portrait){
+  html[data-role=passenger] body main:has(#app.mapBooking:is([data-stage="2"],[data-stage="3"],[data-stage="4"]) #mapStage[data-navigation] .mw-navfooter){
+   & #app #mapStage .mw-navigation .mw-navhead {
+    border-radius:14px!important;
+    & .mw-maneuver {padding:6px 9px!important;gap:8px!important;min-height:0!important}
+    & .mw-turn {width:32px!important;height:32px!important;border-radius:9px!important}
+    & .mw-turn svg {width:19px!important;height:19px!important}
+    & .mw-stage {font-size:10px!important;letter-spacing:.07em!important;line-height:1.15!important}
+    & .mw-instruction {font-size:15px!important;line-height:1.15!important;margin:1px 0 0!important}
+    & .mw-traffic-status {padding:3px 8px!important;margin:0!important;min-height:0!important}
+    & .mw-traffic-copy {gap:2px 6px!important;font-size:11px!important;line-height:1.25!important}
+   }
+   & #mapStage .credit {bottom:var(--deck)!important}
+   & #mapStage .leaflet-top.leaflet-left {bottom:calc(var(--deck) + 18px)!important}
+   &[data-lift=low] #mapStage .mw-navfooter {display:none!important}
+   &:not([data-lift=low]){
+    --row:var(--trip-row,54px);
+    --grip:28px;
+    &:not([data-lift=high]) {--size:min(calc(100dvh - 170px),calc(var(--foot) + 128px + var(--grip) + var(--row)))!important}
+    &::before {top:auto!important;bottom:0;height:max(var(--foot),calc(var(--deck) - var(--row) - var(--grip)))!important;border-radius:0!important;box-shadow:none!important}
+    & #rideGrip {height:var(--grip)!important;min-height:var(--grip)!important;background:var(--mw-surface)!important;border-radius:22px 22px 0 0!important}
+    & #app #rideScroll {height:max(0px,calc(var(--deck) - var(--foot) - var(--row) - var(--grip)))!important}
+    & #app #mapStage .mw-navigation .mw-navfooter {top:auto!important;bottom:calc(var(--deck) - var(--grip) - var(--row))!important;padding:2px 14px 6px!important;border:0!important;box-shadow:none!important}
+    & #mapStage[data-nav-theme=day] .mw-navfooter {background:var(--mw-surface)!important}
+    & #mapStage .mw-distance {font-size:14px!important}
+    & #app #mapStage .mw-navfooter:has(.mw-options[open]){
+     display:grid!important;grid-template-columns:minmax(0,1fr) 136px;align-items:start!important;
+     max-height:clamp(110px,100dvh - var(--foot) - 326px,44dvh)!important;overflow:auto!important;
+     & .mw-trip-summary {grid-area:1/1!important;align-self:start;z-index:1;padding-top:4px;pointer-events:none}
+     & .mw-options {grid-area:1/1/2/-1!important;min-width:0}
+     & .mw-options>summary {width:132px!important;margin-left:auto!important}
+     & .mw-options-content {position:static!important;width:100%!important;margin-top:8px!important;max-height:none!important;box-shadow:none!important}
+     & :is(.mw-traffic-status,.mw-alternatives) {grid-column:1/-1;grid-row:auto;order:1}
+    }
+   }
+   & #rideCompact .mw-compact-title {font-size:14px!important}
+  }
+ }
+}
