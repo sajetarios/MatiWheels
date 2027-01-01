@@ -805,3 +805,49 @@ html[data-role=passenger] body:has(#app:not([hidden])) main[data-lift=low] #ride
   & .mw-compact-status {font-size:12px;font-weight:500}
 }
 }
+/* Keep the passenger's driver and plate together above the fixed menu. */
+@layer rideStudio {
+ @media (max-width:600px) and (orientation:portrait) {
+  html[data-role=passenger] body main:has(#app.mapBooking:is([data-stage="2"],[data-stage="3"],[data-stage="4"]) #mapStage[data-navigation]) {
+   & #mapStage .mw-navigation .mw-options > summary {
+    background:#e7f3ce!important;color:#203b22!important;border:1px solid #c1da92!important;border-radius:22px!important;gap:8px;
+   }
+   & .mw-options>summary::after {content:"";width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(-45deg);margin-top:3px}
+   & .mw-options[open]>summary::after {transform:rotate(135deg);margin-top:-3px}
+   & #mapStage[data-nav-theme=day] .mw-options-content {background:white!important;color:#203b22!important;border:1px solid #dbe4dc}
+   & #mapStage[data-nav-theme=day] .mw-options-content :is(p,small,strong,.mw-traffic-legend,.mw-navnotice) {color:#334b3a!important}
+   &:has(#card section>p+p) {
+    --rest:calc(var(--foot) + 158px)!important;
+    & #rideScroll #card section:has(>p+p) {
+     display:grid!important;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;align-items:center;padding:10px 12px!important;
+     & > div:first-child {min-width:0;grid-column:1;grid-row:1}
+     & > div:first-child strong {display:block;margin:0!important;font-size:15px!important;line-height:1.25!important;overflow-wrap:anywhere}
+     & > div:first-child small {display:block;margin:2px 0 0!important;font-size:12px!important}
+     & > p {margin:0!important;font-size:13px!important;line-height:1.3!important;grid-column:1/-1;overflow-wrap:anywhere}
+     & > p+p {grid-column:2;grid-row:1;background:#e8f3d2!important;color:#21351e!important;border-radius:8px;padding:6px 8px;font-weight:bold;max-width:32vw}
+     & > div:last-child {grid-column:1/-1;margin:0!important;font-size:12px!important}
+    }
+   }
+  }
+ }
+}
+@layer rideStudio {
+ @media (max-width:600px) and (orientation:portrait) {
+  html[data-role=passenger] body:has(#app.mapBooking:not([hidden]) #mapStage[data-navigation]) main[data-lift=low] {
+   &::before {background:var(--mw-surface)!important;border-radius:0!important;box-shadow:none!important}
+   & #mapStage .mw-navfooter {border-radius:22px 22px 0 0!important;padding:10px 16px!important;box-shadow:0 -4px 18px #13291a12!important}
+   & #rideGrip {height:24px!important;min-height:24px!important}
+   & #rideGrip::after {width:32px!important;height:4px!important}
+   & #rideCompact:not([hidden]) {
+    display:grid!important;grid-template-columns:34px minmax(0,1fr) 18px;align-items:center!important;column-gap:10px!important;
+    padding:6px 0!important;border:0!important;border-radius:0!important;box-shadow:none!important;
+    background:var(--mw-surface)!important;color:var(--mw-ink)!important;min-height:54px!important;
+    &::before {content:"";position:static!important;grid-column:1;grid-row:1/3;width:34px!important;height:34px!important;border-radius:50%!important;background:#eaf5d3 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23274429' stroke-width='2'%3E%3Cpath d='M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3C/svg%3E") center no-repeat!important}
+    &::after {position:static!important;grid-column:3;grid-row:1/3}
+    & .mw-compact-title,& .mw-compact-status {grid-column:2}
+    & .mw-compact-title {font-size:16px!important}
+    & .mw-compact-status {font-size:12px!important}
+   }
+  }
+ }
+}
