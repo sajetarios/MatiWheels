@@ -2103,9 +2103,26 @@ $('dock').addEventListener('click',event=>{
   else other.removeAttribute('aria-current')
  }
 })
-$('sheet').addEventListener('close',syncPortalDock)
-new MutationObserver(syncPortalDock).observe($('sheet'),{attributes:true,attributeFilter:['open','data-page']})
-function sheet(label){$('sheet').scrollTop=0;$('sheet').removeAttribute('data-page');$('heading').textContent=label;$('body').replaceChildren();$('sheet').showModal();return $('body')}
+// Keep one real navigation element, including its handlers and unread badge.
+ // Native modal dialogs are in the top layer, so move the dock into full-page
+ // tabs when a phone opens one. Transactional dialogs (chat, payment, consent)
+ // keep their modal focus trap and are not turned into navigation pages.
+const portalDockAnchor=document.createComment('portal dock home')
+$('dock').before(portalDockAnchor)
+const portalPhone=matchMedia('(max-width: 767px) and (orientation: portrait)')
+const portalTabPages=new Set(['profile','security','history','earnings','wallet','saved','favorite-drivers','messages','rentals'])
+function syncPortalLayout(){
+ const panel=$('sheet'),dock=$('dock')
+ const tab=portalPhone.matches&&panel.open&&portalTabPages.has(panel.dataset.page)&&!$('app').hidden
+ panel.toggleAttribute('data-mw-tab-page',tab)
+ if(tab){if(dock.parentNode!==panel)panel.append(dock)}
+ else if(dock.previousSibling!==portalDockAnchor)portalDockAnchor.after(dock)
+ syncPortalDock()
+}
+$('sheet').addEventListener('close',syncPortalLayout)
+new MutationObserver(syncPortalLayout).observe($('sheet'),{attributes:true,attributeFilter:['open','data-page']})
+portalPhone.addEventListener('change',syncPortalLayout)
+function sheet(label){$('sheet').scrollTop=0;$('sheet').removeAttribute('data-page');$('heading').textContent=label;$('body').replaceChildren();if(!$('sheet').open)$('sheet').showModal();return $('body')}
 function serviceWallet(body){
  const {cents,pass,until}=t.service
  const panel=part(body,'section','mwWalletHero')
@@ -2374,7 +2391,12 @@ function renderExtras(s,edit,tr){
  }
  $('stage').innerHTML=s?(driver?'<hr><div class=split><small>'+(tr.testRide?'Simulated net':'You earn')+' · '+tr.rate+(tr.monetized?'% service fee':'% test fee')+'</small><b>'+money(driverGross(tr)-commission(tr))+'</b></div>':'')+progress(s):''
  show('saveRoute',edit&&!pickupProblem()&&!destDraft&&!draft&&$('a').value!==$('b').value)
- const focusedDockKey=$('dock').contains(document.activeElement)?document.activeElement.dataset.dockKey:null
+ const dock=$('dock')
+ const focusedDockKey=dock.contains(document.activeElement)?document.activeElement.dataset.dockKey:null
+ // Polling and GPS refreshes must not replace focused/tappable menu buttons.
+ const dockSignature=driver+'|'+!t.trip
+ if(dock.dataset.signature===dockSignature){syncPortalLayout();return}
+ dock.dataset.signature=dockSignature
  const labels=driver?['Drive','Earnings','Messages','Wallet','Profile']:['Home','History','Messages','Saved','Profile']
  const keys=driver?['car','chart','chat','wallet','user']:['home','clock','chat','heart','user']
  symbols.chat='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-6 4v-4a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z M8 9h8 M8 13h5"/></svg>'
@@ -2399,6 +2421,7 @@ function renderExtras(s,edit,tr){
    return
   }
   if(!i){
+   if($('sheet').open)$('sheet').close()
    const behavior=window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'
    ;($('rideScroll')||$('app').closest('main')).scrollTo({top:0,behavior})
    window.scrollTo({top:0,behavior});return
@@ -2428,7 +2451,9 @@ function renderExtras(s,edit,tr){
   entry.onclick=()=>openRentals('home')
   dock.insertBefore(entry,dock.lastElementChild)
  }
- syncPortalDock()
+ dock.setAttribute('role','navigation')
+ dock.setAttribute('aria-label',driver?'Driver navigation':'Passenger navigation')
+ syncPortalLayout()
  if(focusedDockKey&&!$('sheet').open)$('dock').querySelector('[data-dock-key='+focusedDockKey+']')?.focus({preventScroll:true})
 }
 $('saveRoute').onclick=()=>{
