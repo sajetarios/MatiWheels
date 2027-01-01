@@ -58,10 +58,10 @@
   /* The passenger overview uses the driver's compact wordmark / controls
      row and map-card proportions, while keeping pickup and destination first. */
   html[data-role=passenger] #app[data-mw-home=overview] #rideScroll > header {
-   min-height:58px!important;padding:8px 10px!important;
+   min-height:58px!important;padding:8px 0!important;
    border-radius:18px!important;gap:2px 8px!important;
    background:var(--mw-dock-surface)!important;
-   border:1px solid var(--mw-dock-line)!important;
+   border:0!important;box-shadow:inset 0 0 0 1px var(--mw-dock-line)!important;
   }
   html[data-role=passenger] #app[data-mw-home=overview] #rideScroll > header > strong {
    font-size:18px!important;line-height:1!important;
