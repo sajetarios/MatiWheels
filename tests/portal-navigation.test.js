@@ -31,3 +31,28 @@ for(const driver of [true,false]){
   assert.deepEqual(selected(),[driver?'car':'home'])
  })
 }
+
+test('one live dock moves into phone tab pages and back without replacement',()=>{
+ const app={hidden:false}
+ const panel={open:true,dataset:{page:'wallet'},toggleAttribute(name,on){assert.equal(name,'data-mw-tab-page');this.full=on},append(node){node.parentNode=this;node.previousSibling=null}}
+ const anchor={after(node){node.parentNode=app;node.previousSibling=this}}
+ const dock={parentNode:app,previousSibling:anchor}
+ const phone={matches:true}
+ const ctx={portalPhone:phone,portalDockAnchor:anchor,portalTabPages:new Set(['wallet','profile','history']),$:id=>({app,sheet:panel,dock})[id],syncPortalDock(){}}
+ const body=source.slice(source.indexOf('function syncPortalLayout()'),source.indexOf("$('sheet').addEventListener('close',syncPortalLayout)"))
+ runInNewContext(body,ctx)
+ ctx.syncPortalLayout()
+ assert.equal(dock.parentNode,panel)
+ assert.equal(panel.full,true)
+ panel.dataset.page='profile';ctx.syncPortalLayout()
+ assert.equal(dock.parentNode,panel)
+ panel.dataset.page='chat';ctx.syncPortalLayout()
+ assert.equal(dock.parentNode,app)
+ assert.equal(panel.full,false)
+ panel.dataset.page='wallet';ctx.syncPortalLayout()
+ phone.matches=false;ctx.syncPortalLayout()
+ assert.equal(dock.parentNode,app)
+ phone.matches=true;ctx.syncPortalLayout()
+ panel.open=false;ctx.syncPortalLayout()
+ assert.equal(dock.parentNode,app)
+})
