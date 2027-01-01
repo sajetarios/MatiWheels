@@ -24,9 +24,13 @@
     // Keep the map's control nodes intact when routing refreshes.
     const stage=document.getElementById('mapStage');
     if(!stage||!main||!window.ResizeObserver)return;
-    let row;
+    let row,frame;
+    // Updating the sheet during resize delivery also resizes its scroll area.
     const measure=new ResizeObserver(()=>{
-      if(row)main.style.setProperty('--trip-row',row.offsetHeight+'px');
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>{
+        if(row&&row.offsetHeight)main.style.setProperty('--trip-row',row.offsetHeight+'px');
+      });
     });
     function sync(){
       const next=stage.querySelector('.mw-navfooter');
@@ -197,4 +201,89 @@
     }
   };
   if(typeof t !== 'undefined' && t) window.mwCommercialHome.render(t,{view});
+})();
+
+// Compact passenger manifest for the in-progress ride only.
+;(()=>{
+  if(document.documentElement.dataset.role!=='passenger')return;
+  const id=s=>document.getElementById(s),card=id('card'),app=id('app');
+  if(!card||!app)return;
+  function put(parent,cls,value){
+    const el=document.createElement('div');
+    el.className=cls;
+    if(value!=null)el.textContent=value;
+    parent.append(el);
+    return el;
+  }
+  // Keep the live region mounted outside the card that polling replaces.
+  const status=id('liveStatus'),header=document.createElement('div');
+  header.className='tripHeader';
+  function render(){
+    const trip=typeof t==='object'&&t?.trip;
+    if(!trip||trip.s!==4||app.dataset.stage!=='4'||app.hidden){
+      if(header.isConnected){
+        id('tracking').prepend(status);
+        header.remove();
+      }
+      card.querySelector('.manifest')?.remove();
+      return;
+    }
+    let panel=card.querySelector('.manifest');
+    if(!panel){
+      panel=put(card,'manifest');
+      card.before(header);
+      header.replaceChildren();
+      const head=put(header,'tripLine');
+      put(head,'tripTitle','On trip');
+      const test=trip.testRide||t.controlledBooking;
+      if(test||trip.method)put(head,test?'testTag':'',test?'Test ride · No payment':trip.method);
+      put(header,'tripSignal').append(status);
+      const row=put(panel,'tripDriver'),name=trip.partner||'Assigned driver',car=trip.vehicleCard;
+      put(row,'monogram',name.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()).setAttribute('aria-hidden','true');
+      const who=put(row,'');
+      put(who,'tripName',name);
+      if(car){
+        put(who,'tripCar',[[car.color,car.model].filter(Boolean).join(' '),car.seats&&car.seats+(car.seats===1?' seat':' seats')].filter(Boolean).join(' · '));
+        if(car.number)put(row,'tripPlate',car.number);
+        const photo=card.querySelector('section > p + p + div');
+        if(photo){photo.classList.add('tripPhoto');row.append(photo)}
+      }
+      const stops=put(panel,'tripStops');
+      put(stops,'tripFrom',trip.pickupLabel||(trip.custom?'Custom pickup':places[trip.a])||'Pickup');
+      put(stops,'tripTo',trip.destLabel||(trip.destPin?'Custom destination':places[trip.b])||'Destination');
+      if(Number.isFinite(trip.fare)){
+        const fare=put(panel,'tripLine');
+        put(fare,'','Estimated fare');
+        put(fare,'tripPrice','₱'+trip.fare.toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2}));
+      }
+    }
+  }
+  const observer=new MutationObserver(render);
+  observer.observe(card,{childList:true});
+  observer.observe(app,{attributes:true,attributeFilter:['data-stage','hidden']});
+  render();
+
+  // Retain provider links and dynamically appended route attribution.
+  const credit=document.querySelector('#mapStage .credit');
+  if(!credit)return;
+  const info=document.createElement('button');
+  info.type='button';
+  info.className='mapInfo';
+  info.setAttribute('aria-label','Map credits');
+  credit.prepend(info);
+  let timer;
+  function show(open){
+    clearTimeout(timer);
+    credit.classList.toggle('folded',!open);
+    info.setAttribute('aria-expanded',String(open));
+    info.textContent=open?'×':'ⓘ';
+  }
+  info.onclick=e=>{e.stopPropagation();show(credit.classList.contains('folded'))};
+  new IntersectionObserver(([entry])=>{
+    clearTimeout(timer);
+    if(entry.isIntersecting&&!credit.classList.contains('folded')){
+      timer=setTimeout(()=>{if(!credit.matches(':focus-within'))show(false)},5200);
+    }
+  }).observe(credit);
+  show(true);
 })();

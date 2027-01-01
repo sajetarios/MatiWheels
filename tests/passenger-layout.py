@@ -767,6 +767,9 @@ def run(engine, name, origin):
             }""")
         page.locator("#rideCompact").click()
         page.locator(".mw-distance small").wait_for(state="visible")
+        assert page.locator('#rideChat').is_hidden() and page.locator('#messagesTab').is_visible()
+        assert page.locator('.tripHeader #liveStatus').is_visible()
+        assert page.locator('#card section').is_hidden() and page.locator('.tripPrice').is_visible()
         assert not page.locator(".mw-navstatus").is_visible()
         page.locator(".mw-options > summary").click()
         page.locator(".mw-theme-toggle").click(trial=True)
@@ -782,12 +785,12 @@ def run(engine, name, origin):
             page.set_viewport_size({"width": width, "height": height})
             page.wait_for_function("""() => {
                 const box = s => document.querySelector(s)?.getBoundingClientRect();
-                const plate = box('#card section > p + p'), vehicle = box('#card section > p');
+                const plate = box('.tripPlate'), vehicle = box('.tripCar');
                 const info = box('.mw-distance'), route = box('.mw-options > summary');
                 return info.right <= route.left && info.bottom > route.top && route.right <= innerWidth &&
                     route.top >= box('#rideGrip').bottom - 1 && route.bottom <= box('#rideScroll').top + 1 &&
                     box('.mw-maneuver').height <= 60 && plate && plate.height && plate.top >= box('#rideScroll').top &&
-                    plate.bottom <= vehicle.top && vehicle.bottom <= box('#dock').top &&
+                    plate.bottom <= box('#dock').top && vehicle.bottom <= box('#dock').top &&
                     plate.right <= innerWidth && document.querySelector('#rideScroll').scrollWidth <= innerWidth;
             }""")
         account.pop("trip")

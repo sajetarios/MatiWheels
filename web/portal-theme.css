@@ -893,3 +893,44 @@ html[data-role=passenger] body:has(#app:not([hidden])) main[data-lift=low] #ride
   }
  }
 }
+@layer rideStudio {
+ html[data-role=passenger] body main #app {
+  & #selectionActions #rideChat, & #selectionActions:has(>div:only-child>#rideChat:only-child) {display:none!important}
+  & #mapStage .credit:has(.mapInfo) {display:flex!important;align-items:center;pointer-events:auto!important;gap:4px;padding:2px 5px!important}
+  & #mapStage .credit.folded {border-radius:50%!important;padding:0!important;right:auto!important;left:9px!important;transform:translateY(-7px)!important}
+  & #mapStage .credit.folded>:not(.mapInfo) {display:none!important}
+  & #mapStage .credit button.mapInfo {all:unset!important;display:grid!important;place-items:center!important;width:30px!important;height:30px!important;flex:none!important;font:20px system-ui!important;color:#253b30!important;cursor:pointer!important}
+  & #mapStage .credit button.mapInfo:focus-visible {outline:2px solid currentColor!important}
+  &[data-stage="4"]:has(#card .manifest) #rideScroll {
+   & #card#card#card>section, & #title, & .bookingProgress, & #ridebox, & #go:disabled, & #pay:not(:has(button,input,a)), & #tracking>:is(b,small), & #tracking:not(:has(button:not([hidden]))), & >footer, & >header {display:none!important}
+   & #card, & #tripControls {background:var(--mw-surface)!important;padding:0!important;border:0!important;margin:0!important;box-shadow:none!important}
+   & .tripHeader #liveStatus {display:block!important;color:var(--mw-muted)!important;font:inherit!important}
+   & .tripHeader, & .manifest {display:grid;gap:9px;color:var(--mw-ink);font-size:14px;line-height:1.3;overflow-wrap:anywhere;padding:4px 4px 12px}
+   & .tripLine, & .tripDriver {display:flex;align-items:center;gap:10px;justify-content:space-between}
+   & .tripTitle {font-size:24px;font-weight:800;letter-spacing:-.6px}
+   & .testTag {background:#fff0cd;color:#754613;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:650}
+   & .tripSignal, & .tripCar, & .tripFrom {color:var(--mw-muted);font-size:13px}
+   & .tripSignal:empty, & .tripPhoto:not(:has(img)) {display:none!important}
+   & .tripSignal #liveStatus::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin:0 8px 1px 2px}
+   & .tripDriver, & .tripStops {border-top:1px solid var(--mw-line);padding-top:12px}
+   & .tripDriver {justify-content:start;flex-wrap:wrap}
+   & .monogram {display:grid;place-items:center;border-radius:50%;width:42px;height:42px;background:#e0f3a9;color:#213816;font-weight:800;font-size:16px}
+   & .tripDriver>div:nth-child(2) {flex:1;min-width:82px}
+   & .tripName, & .tripTo {font-size:16px;font-weight:750}
+   & .tripPlate {font-size:12px;font-weight:750;background:#eaf4d5;color:#243820;padding:5px 7px;border-radius:6px;max-width:30%}
+   & .tripPhoto {width:clamp(54px,17vw,76px)!important;margin:0!important}
+   & .tripPhoto img {width:100%!important;height:52px!important;object-fit:contain!important;background:transparent!important;border-radius:6px!important}
+   & .tripStops {display:grid;gap:15px;padding:13px 0 13px 35px;border-bottom:1px solid var(--mw-line);position:relative}
+   & .tripStops::before {content:"";position:absolute;left:13px;top:23px;bottom:24px;border-left:3px dotted #bac4bb}
+   & .tripStops>div {position:relative;font-size:15px}
+   & .tripStops>div::before {content:"";position:absolute;left:-27px;top:4px;width:8px;height:8px;background:var(--mw-surface);border:3px solid #67922e;border-radius:50%}
+   & .tripStops>.tripTo::before {border-color:#95c637;border-radius:50% 50% 50% 0;transform:rotate(-45deg)}
+   & .tripPrice {font-size:20px;font-weight:800}
+  }
+ }
+ @media(max-width:899px) and (orientation:portrait){
+  html[data-role=passenger] body main:not([data-lift=low],[data-lift=high]):has(#app.mapBooking[data-stage="4"] #card .manifest):has(#mapStage[data-navigation] .mw-navfooter){
+   --size:min(calc(100dvh - 170px),calc(var(--foot) + 290px + var(--grip) + var(--row)))!important;
+  }
+ }
+}
