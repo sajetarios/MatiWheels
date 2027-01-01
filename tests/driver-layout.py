@@ -251,6 +251,10 @@ def run(playwright):
         # Menu routes survive polling and maintain their selected tab.
         page.set_viewport_size({"width": 390, "height": 844})
         refresh(online)
+        dock = page.locator("#dock")
+        dock_geometry = dock.bounding_box()
+        assert abs(dock_geometry["y"] + dock_geometry["height"] - 844) < 1
+        page.evaluate("window.stableDock = $('dock'); window.stableWallet = $('dock').querySelector('[data-dock-key=wallet]')")
         for key, heading in (("chart", "Earnings"), ("chat", "Messages"), ("wallet", "Wallet"), ("rentals", "Car rentals"), ("user", "Profile")):
             tab_button = page.locator(f'#dock > button[data-dock-key="{key}"]')
             tab_button.click()
@@ -259,9 +263,20 @@ def run(playwright):
             refresh(online)
             assert tab_button.get_attribute("aria-current") == "page"
             assert page.locator("#dock [aria-current=page]").count() == 1
+            assert page.evaluate("stableDock === $('dock') && stableWallet === $('dock').querySelector('[data-dock-key=wallet]')")
+            assert dock.bounding_box() == dock_geometry, (key, dock.bounding_box(), dock_geometry)
+            target_is_clear(page, '#dock > button[data-dock-key=car]')
             target_is_clear(page, "#close")
             page.locator("#close").click()
             page.wait_for_function("$('dock').querySelector('[aria-current=page]')?.dataset.dockKey==='car'")
+        # Switch directly between full-page tabs; scrolling must not lift the dock.
+        page.locator("#dock [data-dock-key=wallet]").click()
+        page.locator("#dock [data-dock-key=user]").click()
+        page.locator("#sheet").evaluate("e=>e.scrollTop=e.scrollHeight")
+        assert dock.bounding_box() == dock_geometry
+        page.locator("#dock [data-dock-key=car]").click()
+        page.wait_for_function("!$('sheet').open && $('dock').parentElement!==$('sheet')")
+        assert dock.bounding_box() == dock_geometry
         print("PASS menus and guarded ride actions")
 
         # Approval loss must restore a scrollable application/renewal surface.

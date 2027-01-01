@@ -1,0 +1,104 @@
+/* One mobile navigation geometry for both roles and every top-level tab.
+   First named layer intentionally outranks legacy screen-specific !important
+   rules. Desktop/landscape retain their existing side-panel arrangement. */
+@layer mwPersistentDock {
+ @media screen and (max-width:767px) and (orientation:portrait) {
+  html[data-role] {
+   --mw-dock-height:calc(58px + env(safe-area-inset-bottom,0px));
+   --mw-dock-surface:#fff;
+   --mw-dock-text:#26372a;
+   --mw-dock-line:#dce2d7;
+  }
+  html[data-role][data-appearance=dark] {
+   --mw-dock-surface:#171d20;
+   --mw-dock-text:#f1f4ed;
+   --mw-dock-line:#39443c;
+  }
+  html[data-role=driver] body.mw-driver-home {
+   --driver-dock:var(--mw-dock-height)!important;
+  }
+  html[data-role] #app #dock:not([hidden]) {
+   position:fixed!important;inset:auto 0 0 0!important;
+   transform:none!important;transition:none!important;animation:none!important;
+   display:flex!important;flex-direction:row!important;align-items:stretch!important;
+   justify-content:space-evenly!important;box-sizing:border-box!important;
+   width:100%!important;min-width:0!important;max-width:none!important;
+   height:var(--mw-dock-height)!important;min-height:0!important;max-height:none!important;
+   margin:0!important;padding:3px max(4px,env(safe-area-inset-right,0px)) calc(3px + env(safe-area-inset-bottom,0px)) max(4px,env(safe-area-inset-left,0px))!important;
+   gap:0!important;border:0!important;border-top:1px solid var(--mw-dock-line)!important;
+   border-radius:0!important;background:var(--mw-dock-surface)!important;
+   box-shadow:none!important;z-index:1400!important;
+  }
+  html[data-role] #app #dock:not([hidden]) > button {
+   position:relative!important;display:flex!important;flex-direction:column!important;
+   align-items:center!important;justify-content:center!important;align-content:normal!important;
+   flex:1 1 0!important;width:0!important;min-width:0!important;max-width:none!important;
+   height:100%!important;min-height:44px!important;max-height:none!important;
+   gap:2px!important;margin:0!important;padding:0!important;border:0!important;
+   border-radius:0!important;background:transparent!important;color:var(--mw-dock-text)!important;
+   font:600 clamp(9px,2.6vw,11px)/1.15 system-ui,sans-serif!important;
+   letter-spacing:0!important;white-space:nowrap!important;box-shadow:none!important;
+   transform:none!important;transition:none!important;animation:none!important;
+   -webkit-text-fill-color:currentColor!important;
+  }
+  html[data-role] #app #dock:not([hidden]) > button::before {display:none!important}
+  html[data-role] #app #dock:not([hidden]) > button svg {
+   display:block!important;flex:none!important;box-sizing:content-box!important;
+   width:20px!important;height:20px!important;padding:3px 11px!important;
+   border-radius:999px!important;background:transparent!important;
+   color:inherit!important;transition:none!important;
+  }
+  html[data-role] #app #dock:not([hidden]) > button:is(.sel,[aria-current=page]) svg {
+   background:#b5d94c!important;color:#182309!important;
+  }
+  html[data-role] #app #dock:not([hidden]) .unreadCount {
+   position:absolute!important;top:0!important;right:12%!important;
+   color:#172019!important;
+  }
+  /* The passenger overview uses the driver's compact wordmark / controls
+     row and map-card proportions, while keeping pickup and destination first. */
+  html[data-role=passenger] #app[data-mw-home=overview] #rideScroll > header {
+   min-height:58px!important;padding:8px 0!important;
+   border-radius:18px!important;gap:2px 8px!important;
+   background:var(--mw-dock-surface)!important;
+   border:0!important;box-shadow:inset 0 0 0 1px var(--mw-dock-line)!important;
+  }
+  html[data-role=passenger] #app[data-mw-home=overview] #rideScroll > header > strong {
+   font-size:18px!important;line-height:1!important;
+  }
+  html[data-role=passenger] #app[data-mw-home=overview] #rideScroll > header :is(.mw-bell,.mw-appearance-toggle) {
+   width:44px!important;min-width:44px!important;height:44px!important;
+   border:1px solid var(--mw-dock-line)!important;border-radius:18px!important;
+   background:var(--mw-dock-surface)!important;color:var(--mw-dock-text)!important;
+  }
+  html[data-role=passenger] #app[data-mw-home=overview] #mapStage:not([hidden]) {
+   height:clamp(215px,32dvh,380px)!important;
+  }
+  /* Use the same genuine dock inside the native modal top layer. Scroll the
+     page, not the menu. No duplicate controls or modal-background clicks. */
+  html[data-role] #sheet[open][data-mw-tab-page] {
+   position:fixed!important;inset:0!important;box-sizing:border-box!important;
+   width:100%!important;max-width:none!important;height:100dvh!important;max-height:none!important;
+   min-height:0!important;margin:0!important;border:0!important;border-radius:0!important;
+   padding:max(0px,env(safe-area-inset-top,0px)) 16px calc(var(--mw-dock-height) + 16px)!important;
+   overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain!important;
+   scroll-padding-bottom:calc(var(--mw-dock-height) + 16px)!important;
+   transform:none!important;background:var(--mw-surface,#fff)!important;box-shadow:none!important;
+  }
+  html[data-role] #sheet[open][data-mw-tab-page] > .split {
+   position:sticky!important;top:0!important;z-index:2!important;
+   display:grid!important;grid-template-columns:44px minmax(0,1fr) 44px!important;
+   align-items:center!important;gap:4px!important;margin:0!important;padding:10px 0!important;
+   border-bottom:1px solid var(--mw-dock-line)!important;background:var(--mw-dock-surface)!important;
+  }
+  html[data-role] #sheet[open][data-mw-tab-page] > .split #heading {
+   grid-column:2!important;grid-row:1!important;text-align:center!important;
+   font-size:18px!important;line-height:1.2!important;margin:0!important;
+  }
+  html[data-role] #sheet[open][data-mw-tab-page] > .split #close {
+   grid-column:1!important;grid-row:1!important;min-width:44px!important;width:44px!important;
+   height:44px!important;padding:0!important;margin:0!important;font-size:12px!important;
+  }
+ }
+}
+@media print {#sheet > #dock {display:none!important}}

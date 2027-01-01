@@ -369,9 +369,22 @@ def run(engine, name, origin):
         assert page.locator("#dock button:not(#rentalTab)").count() == 5
         assert page.locator("#dock button#rentalTab").text_content().strip() == "Rentals"
         # Do not confuse Profile with the newly inserted Rentals tab.
+        dock = page.locator('#dock')
+        dock_geometry = dock.bounding_box()
+        assert abs(dock_geometry['y'] + dock_geometry['height'] - page.viewport_size['height']) < 1
+        page.evaluate("window.stableDock = $('dock'); window.stableHistory = $('dock').querySelector('[data-dock-key=clock]')")
         page.locator('#dock [data-dock-key=user]').click()
         assert page.locator('#heading').inner_text() == 'Profile'
         assert page.locator('#dock [aria-current=page]').get_attribute('data-dock-key') == 'user'
+        assert dock.bounding_box() == dock_geometry
+        page.locator('#dock [data-dock-key=clock]').click()
+        assert page.locator('#heading').inner_text() == 'History'
+        page.locator('#sheet').evaluate("e=>e.scrollTop=e.scrollHeight")
+        assert dock.bounding_box() == dock_geometry
+        page.locator('#dock [data-dock-key=heart]').click()
+        assert page.locator('#heading').inner_text() == 'Saved'
+        assert dock.bounding_box() == dock_geometry
+        assert page.evaluate("stableDock === $('dock') && stableHistory === $('dock').querySelector('[data-dock-key=clock]')")
         page.locator('#close').click()
         page.wait_for_function("$('dock').querySelector('[aria-current=page]')?.dataset.dockKey==='home'")
 
