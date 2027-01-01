@@ -834,6 +834,7 @@ html[data-role=passenger] body:has(#app:not([hidden])) main[data-lift=low] #ride
 @layer rideStudio {
  @media (max-width:600px) and (orientation:portrait) {
   html[data-role=passenger] body:has(#app.mapBooking:not([hidden]) #mapStage[data-navigation]) main[data-lift=low] {
+   @media(max-width:380px){--size:calc(var(--foot) + 96px)!important}
    &::before {background:var(--mw-surface)!important;border-radius:0!important;box-shadow:none!important}
    & #mapStage .mw-navfooter {border-radius:22px 22px 0 0!important;padding:10px 16px!important;box-shadow:0 -4px 18px #13291a12!important}
    & #rideGrip {height:24px!important;min-height:24px!important}
@@ -846,7 +847,7 @@ html[data-role=passenger] body:has(#app:not([hidden])) main[data-lift=low] #ride
     &::after {position:static!important;grid-column:3;grid-row:1/3}
     & .mw-compact-title,& .mw-compact-status {grid-column:2}
     & .mw-compact-title {font-size:16px!important}
-    & .mw-compact-status {font-size:12px!important}
+    & .mw-compact-status {font-size:12px!important;white-space:normal!important;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
    }
   }
  }
