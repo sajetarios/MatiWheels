@@ -748,6 +748,8 @@ def run(engine, name, origin):
         if os.environ.get("MW_REFERENCE_SHOTS"):
             capture(page, shots/f"passenger-{name}-active-collapsed-390.png")
         page.locator("#rideCompact").click()
+        account["trip"]["vehicleCard"] = {"color": "Black", "model": "Every Wagon", "year": 2016,
+                                          "seats": 6, "number": "TEST-001"}
         account["trip"]["s"] = 4
         page.wait_for_function("!busy")
         page.evaluate("call('get')")
@@ -771,6 +773,15 @@ def run(engine, name, origin):
         page.locator(".mw-theme-toggle").click(trial=True)
         page.locator(".mw-options > summary").click()
         page.locator("#rideCompact").click()
+        for width, height in [(320, 568), (393, 688), (430, 810), (390, 844)]:
+            page.set_viewport_size({"width": width, "height": height})
+            page.wait_for_function("""() => {
+                const box = s => document.querySelector(s)?.getBoundingClientRect();
+                const plate = box('#card section > p + p'), vehicle = box('#card section > p');
+                return plate && plate.height && plate.top >= box('#rideScroll').top &&
+                    plate.bottom <= vehicle.top && vehicle.bottom <= box('#dock').top &&
+                    plate.right <= innerWidth && document.querySelector('#rideScroll').scrollWidth <= innerWidth;
+            }""")
         account.pop("trip")
         page.wait_for_function("!busy")
         page.evaluate("call('get')")
