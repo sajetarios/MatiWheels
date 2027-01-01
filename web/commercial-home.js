@@ -25,6 +25,22 @@
   compact.hidden=true;
   const compactTitle=make('span','mw-compact-title',compact);
   const compactStatus=make('span','mw-compact-status',compact);
+  // Format only the straight-line fallback. Map V2 owns route and live ETA updates.
+  const stage=byId('mapStage');
+  function formatDistance(){
+    const distance=stage.querySelector('.mw-trip-summary .mw-distance');
+    const suffix=' · No road ETA';
+    if(!distance?.textContent.endsWith(suffix))return;
+    distance.textContent=distance.textContent.slice(0,-suffix.length);
+    make('small','',distance,'Arrival time unavailable');
+  }
+  if(stage){
+    formatDistance();
+    new MutationObserver(records=>{
+      if(records.some(({target,addedNodes})=>target.matches?.('.mw-distance')||
+        Array.from(addedNodes).some(node=>node.matches?.('.mw-navigation,.mw-navfooter'))))formatDistance();
+    }).observe(stage,{childList:true,subtree:true});
+  }
   function compactText(){
     const title=byId('title')?.textContent.trim()||'Trip details';
     const status=byId('tracking')?.hidden?'':byId('liveStatus')?.textContent.trim()||'';

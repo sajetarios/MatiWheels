@@ -748,6 +748,29 @@ def run(engine, name, origin):
         if os.environ.get("MW_REFERENCE_SHOTS"):
             capture(page, shots/f"passenger-{name}-active-collapsed-390.png")
         page.locator("#rideCompact").click()
+        account["trip"]["s"] = 4
+        page.wait_for_function("!busy")
+        page.evaluate("call('get')")
+        page.wait_for_function("$('app').dataset.stage === '4'")
+        if not page.locator("#rideCompact").is_visible():
+            page.locator("#rideGrip").click()
+        page.locator(".mw-distance small").wait_for(state="visible")
+        for width in (320, 360, 430, 768, 390):
+            page.set_viewport_size({"width": width, "height": 844})
+            page.wait_for_function("""() => {
+                const node = s => document.querySelector(s);
+                const box = s => node(s).getBoundingClientRect();
+                const route = box('.mw-options > summary'), info = box('.mw-distance');
+                const card = box('#rideCompact'), status = node('.mw-compact-status');
+                return info.right <= route.left && info.bottom > route.top &&
+                    route.right <= innerWidth && route.bottom <= card.top &&
+                    card.bottom <= box('#dock').top && status.scrollWidth <= status.clientWidth;
+            }""")
+        assert not page.locator(".mw-navstatus").is_visible()
+        page.locator(".mw-options > summary").click()
+        page.locator(".mw-theme-toggle").click(trial=True)
+        page.locator(".mw-options > summary").click()
+        page.locator("#rideCompact").click()
         account.pop("trip")
         page.wait_for_function("!busy")
         page.evaluate("call('get')")

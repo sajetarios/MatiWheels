@@ -1821,7 +1821,7 @@ function renderLive(){
  $('liveStatus').textContent=(driver&&sharing&&liveMsg?liveMsg:f?'● Live GPS · ±'+Math.round(f.accuracy)+' m':driver?(liveMsg||'Start navigation to share live GPS.'):
    r.gpsState==='weak'?'Driver location is too imprecise · Waiting for better GPS…':
    r.gpsState==='acquiring'?'Driver started sharing · Getting a GPS fix…':
-   r.gpsState?'GPS update delayed · Waiting for a fresh location…':'No live location · Ask the driver to tap Share live GPS')
+   r.gpsState?'GPS update delayed · Waiting for a fresh location…':'Ask your driver to share live GPS')
 }
 function refreshLive(){
  const r=trackingTrip()

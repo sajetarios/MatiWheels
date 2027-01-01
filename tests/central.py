@@ -523,7 +523,7 @@ def run(engine, name, index):
                 api(dk, op="liveStop", **args)
                 get(p)
                 assert p.locator("#map .vehicle-dot").count() == 0
-                assert "No live location" in p.inner_text("#liveStatus")
+                assert "Ask your driver to share live GPS" in p.inner_text("#liveStatus")
                 if name == "webkit":
                     # Desktop Chromium driver to mobile WebKit passenger.
                     desktop_binary = os.environ.get("MW_CHROME")
@@ -549,7 +549,7 @@ def run(engine, name, index):
                         with driver_tab.expect_response(lambda r: r.request.method=="POST"
                                 and r.request.post_data_json.get("op")=="liveStop"):
                             driver_tab.click("#startGps")
-                        p.locator("#liveStatus").filter(has_text="No live location").wait_for(timeout=15000)
+                        p.locator("#liveStatus").filter(has_text="Ask your driver to share live GPS").wait_for(timeout=15000)
                         assert not p.locator("#map .vehicle-dot").count()
                         print("Desktop to WebKit GPS recovery PASS",flush=True)
                     finally:

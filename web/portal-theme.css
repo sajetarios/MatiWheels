@@ -776,3 +776,32 @@ html[data-mw-admin][data-appearance=light] :is(.adminSession > summary,.adminSec
 html[data-mw-admin][data-appearance=light] .adminSectionPicker label {color:var(--mw-muted)}
 html[data-mw-admin][data-appearance=light] :is(.overviewTable th,.overviewTable td,.rideBars) {border-color:var(--mw-line)}
 html[data-mw-admin][data-appearance=light] .rideBars {background:repeating-linear-gradient(to top,var(--mw-line) 0 1px,transparent 1px 25%)}
+
+/* Passenger trip footer and collapsed sheet share the same reading order. */
+html[data-role=passenger] body main #app #mapStage .mw-navigation {
+  & .mw-navfooter {display:flex;flex-wrap:wrap;gap:6px;padding:6px 14px}
+  & .mw-navfooter:has(.mw-options[open]) {overflow:visible!important}
+  & .mw-trip-summary {display:block;flex:1 1 120px;padding:0}
+  & .mw-distance {font-size:15px;line-height:1.25}
+  & .mw-distance small {display:block;font:500 12px/1.4 system-ui;margin-top:2px}
+  & .mw-options > summary {display:flex;align-items:center;justify-content:center;min-height:44px;padding:0 12px;font-size:13px}
+  &[data-state=no-live-gps] .mw-navstatus {display:none}
+}
+html[data-role=passenger] body main #app #mapStage[data-nav-theme=day] .mw-navigation {
+  & .mw-navfooter {background:#fff!important;border-top:1px solid #dde5de}
+  & .mw-distance {color:#173829!important}
+  & :is(.mw-distance small,.mw-navstatus) {color:#526459!important}
+  & .mw-options > summary {background:#edf4ed!important;color:#214832!important;border-radius:14px}
+}
+/* The hosted Ride Studio theme sets important compact-button defaults. */
+@layer rideStudio {
+html[data-role=passenger] body:has(#app:not([hidden])) main[data-lift=low] #rideCompact:not([hidden]) {
+  display:grid;align-content:center;gap:2px;min-height:50px!important;
+  padding:5px 36px 5px 18px!important;background:var(--mw-surface)!important;
+  color:var(--mw-ink)!important;border:1px solid var(--mw-line);border-radius:14px!important;
+  &::before {content:"";position:absolute;left:6px;top:12px;bottom:12px;width:4px;background:#a7cf39;border-radius:4px}
+  &::after {content:"";position:absolute;right:17px;top:45%;width:8px;height:8px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(-45deg)}
+  & .mw-compact-title {font-size:15px}
+  & .mw-compact-status {font-size:12px;font-weight:500}
+}
+}
