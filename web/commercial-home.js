@@ -24,9 +24,13 @@
     // Keep the map's control nodes intact when routing refreshes.
     const stage=document.getElementById('mapStage');
     if(!stage||!main||!window.ResizeObserver)return;
-    let row;
+    let row,frame;
+    // Updating the sheet during resize delivery also resizes its scroll area.
     const measure=new ResizeObserver(()=>{
-      if(row)main.style.setProperty('--trip-row',row.offsetHeight+'px');
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>{
+        if(row&&row.offsetHeight)main.style.setProperty('--trip-row',row.offsetHeight+'px');
+      });
     });
     function sync(){
       const next=stage.querySelector('.mw-navfooter');
