@@ -904,13 +904,14 @@ html[data-role=passenger] body:has(#app:not([hidden])) main[data-lift=low] #ride
   &[data-stage="4"]:has(#card .manifest) #rideScroll {
    & #card#card#card>section, & #title, & .bookingProgress, & #ridebox, & #go:disabled, & #pay:not(:has(button,input,a)), & #tracking>:is(b,small), & #tracking:not(:has(button:not([hidden]))), & >footer, & >header {display:none!important}
    & #card, & #tripControls {background:var(--mw-surface)!important;padding:0!important;border:0!important;margin:0!important;box-shadow:none!important}
-   & .manifest {display:grid;gap:9px;color:var(--mw-ink);font-size:14px;line-height:1.3;overflow-wrap:anywhere;padding:4px 4px 12px}
+   & .tripHeader #liveStatus {display:block!important;color:var(--mw-muted)!important;font:inherit!important}
+   & .tripHeader, & .manifest {display:grid;gap:9px;color:var(--mw-ink);font-size:14px;line-height:1.3;overflow-wrap:anywhere;padding:4px 4px 12px}
    & .tripLine, & .tripDriver {display:flex;align-items:center;gap:10px;justify-content:space-between}
    & .tripTitle {font-size:24px;font-weight:800;letter-spacing:-.6px}
    & .testTag {background:#fff0cd;color:#754613;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:650}
    & .tripSignal, & .tripCar, & .tripFrom {color:var(--mw-muted);font-size:13px}
    & .tripSignal:empty, & .tripPhoto:not(:has(img)) {display:none!important}
-   & .tripSignal::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin:0 8px 1px 2px}
+   & .tripSignal #liveStatus::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin:0 8px 1px 2px}
    & .tripDriver, & .tripStops {border-top:1px solid var(--mw-line);padding-top:12px}
    & .tripDriver {justify-content:start;flex-wrap:wrap}
    & .monogram {display:grid;place-items:center;border-radius:50%;width:42px;height:42px;background:#e0f3a9;color:#213816;font-weight:800;font-size:16px}

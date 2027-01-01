@@ -215,20 +215,29 @@
     parent.append(el);
     return el;
   }
+  // Keep the live region mounted outside the card that polling replaces.
+  const status=id('liveStatus'),header=document.createElement('div');
+  header.className='tripHeader';
   function render(){
     const trip=typeof t==='object'&&t?.trip;
     if(!trip||trip.s!==4||app.dataset.stage!=='4'||app.hidden){
+      if(header.isConnected){
+        id('tracking').prepend(status);
+        header.remove();
+      }
       card.querySelector('.manifest')?.remove();
       return;
     }
     let panel=card.querySelector('.manifest');
     if(!panel){
       panel=put(card,'manifest');
-      const head=put(panel,'tripLine');
+      card.before(header);
+      header.replaceChildren();
+      const head=put(header,'tripLine');
       put(head,'tripTitle','On trip');
       const test=trip.testRide||t.controlledBooking;
       if(test||trip.method)put(head,test?'testTag':'',test?'Test ride · No payment':trip.method);
-      put(panel,'tripSignal').setAttribute('aria-live','polite');
+      put(header,'tripSignal').append(status);
       const row=put(panel,'tripDriver'),name=trip.partner||'Assigned driver',car=trip.vehicleCard;
       put(row,'monogram',name.trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()).setAttribute('aria-hidden','true');
       const who=put(row,'');
@@ -248,13 +257,10 @@
         put(fare,'tripPrice','₱'+trip.fare.toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2}));
       }
     }
-    const gps=id('liveStatus').textContent.trim();
-    panel.querySelector('.tripSignal').textContent=/Ask .*driver to (tap )?Share live GPS/i.test(gps)?'Waiting for driver GPS':gps;
   }
   const observer=new MutationObserver(render);
   observer.observe(card,{childList:true});
   observer.observe(app,{attributes:true,attributeFilter:['data-stage','hidden']});
-  observer.observe(id('liveStatus'),{childList:true});
   render();
 
   // Retain provider links and dynamically appended route attribution.

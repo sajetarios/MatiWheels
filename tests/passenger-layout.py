@@ -768,6 +768,7 @@ def run(engine, name, origin):
         page.locator("#rideCompact").click()
         page.locator(".mw-distance small").wait_for(state="visible")
         assert page.locator('#rideChat').is_hidden() and page.locator('#messagesTab').is_visible()
+        assert page.locator('.tripHeader #liveStatus').is_visible()
         assert page.locator('#card section').is_hidden() and page.locator('.tripPrice').is_visible()
         assert not page.locator(".mw-navstatus").is_visible()
         page.locator(".mw-options > summary").click()
