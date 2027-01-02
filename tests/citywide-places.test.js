@@ -48,7 +48,10 @@ test('new stops match OSM records and preserve stable ride IDs',()=>{
 });
 test('directory suggestions have valid Mati coordinates and cannot replace ride IDs',()=>{
   const listings=matiDirectory.search('');
-  assert.equal(listings.length,272);
+  assert.equal(listings.length,352);
+  for(const [query,category] of [['Baliraya','resorts'],['Donna Mae Eatery','food'],['Breve Coffee','food'],['Mariam Corn Mill','businesses'],['24K Mart','shops']]){
+    assert.ok(matiDirectory.search(query,category).some(e=>e.name.startsWith(query)),query);
+  }
   const [calma]=matiDirectory.search('Calma Mati','resorts');
   assert.equal(calma.name,'CALMA Mati');
   assert.equal(calma.barangay,'Bobon');

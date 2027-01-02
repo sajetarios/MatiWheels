@@ -496,9 +496,9 @@ def run(engine, name, origin):
         search.fill("")
         assert page.locator("#rideFilters, .placeBarangay").count() == 0
         assert "All 26 barangays" in page.locator("#placeSearch [role=status]").inner_text()
-        assert "20 of 1001" in page.locator("#placeSearch [role=status]").inner_text()
+        assert "20 of 1081" in page.locator("#placeSearch [role=status]").inner_text()
         page.locator(".placeMore").click()
-        assert "40 of 1001" in page.locator("#placeSearch [role=status]").inner_text()
+        assert "40 of 1081" in page.locator("#placeSearch [role=status]").inner_text()
         search.fill("calma mati")
         resort = page.locator(".placeResults button").first
         assert resort.locator("strong").inner_text() == "CALMA Mati"
@@ -508,6 +508,10 @@ def run(engine, name, origin):
         search.fill("calma bobon")
         assert resort.locator("strong").inner_text() == "CALMA Mati"
         page.locator('.placeFilters button[data-category="all"]').click()
+        for term in ("Baliraya", "Breve Coffee", "Mariam Corn Mill"):
+            search.fill(term)
+            assert term in resort.locator("strong").inner_text()
+            assert resort.get_attribute("data-map-only") == "true"
         search.fill("Mati Bridge")
         assert page.locator(".placeResults button").first.get_attribute("data-map-only") == "true"
         assert "Choose a meeting point" in page.locator(".placeResults button").first.inner_text()
