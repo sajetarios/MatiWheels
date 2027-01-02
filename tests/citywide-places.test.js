@@ -48,7 +48,12 @@ test('new stops match OSM records and preserve stable ride IDs',()=>{
 });
 test('directory suggestions have valid Mati coordinates and cannot replace ride IDs',()=>{
   const listings=matiDirectory.search('');
-  assert.equal(listings.length,271);
+  assert.equal(listings.length,272);
+  const [calma]=matiDirectory.search('Calma Mati','resorts');
+  assert.equal(calma.name,'CALMA Mati');
+  assert.equal(calma.barangay,'Bobon');
+  assert.equal(calma.address,'Sitio Dita');
+  assert.deepEqual(calma.point,[6.8688237,126.2937143]);
   assert.equal(new Set(listings.map(e=>e.source)).size,listings.length);
   for(const e of listings){
     assert.equal(matiArea.name(e.point),e.barangay);
