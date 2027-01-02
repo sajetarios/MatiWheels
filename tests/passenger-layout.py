@@ -353,6 +353,15 @@ def run(engine, name, origin):
         page.wait_for_function("$('mapStage').dataset.navTheme==='day'")
         page.locator("#placeFieldB").click()
         assert page.locator("#placeSearch[open]").is_visible()
+        picker = page.locator("#placeSearch")
+        assert picker.locator("summary strong").inner_text() == "Choose destination"
+        assert picker.locator(".placeShortcuts button").all_text_contents() == ["Beaches", "Streets", "Landmarks", "More"]
+        picker.locator("input").fill("Missing test location")
+        assert picker.locator(".placeMapCard strong").inner_text() == "Can’t find Missing test location?"
+        assert picker.locator(".placePinBtn").is_visible()
+        picker.locator("[data-filter=streets]").click()
+        assert picker.locator("[data-filter=streets]").get_attribute("aria-pressed") == "true"
+        assert picker.evaluate("el => el.scrollWidth <= el.clientWidth")
         page.locator("#placeSearch summary").click()
         assert page.evaluate("referenceMap===document.getElementById('map')")
         assert page.locator("#app[data-mw-home=booking]").count()==1
@@ -477,11 +486,12 @@ def run(engine, name, origin):
         page.locator("#placeFieldB").click()
         search.fill("7Eleven")
         assert page.locator(".placeResults button").count() == 8, "Different branches must stay distinct"
+        page.locator('[data-filter="more"]').click()
         page.locator('.placeFilters button[data-category="schools"]').click()
         assert page.locator(".placeResults button").count() == 0
         page.locator('.placeFilters button[data-category="all"]').click()
         search.fill("dahcan beach")
-        assert "Similar names" in page.locator("#placeSearch [role=status]").inner_text()
+        assert page.locator("#placeSearch [role=status]").inner_text().startswith(("Similar names", "Similar match"))
         assert "Dahican Beach" in page.locator(".placeResults button").first.inner_text()
         search.fill("")
         assert page.locator("#rideFilters, .placeBarangay").count() == 0
